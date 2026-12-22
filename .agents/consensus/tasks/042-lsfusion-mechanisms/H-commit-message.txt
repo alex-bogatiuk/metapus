@@ -1,0 +1,19 @@
+Let a tenant print a form with its own template, kept off the network
+
+An administrator can replace the page of one print form with a template of
+their own, for HTML and PDF of every user of the tenant. The template is
+written by the administrator but runs on the data of whoever prints, so the
+platform bounds what it can do: it writes the page head with the content
+security policy before any template output, which a srcdoc frame obeys where
+a response header does not reach; it checks the output against the tags and
+attributes of a printed document with no URLs; and it limits the constructs,
+the loops and the size of the page so a template's work stays within the
+document it prints. Saves go over the version they were read at, ask to
+confirm the sign-in and write their event in the same transaction.
+
+Declarative documents now print through AutoDocument.Print, and the trade
+configuration prints its goods issue and customer order with names read as
+the reader may, exact money in the document's currency and hidden fields
+shown as hidden.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

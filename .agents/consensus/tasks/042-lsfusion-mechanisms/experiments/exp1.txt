@@ -1,0 +1,36 @@
+10:        	Error:      	Not equal: 
+11:        	            	expected: 0
+12:        	            	actual  : 1000
+14:        	Messages:   	repost without changes must not reopen the debt
+15:--- FAIL: TestReviewRepostKeepsPaidSchedule (1.33s)
+22:        	Error:      	Not equal: 
+23:        	            	expected: int(600)
+24:        	            	actual  : types.MinorUnits(1000)
+26:        	Messages:   	second payment must offer the unpaid remainder
+27:--- FAIL: TestReviewBasisTakesRemainder (1.25s)
+34:        	Error:      	Received unexpected error:
+35:        	            	visitor accumulation: generate register movements: MONTH_CLOSING_STOCK_SHORT: Недостаточно хронологических партий для списания по FIFO: проверьте даты поступлений и
+37:        	Messages:   	switch to FIFO after an average month
+38:--- FAIL: TestReviewAverageThenFIFO (1.24s)
+47:        	Error:      	Received unexpected error:
+48:        	            	visitor accumulation: generate register movements: MONTH_CLOSING_BATCH_NOT_FOUND: Дополнительные расходы относятся к партии, по которой нет остатка в закрываемом ме�
+50:        	Messages:   	the month with a late delivery bill must close
+59:        	Error:      	Not equal: 
+60:        	            	expected: int(0)
+61:        	            	actual  : int64(5000)
+63:        	Messages:   	no stock left: no cost must be left
+64:--- FAIL: TestReviewLandedCostOnSoldBatch (2.54s)
+65:    --- FAIL: TestReviewLandedCostOnSoldBatch/fifo (1.27s)
+66:    --- FAIL: TestReviewLandedCostOnSoldBatch/weighted_average (1.26s)
+70:        	Error:      	Not equal: 
+71:        	            	expected: []types.MinorUnits{100, 900}
+72:        	            	actual  : []types.MinorUnits{900, 100}
+75:        	            	--- Expected
+85:        	Messages:   	by quantity 1:9
+86:--- FAIL: TestReviewAllocationMethodFromBasis (1.22s)
+89:{"level":"error","ts":1797773768.042235,"caller":"middleware/error.go:36","msg":"request error","user_id":"01a293aa-b4b5-76ab-81b1-1a98a966a029","tenant_id":"01a293aa-b336-7ce0-90e2-5ea8b012917e","code":"VALIDATION_ERROR","cause":"json: cannot unmarshal JSO
+94:        	Error:      	Not equal: 
+95:        	            	expected: 200
+96:        	            	actual  : 400
+98:        	Messages:   	{"code":"VALIDATION_ERROR","message":"invalid request body","details":{}}
+99:--- FAIL: TestReviewOrderStatusFromKanban (1.24s)

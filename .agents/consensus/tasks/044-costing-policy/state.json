@@ -1,0 +1,12 @@
+{
+ "id": "044-costing-policy",
+ "plan_ref": "platform-master/implementation_plan.md 4.2; ревью 042 #10–#12",
+ "stage": "design",
+ "design_round": 0,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "paused",
+ "commit": null,
+ "architect": null,
+ "note": "Поставлена из ревью 042: метод оценки как учётная политика, поздние расходы, организация в партиях. Первый вариант кода — в 042/worktree-archive. Ждёт слова пользователя."
+}

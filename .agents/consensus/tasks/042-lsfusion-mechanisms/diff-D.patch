@@ -1,0 +1,2141 @@
+diff --git a/docs/systems/operational-modes.md b/docs/systems/operational-modes.md
+index bfee6224..dc11dd6c 100644
+--- a/docs/systems/operational-modes.md
++++ b/docs/systems/operational-modes.md
+@@ -35,3 +35,13 @@ CLI завершает работу с ненулевым кодом, если 
+ ## 4. Dedicated Single-Tenant
+ 
+ В meta-БД создаётся одна запись tenant-а, а frontend или прокси передаёт его `X-Tenant-ID`. Процедура обновления остаётся той же: внешнее развёртывание нового релиза и ручной запуск миграций без служебного агента и доступа к Docker Socket.
++
++## 5. Что выполняется сейчас
++
++Администратор видит процессы базы tenant-а на странице «Диагностика и обслуживание» ([`processmonitor`](../../internal/application/processmonitor/service.go), [`processes.go`](../../internal/infrastructure/storage/postgres/diagnostics_repo/processes.go)). Нужна роль администратора: выданного права `system:admin` мало.
++
++- **Процессы и блокировки.** Видны подключения server и worker к этой базе и процессы автоочистки. Если worker подключается под другой ролью PostgreSQL, его состояние и запросы видны, только когда роль server входит в его роль или в `pg_read_all_stats` (она открывает статистику всего кластера). Чтобы отменять его запросы, роль server должна входить в роль worker или в `pg_signal_backend`; без этого страница сообщает об отказе. Запрос суперпользователя отменяет только суперпользователь. Процессы других баз не видны, даже если задерживают наши: страница показывает ожидание, но не его источник. Процесс стоит в дереве блокировок один раз, под ближайшим к корню из тех, кого он ждёт.
++- **Текст запросов.** Строки, числа и комментарии скрыты. Имена таблиц и полей видны.
++- **Запросы к серверу.** Это запросы пользователей tenant-а к одному экземпляру server, тому, который ответил: в заголовке его хост и номер процесса. Соединения WebSocket и задачи worker в список не входят. Общего списка по всем экземплярам нет.
++- **Отмена запроса.** Нужен свежий step-up. Запрос называют номер процесса и время его начала: подключение из пула могло перейти к следующему запросу, и тогда сигнал не уходит. Полной гарантии нет: PostgreSQL шлёт сигнал процессу, и если запрос закончится между проверкой и сигналом, отменится следующий. Событие `system.query_cancelled` пишется до сигнала: если журнал недоступен, запрос продолжается. Событие означает, что отмену запросили; сам запрос мог успеть закончиться.
++- **Чего отмена не делает.** Открытую транзакцию без запроса она не закрывает, соединение не разрывает.
+diff --git a/frontend/app/(main)/admin/maintenance/_components/processes-tab.tsx b/frontend/app/(main)/admin/maintenance/_components/processes-tab.tsx
+new file mode 100644
+index 00000000..e1ba20b9
+--- /dev/null
++++ b/frontend/app/(main)/admin/maintenance/_components/processes-tab.tsx
+@@ -0,0 +1,258 @@
++"use client"
++
++import { useState } from "react"
++import { Loader2, RefreshCw, StopCircle } from "lucide-react"
++
++import {
++  AlertDialog,
++  AlertDialogAction,
++  AlertDialogCancel,
++  AlertDialogContent,
++  AlertDialogDescription,
++  AlertDialogFooter,
++  AlertDialogHeader,
++  AlertDialogTitle,
++} from "@/components/ui/alert-dialog"
++import { Badge } from "@/components/ui/badge"
++import { Button } from "@/components/ui/button"
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
++import { useProcessMonitor } from "@/hooks/useProcessMonitor"
++import { formatDateTime } from "@/lib/format"
++import type { DiagnosticsDBProcess, DiagnosticsLockChainNode } from "@/types/generated/http-contracts"
++
++const stateLabels: Record<string, string> = {
++  active: "Выполняет запрос",
++  idle: "Свободно",
++  "idle in transaction": "Открытая транзакция",
++  "idle in transaction (aborted)": "Прерванная транзакция",
++}
++
++const stateLabel = ({ state, backendType }: DiagnosticsDBProcess) =>
++  backendType === "autovacuum worker" ? "Автоочистка" : stateLabels[state] ?? (state || "Скрыто: другая роль")
++
++function formatMs(ms: number): string {
++  if (ms < 1000) return `${ms} мс`
++  const seconds = Math.floor(ms / 1000)
++  if (seconds < 60) return `${seconds} с`
++  if (seconds < 3600) return `${Math.floor(seconds / 60)} мин ${seconds % 60} с`
++  return `${Math.floor(seconds / 3600)} ч ${Math.floor((seconds % 3600) / 60)} мин`
++}
++
++function LockChain({ node, processes }: { node: DiagnosticsLockChainNode; processes: Map<number, DiagnosticsDBProcess> }) {
++  const process = processes.get(node.pid)
++  return (
++    <li>
++      <div className="flex items-center gap-2 py-1 text-xs">
++        <span className="font-mono font-medium">{node.pid}</span>
++        {process && (
++          <>
++            <span className="shrink-0">{stateLabel(process)}</span>
++            <span className="shrink-0 tabular-nums text-muted-foreground">{formatMs(process.durationMs)}</span>
++            <code className="truncate text-muted-foreground" title={process.queryPreview}>{process.queryPreview}</code>
++          </>
++        )}
++      </div>
++      {node.blocked.length > 0 && (
++        <ul className="ml-2 border-l border-border pl-4">
++          {node.blocked.map((child) => <LockChain key={child.pid} node={child} processes={processes} />)}
++        </ul>
++      )}
++    </li>
++  )
++}
++
++export function ProcessesTab() {
++  const [refreshSec, setRefreshSec] = useState(0)
++  const { snapshot, loading, error, cancelling, refresh, cancel } = useProcessMonitor(refreshSec)
++  const [confirming, setConfirming] = useState<DiagnosticsDBProcess | null>(null)
++  const processes = snapshot?.processes ?? []
++  const requests = snapshot?.requests ?? []
++
++  return (
++    <div className="space-y-4">
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <div className="text-xs text-muted-foreground">
++          {snapshot && `Снимок ${formatDateTime(snapshot.capturedAt)}. Подключений: ${processes.length}, ждут блокировку: ${processes.filter((p) => p.waitsForLock).length}`}
++        </div>
++        <div className="flex items-center gap-2">
++          <Select value={String(refreshSec)} onValueChange={(value) => setRefreshSec(Number(value))}>
++            <SelectTrigger className="h-8 w-44 text-xs" aria-label="Автообновление">
++              <SelectValue />
++            </SelectTrigger>
++            <SelectContent>
++              <SelectItem value="0">Обновлять вручную</SelectItem>
++              <SelectItem value="5">Каждые 5 секунд</SelectItem>
++              <SelectItem value="15">Каждые 15 секунд</SelectItem>
++            </SelectContent>
++          </Select>
++          <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={loading}>
++            {loading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
++            Обновить
++          </Button>
++        </div>
++      </div>
++
++      {error && (
++        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
++          {error}
++        </div>
++      )}
++
++      {snapshot && snapshot.lockChains.length > 0 && (
++        <Card className="border-destructive/40">
++          <CardHeader className="pb-2">
++            <CardTitle className="text-sm">Кто кого ждёт</CardTitle>
++            <CardDescription className="text-xs">
++              Верхний процесс держит блокировку, вложенные ждут. Открытую транзакцию без запроса отсюда не отменить: её
++              закрывает программа, которая её начала.
++            </CardDescription>
++          </CardHeader>
++          <CardContent>
++            <ul aria-label="Цепочки блокировок">
++              {snapshot.lockChains.map((root) => (
++                <LockChain key={root.pid} node={root} processes={new Map(processes.map((p) => [p.pid, p]))} />
++              ))}
++            </ul>
++          </CardContent>
++        </Card>
++      )}
++
++      <Card>
++        <CardHeader className="pb-2">
++          <CardTitle className="text-sm">Процессы базы данных</CardTitle>
++          <CardDescription className="text-xs">
++            Подключения серверов и воркеров к базе организации и её автоочистка. Значения в тексте запросов скрыты.
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="p-0">
++          <Table className="min-w-4xl table-fixed">
++            <TableHeader>
++              <TableRow>
++                <TableHead className="w-20">Процесс</TableHead>
++                <TableHead className="w-44">Состояние</TableHead>
++                <TableHead className="w-28 text-right">Длится</TableHead>
++                <TableHead className="w-28 text-right">Транзакция</TableHead>
++                <TableHead className="w-36">Ждёт</TableHead>
++                <TableHead>Запрос</TableHead>
++                <TableHead className="w-32" />
++              </TableRow>
++            </TableHeader>
++            <TableBody>
++              {processes.length === 0 ? (
++                <TableRow>
++                  <TableCell colSpan={7} className="h-20 text-center text-xs text-muted-foreground">
++                    {snapshot ? "Других подключений к базе нет" : loading ? "Загрузка…" : "Нет данных"}
++                  </TableCell>
++                </TableRow>
++              ) : (
++                processes.map((process) => (
++                  <TableRow key={process.pid}>
++                    <TableCell className="font-mono text-xs">{process.pid}</TableCell>
++                    <TableCell>
++                      <Badge variant={process.state === "active" ? "default" : "secondary"} className="whitespace-nowrap text-xs">
++                        {stateLabel(process)}
++                      </Badge>
++                    </TableCell>
++                    <TableCell className="text-right text-xs tabular-nums">{formatMs(process.durationMs)}</TableCell>
++                    <TableCell className="text-right text-xs tabular-nums">
++                      {process.transactionMs === undefined ? "—" : formatMs(process.transactionMs)}
++                    </TableCell>
++                    <TableCell className="text-xs text-destructive">
++                      {process.blockingPids.length > 0 ? (
++                        <span className="font-mono">{process.blockingPids.join(", ")}</span>
++                      ) : (
++                        process.waitsForLock && "Блокировку, источник не виден"
++                      )}
++                    </TableCell>
++                    <TableCell className="truncate font-mono text-xs text-muted-foreground" title={process.queryPreview}>
++                      {process.queryPreview || "—"}
++                    </TableCell>
++                    <TableCell className="text-right">
++                      {process.state === "active" && process.backendType === "client backend" && (
++                        <Button
++                          size="sm"
++                          variant="outline"
++                          className="h-7 text-xs"
++                          disabled={cancelling !== null}
++                          onClick={() => setConfirming(process)}
++                        >
++                          {cancelling === process.pid ? (
++                            <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
++                          ) : (
++                            <StopCircle className="mr-1 h-3.5 w-3.5" />
++                          )}
++                          Отменить
++                        </Button>
++                      )}
++                    </TableCell>
++                  </TableRow>
++                ))
++              )}
++            </TableBody>
++          </Table>
++        </CardContent>
++      </Card>
++
++      <Card>
++        <CardHeader className="pb-2">
++          <CardTitle className="text-sm">Запросы к серверу{snapshot?.instance && ` ${snapshot.instance}`}</CardTitle>
++          <CardDescription className="text-xs">
++            Запросы пользователей организации к одному экземпляру сервера, включая запрос этого списка. У других экземпляров
++            списки свои, следующее обновление может попасть к другому.
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="p-0">
++          <Table className="min-w-4xl table-fixed">
++            <TableHeader>
++              <TableRow>
++                <TableHead>Маршрут</TableHead>
++                <TableHead className="w-56">Пользователь</TableHead>
++                <TableHead className="w-28 text-right">Длится</TableHead>
++                <TableHead className="w-72">Номер запроса</TableHead>
++              </TableRow>
++            </TableHeader>
++            <TableBody>
++              {requests.length === 0 ? (
++                <TableRow>
++                  <TableCell colSpan={4} className="h-16 text-center text-xs text-muted-foreground">
++                    {loading ? "Загрузка…" : "Нет данных"}
++                  </TableCell>
++                </TableRow>
++              ) : (
++                requests.map((request, index) => (
++                  <TableRow key={index}>
++                    <TableCell className="truncate font-mono text-xs" title={request.route}>{request.method} {request.route}</TableCell>
++                    <TableCell className="truncate text-xs">{request.userEmail || request.userId || "—"}</TableCell>
++                    <TableCell className="text-right text-xs tabular-nums">{formatMs(request.durationMs)}</TableCell>
++                    <TableCell className="font-mono text-xs text-muted-foreground">{request.requestId}</TableCell>
++                  </TableRow>
++                ))
++              )}
++            </TableBody>
++          </Table>
++        </CardContent>
++      </Card>
++
++      <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
++        <AlertDialogContent>
++          <AlertDialogHeader>
++            <AlertDialogTitle>Отменить запрос процесса {confirming?.pid}?</AlertDialogTitle>
++            <AlertDialogDescription>
++              Действие, которое ждёт этот запрос, завершится ошибкой, а его транзакция откатится. Если запрос закончится в
++              тот же миг, отмениться может следующий запрос этого подключения. Запись попадёт в журнал событий.
++            </AlertDialogDescription>
++          </AlertDialogHeader>
++          <code className="max-h-40 overflow-auto break-words rounded-md border border-border bg-muted/30 p-2 text-xs">
++            {confirming?.queryPreview}
++          </code>
++          <AlertDialogFooter>
++            <AlertDialogCancel>Не отменять</AlertDialogCancel>
++            <AlertDialogAction onClick={() => { if (confirming) void cancel(confirming) }}>Отменить запрос</AlertDialogAction>
++          </AlertDialogFooter>
++        </AlertDialogContent>
++      </AlertDialog>
++    </div>
++  )
++}
+diff --git a/frontend/app/(main)/admin/maintenance/page.tsx b/frontend/app/(main)/admin/maintenance/page.tsx
+index 327788bc..471c540f 100644
+--- a/frontend/app/(main)/admin/maintenance/page.tsx
++++ b/frontend/app/(main)/admin/maintenance/page.tsx
+@@ -1,15 +1,22 @@
+ "use client"
+ 
+-import { Gauge } from "lucide-react"
++import { useState } from "react"
++import { Activity, Database, Gauge } from "lucide-react"
+ 
+ import { PermissionGate } from "@/components/auth/permission-gate"
+ import { ScrollArea } from "@/components/ui/scroll-area"
++import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+ import { useRegisterMaintenance } from "@/hooks/useRegisterMaintenance"
+ import { SYSTEM_ADMIN } from "@/lib/system-permissions"
++import { isSystemAdmin, useAuthStore } from "@/stores/useAuthStore"
+ 
++import { ProcessesTab } from "./_components/processes-tab"
+ import { RegistersTab } from "./_components/registers-tab"
+ 
+ function MaintenancePageContent() {
++  // The server shows what runs to the administrator's role only, not to a granted system:admin.
++  const admin = useAuthStore((s) => isSystemAdmin(s.user))
++  const [tab, setTab] = useState(admin ? "processes" : "registers")
+   const registers = useRegisterMaintenance()
+ 
+   return (
+@@ -18,12 +25,33 @@ function MaintenancePageContent() {
+         <Gauge className="h-5 w-5 text-primary" />
+         <div>
+           <h1 className="text-base font-semibold tracking-tight">Диагностика и обслуживание</h1>
+-          <p className="text-xs text-muted-foreground">Сверка и пересчёт остатков регистров, статистика таблиц</p>
++          <p className="text-xs text-muted-foreground">
++            {admin ? "Процессы базы и блокировки, сверка остатков регистров" : "Сверка остатков регистров, статистика таблиц"}
++          </p>
+         </div>
+       </div>
+-      <ScrollArea className="flex-1">
++      <ScrollArea className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
+         <div className="mx-auto max-w-7xl p-6">
+-          <RegistersTab {...registers} />
++          <Tabs value={tab} onValueChange={setTab} className="space-y-4">
++            <TabsList>
++              {admin && (
++                <TabsTrigger value="processes" className="gap-1.5 text-xs">
++                  <Activity className="h-3.5 w-3.5" />
++                  Процессы и блокировки
++                </TabsTrigger>
++              )}
++              <TabsTrigger value="registers" className="gap-1.5 text-xs">
++                <Database className="h-3.5 w-3.5" />
++                Остатки регистров
++              </TabsTrigger>
++            </TabsList>
++            <TabsContent value="processes">
++              <ProcessesTab />
++            </TabsContent>
++            <TabsContent value="registers">
++              <RegistersTab {...registers} />
++            </TabsContent>
++          </Tabs>
+         </div>
+       </ScrollArea>
+     </div>
+diff --git a/frontend/app/(main)/admin/page.tsx b/frontend/app/(main)/admin/page.tsx
+index 0c2b8899..b6e02514 100644
+--- a/frontend/app/(main)/admin/page.tsx
++++ b/frontend/app/(main)/admin/page.tsx
+@@ -107,7 +107,7 @@ const tools: ToolItem[] = [
+   },
+   {
+     title: "Диагностика и обслуживание",
+-    description: "Сверка и пересчёт остатков регистров, статистика таблиц",
++    description: "Процессы базы и блокировки, сверка и пересчёт остатков регистров",
+     icon: Gauge,
+     href: "/admin/maintenance",
+   },
+diff --git a/frontend/hooks/useProcessMonitor.ts b/frontend/hooks/useProcessMonitor.ts
+new file mode 100644
+index 00000000..ab810a04
+--- /dev/null
++++ b/frontend/hooks/useProcessMonitor.ts
+@@ -0,0 +1,64 @@
++"use client"
++
++import { useCallback, useEffect, useRef, useState } from "react"
++import { toast } from "sonner"
++
++import { api } from "@/lib/api"
++import type { DiagnosticsDBProcess, ProcessSnapshotResponse } from "@/types/generated/http-contracts"
++
++/**
++ * Reads what runs for the tenant, again every refreshSec seconds when it is
++ * not 0 and the page is visible, and cancels a query.
++ */
++export function useProcessMonitor(refreshSec: number) {
++  const [snapshot, setSnapshot] = useState<ProcessSnapshotResponse | null>(null)
++  const [loading, setLoading] = useState(true)
++  const [error, setError] = useState<string | null>(null)
++  const [cancelling, setCancelling] = useState<number | null>(null)
++  // Only the last answer asked for is shown: an earlier one may come later.
++  const asked = useRef(0)
++
++  const load = useCallback(async () => {
++    const request = ++asked.current
++    try {
++      const result = await api.system.diagnostics.processes()
++      if (request !== asked.current) return
++      setSnapshot(result)
++      setError(null)
++    } catch (err) {
++      if (request !== asked.current) return
++      setError(err instanceof Error ? err.message : "Не удалось получить список процессов")
++    }
++    setLoading(false)
++  }, [])
++
++  const refresh = useCallback(() => {
++    setLoading(true)
++    return load()
++  }, [load])
++
++  useEffect(() => { void load() }, [load])
++
++  useEffect(() => {
++    if (refreshSec === 0 || loading) return
++    const timer = setInterval(() => { if (!document.hidden) void refresh() }, refreshSec * 1000)
++    return () => clearInterval(timer)
++  }, [refreshSec, loading, refresh])
++
++  const cancel = useCallback(async ({ pid, queryStart }: DiagnosticsDBProcess) => {
++    if (!queryStart) return
++    setCancelling(pid)
++    try {
++      const { cancelled } = await api.system.diagnostics.cancelQuery(pid, { queryStart })
++      if (cancelled) toast.success(`Процессу ${pid} отправлен сигнал отмены запроса`)
++      else toast.info("Запрос уже завершился, отменять нечего")
++    } catch (err) {
++      toast.error(err instanceof Error ? err.message : "Не удалось отменить запрос")
++    } finally {
++      setCancelling(null)
++    }
++    await refresh()
++  }, [refresh])
++
++  return { snapshot, loading, error, cancelling, refresh, cancel }
++}
+diff --git a/frontend/lib/api/system.ts b/frontend/lib/api/system.ts
+index cbf3575c..72044cff 100644
+--- a/frontend/lib/api/system.ts
++++ b/frontend/lib/api/system.ts
+@@ -104,6 +104,15 @@ export const systemApi = {
+     },
+ 
+     diagnostics: {
++        processes: () =>
++            apiFetch<import("@/types/generated/http-contracts").ProcessSnapshotResponse>(
++                "/system/diagnostics/processes"
++            ).then(value => wireSchemas.ProcessSnapshotResponseSchema.parse(value)),
++        cancelQuery: (pid: number, req: import("@/types/generated/http-contracts").CancelQueryRequest) =>
++            apiFetch<import("@/types/generated/http-contracts").CancelQueryResponse>(
++                `/system/diagnostics/processes/${pid}/cancel`,
++                { method: "POST", body: JSON.stringify(req) }
++            ).then(value => wireSchemas.CancelQueryResponseSchema.parse(value)),
+         registerIntegrity: (register?: string) =>
+             apiFetch<import("@/types/generated/http-contracts").RegisterIntegrityCheckResponse>(
+                 `/system/diagnostics/registers/integrity${register ? `?register=${encodeURIComponent(register)}` : ""}`
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index ea2eac98..273fc17b 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -48,6 +48,8 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/system/event-log/:id", request: null, requestFields: null, response: Wire.EventLogResponseSchema },
+   { scope: "api", method: "GET", path: "/system/worker-jobs", request: null, requestFields: null, response: Wire.WorkerJobListResponseSchema },
+   { scope: "api", method: "GET", path: "/system/worker-jobs/stats", request: null, requestFields: null, response: Wire.WorkerJobStatsResponseSchema },
++  { scope: "api", method: "GET", path: "/system/diagnostics/processes", request: null, requestFields: null, response: Wire.ProcessSnapshotResponseSchema },
++  { scope: "api", method: "POST", path: "/system/diagnostics/processes/:pid/cancel", request: Wire.CancelQueryRequestSchema, requestFields: ["queryStart"], response: Wire.CancelQueryResponseSchema },
+   { scope: "api", method: "GET", path: "/system/diagnostics/registers/integrity", request: null, requestFields: null, response: Wire.RegisterIntegrityCheckResponseSchema },
+   { scope: "api", method: "POST", path: "/system/diagnostics/registers/:key/rebuild", request: null, requestFields: null, response: Wire.RebuildRegisterBalancesResponseSchema },
+   { scope: "api", method: "POST", path: "/system/diagnostics/registers/analyze", request: null, requestFields: null, response: Wire.AnalyzeRegistersResponseSchema },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index 7c3a2450..86c72dde 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -278,6 +278,14 @@ export const BatchActionResultSchema: z.ZodType<Wire.BatchActionResult> = z.lazy
+   "error": z.string().optional(),
+ }))
+ 
++export const CancelQueryRequestSchema: z.ZodType<Wire.CancelQueryRequest> = z.lazy(() => z.strictObject({
++  "queryStart": z.string(),
++}))
++
++export const CancelQueryResponseSchema: z.ZodType<Wire.CancelQueryResponse> = z.lazy(() => z.object({
++  "cancelled": z.boolean(),
++}))
++
+ export const ContractCursorResponseSchema: z.ZodType<Wire.ContractCursorResponse> = z.lazy(() => z.object({
+   "items": z.array(ContractResponseSchema),
+   "nextCursor": z.string().optional(),
+@@ -685,6 +693,34 @@ export const DeleteRoleResponseSchema: z.ZodType<Wire.DeleteRoleResponse> = z.la
+   "affectedUsers": z.number().int(),
+ }))
+ 
++export const DiagnosticsDBProcessSchema: z.ZodType<Wire.DiagnosticsDBProcess> = z.lazy(() => z.object({
++  "pid": z.number().int(),
++  "state": z.string(),
++  "backendType": z.string(),
++  "applicationName": z.string().optional(),
++  "waitsForLock": z.boolean(),
++  "queryStart": z.string().optional(),
++  "durationMs": z.number().int(),
++  "transactionMs": z.number().int().optional(),
++  "queryPreview": z.string().optional(),
++  "blockingPids": z.array(z.number().int()),
++}))
++
++export const DiagnosticsInFlightRequestSchema: z.ZodType<Wire.DiagnosticsInFlightRequest> = z.lazy(() => z.object({
++  "requestId": z.string(),
++  "method": z.string(),
++  "route": z.string(),
++  "userId": z.string().optional(),
++  "userEmail": z.string().optional(),
++  "startedAt": z.string(),
++  "durationMs": z.number().int(),
++}))
++
++export const DiagnosticsLockChainNodeSchema: z.ZodType<Wire.DiagnosticsLockChainNode> = z.lazy(() => z.object({
++  "pid": z.number().int(),
++  "blocked": z.array(DiagnosticsLockChainNodeSchema),
++}))
++
+ export const DocumentMovementsResponseSchema: z.ZodType<Wire.DocumentMovementsResponse> = z.lazy(() => z.object({
+   "movements": z.array(EntityDocumentMovementSchema),
+   "count": z.number().int(),
+@@ -1708,6 +1744,14 @@ export const PrintingPrintFormSummarySchema: z.ZodType<Wire.PrintingPrintFormSum
+   "category": z.string(),
+ }))
+ 
++export const ProcessSnapshotResponseSchema: z.ZodType<Wire.ProcessSnapshotResponse> = z.lazy(() => z.object({
++  "capturedAt": z.string(),
++  "processes": z.array(DiagnosticsDBProcessSchema),
++  "lockChains": z.array(DiagnosticsLockChainNodeSchema),
++  "instance": z.string(),
++  "requests": z.array(DiagnosticsInFlightRequestSchema),
++}))
++
+ export const ProfileUserItemSchema: z.ZodType<Wire.ProfileUserItem> = z.lazy(() => z.object({
+   "id": z.string(),
+   "email": z.string(),
+diff --git a/frontend/lib/navigation.ts b/frontend/lib/navigation.ts
+index 937939bf..8b3c3c68 100644
+--- a/frontend/lib/navigation.ts
++++ b/frontend/lib/navigation.ts
+@@ -166,7 +166,7 @@ const platformNavigation: Navigation = {
+     { id: "sys:automation-rules", label: "Правила автоматизации", url: "/admin/automation-rules", keywords: "автоматизация правила события уведомления расписание automation rules", section: "system", permission: SYSTEM_ADMIN },
+     { id: "sys:event-log", label: "Журнал событий", url: "/admin/event-log", keywords: "журнал событий лог event log", section: "system", permission: EVENT_LOG_READ },
+     { id: "sys:worker-jobs", label: "Задачи воркера", url: "/admin/worker-jobs", keywords: "задачи воркер worker jobs фоновые background", section: "system", permission: WORKER_JOB_READ },
+-    { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, keywords: "диагностика обслуживание регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
++    { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
+     { id: "sys:register-imports", label: "Загрузка регистров", url: "/registers/imports", keywords: "загрузка регистров сведений импорт файл csv xlsx register import", section: "system", permission: REGISTER_IMPORT_ANY },
+     { id: "sys:help", label: "Помощь", url: "/help", keywords: "помощь help", section: "system" },
+   ],
+diff --git a/frontend/tests/process-monitor.spec.ts b/frontend/tests/process-monitor.spec.ts
+new file mode 100644
+index 00000000..e897684f
+--- /dev/null
++++ b/frontend/tests/process-monitor.spec.ts
+@@ -0,0 +1,88 @@
++import { expect, test } from "@playwright/test"
++import type { CancelQueryRequest, DiagnosticsDBProcess, ProcessSnapshotResponse } from "@/types/generated/http-contracts"
++import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
++
++const admin = { ...erpUser, isAdmin: true }
++const process = (pid: number, more: Partial<DiagnosticsDBProcess>): DiagnosticsDBProcess => ({
++  pid, state: "active", backendType: "client backend", applicationName: "metapus", durationMs: 65_000, waitsForLock: false, blockingPids: [],
++  queryStart: "2026-12-20T12:00:00.123456Z", queryPreview: `SELECT ${pid} FROM reg_stock_movements ${"WHERE item_id = $1 ".repeat(20)}`, ...more,
++})
++const holder = process(10, { state: "idle in transaction", transactionMs: 130_000 })
++const waiter = process(11, { blockingPids: [10], waitsForLock: true })
++const vacuum = process(12, { backendType: "autovacuum worker", waitsForLock: true })
++const request = { requestId: "req-1", method: "POST", route: "/api/v1/document/:id/post", userEmail: "user@example.com", startedAt: "2026-12-20T12:00:00Z", durationMs: 1500 }
++const busy: ProcessSnapshotResponse = {
++  capturedAt: "2026-12-20T12:01:00Z", processes: [waiter, holder, vacuum],
++  lockChains: [{ pid: 10, blocked: [{ pid: 11, blocked: [] }] }], instance: "api-1", requests: [request],
++}
++const free: ProcessSnapshotResponse = { ...busy, processes: [vacuum], lockChains: [], requests: [] }
++
++test("an administrator sees who waits for whom and cancels the query shown", async ({ page }) => {
++  let snapshot = busy
++  let cancelled = false
++  let reads = 0
++  const bodies: CancelQueryRequest[] = []
++  await installSession(page, admin)
++  await page.route("**/api/v1/**", (route) => {
++    const { pathname } = new URL(route.request().url())
++    if (pathname.endsWith("/diagnostics/processes")) {
++      reads++
++      return json(route, snapshot)
++    }
++    if (pathname.endsWith("/diagnostics/processes/11/cancel")) {
++      bodies.push(route.request().postDataJSON() as CancelQueryRequest)
++      return json(route, { cancelled })
++    }
++    return json(route, commonAPIResponse(pathname, admin) ?? { items: [] })
++  })
++  await page.goto("/admin/maintenance")
++  await expect(page.getByText("Подключений: 3, ждут блокировку: 2")).toBeVisible()
++  const chains = page.getByRole("list", { name: "Цепочки блокировок" })
++  await expect(chains.getByText("SELECT 11")).toBeVisible()
++  await expect(chains.getByText("Открытая транзакция")).toBeVisible()
++  await expect(page.getByRole("row", { name: /SELECT 12/ })).toContainText("Блокировку, источник не виден")
++  await expect(page.getByText("Запросы к серверу api-1")).toBeVisible()
++  await expect(page.getByRole("row", { name: /user@example.com/ })).toContainText("1 с")
++  // Only a running query of a connection can be cancelled.
++  await expect(page.getByRole("button", { name: "Отменить" })).toHaveCount(1)
++  // A long query does not push the buttons off the screen.
++  for (const name of ["Обновить", "Отменить"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 })
++
++  const cancel = async () => {
++    await page.getByRole("row", { name: /SELECT 11/ }).getByRole("button", { name: "Отменить" }).click()
++    const dialog = page.getByRole("alertdialog")
++    await expect(dialog.getByText("SELECT 11")).toBeVisible()
++    await dialog.getByRole("button", { name: "Отменить запрос" }).click()
++  }
++  await cancel()
++  await expect(page.getByText("Запрос уже завершился, отменять нечего")).toBeVisible()
++
++  cancelled = true
++  snapshot = free
++  await cancel()
++  await expect(page.getByText("Процессу 11 отправлен сигнал отмены запроса")).toBeVisible()
++  await expect(page.getByText("Подключений: 1, ждут блокировку: 1")).toBeVisible()
++  await expect(chains).toHaveCount(0)
++  // The start of the query goes back as it came: its microseconds tell it from the next one.
++  expect(bodies).toEqual([{ queryStart: waiter.queryStart }, { queryStart: waiter.queryStart }])
++
++  const before = reads
++  await page.getByRole("combobox", { name: "Автообновление" }).click()
++  await page.getByRole("option", { name: "Каждые 5 секунд" }).click()
++  await expect.poll(() => reads, { timeout: 12_000 }).toBeGreaterThan(before)
++})
++
++test("a granted system:admin does not ask for the processes", async ({ page }) => {
++  let reads = 0
++  await installSession(page, erpUser)
++  await page.route("**/api/v1/**", (route) => {
++    const { pathname } = new URL(route.request().url())
++    if (pathname.endsWith("/auth/me/permissions")) return json(route, { items: ["system:admin"] })
++    if (pathname.endsWith("/diagnostics/processes")) reads++
++    return json(route, commonAPIResponse(pathname, erpUser) ?? { items: [] })
++  })
++  await page.goto("/admin/maintenance")
++  await expect(page.getByText("Остатки ещё не проверялись")).toBeVisible()
++  await expect(page.getByRole("tab", { name: "Процессы и блокировки" })).toHaveCount(0)
++  expect(reads).toBe(0)
++})
+diff --git a/frontend/tests/register-maintenance.spec.ts b/frontend/tests/register-maintenance.spec.ts
+index 4fea2b5e..90921794 100644
+--- a/frontend/tests/register-maintenance.spec.ts
++++ b/frontend/tests/register-maintenance.spec.ts
+@@ -33,6 +33,7 @@ test("an administrator checks the registers when asked to, sees a drift and rebu
+   })
+   await page.goto("/admin/maintenance")
+   await expect(page.getByRole("heading", { name: "Диагностика и обслуживание" })).toBeVisible()
++  await page.getByRole("tab", { name: "Остатки регистров" }).click()
+   await expect(page.getByText("Остатки ещё не проверялись")).toBeVisible()
+   expect(checks).toEqual([])
+ 
+@@ -70,6 +71,7 @@ test("a granted system:admin checks the registers but does not rebuild them", as
+     return json(route, commonAPIResponse(pathname, erpUser) ?? { items: [] })
+   })
+   await page.goto("/admin/maintenance")
++  await page.getByRole("tab", { name: "Остатки регистров" }).click()
+   await page.getByRole("button", { name: "Проверить остатки" }).click()
+   await expect(page.getByText("Регистров: 1, с расхождениями: 1")).toBeVisible()
+   await expect(page.getByRole("button", { name: "Пересчитать" })).toHaveCount(0)
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index 5050d795..22b1f27d 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -274,6 +274,14 @@ export type BatchActionResult = {
+   "error"?: string
+ }
+ 
++export type CancelQueryRequest = {
++  "queryStart": string
++}
++
++export type CancelQueryResponse = {
++  "cancelled": boolean
++}
++
+ export type ContractCursorResponse = {
+   "items": Array<ContractResponse>
+   "nextCursor"?: string
+@@ -681,6 +689,34 @@ export type DeleteRoleResponse = {
+   "affectedUsers": number
+ }
+ 
++export type DiagnosticsDBProcess = {
++  "pid": number
++  "state": string
++  "backendType": string
++  "applicationName"?: string
++  "waitsForLock": boolean
++  "queryStart"?: string
++  "durationMs": number
++  "transactionMs"?: number
++  "queryPreview"?: string
++  "blockingPids": Array<number>
++}
++
++export type DiagnosticsInFlightRequest = {
++  "requestId": string
++  "method": string
++  "route": string
++  "userId"?: string
++  "userEmail"?: string
++  "startedAt": string
++  "durationMs": number
++}
++
++export type DiagnosticsLockChainNode = {
++  "pid": number
++  "blocked": Array<DiagnosticsLockChainNode>
++}
++
+ export type DocumentMovementsResponse = {
+   "movements": Array<EntityDocumentMovement>
+   "count": number
+@@ -1704,6 +1740,14 @@ export type PrintingPrintFormSummary = {
+   "category": string
+ }
+ 
++export type ProcessSnapshotResponse = {
++  "capturedAt": string
++  "processes": Array<DiagnosticsDBProcess>
++  "lockChains": Array<DiagnosticsLockChainNode>
++  "instance": string
++  "requests": Array<DiagnosticsInFlightRequest>
++}
++
+ export type ProfileUserItem = {
+   "id": string
+   "email": string
+diff --git a/internal/application/processmonitor/service.go b/internal/application/processmonitor/service.go
+new file mode 100644
+index 00000000..414bc3f1
+--- /dev/null
++++ b/internal/application/processmonitor/service.go
+@@ -0,0 +1,58 @@
++// Package processmonitor shows what runs for the tenant and cancels a query
++// that hangs.
++package processmonitor
++
++import (
++	"context"
++	"fmt"
++	"time"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++)
++
++// Service is the process monitor of one server instance.
++type Service struct {
++	processes diagnostics.ProcessStore
++	requests  diagnostics.InFlightProvider
++	events    eventlog.Writer
++	instance  string
++}
++
++// New creates the monitor; instance names the server for people.
++func New(processes diagnostics.ProcessStore, requests diagnostics.InFlightProvider, events eventlog.Writer, instance string) *Service {
++	return &Service{processes: processes, requests: requests, events: events, instance: instance}
++}
++
++// Snapshot is what runs now, the request that asks included.
++func (s *Service) Snapshot(ctx context.Context) (diagnostics.ProcessSnapshot, error) {
++	processes, err := s.processes.List(ctx)
++	if err != nil {
++		return diagnostics.ProcessSnapshot{}, err
++	}
++	now := time.Now().UTC()
++	return diagnostics.ProcessSnapshot{
++		CapturedAt: now, Processes: processes, LockChains: diagnostics.BuildLockChains(processes),
++		Instance: s.instance, Requests: s.requests.ListByTenant(tenant.GetTenantID(ctx), now),
++	}, nil
++}
++
++// Cancel stops the query of the process pid started at queryStart. The signal
++// cannot be taken back, so the event is stored first: without the record the
++// query goes on.
++func (s *Service) Cancel(ctx context.Context, pid int32, queryStart time.Time, clientIP string) (diagnostics.CancelQueryResult, error) {
++	query, running, err := s.processes.RunningQuery(ctx, pid, queryStart)
++	if err != nil || !running {
++		return diagnostics.CancelQueryResult{}, err
++	}
++	if err := s.events.Write(ctx, eventlog.Event{
++		Category: eventlog.CategorySystem, Severity: eventlog.SeverityWarning, EventType: eventlog.EventSystemQueryCancelled,
++		ClientIP: clientIP, Message: fmt.Sprintf("Запрошена отмена запроса к базе, процесс %d", pid),
++		Details: map[string]any{"pid": pid, "queryStart": queryStart, "query": query},
++	}); err != nil {
++		return diagnostics.CancelQueryResult{}, fmt.Errorf("record query cancellation: %w", err)
++	}
++	cancelled, err := s.processes.CancelQuery(ctx, pid, queryStart)
++	return diagnostics.CancelQueryResult{Cancelled: cancelled}, err
++}
+diff --git a/internal/application/processmonitor/service_test.go b/internal/application/processmonitor/service_test.go
+new file mode 100644
+index 00000000..1922c1f4
+--- /dev/null
++++ b/internal/application/processmonitor/service_test.go
+@@ -0,0 +1,70 @@
++package processmonitor
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++)
++
++// fake is the store, the requests and the event log of one test; done lists
++// what was done, in order.
++type fake struct {
++	eventlog.Writer
++	running bool
++	logErr  error
++	done    []string
++}
++
++func (f *fake) List(context.Context) ([]diagnostics.DBProcess, error) {
++	return nil, nil
++}
++
++func (f *fake) RunningQuery(context.Context, int32, time.Time) (string, bool, error) {
++	return "SELECT ?", f.running, nil
++}
++
++func (f *fake) CancelQuery(context.Context, int32, time.Time) (bool, error) {
++	f.done = append(f.done, "cancel")
++	return true, nil
++}
++
++func (f *fake) Write(_ context.Context, event eventlog.Event) error {
++	if f.logErr == nil {
++		f.done = append(f.done, "event "+event.Details["query"].(string))
++	}
++	return f.logErr
++}
++
++func (f *fake) ListByTenant(string, time.Time) []diagnostics.InFlightRequest {
++	return nil
++}
++
++func TestCancelRecordsFirst(t *testing.T) {
++	t.Parallel()
++	down := errors.New("event log is down")
++	for _, tt := range []struct {
++		name string
++		give fake
++		want []string
++		err  error
++	}{
++		{"a running query", fake{running: true}, []string{"event SELECT ?", "cancel"}, nil},
++		{"a query that has ended", fake{}, nil, nil},
++		{"no record, no cancellation", fake{running: true, logErr: down}, nil, down},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			f := &tt.give
++			result, err := New(f, f, f, "").Cancel(t.Context(), 42, time.Now(), "")
++			require.ErrorIs(t, err, tt.err)
++			require.Equal(t, tt.want, f.done)
++			require.Equal(t, len(tt.want) == 2, result.Cancelled)
++		})
++	}
++}
+diff --git a/internal/domain/diagnostics/lock_chains.go b/internal/domain/diagnostics/lock_chains.go
+new file mode 100644
+index 00000000..80f0fe67
+--- /dev/null
++++ b/internal/domain/diagnostics/lock_chains.go
+@@ -0,0 +1,74 @@
++package diagnostics
++
++import "slices"
++
++// BuildLockChains arranges the processes that wait for a lock under the ones
++// that hold it up. PostgreSQL names every process ahead in the queue as a
++// blocker, so a process hangs under the nearest one to a root and appears
++// once: listing it under each blocker doubles the tree with every waiter. A
++// blocker that is not among the processes is left out.
++func BuildLockChains(processes []DBProcess) []LockChainNode {
++	blockers, waiters := map[int32][]int32{}, map[int32][]int32{}
++	for _, p := range processes {
++		blockers[p.PID] = nil
++	}
++	for _, p := range processes {
++		for _, blocker := range p.BlockingPIDs {
++			if _, listed := blockers[blocker]; listed {
++				blockers[p.PID] = append(blockers[p.PID], blocker)
++				waiters[blocker] = append(waiters[blocker], p.PID)
++			}
++		}
++	}
++	var roots, waiting []int32
++	for pid, by := range blockers {
++		if len(by) > 0 {
++			waiting = append(waiting, pid)
++		} else if len(waiters[pid]) > 0 {
++			roots = append(roots, pid)
++		}
++	}
++	slices.Sort(roots)
++	slices.Sort(waiting)
++
++	seen, under := map[int32]bool{}, map[int32][]int32{}
++	hang := func(tops ...int32) {
++		for _, pid := range tops {
++			seen[pid] = true
++		}
++		for queue := tops; len(queue) > 0; queue = queue[1:] {
++			for _, pid := range waiters[queue[0]] {
++				if !seen[pid] {
++					seen[pid] = true
++					under[queue[0]] = append(under[queue[0]], pid)
++					queue = append(queue, pid)
++				}
++			}
++		}
++	}
++	hang(slices.Clone(roots)...)
++	// The processes no root leads to are behind a deadlock PostgreSQL has not
++	// broken yet. Going from blocker to blocker ends in its ring, which takes
++	// the place of a root.
++	for _, pid := range waiting {
++		if seen[pid] {
++			continue
++		}
++		passed := map[int32]bool{}
++		for !passed[pid] {
++			passed[pid] = true
++			pid = blockers[pid][0]
++		}
++		roots = append(roots, pid)
++		hang(pid)
++	}
++	return chains(roots, under)
++}
++
++func chains(pids []int32, under map[int32][]int32) []LockChainNode {
++	nodes := make([]LockChainNode, len(pids))
++	for i, pid := range pids {
++		nodes[i] = LockChainNode{PID: pid, Blocked: chains(under[pid], under)}
++	}
++	return nodes
++}
+diff --git a/internal/domain/diagnostics/lock_chains_test.go b/internal/domain/diagnostics/lock_chains_test.go
+new file mode 100644
+index 00000000..441de415
+--- /dev/null
++++ b/internal/domain/diagnostics/lock_chains_test.go
+@@ -0,0 +1,47 @@
++package diagnostics
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestBuildLockChains(t *testing.T) {
++	t.Parallel()
++	process := func(pid int32, blockers ...int32) DBProcess { return DBProcess{PID: pid, BlockingPIDs: blockers} }
++	node := func(pid int32, blocked ...LockChainNode) LockChainNode {
++		return LockChainNode{PID: pid, Blocked: append([]LockChainNode{}, blocked...)}
++	}
++	tests := []struct {
++		name string
++		give []DBProcess
++		want []LockChainNode
++	}{
++		{"nobody waits", []DBProcess{process(1), process(2)}, []LockChainNode{}},
++		{"a chain", []DBProcess{process(3, 2), process(1), process(2, 1)}, []LockChainNode{node(1, node(2, node(3)))}},
++		{"a queue behind one holder", []DBProcess{process(1), process(2, 1), process(3, 1, 2), process(4, 1, 2, 3)}, []LockChainNode{node(1, node(2), node(3), node(4))}},
++		{"two holders", []DBProcess{process(1), process(2), process(3, 1, 2), process(4, 2)}, []LockChainNode{node(1, node(3)), node(2, node(4))}},
++		{"nearest to any root", []DBProcess{process(1), process(2), process(3, 1), process(4, 2, 3)}, []LockChainNode{node(1, node(3)), node(2, node(4))}},
++		{"a blocker that is not listed", []DBProcess{process(1, 5)}, []LockChainNode{}},
++		{"behind a deadlock", []DBProcess{process(1, 5), process(5, 6), process(6, 5)}, []LockChainNode{node(5, node(1), node(6))}},
++		{"a deadlock beside a chain", []DBProcess{process(1, 2), process(2, 1), process(5), process(6, 5)}, []LockChainNode{node(5, node(6)), node(1, node(2))}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			require.Equal(t, tt.want, BuildLockChains(tt.give))
++		})
++	}
++
++	queue := []DBProcess{process(1)}
++	for pid := int32(2); pid <= 200; pid++ {
++		var ahead []int32
++		for blocker := int32(1); blocker < pid; blocker++ {
++			ahead = append(ahead, blocker)
++		}
++		queue = append(queue, process(pid, ahead...))
++	}
++	chain := BuildLockChains(queue)
++	require.Len(t, chain, 1)
++	require.Len(t, chain[0].Blocked, 199, "a long queue stays one row per process")
++}
+diff --git a/internal/domain/diagnostics/model.go b/internal/domain/diagnostics/model.go
+new file mode 100644
+index 00000000..32c6f69f
+--- /dev/null
++++ b/internal/domain/diagnostics/model.go
+@@ -0,0 +1,81 @@
++// Package diagnostics describes what runs for a tenant right now: the
++// processes of its database, who waits for whose lock, and the HTTP requests
++// the server is serving.
++package diagnostics
++
++import (
++	"context"
++	"time"
++)
++
++// DBProcess is a process of the tenant's database. QueryStart tells the query
++// from the next ones of the same connection. DurationMs is how long the query
++// runs, or how long the process has been in its state when none does.
++// BlockingPIDs names processes of the same list; a process may wait for a lock
++// and have none, as when another database holds it.
++type DBProcess struct {
++	PID             int32      `json:"pid"`
++	State           string     `json:"state"`
++	BackendType     string     `json:"backendType"`
++	ApplicationName string     `json:"applicationName,omitempty"`
++	WaitsForLock    bool       `json:"waitsForLock"`
++	QueryStart      *time.Time `json:"queryStart,omitempty"`
++	DurationMs      int64      `json:"durationMs"`
++	TransactionMs   *int64     `json:"transactionMs,omitempty"`
++	QueryPreview    string     `json:"queryPreview,omitempty"`
++	BlockingPIDs    []int32    `json:"blockingPids"`
++}
++
++// LockChainNode is a process and those that wait behind it.
++type LockChainNode struct {
++	PID     int32           `json:"pid"`
++	Blocked []LockChainNode `json:"blocked"`
++}
++
++// InFlightRequest is an HTTP request the server is serving.
++type InFlightRequest struct {
++	RequestID  string    `json:"requestId"`
++	Method     string    `json:"method"`
++	Route      string    `json:"route"`
++	UserID     string    `json:"userId,omitempty"`
++	UserEmail  string    `json:"userEmail,omitempty"`
++	StartedAt  time.Time `json:"startedAt"`
++	DurationMs int64     `json:"durationMs"`
++}
++
++// ProcessSnapshot is the processes of the tenant's database and the requests
++// of one server instance, the one that answered: another instance has its own.
++type ProcessSnapshot struct {
++	CapturedAt time.Time         `json:"capturedAt"`
++	Processes  []DBProcess       `json:"processes"`
++	LockChains []LockChainNode   `json:"lockChains"`
++	Instance   string            `json:"instance"`
++	Requests   []InFlightRequest `json:"requests"`
++}
++
++// CancelQueryRequest names the query to cancel within its process.
++type CancelQueryRequest struct {
++	QueryStart time.Time `json:"queryStart" binding:"required"`
++}
++
++// CancelQueryResult tells whether the query was running and got the signal.
++type CancelQueryResult struct {
++	Cancelled bool `json:"cancelled"`
++}
++
++// ProcessStore reads and cancels the processes of the tenant's database. The
++// process that asks is left out.
++type ProcessStore interface {
++	List(ctx context.Context) ([]DBProcess, error)
++	// RunningQuery is the preview of the query of pid started at queryStart;
++	// false when it no longer runs.
++	RunningQuery(ctx context.Context, pid int32, queryStart time.Time) (string, bool, error)
++	// CancelQuery signals the process to stop the same query; false when it no
++	// longer runs.
++	CancelQuery(ctx context.Context, pid int32, queryStart time.Time) (bool, error)
++}
++
++// InFlightProvider lists the requests of one tenant, the longest first.
++type InFlightProvider interface {
++	ListByTenant(tenantID string, now time.Time) []InFlightRequest
++}
+diff --git a/internal/domain/diagnostics/sql_preview.go b/internal/domain/diagnostics/sql_preview.go
+new file mode 100644
+index 00000000..11004f10
+--- /dev/null
++++ b/internal/domain/diagnostics/sql_preview.go
+@@ -0,0 +1,95 @@
++package diagnostics
++
++import (
++	"regexp"
++	"strings"
++)
++
++// sqlToken matches what a preview hides or keeps whole, the first alternative
++// that fits from the left. A statement PostgreSQL cut short may end inside a
++// literal or a comment, so each of them may also run to the end of the text. A
++// literal goes on in the next quotes after a line break, with the same escapes.
++var sqlToken = regexp.MustCompile(`(?s)` + strings.Join([]string{
++	`(?P<comment>--[^\r\n]*|/\*)`,
++	`(?P<escaped>\b[eE]'(?:[^'\\]|\\.|'')*(?:'(?:(?:[\s\v]|--[^\r\n]*[\r\n])*'(?:[^'\\]|\\.|'')*')*(?:(?:[\s\v]|--[^\r\n]*[\r\n])*'(?:[^'\\]|\\.|'')*\\?$)?|\\?$))`,
++	`(?P<string>'(?:[^']|'')*(?:'|$))`,
++	`(?P<dollar>\$(?:[a-zA-Z_[:^ascii:]][\w[:^ascii:]]*)?\$)`,
++	`(?P<name>"(?:[^"]|"")*(?:"|$)|[a-zA-Z_[:^ascii:]][\w$[:^ascii:]]*|\$\d+)`,
++	`(?P<number>\.?\d(?:[eE][+-]\d|[\w.])*)`,
++	`(?P<space>[\s\v]+)`,
++}, "|"))
++
++// SanitizeQueryPreview is raw without its data: string literals and numbers
++// become ?, comments go, runs of spaces become one. Longer than maxRunes, it is
++// cut. Where a plain literal ends depends on standard_conforming_strings if a
++// backslash stands before any of its quotes, so the text after it is hidden
++// too.
++func SanitizeQueryPreview(raw string, maxRunes int) string {
++	var b strings.Builder
++	for raw != "" {
++		at := sqlToken.FindStringSubmatchIndex(raw)
++		if at == nil {
++			b.WriteString(raw)
++			break
++		}
++		b.WriteString(raw[:at[0]])
++		token, rest := raw[at[0]:at[1]], raw[at[1]:]
++		switch kind(at) {
++		case "comment":
++			if token == "/*" {
++				rest = afterComment(rest)
++			}
++			b.WriteByte(' ')
++		case "string":
++			b.WriteByte('?')
++			if strings.Contains(token, `\'`) {
++				rest = ""
++				b.WriteString("…")
++			}
++		case "dollar":
++			_, rest, _ = strings.Cut(rest, token)
++			b.WriteByte('?')
++		case "name":
++			b.WriteString(token)
++		case "space":
++			b.WriteByte(' ')
++		default:
++			b.WriteByte('?')
++		}
++		raw = rest
++	}
++	runes := []rune(strings.Join(strings.Fields(b.String()), " "))
++	if len(runes) > maxRunes {
++		return string(runes[:maxRunes-1]) + "…"
++	}
++	return string(runes)
++}
++
++// kind is the name of the group of sqlToken that matched at.
++func kind(at []int) string {
++	for i, name := range sqlToken.SubexpNames() {
++		if name != "" && at[2*i] >= 0 {
++			return name
++		}
++	}
++	return ""
++}
++
++// afterComment is the text after the block comment it starts inside of; block
++// comments nest.
++func afterComment(text string) string {
++	for depth := 1; depth > 0; {
++		i := strings.IndexAny(text, "*/")
++		if i < 0 {
++			return ""
++		}
++		switch {
++		case strings.HasPrefix(text[i:], "*/"):
++			depth, i = depth-1, i+1
++		case strings.HasPrefix(text[i:], "/*"):
++			depth, i = depth+1, i+1
++		}
++		text = text[i+1:]
++	}
++	return text
++}
+diff --git a/internal/domain/diagnostics/sql_preview_test.go b/internal/domain/diagnostics/sql_preview_test.go
+new file mode 100644
+index 00000000..59b445a7
+--- /dev/null
++++ b/internal/domain/diagnostics/sql_preview_test.go
+@@ -0,0 +1,41 @@
++package diagnostics
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestSanitizeQueryPreview(t *testing.T) {
++	t.Parallel()
++	tests := []struct {
++		name, give, want string
++	}{
++		{"literals and spaces", "SELECT *\n  FROM users\tWHERE email = 'a@b.c' AND note = 'it''s ok'", "SELECT * FROM users WHERE email = ? AND note = ?"},
++		{"numbers but not names or parameters", "SELECT t1.x2, 42, -1.5e-10, .5, 0xFF, $1 FROM t1 LIMIT 100", "SELECT t1.x2, ?, -?, ?, ?, $1 FROM t1 LIMIT ?"},
++		{"comments", "SELECT 1 -- card 4111\n/* a /* b 'c */ secret */ FROM t", "SELECT ? FROM t"},
++		{"dollar quotes", "DO $$ secret $$; SELECT $tag$ it's $$ x $tag$, y", "DO ?; SELECT ?, y"},
++		{"escaped quotes", `SELECT E'it\'s secret', e'\\', b`, `SELECT ?, ?, b`},
++		{"an escaped literal over two lines", "SELECT E'a' -- b\n 'b\\'secret', c", "SELECT ?, c"},
++		{"cut in the second line of an escaped literal", "SELECT E'a'\n'b\\'secret", "SELECT ?"},
++		{"a plain literal a backslash may go on", `SELECT x, 'b\'secret', y`, "SELECT x, ?…"},
++		{"a backslash before doubled quotes", `SELECT 'a\'', 'secret', y`, "SELECT ?…"},
++		{"other literals", "SELECT U&'d\\0061t', B'101', X'1F', 1_000, 'a'\n'b'", "SELECT U&?, B?, X?, ?, ? ?"},
++		{"dollar quotes with an unusual tag", "SELECT $€$secret$€$, $é1$x$é1$", "SELECT ?, ?"},
++		{"a comment mark inside a literal", "SELECT '--', '/*', x", "SELECT ?, ?, x"},
++		{"quoted names", `SELECT "a 1 '" FROM "B""2"`, `SELECT "a 1 '" FROM "B""2"`},
++		{"a comment that ends with a carriage return", "SELECT x -- it's\r, 'secret\n', y", "SELECT x , ?, y"},
++		{"cut inside a literal", "SELECT x, 'leaked tok", "SELECT x, ?"},
++		{"cut inside an escaped literal", `SELECT E'leaked\`, "SELECT ?"},
++		{"cut inside a comment", "SELECT x /* secret", "SELECT x"},
++		{"cut inside dollar quotes", "SELECT $$ secret", "SELECT ?"},
++		{"empty", " \n\t ", ""},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			require.Equal(t, tt.want, SanitizeQueryPreview(tt.give, 500))
++		})
++	}
++	require.Equal(t, "SELECT привет…", SanitizeQueryPreview("SELECT привет_мир FROM t", 14))
++}
+diff --git a/internal/domain/eventlog/types.go b/internal/domain/eventlog/types.go
+index 03fd79a0..ad7d6522 100644
+--- a/internal/domain/eventlog/types.go
++++ b/internal/domain/eventlog/types.go
+@@ -113,6 +113,7 @@ const (
+ 	EventSystemPanic           EventType = "system.panic"
+ 	EventSystemStartup         EventType = "system.startup"
+ 	EventSystemShutdown        EventType = "system.shutdown"
++	EventSystemQueryCancelled  EventType = "system.query_cancelled"
+ 	EventSystemBalancesRebuilt EventType = "system.balances_rebuilt"
+ 	EventSystemTablesAnalyzed  EventType = "system.tables_analyzed"
+ )
+diff --git a/internal/infrastructure/diagnostics/inflight.go b/internal/infrastructure/diagnostics/inflight.go
+new file mode 100644
+index 00000000..d47e5729
+--- /dev/null
++++ b/internal/infrastructure/diagnostics/inflight.go
+@@ -0,0 +1,56 @@
++// Package diagnostics keeps the HTTP requests the server is serving.
++package diagnostics
++
++import (
++	"cmp"
++	"slices"
++	"sync"
++	"time"
++
++	domain "github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++)
++
++var _ domain.InFlightProvider = (*InFlightTracker)(nil)
++
++// InFlightTracker holds the requests of one server instance while they run.
++type InFlightTracker struct {
++	mu       sync.Mutex
++	requests map[*domain.InFlightRequest]string // the tenant of each
++}
++
++// NewInFlightTracker creates an empty tracker.
++func NewInFlightTracker() *InFlightTracker {
++	return &InFlightTracker{requests: map[*domain.InFlightRequest]string{}}
++}
++
++// Track adds a request of the tenant; the returned function removes it.
++func (t *InFlightTracker) Track(tenantID string, request domain.InFlightRequest) func() {
++	key := &request
++	t.mu.Lock()
++	defer t.mu.Unlock()
++	t.requests[key] = tenantID
++	return func() {
++		t.mu.Lock()
++		defer t.mu.Unlock()
++		delete(t.requests, key)
++	}
++}
++
++// ListByTenant lists the running requests of the tenant, the longest first.
++func (t *InFlightTracker) ListByTenant(tenantID string, now time.Time) []domain.InFlightRequest {
++	t.mu.Lock()
++	result := []domain.InFlightRequest{}
++	for request, owner := range t.requests {
++		if owner == tenantID {
++			result = append(result, *request)
++		}
++	}
++	t.mu.Unlock()
++	for i := range result {
++		result[i].DurationMs = now.Sub(result[i].StartedAt).Milliseconds()
++	}
++	slices.SortFunc(result, func(a, b domain.InFlightRequest) int {
++		return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.RequestID, b.RequestID))
++	})
++	return result
++}
+diff --git a/internal/infrastructure/diagnostics/inflight_test.go b/internal/infrastructure/diagnostics/inflight_test.go
+new file mode 100644
+index 00000000..89bcc69c
+--- /dev/null
++++ b/internal/infrastructure/diagnostics/inflight_test.go
+@@ -0,0 +1,34 @@
++package diagnostics
++
++import (
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	domain "github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++)
++
++func TestInFlightTrackerKeepsRunningRequestsByTenant(t *testing.T) {
++	t.Parallel()
++	tracker := NewInFlightTracker()
++	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
++	track := func(tenantID, requestID string, ago time.Duration) func() {
++		return tracker.Track(tenantID, domain.InFlightRequest{RequestID: requestID, StartedAt: now.Add(-ago)})
++	}
++	ids := func() []string {
++		result := []string{}
++		for _, r := range tracker.ListByTenant("a", now) {
++			result = append(result, r.RequestID)
++		}
++		return result
++	}
++	fast, slow := track("a", "fast", 100*time.Millisecond), track("a", "slow", 2500*time.Millisecond)
++	track("b", "other", 5*time.Second)
++	require.Equal(t, []string{"slow", "fast"}, ids())
++	require.EqualValues(t, 2500, tracker.ListByTenant("a", now)[0].DurationMs)
++	slow()
++	require.Equal(t, []string{"fast"}, ids())
++	fast()
++	require.Empty(t, ids())
++}
+diff --git a/internal/infrastructure/http/contracts/system.go b/internal/infrastructure/http/contracts/system.go
+index 80c635c3..49ab3ac4 100644
+--- a/internal/infrastructure/http/contracts/system.go
++++ b/internal/infrastructure/http/contracts/system.go
+@@ -1,6 +1,7 @@
+ package contracts
+ 
+ import (
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/userpref"
+@@ -33,6 +34,9 @@ func systemContracts() []Contract {
+ 		Response[dto.TenantListResponse]("TenantListResponse"),
+ 		Response[[]dto.ListViewResponse]("ListViewListResponse"),
+ 		Response[[]dto.VariantResponse]("VariantListResponse"),
++		Response[diagnostics.ProcessSnapshot]("ProcessSnapshotResponse"),
++		Request[diagnostics.CancelQueryRequest]("CancelQueryRequest"),
++		Response[diagnostics.CancelQueryResult]("CancelQueryResponse"),
+ 		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
+ 		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
+ 		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
+@@ -59,6 +63,8 @@ func systemRoutes() []RouteContract {
+ 	add("GET", "/system/event-log/:id", "", "EventLogResponse")
+ 	add("GET", "/system/worker-jobs", "", "WorkerJobListResponse")
+ 	add("GET", "/system/worker-jobs/stats", "", "WorkerJobStatsResponse")
++	add("GET", "/system/diagnostics/processes", "", "ProcessSnapshotResponse")
++	add("POST", "/system/diagnostics/processes/:pid/cancel", "CancelQueryRequest", "CancelQueryResponse")
+ 	add("GET", "/system/diagnostics/registers/integrity", "", "RegisterIntegrityCheckResponse")
+ 	add("POST", "/system/diagnostics/registers/:key/rebuild", "", "RebuildRegisterBalancesResponse")
+ 	add("POST", "/system/diagnostics/registers/analyze", "", "AnalyzeRegistersResponse")
+diff --git a/internal/infrastructure/http/v1/handlers/process_monitor.go b/internal/infrastructure/http/v1/handlers/process_monitor.go
+new file mode 100644
+index 00000000..4d89a54a
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/process_monitor.go
+@@ -0,0 +1,44 @@
++package handlers
++
++import (
++	"strconv"
++
++	"github.com/gin-gonic/gin"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/processmonitor"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++)
++
++// ProcessMonitorHandler serves the process monitor under
++// /system/diagnostics/processes.
++type ProcessMonitorHandler struct {
++	service *processmonitor.Service
++}
++
++// NewProcessMonitorHandler creates the handler.
++func NewProcessMonitorHandler(service *processmonitor.Service) *ProcessMonitorHandler {
++	return &ProcessMonitorHandler{service: service}
++}
++
++// List handles GET /system/diagnostics/processes.
++func (h *ProcessMonitorHandler) List(c *gin.Context) {
++	result, err := h.service.Snapshot(c.Request.Context())
++	respondMaintenance(c, result, err)
++}
++
++// Cancel handles POST /system/diagnostics/processes/:pid/cancel.
++func (h *ProcessMonitorHandler) Cancel(c *gin.Context) {
++	pid, err := strconv.ParseInt(c.Param("pid"), 10, 32)
++	if err != nil {
++		respondMaintenance(c, nil, apperror.NewValidation("Некорректный номер процесса"))
++		return
++	}
++	var request diagnostics.CancelQueryRequest
++	if err := c.ShouldBindJSON(&request); err != nil {
++		respondMaintenance(c, nil, apperror.NewInvalidRequest(err))
++		return
++	}
++	result, err := h.service.Cancel(c.Request.Context(), int32(pid), request.QueryStart, c.ClientIP())
++	respondMaintenance(c, result, err)
++}
+diff --git a/internal/infrastructure/http/v1/middleware/inflight.go b/internal/infrastructure/http/v1/middleware/inflight.go
+new file mode 100644
+index 00000000..d32b3689
+--- /dev/null
++++ b/internal/infrastructure/http/v1/middleware/inflight.go
+@@ -0,0 +1,29 @@
++package middleware
++
++import (
++	"time"
++
++	"github.com/gin-gonic/gin"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	domain "github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/diagnostics"
++)
++
++// InFlightRequests keeps each request in the tracker while it runs. It stands
++// after the tenant and the user are known.
++func InFlightRequests(tracker *diagnostics.InFlightTracker) gin.HandlerFunc {
++	return func(c *gin.Context) {
++		ctx := c.Request.Context()
++		request := domain.InFlightRequest{Method: c.Request.Method, Route: c.FullPath(), StartedAt: time.Now().UTC()}
++		if trace := appctx.GetTrace(ctx); trace != nil {
++			request.RequestID = trace.RequestID
++		}
++		if user := appctx.GetUser(ctx); user != nil {
++			request.UserID, request.UserEmail = user.UserID, user.Email
++		}
++		defer tracker.Track(tenant.GetTenantID(ctx), request)()
++		c.Next()
++	}
++}
+diff --git a/internal/infrastructure/http/v1/middleware/inflight_test.go b/internal/infrastructure/http/v1/middleware/inflight_test.go
+new file mode 100644
+index 00000000..53bfb961
+--- /dev/null
++++ b/internal/infrastructure/http/v1/middleware/inflight_test.go
+@@ -0,0 +1,38 @@
++package middleware
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/diagnostics"
++)
++
++// A request is in the list while its handler runs, and leaves it when the
++// handler panics too.
++func TestInFlightRequestsWhileTheHandlerRuns(t *testing.T) {
++	t.Parallel()
++	tracker := diagnostics.NewInFlightTracker()
++	router := gin.New()
++	router.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) { c.AbortWithStatus(http.StatusInternalServerError) }), InFlightRequests(tracker))
++	router.GET("/items/:id", func(c *gin.Context) {
++		running := tracker.ListByTenant("a", time.Now())
++		require.Len(t, running, 1)
++		require.Equal(t, "/items/:id", running[0].Route)
++		if c.Param("id") == "broken" {
++			panic("broken")
++		}
++	})
++	for id, status := range map[string]int{"1": http.StatusOK, "broken": http.StatusInternalServerError} {
++		req := httptest.NewRequest(http.MethodGet, "/items/"+id, http.NoBody)
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, req.WithContext(tenant.WithTenant(req.Context(), &tenant.Tenant{ID: "a"})))
++		require.Equal(t, status, w.Code)
++		require.Empty(t, tracker.ListByTenant("a", time.Now()))
++	}
++}
+diff --git a/internal/infrastructure/http/v1/process_monitor_integration_test.go b/internal/infrastructure/http/v1/process_monitor_integration_test.go
+new file mode 100644
+index 00000000..ddd2d491
+--- /dev/null
++++ b/internal/infrastructure/http/v1/process_monitor_integration_test.go
+@@ -0,0 +1,99 @@
++//go:build integration
++
++package v1
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"strconv"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/stretchr/testify/require"
++
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++// The monitor is the administrator's role only, and a query is cancelled with
++// a fresh step-up: the query named in the request, not whatever its process
++// runs now. The cancellation is in the event log.
++func TestProcessMonitorAccess(t *testing.T) {
++	f := newWebhookFixture(t, 0)
++	db := f.dbs[0]
++	granted := []string{auth.PermissionSystemAdmin}
++	f.cfg.JWTValidator = maintenanceUsers{
++		"admin": {Roles: []string{"admin"}}, "granted": {Permissions: granted},
++		"security": {Roles: []string{"security_admin"}, Permissions: granted}, "clerk": appctx.UserContext{},
++	}
++	stepUp := &diagnosticsStepUp{action: "system.diagnostics.cancel_query"}
++	f.cfg.MFARepo, f.cfg.ProfileProvider = stepUp, noProfiles{}
++	router := NewRouter(f.cfg)
++	call := func(token, method, path, body string) *httptest.ResponseRecorder {
++		req := httptest.NewRequest(method, "/api/v1/system/diagnostics/processes"+path, strings.NewReader(body))
++		req.Header.Set("Authorization", "Bearer "+token)
++		req.Header.Set(middleware.TenantHeader, db.ID.String())
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, req)
++		return w
++	}
++
++	conn, err := pgx.ConnectConfig(t.Context(), db.Pool.Config().ConnConfig)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = conn.Close(t.Context()) })
++	pid := conn.PgConn().PID()
++	ended := make(chan error, 1)
++	go func() {
++		_, err := conn.Exec(t.Context(), "SELECT pg_sleep(60), 'secret'", pgx.QueryExecModeSimpleProtocol)
++		ended <- err
++	}()
++	var sleeping diagnostics.DBProcess
++	require.Eventually(t, func() bool {
++		w := call("admin", http.MethodGet, "", "")
++		var snapshot diagnostics.ProcessSnapshot
++		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &snapshot) != nil {
++			return false
++		}
++		for _, p := range snapshot.Processes {
++			if uint32(p.PID) == pid && p.State == "active" {
++				sleeping = p
++				return snapshot.Instance != "" && len(snapshot.Requests) == 1
++			}
++		}
++		return false
++	}, 10*time.Second, 20*time.Millisecond)
++	require.Equal(t, "SELECT pg_sleep(?), ?", sleeping.QueryPreview)
++
++	path := "/" + strconv.Itoa(int(pid)) + "/cancel"
++	started, err := json.Marshal(diagnostics.CancelQueryRequest{QueryStart: *sleeping.QueryStart})
++	require.NoError(t, err)
++	require.Equal(t, http.StatusForbidden, call("admin", http.MethodPost, path, string(started)).Code, "without a step-up")
++	stepUp.fresh = true
++	for _, token := range []string{"clerk", "granted", "security"} {
++		require.Equal(t, http.StatusForbidden, call(token, http.MethodGet, "", "").Code, token)
++		require.Equal(t, http.StatusForbidden, call(token, http.MethodPost, path, string(started)).Code, token)
++	}
++	require.Equal(t, http.StatusBadRequest, call("admin", http.MethodPost, path, `{}`).Code)
++	w := call("admin", http.MethodPost, path, `{"queryStart":"2026-01-01T00:00:00Z"}`)
++	require.JSONEq(t, `{"cancelled":false}`, w.Body.String(), "another query of the process")
++
++	w = call("admin", http.MethodPost, path, string(started))
++	require.JSONEq(t, `{"cancelled":true}`, w.Body.String())
++	select {
++	case err := <-ended:
++		require.Equal(t, "57014", postgres.SQLState(err))
++	case <-time.After(10 * time.Second):
++		t.Fatal("the query goes on")
++	}
++	var events int
++	require.NoError(t, db.Pool.QueryRow(t.Context(), "SELECT COUNT(*) FROM sys_event_log WHERE event_type = $1 AND details->>'query' = 'SELECT pg_sleep(?), ?'",
++		eventlog.EventSystemQueryCancelled).Scan(&events))
++	require.Equal(t, 1, events)
++}
+diff --git a/internal/infrastructure/http/v1/register_maintenance_integration_test.go b/internal/infrastructure/http/v1/register_maintenance_integration_test.go
+index 6dfed63d..4e6b80ef 100644
+--- a/internal/infrastructure/http/v1/register_maintenance_integration_test.go
++++ b/internal/infrastructure/http/v1/register_maintenance_integration_test.go
+@@ -43,19 +43,23 @@ func (u maintenanceUsers) ValidateToken(ctx context.Context, token string) (*app
+ 	return &user, nil
+ }
+ 
+-type noProfiles struct{ security_profile.ProfileProvider }
++type noProfiles struct {
++	security_profile.ProfileProvider
++}
+ 
+ func (noProfiles) GetUserProfile(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
+ 	return nil, nil
+ }
+ 
+-type rebuildStepUp struct {
++// diagnosticsStepUp confirms one action when it is fresh.
++type diagnosticsStepUp struct {
+ 	auth.MFARepository
+-	fresh bool
++	action string
++	fresh  bool
+ }
+ 
+-func (m *rebuildStepUp) HasFreshStepUp(_ context.Context, _, _ id.ID, _, action string, _ time.Time) (bool, error) {
+-	return m.fresh && action == "system.diagnostics.rebuild_balances", nil
++func (m *diagnosticsStepUp) HasFreshStepUp(_ context.Context, _, _ id.ID, _, action string, _ time.Time) (bool, error) {
++	return m.fresh && action == m.action, nil
+ }
+ 
+ // The registers are checked with system:admin, but rebuilt only by the
+@@ -76,7 +80,7 @@ func TestRegisterMaintenanceAccess(t *testing.T) {
+ 		"owner": {IsAdmin: true}, "admin": {Roles: []string{"admin"}}, "clerk": {},
+ 		"granted": {Permissions: granted}, "security": {Roles: []string{"security_admin"}, Permissions: granted},
+ 	}
+-	stepUp := &rebuildStepUp{}
++	stepUp := &diagnosticsStepUp{action: "system.diagnostics.rebuild_balances"}
+ 	f.cfg.MFARepo, f.cfg.ProfileProvider = stepUp, noProfiles{}
+ 	router := NewRouter(f.cfg)
+ 	call := func(token, method, path string) *httptest.ResponseRecorder {
+diff --git a/internal/infrastructure/http/v1/router.go b/internal/infrastructure/http/v1/router.go
+index e56486ed..b7b2ec9c 100644
+--- a/internal/infrastructure/http/v1/router.go
++++ b/internal/infrastructure/http/v1/router.go
+@@ -26,6 +26,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+ 	_ "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/diagnostics"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
+@@ -169,6 +170,8 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 		// NOTE: /tenants moved to admin group (prevents unauthenticated tenant enumeration)
+ 	}
+ 
++	inFlight := diagnostics.NewInFlightTracker()
++
+ 	// Build metadata registry from factories (auto-registration)
+ 	reg := metadata.NewRegistry()
+ 
+@@ -190,6 +193,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 			middleware.TenantDB(cfg.TenantManager), // 1. Resolve tenant, get DB pool
+ 			middleware.Auth(cfg.JWTValidator),      // 2. Validate JWT
+ 			middleware.AdminGuard(cfg.AdminSecurityMode, cfg.AdminAllowedCIDRs, cfg.AdminMFAMode, cfg.MFARepo, eventLogRepo),
++			middleware.InFlightRequests(inFlight),
+ 		}
+ 		// Security profiles are mandatory — fail-fast if misconfigured.
+ 		if cfg.ProfileProvider == nil {
+@@ -226,7 +230,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
+ 		// have permissions of their own, are mounted next to it.
+ 		sysGroup := protected.Group("/system")
+ 		sysGroup.Use(middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin))
+-		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler, factoryReg)
++		registerSystemRoutes(protected, sysGroup, wsGroup, cfg, eventLogRepo, reg, cfg.WSTicketStore, reportCompiler, factoryReg, inFlight)
+ 		moduleContext = RouteContext{Root: router, API: v1, Protected: protected, System: sysGroup, Config: cfg, Metadata: reg,
+ 			authenticated: authenticated, protected: protectedChain}
+ 
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index 1cd01e5c..47449bc1 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -1,18 +1,22 @@
+ package v1
+ 
+ import (
++	"fmt"
+ 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
+ 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
+ 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/integration_repo"
++	"os"
+ 	"strings"
+ 
+ 	"github.com/gin-gonic/gin"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/application/processmonitor"
+ 	"github.com/alex-bogatiuk/metapus/internal/application/registermaintenance"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+@@ -21,6 +25,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/diagnostics_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+@@ -115,7 +120,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
+ 
+ // registerSystemRoutes registers system administration endpoints (event log, custom fields, processing).
+ // wsGroup is a separate group with TenantDB but without Auth middleware — used for ticket-based WebSocket auth.
+-func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConfig, eventLogReader eventlog.Reader, reg *metadata.Registry, wsTicketStore *auth.WSTicketStore, reportCompiler *compiler.Compiler, factories *FactoryRegistry) {
++func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConfig, eventLogReader eventlog.Reader, reg *metadata.Registry, wsTicketStore *auth.WSTicketStore, reportCompiler *compiler.Compiler, factories *FactoryRegistry, inFlight diagnostics.InFlightProvider) {
+ 	requireStepUp := func(actionCode string) gin.HandlerFunc {
+ 		return middleware.SensitiveActionGuard(cfg.MFARepo, actionCode, cfg.EventLogRepo)
+ 	}
+@@ -203,8 +208,12 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
+ 	workerJobHandler := handlers.NewWorkerJobHandler(workerJobRepo)
+ 	workerJobHandler.RegisterRoutes(rg.Group("/system", middleware.RequirePermissionOrSystemAdmin(auth.PermissionWorkerJobRead)))
+ 
+-	// Maintenance of the registers (/system/diagnostics/registers/*).
++	// What runs now and the maintenance of the registers (/system/diagnostics/*).
+ 	diagGroup := sysGroup.Group("/diagnostics")
++	host, _ := os.Hostname() // without a name the process number is left
++	processHandler := handlers.NewProcessMonitorHandler(processmonitor.New(diagnostics_repo.NewProcessRepo(), inFlight, cfg.EventLogRepo, fmt.Sprintf("%s:%d", host, os.Getpid())))
++	diagGroup.GET("/processes", middleware.RequireSystemAdmin(), processHandler.List)
++	diagGroup.POST("/processes/:pid/cancel", middleware.RequireSystemAdmin(), requireStepUp("system.diagnostics.cancel_query"), processHandler.Cancel)
+ 	maintHandler := handlers.NewRegisterMaintenanceHandler(registermaintenance.New(register_repo.NewAccumulationStore(), tenant.ContextTxManager{}, cfg.EventLogRepo, factories.AccumulationRegisters()))
+ 	diagGroup.GET("/registers/integrity", maintHandler.CheckIntegrity)
+ 	diagGroup.POST("/registers/:key/rebuild", middleware.RequireSystemAdmin(), requireStepUp("system.diagnostics.rebuild_balances"), maintHandler.Rebuild)
+diff --git a/internal/infrastructure/storage/postgres/diagnostics_repo/processes.go b/internal/infrastructure/storage/postgres/diagnostics_repo/processes.go
+new file mode 100644
+index 00000000..eb286c1e
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/diagnostics_repo/processes.go
+@@ -0,0 +1,103 @@
++// Package diagnostics_repo reads and cancels the processes of the tenant's
++// database. pg_stat_activity shows every database of the server, so each
++// query here is bound to current_database().
++package diagnostics_repo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++var _ diagnostics.ProcessStore = (*ProcessRepo)(nil)
++
++const (
++	_previewRunes          = 500
++	_insufficientPrivilege = "42501"
++)
++
++// ProcessRepo is the store of the tenant's database processes.
++type ProcessRepo struct{}
++
++// NewProcessRepo creates the store.
++func NewProcessRepo() *ProcessRepo { return &ProcessRepo{} }
++
++// List lists the connections and the autovacuum workers, which also hold
++// locks, the waiting ones first. A connection waits for a lock when a parallel
++// worker of its query does. A blocker of another database, which a lock on a
++// shared catalog may have, is left out. PostgreSQL hides all but the PID of the
++// processes of other roles from a role without pg_read_all_stats: their
++// BackendType is empty.
++func (r *ProcessRepo) List(ctx context.Context) ([]diagnostics.DBProcess, error) {
++	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
++		WITH own AS (
++			SELECT * FROM pg_stat_activity
++			WHERE datname = current_database() AND pid <> pg_backend_pid()
++			  AND COALESCE(backend_type, '') IN ('client backend', 'autovacuum worker', '')
++		), waiting AS (
++			SELECT DISTINCT COALESCE(leader_pid, pid) AS pid FROM pg_stat_activity
++			WHERE datname = current_database() AND wait_event_type = 'Lock'
++		)
++		SELECT own.pid, COALESCE(state, ''), COALESCE(backend_type, ''), application_name, waiting.pid IS NOT NULL, query_start,
++			COALESCE(1000 * EXTRACT(EPOCH FROM clock_timestamp() - CASE state WHEN 'active' THEN query_start ELSE state_change END), 0)::bigint,
++			(1000 * EXTRACT(EPOCH FROM clock_timestamp() - xact_start))::bigint,
++			COALESCE(query, ''), blockers.pids
++		FROM own LEFT JOIN waiting USING (pid) CROSS JOIN LATERAL (
++			SELECT ARRAY(SELECT DISTINCT blocker FROM unnest(pg_blocking_pids(waiting.pid)) AS blocker
++				WHERE blocker IN (SELECT pid FROM own) ORDER BY blocker) AS pids
++		) AS blockers
++		ORDER BY waiting.pid IS NULL, state = 'active' DESC NULLS LAST, 7 DESC, own.pid`)
++	if err != nil {
++		return nil, fmt.Errorf("list database processes: %w", err)
++	}
++	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (diagnostics.DBProcess, error) {
++		var p diagnostics.DBProcess
++		err := row.Scan(&p.PID, &p.State, &p.BackendType, &p.ApplicationName, &p.WaitsForLock, &p.QueryStart,
++			&p.DurationMs, &p.TransactionMs, &p.QueryPreview, &p.BlockingPIDs)
++		p.QueryPreview = diagnostics.SanitizeQueryPreview(p.QueryPreview, _previewRunes)
++		return p, err
++	})
++}
++
++// _runningQuery picks a connection of the tenant's database that still runs
++// the query started at $2.
++const _runningQuery = `
++	FROM pg_stat_activity
++	WHERE pid = $1 AND query_start = $2 AND state = 'active'
++	  AND datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`
++
++// RunningQuery is the preview of the query, or false when it has ended.
++func (r *ProcessRepo) RunningQuery(ctx context.Context, pid int32, queryStart time.Time) (string, bool, error) {
++	query, found, err := one[string](ctx, "SELECT query"+_runningQuery, pid, queryStart)
++	return diagnostics.SanitizeQueryPreview(query, _previewRunes), found, err
++}
++
++// CancelQuery signals the query when its process still runs it: a connection
++// of the pool may have taken up the next one since the list was read.
++// PostgreSQL signals a process, not a query, so one that ends between the
++// check and the signal leaves the signal to the next.
++func (r *ProcessRepo) CancelQuery(ctx context.Context, pid int32, queryStart time.Time) (bool, error) {
++	signalled, found, err := one[bool](ctx, "SELECT pg_cancel_backend(pid)"+_runningQuery, pid, queryStart)
++	if postgres.SQLState(err) == _insufficientPrivilege {
++		return false, apperror.NewForbidden("Запрос выполняет другая роль PostgreSQL, у сервера нет права его отменить").WithCause(err)
++	}
++	return found && signalled, err
++}
++
++func one[T any](ctx context.Context, sql string, pid int32, queryStart time.Time) (value T, found bool, err error) {
++	err = postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, sql, pid, queryStart).Scan(&value)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return value, false, nil
++	}
++	if err != nil {
++		return value, false, fmt.Errorf("query of process %d: %w", pid, err)
++	}
++	return value, true, nil
++}
+diff --git a/internal/infrastructure/storage/postgres/diagnostics_repo/processes_integration_test.go b/internal/infrastructure/storage/postgres/diagnostics_repo/processes_integration_test.go
+new file mode 100644
+index 00000000..e9452764
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/diagnostics_repo/processes_integration_test.go
+@@ -0,0 +1,273 @@
++//go:build integration
++
++package diagnostics_repo_test
++
++import (
++	"context"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain/diagnostics"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/diagnostics_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
++)
++
++// session is a connection whose statements block the test or are cancelled by
++// it.
++type session struct {
++	*pgx.Conn
++	pid int32
++}
++
++func connect(t *testing.T, db *testsupport.SecurityTenant) session {
++	t.Helper()
++	conn, err := pgx.ConnectConfig(t.Context(), db.Pool.Config().ConnConfig)
++	require.NoError(t, err)
++	t.Cleanup(func() { _ = conn.Close(context.WithoutCancel(t.Context())) })
++	return session{conn, int32(conn.PgConn().PID())}
++}
++
++// run executes the statement aside and returns how it ended. The connection
++// is closed after it: a statement still running ends with the test's context.
++func (s session) run(t *testing.T, sql string) <-chan error {
++	t.Helper()
++	ended, over := make(chan error, 1), make(chan struct{})
++	t.Cleanup(func() { <-over })
++	go func() {
++		defer close(over)
++		_, err := s.Exec(t.Context(), sql)
++		ended <- err
++	}()
++	return ended
++}
++
++func find(processes []diagnostics.DBProcess, pid int32) *diagnostics.DBProcess {
++	for i := range processes {
++		if processes[i].PID == pid {
++			return &processes[i]
++		}
++	}
++	return nil
++}
++
++// await lists the processes until pid is in the state the condition asks for.
++func await(t *testing.T, ctx context.Context, pid int32, ready func(diagnostics.DBProcess) bool) ([]diagnostics.DBProcess, diagnostics.DBProcess) {
++	t.Helper()
++	var processes []diagnostics.DBProcess
++	var found diagnostics.DBProcess
++	require.Eventually(t, func() bool {
++		var err error
++		if processes, err = diagnostics_repo.NewProcessRepo().List(ctx); err != nil {
++			return false
++		}
++		p := find(processes, pid)
++		if p == nil || !ready(*p) {
++			return false
++		}
++		found = *p
++		return true
++	}, 10*time.Second, 20*time.Millisecond)
++	return processes, found
++}
++
++func ended(t *testing.T, done <-chan error) error {
++	t.Helper()
++	select {
++	case err := <-done:
++		return err
++	case <-time.After(10 * time.Second):
++		t.Fatal("the statement goes on")
++		return nil
++	}
++}
++
++func sleeps(p diagnostics.DBProcess) bool { return p.State == "active" }
++
++// A tenant sees and cancels the queries of its own database only, and only
++// the query it names: the next one of the same connection goes on.
++func TestProcessesOfOneDatabase(t *testing.T) {
++	dbs := testsupport.NewSecurityTenants(t)
++	ctx, other := dbs[0].Context(appctx.UserContext{IsAdmin: true}), dbs[1].Context(appctx.UserContext{IsAdmin: true})
++	repo := diagnostics_repo.NewProcessRepo()
++	own, foreign := connect(t, dbs[0]), connect(t, dbs[1])
++	first := own.run(t, "SELECT pg_sleep(60) -- secret")
++	foreign.run(t, "SELECT pg_sleep(60)")
++
++	_, theirs := await(t, other, foreign.pid, sleeps)
++	processes, p := await(t, ctx, own.pid, sleeps)
++	require.Nil(t, find(processes, foreign.pid), "another database is not shown")
++	require.Equal(t, "SELECT pg_sleep(?)", p.QueryPreview)
++	_, running, err := repo.RunningQuery(ctx, foreign.pid, *theirs.QueryStart)
++	require.NoError(t, err)
++	require.False(t, running)
++	cancelled, err := repo.CancelQuery(ctx, foreign.pid, *theirs.QueryStart)
++	require.NoError(t, err)
++	require.False(t, cancelled, "another database is not touched")
++	await(t, other, foreign.pid, sleeps)
++
++	preview, running, err := repo.RunningQuery(ctx, own.pid, *p.QueryStart)
++	require.NoError(t, err)
++	require.True(t, running)
++	require.Equal(t, p.QueryPreview, preview)
++	cancelled, err = repo.CancelQuery(ctx, own.pid, *p.QueryStart)
++	require.NoError(t, err)
++	require.True(t, cancelled)
++	require.Equal(t, "57014", postgres.SQLState(ended(t, first)))
++
++	next := own.run(t, "SELECT pg_sleep(60)")
++	_, after := await(t, ctx, own.pid, func(q diagnostics.DBProcess) bool { return sleeps(q) && !q.QueryStart.Equal(*p.QueryStart) })
++	cancelled, err = repo.CancelQuery(ctx, own.pid, *p.QueryStart)
++	require.NoError(t, err)
++	require.False(t, cancelled, "the cancelled query is over, the next one is not it")
++	cancelled, err = repo.CancelQuery(ctx, own.pid, *after.QueryStart)
++	require.NoError(t, err)
++	require.True(t, cancelled)
++	require.Error(t, ended(t, next))
++}
++
++// The processes that wait name the ones ahead of them, the holder included;
++// what asks is left out.
++func TestProcessesWaitingForALock(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := db.Context(appctx.UserContext{IsAdmin: true})
++	holder, second, third := connect(t, db), connect(t, db), connect(t, db)
++	for _, sql := range []string{"CREATE TABLE held (id int)", "BEGIN", "LOCK TABLE held IN ACCESS EXCLUSIVE MODE"} {
++		_, err := holder.Exec(t.Context(), sql)
++		require.NoError(t, err)
++	}
++	blocked := func(by int) func(diagnostics.DBProcess) bool {
++		return func(p diagnostics.DBProcess) bool { return len(p.BlockingPIDs) == by }
++	}
++	secondDone := second.run(t, "ALTER TABLE held ADD COLUMN a int")
++	await(t, ctx, second.pid, blocked(1))
++	thirdDone := third.run(t, "ALTER TABLE held ADD COLUMN b int")
++	processes, last := await(t, ctx, third.pid, blocked(2))
++	require.ElementsMatch(t, []int32{holder.pid, second.pid}, last.BlockingPIDs)
++	require.True(t, last.WaitsForLock)
++	idle := find(processes, holder.pid)
++	require.Equal(t, "idle in transaction", idle.State)
++	require.NotNil(t, idle.TransactionMs)
++
++	chains := diagnostics.BuildLockChains(processes)
++	require.Len(t, chains, 1)
++	require.Equal(t, holder.pid, chains[0].PID)
++	require.Len(t, chains[0].Blocked, 2)
++	_, err := holder.Exec(t.Context(), "COMMIT")
++	require.NoError(t, err)
++	require.NoError(t, ended(t, secondDone))
++	require.NoError(t, ended(t, thirdDone))
++}
++
++// The process that asks is neither shown nor cancelled. Within a transaction
++// pg_stat_activity stays as first read, so the start of the query matches and
++// only the PID tells the process from the others.
++func TestProcessesLeaveOutTheOneThatAsks(t *testing.T) {
++	ctx := testsupport.NewSecurityTenants(t)[0].Context(appctx.UserContext{IsAdmin: true})
++	repo := diagnostics_repo.NewProcessRepo()
++	require.NoError(t, tenant.ContextTxManager{}.RunInTransaction(ctx, func(ctx context.Context) error {
++		var pid int32
++		var queryStart time.Time
++		require.NoError(t, postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
++			"SELECT pid, query_start FROM pg_stat_activity WHERE pid = pg_backend_pid() AND state = 'active'").Scan(&pid, &queryStart))
++		processes, err := repo.List(ctx)
++		require.NoError(t, err)
++		require.Nil(t, find(processes, pid))
++		_, running, err := repo.RunningQuery(ctx, pid, queryStart)
++		require.NoError(t, err)
++		require.False(t, running)
++		cancelled, err := repo.CancelQuery(ctx, pid, queryStart)
++		require.NoError(t, err)
++		require.False(t, cancelled)
++		return nil
++	}))
++}
++
++// A lock on an object shared by the databases may be held from another one:
++// the wait is shown, who holds it is not.
++func TestProcessesWaitingForAnotherDatabase(t *testing.T) {
++	dbs := testsupport.NewSecurityTenants(t)
++	ctx := dbs[0].Context(appctx.UserContext{IsAdmin: true})
++	waiter, foreign := connect(t, dbs[0]), connect(t, dbs[1])
++	comment := "COMMENT ON DATABASE " + pgx.Identifier{waiter.Config().Database}.Sanitize() + " IS 'x'"
++	for _, sql := range []string{"BEGIN", comment} {
++		_, err := foreign.Exec(t.Context(), sql)
++		require.NoError(t, err)
++	}
++	done := waiter.run(t, comment)
++	processes, p := await(t, ctx, waiter.pid, func(p diagnostics.DBProcess) bool { return p.WaitsForLock })
++	require.Empty(t, p.BlockingPIDs)
++	require.Empty(t, diagnostics.BuildLockChains(processes))
++	_, err := foreign.Exec(t.Context(), "ROLLBACK")
++	require.NoError(t, err)
++	require.NoError(t, ended(t, done))
++}
++
++// The parallel worker of a query waits, and the connection that runs the query
++// is shown as waiting.
++func TestProcessesWaitingInAParallelWorker(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := db.Context(appctx.UserContext{IsAdmin: true})
++	holder, waiter := connect(t, db), connect(t, db)
++	_, err := waiter.Exec(t.Context(), "SET debug_parallel_query = on")
++	require.NoError(t, err)
++	for _, sql := range []string{
++		"CREATE FUNCTION take_lock() RETURNS int LANGUAGE plpgsql PARALLEL SAFE AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(7); RETURN 1; END $$",
++		"BEGIN", "SELECT pg_advisory_xact_lock(7)",
++	} {
++		_, err := holder.Exec(t.Context(), sql)
++		require.NoError(t, err)
++	}
++	done := waiter.run(t, "SELECT take_lock()")
++	_, p := await(t, ctx, waiter.pid, func(p diagnostics.DBProcess) bool { return p.WaitsForLock })
++	require.Equal(t, []int32{holder.pid}, p.BlockingPIDs)
++	var leaderWaits string
++	require.NoError(t, db.Pool.QueryRow(t.Context(), "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1", waiter.pid).Scan(&leaderWaits))
++	require.Equal(t, "IPC", leaderWaits, "the lock is waited for by the worker")
++	_, err = holder.Exec(t.Context(), "COMMIT")
++	require.NoError(t, err)
++	require.NoError(t, ended(t, done))
++}
++
++// A role that reads the statistics of the others does not yet signal them: the
++// refusal says so.
++func TestCancelQueryOfAnotherRole(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	ctx := db.Context(appctx.UserContext{IsAdmin: true})
++	other := connect(t, db)
++	other.run(t, "SELECT pg_sleep(60)")
++	_, p := await(t, ctx, other.pid, sleeps)
++	err := tenant.ContextTxManager{}.RunInTransaction(ctx, func(ctx context.Context) error {
++		_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, "SET LOCAL ROLE pg_read_all_stats")
++		require.NoError(t, err)
++		_, running, err := diagnostics_repo.NewProcessRepo().RunningQuery(ctx, other.pid, *p.QueryStart)
++		require.NoError(t, err)
++		require.True(t, running)
++		_, err = diagnostics_repo.NewProcessRepo().CancelQuery(ctx, other.pid, *p.QueryStart)
++		return err
++	})
++	require.True(t, apperror.IsForbidden(err), "%v", err)
++}
++
++// The processes of other roles stay in the list for a role that may not read
++// their statistics.
++func TestProcessesOfOtherRoles(t *testing.T) {
++	db := testsupport.NewSecurityTenants(t)[0]
++	other := connect(t, db)
++	require.NoError(t, tenant.ContextTxManager{}.RunInTransaction(db.Context(appctx.UserContext{IsAdmin: true}), func(ctx context.Context) error {
++		_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, "SET LOCAL ROLE pg_checkpoint")
++		require.NoError(t, err)
++		processes, err := diagnostics_repo.NewProcessRepo().List(ctx)
++		require.NoError(t, err)
++		p := find(processes, other.pid)
++		require.NotNil(t, p)
++		require.Empty(t, p.BackendType)
++		return nil
++	}))
++}

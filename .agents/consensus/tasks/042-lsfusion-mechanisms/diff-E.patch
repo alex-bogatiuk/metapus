@@ -1,0 +1,2105 @@
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 52ea63dd..9741b6a2 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -7,6 +7,7 @@
+ - Срез 035. [Обработки](../METADATA.md#обработки) регистрируются через `Registry.RegisterProcessing` и `registry.Processing[P]`. Пакет `processing` даёт `Command[P]`, `Result` и `Output`. Для фоновых команд используется `operation.Run[P]` из среза 034.
+ - Срез 034. `operation.Definition[P, R]` и `postgres.NewOperationQueue` дают фоновые операции с типизированными параметрами и результатом, повторным запуском по ключу, проверкой прав автора и контрольными точками. `tempfile.Service` и `postgres.NewTemporaryFiles` принимают файлы частями до запуска задания. Миграция 00011 заменена, нужна свежая база тенанта. [Условия выполнения](../systems/transactions.md#фоновые-операции).
+ - `middleware.BindTenant` возвращает `tenant.ErrTenantNotFound` для чужой конфигурации или надстройки и новую ошибку `tenant.ErrSchemaMismatch` для своего тенанта с несовместимой версией схемы. Крипто использует её в checkout и требует SDK 11.2.0.
++- `schema.Dataset.Movements` — движения, которые открывает число отчёта. `registerreport.Dataset` заполняет его у остатков и оборотов, `nil` отключает [расшифровку](../systems/reporting-system.md#расшифровка). В метаданных отчёта появилось необязательное `drillDown`.
+ - `entity.StatusValue.Closed` отмечает статус, в котором работа с документом закончена, `entity.StatusModel.Closed(value)` это проверяет. История статусов считает [время в каждом статусе](../systems/document-statuses.md#что-делает-платформа) и останавливает счёт у закрытого документа. У заказа покупателя закрыты «Выполнен» и «Отменён».
+ 
+ ## 11.1.0 — 2026-12-19
+diff --git a/docs/systems/reporting-system.md b/docs/systems/reporting-system.md
+index 825c5035..df9c8276 100644
+--- a/docs/systems/reporting-system.md
++++ b/docs/systems/reporting-system.md
+@@ -118,6 +118,17 @@ registerreport.Dataset("trade-stock-balances", "Остатки и обороты
+ 
+ Если запрос выбирает только сумму учёта, операции в USD и GBP с оценкой в EUR дают общий итог в EUR при совпадении остальных выбранных измерений. Если запрос дополнительно читает суммы операций, строки делятся и по валюте операции. Две разные валюты учёта всегда дают отдельные итоги для суммы учёта. Отчёт использует значения из движений без обращения к курсам.
+ 
++### Расшифровка
++
++Двойной клик или Enter на числе отчёта открывает движения, из которых оно сложилось. Работает у остатков, оборотов, остатков и оборотов. Объявлять ничего не нужно: `registerreport.Dataset` сам заполняет `Dataset.Movements`. Чтобы отключить расшифровку, присвойте ему `nil`.
++
++`POST /reports/:dataset/drilldown` принимает запрос, которым отчёт сформирован (`query`), ключ колонки (`column`), измерения строки (`row`) и смещение (`offset`). Ответ — до 200 движений, новые сверху, их общее число, сумма всех движений, а не только страницы, и версия набора (`version`). Если между страницами движения перепровели, версия меняется и чтение начинается заново.
++
++- **Строку сначала находит сам отчёт** со своими отборами, правами и периодом. Колонки в отчёте нет — 400, строки больше нет — 409. Запрос с `groupBy` не расшифровывается: его суммы складывают строки отчёта.
++- **Сумма движений равна ячейке.** Границы периода берутся те же, что у вида: начальный остаток — движения до начала периода, конечный — до его конца, остаток на дату включает её саму. Если движения записали после формирования отчёта, панель сообщает о расхождении.
++- **Права те же, что у отчёта:** право отчёта и регистра, RLS, правила чтения, права на поля. Свёрнутые измерения видны в движениях, только если отчёт предлагает их читателю. Остаток не раскрывает вид движения, а его движения раскрывают. Поэтому без права на `record_type` у остатков расшифровки нет.
++- **Строка должна быть однозначной.** Отбор по нескольким организациям без колонки «Организация» даёт одинаковые на вид строки. Сервер отвечает 400 и называет колонку, которую нужно добавить. Отбор по одному значению колонки не требует.
++
+ ### Группировка по ссылке
+ 
+ Ссылка группируется по ID, а подписью группы служит её представление: имя справочника или номер документа. Так два объекта с одним именем остаются двумя группами. Правило одно для группировки в браузере, на сервере (больше 5000 строк), в выгрузке и в плановой отправке.
+diff --git a/frontend/components/shared/report-drilldown-sheet.tsx b/frontend/components/shared/report-drilldown-sheet.tsx
+new file mode 100644
+index 00000000..7477d830
+--- /dev/null
++++ b/frontend/components/shared/report-drilldown-sheet.tsx
+@@ -0,0 +1,215 @@
++"use client"
++
++import { useCallback, useEffect, useRef, useState } from "react"
++import Link from "next/link"
++import { AlertCircle, Loader2 } from "lucide-react"
++
++import { Button } from "@/components/ui/button"
++import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
++import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
++import { apiFetch } from "@/lib/api"
++import { formatDateTime } from "@/lib/format"
++import type { JsonObject } from "@/lib/json-value"
++import { formatReportCell, reportCellPage } from "@/lib/report-cell"
++import { reportReferenceLabel } from "@/lib/report-grouping"
++import { validateReportMoney } from "@/lib/report-money"
++import { reportDrillDownSchema, type ReportDrillDown } from "@/lib/schemas/report-metadata"
++import type { DatasetQueryRequest, ReportDrillDownRequest } from "@/types/generated/http-contracts"
++import type { ReportColumnDef, ReportFilterDef } from "@/types/report-meta"
++
++/** A sum of the report: its column and its row. */
++export interface DrillDownTarget {
++  /** The report as it was formed when the row was shown. */
++  query: DatasetQueryRequest
++  column: ReportColumnDef
++  row: JsonObject
++}
++
++interface ReportDrillDownSheetProps {
++  /** The keys that tell a row of the report from the others. */
++  dimensions: string[]
++  /** The report's parameters, its period among them. */
++  filters: ReportFilterDef[]
++  /** The columns the report shows. */
++  columns: ReportColumnDef[]
++  target: DrillDownTarget | null
++  onClose: () => void
++}
++
++/** The movements behind a sum of a register report. */
++export function ReportDrillDownSheet({ dimensions, filters, columns, target, onClose }: ReportDrillDownSheetProps) {
++  // The sheet has no trigger of its own to give the focus back to.
++  const opener = useRef<Element | null>(null)
++  return (
++    <Sheet open={target !== null} onOpenChange={(open) => { if (!open) onClose() }}>
++      <SheetContent
++        side="right"
++        className="flex w-full flex-col gap-4 sm:max-w-4xl"
++        onOpenAutoFocus={() => { opener.current = document.activeElement }}
++        onCloseAutoFocus={(event) => {
++          event.preventDefault()
++          if (opener.current instanceof HTMLElement) opener.current.focus()
++        }}
++      >
++        {target && (
++          <>
++            <SheetHeader>
++              <SheetTitle className="text-base">{target.column.label}</SheetTitle>
++              <SheetDescription className="text-xs">
++                {["Движения регистра", ...columns
++                  .filter((col) => dimensions.includes(col.refIdKey ?? col.key))
++                  .map((col) => `${col.label}: ${cellText(target.row, col) || "—"}`), ...filters
++                  .flatMap((filter) => {
++                    const value = target.query.filters?.[filter.key]
++                    return filter.type === "date" && typeof value === "string" ? [`${filter.label}: ${periodText(value)}`] : []
++                  })].join(" · ")}
++              </SheetDescription>
++            </SheetHeader>
++            <DrillDownBody dimensions={dimensions} target={target} />
++          </>
++        )}
++      </SheetContent>
++    </Sheet>
++  )
++}
++
++/** A bound of the period: a day of the tenant as it is, or a moment. */
++function periodText(value: string): string {
++  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split("-").reverse().join(".") : formatDateTime(value)
++}
++
++function cellText(row: JsonObject, col: ReportColumnDef): string {
++  const value = row[col.key]
++  if (col.type === "typed_ref") return reportReferenceLabel(row, col.key) ?? ""
++  // The moment of a movement matters, not only its day.
++  if (col.type === "date" && typeof value === "string") return formatDateTime(value)
++  return formatReportCell(value, col, row)
++}
++
++function DrillDownBody({ dimensions, target }: { dimensions: string[]; target: DrillDownTarget }) {
++  const [movements, setMovements] = useState<ReportDrillDown | null>(null)
++  const [loading, setLoading] = useState(true)
++  const [error, setError] = useState<string | null>(null)
++  const execution = useRef<AbortController | null>(null)
++
++  const load = useCallback(async (loaded: ReportDrillDown | null) => {
++    execution.current?.abort()
++    const controller = new AbortController()
++    execution.current = controller
++    const read = async (offset: number) => {
++      const body: ReportDrillDownRequest = {
++        query: target.query,
++        column: target.column.key,
++        row: Object.fromEntries(dimensions.filter((key) => target.row[key] !== undefined).map((key) => [key, target.row[key]])),
++        offset,
++      }
++      const page = reportDrillDownSchema.parse(await apiFetch<JsonObject>(
++        `/reports/${target.query.dataset}/drilldown`,
++        { method: "POST", body: JSON.stringify(body), signal: controller.signal },
++      ))
++      validateReportMoney(page.items, page.columns)
++      return page
++    }
++    try {
++      let page = await read(loaded?.items.length ?? 0)
++      if (loaded) {
++        // Movements written since the first page shift the rest: start over.
++        page = page.version === loaded.version
++          ? { ...page, items: [...loaded.items, ...page.items] }
++          : await read(0)
++      }
++      if (controller.signal.aborted) return
++      setMovements(page)
++      setError(null)
++    } catch (e) {
++      if (controller.signal.aborted) return
++      setError(e instanceof Error ? e.message : "Не удалось загрузить движения.")
++    }
++    setLoading(false)
++  }, [dimensions, target])
++
++  useEffect(() => {
++    let cancelled = false
++    queueMicrotask(() => { if (!cancelled) void load(null) })
++    return () => {
++      cancelled = true
++      execution.current?.abort()
++    }
++  }, [load])
++
++  const loadMore = () => {
++    setLoading(true)
++    void load(movements)
++  }
++
++  const { column, row } = target
++  const sum = (value: string) => formatReportCell(value, column, { ...row, [column.key]: value })
++
++  return (
++    <div className="flex min-h-0 flex-1 flex-col gap-3 text-sm">
++      {movements && movements.items.length > 0 && (
++        <ScrollArea className="min-h-0 flex-1 rounded-md border">
++          <Table>
++            <TableHeader>
++              <TableRow>
++                {movements.columns.map((col) => (
++                  <TableHead key={col.key} className={`whitespace-nowrap ${col.align === "right" ? "text-right" : ""}`}>{col.label}</TableHead>
++                ))}
++              </TableRow>
++            </TableHeader>
++            <TableBody>
++              {movements.items.map((item, index) => (
++                <TableRow key={index}>
++                  {movements.columns.map((col) => {
++                    const page = reportCellPage(item, col)
++                    const text = cellText(item, col)
++                    return (
++                      <TableCell key={col.key} className={`whitespace-nowrap ${col.align === "right" ? "text-right tabular-nums" : ""}`}>
++                        {page ? <Link href={page} className="text-primary hover:underline">{text}</Link> : text || "—"}
++                      </TableCell>
++                    )
++                  })}
++                </TableRow>
++              ))}
++            </TableBody>
++          </Table>
++          <ScrollBar orientation="horizontal" />
++        </ScrollArea>
++      )}
++      {movements?.items.length === 0 && <p className="py-8 text-center text-muted-foreground">Движений нет</p>}
++      {error && (
++        <p role="alert" className="flex items-center gap-2 text-destructive">
++          <AlertCircle className="h-4 w-4 shrink-0" />
++          {error}
++        </p>
++      )}
++      {movements && movements.total !== row[column.key] && (
++        <p role="alert" className="flex items-center gap-2 text-warning">
++          <AlertCircle className="h-4 w-4 shrink-0" />
++          В отчёте {formatReportCell(row[column.key], column, row)}: движения изменились после его формирования. Сформируйте отчёт заново.
++        </p>
++      )}
++      <div className="flex min-h-8 flex-wrap items-center gap-x-6 gap-y-2">
++        {movements && (
++          <>
++            <span className="font-medium">Итого: <span className="tabular-nums">{sum(movements.total)}</span></span>
++            <span className="text-muted-foreground">Показано {movements.items.length} из {movements.totalItems}</span>
++          </>
++        )}
++        {movements && movements.items.length < movements.totalItems && (
++          <Button variant="outline" size="sm" onClick={loadMore} disabled={loading}>
++            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
++            Показать ещё
++          </Button>
++        )}
++        {!movements && loading && (
++          <span role="status" className="flex items-center gap-2 text-muted-foreground">
++            <Loader2 className="h-4 w-4 animate-spin" />
++            Загрузка движений
++          </span>
++        )}
++      </div>
++    </div>
++  )
++}
+diff --git a/frontend/components/shared/report-page.tsx b/frontend/components/shared/report-page.tsx
+index 55ef72c6..c2935fcd 100644
+--- a/frontend/components/shared/report-page.tsx
++++ b/frontend/components/shared/report-page.tsx
+@@ -1,10 +1,10 @@
+ "use client"
+ 
+ import Link from "next/link"
+-import { pairSchema } from "@/lib/schemas/filters"
+-import { refPagePath, refPresentationPath } from "@/lib/report-ref"
++import { refPresentationPath } from "@/lib/report-ref"
++import { formatReportCell, reportCellPage } from "@/lib/report-cell"
++import type { JsonObject } from "@/lib/json-value"
+ import { reportReferenceLabel } from "@/lib/report-grouping"
+-import { buildEntityUrlByRoute } from "@/lib/entity-url"
+ import { useAuthStore, isSystemAdmin } from "@/stores/useAuthStore"
+ import { canEditSavedView } from "@/lib/saved-view-policy"
+ 
+@@ -56,6 +56,7 @@ import { DatePicker } from "@/components/ui/date-picker"
+ import type { UseReportPageReturn } from "@/hooks/useReportPage"
+ import type { DisplayRow, ReportColumnDef, FieldTreeNode } from "@/types/report-meta"
+ import { FilterSidebar } from "@/components/shared/filter-sidebar"
++import { ReportDrillDownSheet, type DrillDownTarget } from "@/components/shared/report-drilldown-sheet"
+ import {
+     DndContext,
+     closestCenter,
+@@ -233,6 +234,11 @@ export function ReportPage({ report, filterSlot, headerSlot }: ReportPageProps)
+ 
+ function ReportContent({ report }: { report: UseReportPageReturn }) {
+     const { status, error, displayRows, meta, totalItems, viewMode } = report
++    const [drillDownTarget, setDrillDownTarget] = useState<DrillDownTarget | null>(null)
++    const { shownQuery } = report
++    const onDrillDown = useCallback((column: ReportColumnDef, row: JsonObject) => {
++        if (shownQuery) setDrillDownTarget({ query: shownQuery, column, row })
++    }, [shownQuery])
+ 
+     switch (status) {
+         case "idle":
+@@ -307,6 +313,17 @@ function ReportContent({ report }: { report: UseReportPageReturn }) {
+                             onSelectionStart={report.onSelectionStart}
+                             onSelectionMove={report.onSelectionMove}
+                             onSelectionEnd={report.onSelectionEnd}
++                            drillDownColumns={meta?.drillDown?.columns}
++                            onDrillDown={onDrillDown}
++                        />
++                    )}
++                    {meta?.drillDown && (
++                        <ReportDrillDownSheet
++                            dimensions={meta.drillDown.dimensions}
++                            filters={meta.filters}
++                            columns={report.effectiveColumns.filter(col => report.visibleColumnKeys.includes(col.key))}
++                            target={drillDownTarget}
++                            onClose={() => setDrillDownTarget(null)}
+                         />
+                     )}
+                 </>
+@@ -329,6 +346,9 @@ interface ReportTableProps {
+     onSelectionStart: (r: number, c: number) => void
+     onSelectionMove: (r: number, c: number) => void
+     onSelectionEnd: () => void
++    /** The columns whose sums open their movements. */
++    drillDownColumns?: string[]
++    onDrillDown: (column: ReportColumnDef, row: JsonObject) => void
+ }
+ 
+ function ReportTable({
+@@ -344,6 +364,8 @@ function ReportTable({
+     onSelectionStart,
+     onSelectionMove,
+     onSelectionEnd,
++    drillDownColumns,
++    onDrillDown,
+ }: ReportTableProps) {
+     const visibleColumns = useMemo(() => {
+         const colMap = new Map(columns.map((c) => [c.key, c]))
+@@ -450,7 +472,7 @@ function ReportTable({
+                 if (row.kind !== "data") continue
+                 const cells = selectedCols.map(col => {
+                     const val = row.item[col.key]
+-                    const formatted = formatCellValue(val, col, row.item)
++                    const formatted = formatReportCell(val, col, row.item)
+                     return String(formatted)
+                 })
+                 lines.push(cells.join("\t"))
+@@ -534,6 +556,8 @@ function ReportTable({
+                             maxC={maxC}
+                             onSelectionStart={onSelectionStart}
+                             onSelectionMove={onSelectionMove}
++                            drillDownColumns={drillDownColumns}
++                            onDrillDown={onDrillDown}
+                             router={router}
+                         />
+                     ))}
+@@ -624,6 +648,8 @@ function ReportRow({
+     onSelectionStart,
+     onSelectionMove,
+     router,
++    drillDownColumns,
++    onDrillDown,
+ }: {
+     row: DisplayRow
+     rowIndex: number
+@@ -637,6 +663,9 @@ function ReportRow({
+     onSelectionStart: (r: number, c: number) => void
+     onSelectionMove: (r: number, c: number) => void
+     router: ReturnType<typeof useRouter>
++    /** The columns whose sums open their movements. */
++    drillDownColumns?: string[]
++    onDrillDown: (column: ReportColumnDef, row: JsonObject) => void
+ }) {
+     switch (row.kind) {
+         case "group":
+@@ -665,11 +694,10 @@ function ReportRow({
+                 <tr className="border-b transition-colors cursor-cell hover:bg-muted/30">
+                     {columns.map((col, colIndex) => {
+                         const isSelected = rowIndex >= minR && rowIndex <= maxR && colIndex >= minC && colIndex <= maxC
+-                        const pair = col.type === "typed_ref" ? pairSchema.safeParse(row.item[col.key]).data : undefined
+-                        const target = col.allowedRefTypes?.find(option => option.name === pair?.refType)
+-                        const href = pair && target && (target.category === "catalog" || target.category === "document")
+-                            ? buildEntityUrlByRoute(target.route, target.category, pair.refId) : null
++                        const page = reportCellPage(row.item, col)
+                         const isRef = col.type === "reference" && col.refRoute
++                        const canDrillDown = drillDownColumns?.includes(col.key) && row.item[col.key] != null
++                        const text = formatReportCell(row.item[col.key], col, row.item)
+                         return (
+                             <td
+                                 key={col.key}
+@@ -679,21 +707,23 @@ function ReportRow({
+                                 }}
+                                 onMouseEnter={() => onSelectionMove(rowIndex, colIndex)}
+                                 onDoubleClick={() => {
+-                                    if (isRef) {
+-                                        const uuid = row.item[col.refIdKey ?? ""] as string | undefined
+-                                        const page = refPagePath(col.refRoute, uuid, col.refCategory)
+-                                        if (page) {
+-                                            router.push(page)
+-                                        }
+-                                    }
++                                    if (isRef && page) router.push(page)
++                                    if (canDrillDown) onDrillDown(col, row.item)
+                                 }}
+                                 className={`px-3 py-1.5 ${col.align === "right" ? "text-right tabular-nums" : ""} ${
+                                     isSelected ? "bg-primary/20 ring-1 ring-inset ring-primary/40" : ""
+-                                } ${isRef ? "hover:underline decoration-primary/50 cursor-pointer" : ""}`}
++                                } ${isRef || canDrillDown ? "hover:underline decoration-primary/50 cursor-pointer" : ""}`}
+                                 style={{ paddingLeft: col === columns[0] ? `${12 + row.depth * 20}px` : undefined }}
+                             >
+-                                {href ? <Link className="text-primary hover:underline" href={href}>{reportReferenceLabel(row.item, col.key)}</Link>
+-                                    : formatCellValue(row.item[col.key], col, row.item)}
++                                {col.type === "typed_ref" && page ? <Link className="text-primary hover:underline" href={page}>{reportReferenceLabel(row.item, col.key)}</Link>
++                                    : canDrillDown ? (
++                                        // A click selects the cell as any other does, a double
++                                        // click or Enter opens its movements.
++                                        <button type="button" className="cursor-pointer" title="Движения: двойной клик или Enter"
++                                            onClick={e => { if (e.detail === 0) onDrillDown(col, row.item) }}>
++                                            {text}
++                                        </button>
++                                    ) : text}
+                             </td>
+                         )
+                     })}
+@@ -875,33 +905,6 @@ function ReportStatusBar({
+     )
+ }
+ 
+-// ── Formatting helpers ──────────────────────────────────────────────────
+-
+-function formatCellValue<T>(value: T, col: ReportColumnDef, row?: object): React.ReactNode {
+-    if (value === undefined || value === null) return "—"
+-
+-    switch (col.type) {
+-        case "money": return row ? formatReportMoney(row, col) : "—"
+-        case "quantity": {
+-            // Quantities arrive as exact decimal text ("1.25").
+-            const quantity = typeof value === "number" ? value : Number(value)
+-            return Number.isFinite(quantity)
+-                ? quantity.toLocaleString("ru-RU", { maximumFractionDigits: 4 })
+-                : String(value)
+-        }
+-        case "boolean":
+-            return value ? "✓" : "—"
+-        case "date":
+-            if (typeof value === "string") {
+-                const d = new Date(value)
+-                return isNaN(d.getTime()) ? value : d.toLocaleDateString("ru-RU")
+-            }
+-            return String(value)
+-        default:
+-            return String(value)
+-    }
+-}
+-
+ // ── Toolbar Dropdowns ───────────────────────────────────────────────────
+ 
+ function ViewModeToggle({ report }: { report: UseReportPageReturn }) {
+diff --git a/frontend/hooks/useReportPage.ts b/frontend/hooks/useReportPage.ts
+index 02982c45..c5aceb7c 100644
+--- a/frontend/hooks/useReportPage.ts
++++ b/frontend/hooks/useReportPage.ts
+@@ -207,6 +207,9 @@ export interface UseReportPageReturn {
+     /** Callback for FilterSidebar's onFilterValuesChange. */
+     onAdvancedFilterValuesChange: (values: FilterValues) => void
+ 
++    /** The request the shown rows were formed by, with the fields the server grouped them by. */
++    shownQuery: DatasetQueryRequest | null
++
+     // ── Stale State ──────────────────────────────────────────────────
+     /** True if filters or selected fields changed since last generate. */
+     isDirty: boolean
+@@ -233,6 +236,7 @@ const tabKeys = {
+     viewMode: createTabStateKey<ReportViewMode>("report.viewMode"),
+     serverDisplayRows: createTabStateKey<DisplayRow[] | null>("report.serverDisplayRows"),
+     generatedQuery: createTabStateKey<DatasetQueryRequest | null>("report.generatedQuery"),
++    serverDisplayQuery: createTabStateKey<DatasetQueryRequest | null>("report.serverDisplayQuery"),
+ }
+ 
+ // ── Hook ────────────────────────────────────────────────────────────────
+@@ -385,6 +389,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+     useEffect(() => () => execution.current?.abort(), [])
+ 
+     const [serverDisplayRows, setServerDisplayRows] = useTabState(tabKeys.serverDisplayRows, null)
++    const [serverDisplayQuery, setServerDisplayQuery] = useTabState(tabKeys.serverDisplayQuery, null)
+ 
+     const [selectionRange, setSelectionRange] = useState<{ start: { r: number, c: number }, end: { r: number, c: number } } | null>(null)
+     const [activeVariantId, setActiveVariantId] = useTabState(tabKeys.activeVariantId, null)
+@@ -826,6 +831,12 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+                 if (controller.signal.aborted) return
+                 validateReportMoney(result.rows.flatMap(row => row.kind === "data" ? [row.item] : []), effectiveColumns)
+                 setServerDisplayRows(result.rows)
++                // A field the server grouped or sorted by tells rows apart.
++                const shownBy = [...activeGroupBy, ...(sortColumn ? [sortColumn] : [])].map(key => key.replace(/__/g, "."))
++                setServerDisplayQuery({
++                    ...generatedQuery,
++                    select: generatedQuery.select && [...new Set([...generatedQuery.select, ...shownBy])],
++                })
+             } catch {
+                 if (!controller.signal.aborted) {
+                     setError("Не удалось сгруппировать отчёт. Сформируйте его повторно.")
+@@ -835,7 +846,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+         }
+         void fetchRows()
+         return () => controller.abort()
+-    }, [reportKey, generatedQuery, activeGroupBy, sortColumn, sortDirection, items.length, status, effectiveColumns, setServerDisplayRows, setError, setStatus])
++    }, [reportKey, generatedQuery, activeGroupBy, sortColumn, sortDirection, items.length, status, effectiveColumns, setServerDisplayRows, setServerDisplayQuery, setError, setStatus])
+ 
+     // ── Computed: sorted + grouped display rows (adaptive) ───────────
+     const displayRows = useMemo(() => {
+@@ -932,5 +943,6 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
+         advancedFilterValues,
+         onAdvancedFilterValuesChange,
+         isDirty,
++        shownQuery: items.length > CLIENT_GROUPING_THRESHOLD ? serverDisplayQuery : generatedQuery,
+     }
+ }
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index dce9309a..70803215 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -70,6 +70,7 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/reports/:dataset/metadata", request: null, requestFields: null, response: Wire.ReportMetadataResponseSchema },
+   { scope: "api", method: "POST", path: "/reports/:dataset", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value"] }, response: Wire.DatasetQueryResponseSchema },
+   { scope: "api", method: "POST", path: "/reports/:dataset/grouped", request: Wire.DatasetQueryRequestSchema, requestFields: ["dataset", "select", "groupBy", "orderBy", "orderDir", "filters", "advancedFilters", "limit", "offset", "exportColumns", "exportGroupBy"], requestParts: { "advancedFilters": ["field", "fieldType", "operator", "value"] }, response: Wire.GroupedReportResponseSchema },
++  { scope: "api", method: "POST", path: "/reports/:dataset/drilldown", request: Wire.ReportDrillDownRequestSchema, requestFields: ["query", "column", "row", "offset"], response: Wire.ReportDrillDownResponseSchema },
+   { scope: "api", method: "GET", path: "/reports/:dataset/variants", request: null, requestFields: null, response: Wire.VariantListResponseSchema },
+   { scope: "api", method: "POST", path: "/reports/variants", request: Wire.CreateVariantRequestSchema, requestFields: ["datasetKey", "name", "visibility", "isDefault", "config"], response: Wire.VariantResponseSchema },
+   { scope: "api", method: "PUT", path: "/reports/variants/:id", request: Wire.UpdateVariantRequestSchema, requestFields: ["name", "visibility", "isDefault", "config", "version"], response: Wire.StatusResponseSchema },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index 5aef31e7..ebc6e540 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -338,6 +338,11 @@ export const ContractReportColumnSchema: z.ZodType<Wire.ContractReportColumn> =
+   "refCategory": z.string().optional(),
+ }))
+ 
++export const ContractReportDrillDownSchema: z.ZodType<Wire.ContractReportDrillDown> = z.lazy(() => z.object({
++  "columns": z.array(z.string()),
++  "dimensions": z.array(z.string()),
++}))
++
+ export const ContractReportFilterSchema: z.ZodType<Wire.ContractReportFilter> = z.lazy(() => z.object({
+   "key": z.string(),
+   "type": z.string(),
+@@ -1972,6 +1977,21 @@ export const ReportDisplayRowSchema: z.ZodType<Wire.ReportDisplayRow> = z.lazy((
+   "totals": z.record(z.string(), jsonValueSchema).optional(),
+ }))
+ 
++export const ReportDrillDownRequestSchema: z.ZodType<Wire.ReportDrillDownRequest> = z.lazy(() => z.strictObject({
++  "query": DatasetQueryRequestSchema.optional(),
++  "column": z.string().optional(),
++  "row": z.record(z.string(), jsonValueSchema).optional(),
++  "offset": z.number().int().optional(),
++}))
++
++export const ReportDrillDownResponseSchema: z.ZodType<Wire.ReportDrillDownResponse> = z.lazy(() => z.object({
++  "columns": z.array(ContractReportColumnSchema),
++  "items": z.array(z.record(z.string(), jsonValueSchema)),
++  "totalItems": z.number().int(),
++  "total": z.string(),
++  "version": z.string(),
++}))
++
+ export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse> = z.lazy(() => z.object({
+   "key": z.string(),
+   "name": z.string(),
+@@ -1983,6 +2003,7 @@ export const ReportMetadataResponseSchema: z.ZodType<Wire.ReportMetadataResponse
+   "exportFormats": z.array(z.string()).optional(),
+   "defaultSort": ContractReportSortSchema.optional(),
+   "availableFields": z.array(ContractFieldTreeNodeSchema),
++  "drillDown": ContractReportDrillDownSchema.optional(),
+ }))
+ 
+ export const ResolveRefsRequestSchema: z.ZodType<Wire.ResolveRefsRequest> = z.lazy(() => z.strictObject({
+diff --git a/frontend/lib/report-cell.ts b/frontend/lib/report-cell.ts
+new file mode 100644
+index 00000000..77cf5909
+--- /dev/null
++++ b/frontend/lib/report-cell.ts
+@@ -0,0 +1,45 @@
++import { buildEntityUrlByRoute } from "@/lib/entity-url"
++import type { JsonObject } from "@/lib/json-value"
++import { formatReportMoney } from "@/lib/report-money"
++import { refPagePath } from "@/lib/report-ref"
++import { pairSchema } from "@/lib/schemas/filters"
++import type { ReportColumnDef } from "@/types/report-meta"
++
++const quantityFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 })
++
++/** The text of a report cell; an amount reads its currency from the row. */
++export function formatReportCell<T>(value: T, col: ReportColumnDef, row?: object): string {
++    if (value === undefined || value === null) return "—"
++
++    switch (col.type) {
++        case "money": return row ? formatReportMoney(row, col) : "—"
++        case "quantity": {
++            // Quantities arrive as exact decimal text ("1.25") and stay exact.
++            const text = String(value)
++            return /^-?\d+(\.\d+)?$/.test(text) ? quantityFormat.format(text as `${number}`) : text
++        }
++        case "boolean":
++            return value ? "✓" : "—"
++        case "date":
++            if (typeof value === "string") {
++                const d = new Date(value)
++                return isNaN(d.getTime()) ? value : d.toLocaleDateString("ru-RU")
++            }
++            return String(value)
++        default:
++            return String(value)
++    }
++}
++
++/** The page of the object a reference cell names, if it has one. */
++export function reportCellPage(row: JsonObject, col: ReportColumnDef): string | undefined {
++    if (col.type === "typed_ref") {
++        const pair = pairSchema.safeParse(row[col.key]).data
++        const target = col.allowedRefTypes?.find(option => option.name === pair?.refType)
++        return pair && target && (target.category === "catalog" || target.category === "document")
++            ? buildEntityUrlByRoute(target.route, target.category, pair.refId) : undefined
++    }
++    if (col.type !== "reference") return undefined
++    const id = row[col.refIdKey ?? ""]
++    return refPagePath(col.refRoute, typeof id === "string" ? id : undefined, col.refCategory)
++}
+diff --git a/frontend/lib/schemas/report-metadata.ts b/frontend/lib/schemas/report-metadata.ts
+index 4d0a1bd7..92223915 100644
+--- a/frontend/lib/schemas/report-metadata.ts
++++ b/frontend/lib/schemas/report-metadata.ts
+@@ -1,7 +1,7 @@
+ import { z } from "zod"
+-import { jsonValueSchema } from "@/lib/json-value"
++import { jsonObjectSchema, jsonValueSchema } from "@/lib/json-value"
+ import type { FieldTreeNode, ReportMeta } from "@/types/report-meta"
+-import type { ReportMetadataResponse } from "@/types/generated/http-contracts"
++import type { ReportDrillDownResponse, ReportMetadataResponse } from "@/types/generated/http-contracts"
+ 
+ const allowedRefTypes = z.array(z.object({name:z.string(), label:z.string(), category:z.enum(["catalog","document"]), route:z.string()})).optional()
+ const moneySources = z.object({ amountType: z.literal("raw").optional(), currencyId: z.string().min(1), currencyCode: z.string().min(1), decimalPlaces: z.string().min(1) })
+@@ -13,18 +13,27 @@ const fieldTreeNode: z.ZodType<FieldTreeNode> = z.lazy(() => z.object({
+     path: ["refPresentation"], message: "Не задано поле представления ссылки",
+ }))
+ 
++const columnSchema = z.object({
++    key: z.string(), label: z.string(), type: z.enum(["string", "quantity", "money", "date", "typed_ref", "reference", "boolean"]), money: moneySources.optional(),
++    align: z.enum(["left", "center", "right"]).optional(), sortable: z.boolean().optional(), defaultHidden: z.boolean().optional(),
++    format: z.enum(["number", "currency", "percent"]).optional(), refIdKey: z.string().optional(), refRoute: z.string().optional(), refCategory: z.enum(["catalog", "document"]).optional(), allowedRefTypes,
++})
++
+ // Empty metadata collections are omitted by Go JSON v2. Normalize them before
+ // the UI reads defaults, grouping or totals; closed controls still use enums.
+ export const reportMetadataSchema = z.object({
+     key: z.string(), name: z.string(), description: z.string().optional(),
+     filters: z.array(z.object({ key: z.string(), type: z.enum(["date", "period", "reference", "boolean", "enum", "string"]), label: z.string(), required: z.boolean().optional(), ref: z.string().optional(), multi: z.boolean().optional(), default: jsonValueSchema.optional() })),
+-    columns: z.array(z.object({
+-        key: z.string(), label: z.string(), type: z.enum(["string", "quantity", "money", "date", "typed_ref", "reference", "boolean"]), money: moneySources.optional(),
+-        align: z.enum(["left", "center", "right"]).optional(), sortable: z.boolean().optional(), defaultHidden: z.boolean().optional(),
+-        format: z.enum(["number", "currency", "percent"]).optional(), refIdKey: z.string().optional(), refRoute: z.string().optional(), refCategory: z.enum(["catalog", "document"]).optional(), allowedRefTypes,
+-    })),
++    columns: z.array(columnSchema),
+     groupBy: z.array(z.object({ key: z.string(), label: z.string(), defaultActive: z.boolean().optional() })).default([]),
+     totals: z.array(z.object({ column: z.string(), func: z.enum(["sum", "count", "avg", "min", "max"]), label: z.string().optional(), money: moneySources.optional() })).default([]),
+     exportFormats: z.array(z.string()).default([]),
+     defaultSort: z.object({ column: z.string(), direction: z.enum(["asc", "desc"]) }).optional(), availableFields: z.array(fieldTreeNode),
++    drillDown: z.object({ columns: z.array(z.string()), dimensions: z.array(z.string()) }).optional(),
+ }) satisfies z.ZodType<ReportMeta> & z.ZodType<ReportMetadataResponse>
++
++/** The movements behind a sum of a register report. */
++export const reportDrillDownSchema = z.object({
++    columns: z.array(columnSchema), items: z.array(jsonObjectSchema), totalItems: z.int().nonnegative(), total: z.string(), version: z.string(),
++}) satisfies z.ZodType<ReportDrillDownResponse>
++export type ReportDrillDown = z.infer<typeof reportDrillDownSchema>
+diff --git a/frontend/tests/trade-register-reports.spec.ts b/frontend/tests/trade-register-reports.spec.ts
+index 7debaacb..79e5c63d 100644
+--- a/frontend/tests/trade-register-reports.spec.ts
++++ b/frontend/tests/trade-register-reports.spec.ts
+@@ -21,6 +21,7 @@ const metadata: JsonObject = {
+   groupBy: [{ key: "item_id", label: "Номенклатура" }, { key: "customer_order_id", label: "Заказ покупателя" }],
+   totals: [{ column: "quantity_receipt", func: "sum" }, { column: "quantity_closing", func: "sum" }],
+   exportFormats: ["csv", "xlsx"],
++  drillDown: { columns: ["quantity_receipt", "quantity_closing"], dimensions: ["item_id", "customer_order_id"] },
+   availableFields: [
+     { key: "item_id", name: "item_id", label: "Номенклатура", type: "ref", kind: "dimension", refRoute: "item", refCategory: "catalog", refPresentation: "name" },
+     { key: "customer_order_id", name: "customer_order_id", label: "Заказ покупателя", type: "ref", kind: "dimension", refRoute: "customer-order", refCategory: "document", refPresentation: "number" },
+@@ -105,3 +106,145 @@ test("a register report shows presentations and exact quantities and opens the o
+   // The development server compiles the document page on first use.
+   await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${ids.adjustment}$`), { timeout: 30_000 })
+ })
++
++// The server's answer to a drill-down: 250 movements in two pages.
++const movementColumns = jsonObjectSchema.array().parse([
++  { key: "period", label: "Период", type: "date" },
++  { key: "recorder", label: "Регистратор", type: "typed_ref", allowedRefTypes: [{ name: "GoodsReceipt", label: "Поступление товаров", category: "document", route: "goods-receipt" }] },
++  { key: "warehouse_id__name", label: "Склад", type: "reference", refIdKey: "warehouse_id", refRoute: "warehouse", refCategory: "catalog" },
++  { key: "quantity_receipt", label: "Количество: приход", type: "quantity", align: "right" },
++])
++const movement = (number: number) => ({
++  period: "2026-02-10T09:00:00Z", warehouse_id: ids.network, warehouse_id__name: "Основной склад", quantity_receipt: "0.04",
++  recorder: { refType: "GoodsReceipt", refId: ids.adjustment }, recorderDisplay: { id: ids.adjustment, typeLabel: "Поступление товаров", name: `Поступление товаров ПТ-${number}` },
++})
++
++async function setupDrillDown(page: Page, answer: (offset: number) => JsonObject = offset => ({
++  columns: movementColumns, items: Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => movement(offset + i + 1)), totalItems: 250, total: "10", version: "1",
++}), routes: () => Promise<void> = async () => {}) {
++  const queries: JsonObject[] = []
++  const drills: JsonObject[] = []
++  await setup(page, [`report:${reportKey}:read`], body => { queries.push(body) })
++  await page.route(`**${reportPath}/drilldown`, async route => {
++    const body = jsonObjectSchema.parse(route.request().postDataJSON())
++    drills.push(body)
++    return json(route, answer(Number(body.offset)))
++  })
++  await routes()
++  await page.goto(`/reports/${reportKey}?f.from_date=2026-02-01&f.to_date=2026-02-28`)
++  const receipt = page.getByRole("row").filter({ hasText: "Масло 5W-30" }).getByRole("button", { name: "10", exact: true })
++  await expect(receipt).toBeVisible()
++  return { queries, drills, receipt }
++}
++
++test("a sum opens the movements of the report as it was formed, page by page", async ({ page }) => {
++  const { queries, drills, receipt } = await setupDrillDown(page)
++  // The filters are edited, but the report is not formed again.
++  const from = page.locator("div").filter({ hasText: /^Начало периода$/ }).getByRole("textbox")
++  await from.fill("15.02.2026")
++  await from.press("Tab")
++  await expect(from).toHaveValue("15.02.2026")
++
++  await receipt.click()
++  await expect(page.getByRole("dialog")).toHaveCount(0)
++  await receipt.dblclick()
++  const sheet = page.getByRole("dialog", { name: "Количество: приход" })
++  await expect(sheet).toContainText("Номенклатура: Масло 5W-30 · Заказ покупателя: ЗК-020 · Начало периода: 01.02.2026 · Конец периода: 28.02.2026")
++  await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
++  await expect(sheet.getByText("Итого: 10")).toBeVisible()
++  expect(drills).toEqual([{ query: queries[0], column: "quantity_receipt", row: { item_id: ids.token, customer_order_id: ids.adjustment }, offset: 0 }])
++  expect(jsonObjectSchema.parse(drills[0].query).filters).toEqual({ from_date: "2026-02-01", to_date: "2026-02-28" })
++
++  const first = sheet.getByRole("row").nth(1)
++  await expect(first).toContainText("Поступление товаров ПТ-1")
++  await expect(first).toContainText("0,04")
++  await expect(first.getByRole("link", { name: "Основной склад" })).toHaveAttribute("href", new RegExp(`${ids.network}$`))
++  await expect(first.getByRole("link", { name: "Поступление товаров ПТ-1" })).toHaveAttribute("href", `/documents/goods-receipts/${ids.adjustment}`)
++  await expect(first).toBeInViewport({ ratio: 1 })
++
++  await sheet.getByRole("button", { name: "Показать ещё" }).click()
++  await expect(sheet.getByText("Показано 250 из 250")).toBeVisible()
++  await expect(sheet.getByRole("row")).toHaveCount(251)
++  await expect(sheet.getByRole("button", { name: "Показать ещё" })).toHaveCount(0)
++  expect(drills.map(body => body.offset)).toEqual([0, 200])
++  await expect(sheet.getByRole("alert")).toHaveCount(0)
++})
++
++test("movements open and close from the keyboard", async ({ page }) => {
++  const { receipt } = await setupDrillDown(page)
++  await receipt.focus()
++  await page.keyboard.press("Enter")
++  await expect(page.getByRole("dialog", { name: "Количество: приход" })).toBeVisible()
++  await page.keyboard.press("Escape")
++  await expect(page.getByRole("dialog")).toHaveCount(0)
++  await expect(receipt).toBeFocused()
++})
++
++test("movements written after the report was formed are told", async ({ page }) => {
++  let total = "10", version = "1"
++  const { drills, receipt } = await setupDrillDown(page, offset => ({
++    columns: movementColumns, items: Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => movement(offset + i + 1)), totalItems: 250, total, version,
++  }))
++  await receipt.dblclick()
++  const sheet = page.getByRole("dialog")
++  await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
++  await expect(sheet.getByRole("alert")).toHaveCount(0)
++  total = "12"
++  version = "2"
++  await sheet.getByRole("button", { name: "Показать ещё" }).click()
++  await expect(sheet.getByRole("alert")).toContainText("В отчёте 10: движения изменились")
++  await expect(sheet.getByText("Итого: 12")).toBeVisible()
++  await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
++  expect(drills.map(body => body.offset)).toEqual([0, 200, 0])
++})
++
++test("a refused drill-down shows the reason", async ({ page }) => {
++  const { receipt } = await setupDrillDown(page)
++  const reason = "Добавьте в отчёт колонку «Организация»: без неё эту строку не отличить от других"
++  await page.route(`**${reportPath}/drilldown`, route => route.fulfill({ status: 400, json: { code: "VALIDATION_ERROR", message: reason } }))
++  await receipt.dblclick()
++  await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(reason)
++})
++
++test("a sum of a report grouped by the server tells its group", async ({ page }) => {
++  const item = { ...rows[0], warehouse_id: ids.network, warehouse_id__name: "Основной склад" }
++  const { drills } = await setupDrillDown(page, undefined, async () => {
++    await page.route(`**${reportPath}/metadata`, route => json(route, {
++      ...metadata,
++      groupBy: [{ key: "warehouse_id", label: "Склад", defaultActive: true }],
++      drillDown: { columns: ["quantity_receipt", "quantity_closing"], dimensions: ["item_id", "customer_order_id", "warehouse_id"] },
++    }))
++    await page.route(`**${reportPath}`, route => json(route, { items: Array.from({ length: 5001 }, () => rows[0]), totalItems: 5001, truncated: false }))
++    await page.route(`**${reportPath}/grouped?**`, route => json(route, { rows: [{ kind: "group", label: "Основной склад", count: 1, totals: {} }, { kind: "data", item }], totalItems: 1 }))
++  })
++  const sum = page.getByRole("button", { name: "10", exact: true })
++  await expect(sum).toBeVisible()
++  // The rows on the page stay those of the first grouping until the next answer.
++  let regroup = () => {}
++  await page.route(`**${reportPath}/grouped`, async route => {
++    await new Promise<void>(resolve => { regroup = resolve })
++    await json(route, { rows: [{ kind: "data", item: rows[0] }], totalItems: 1 })
++  })
++  await page.getByRole("button", { name: "Группировка" }).click()
++  await page.getByRole("menuitemcheckbox", { name: "Склад" }).click()
++  await page.keyboard.press("Escape")
++  await sum.dblclick()
++  await expect(page.getByRole("dialog").getByText("Показано 200 из 250")).toBeVisible()
++  expect(jsonObjectSchema.parse(drills[0].query).select).toEqual(["item_id.name", "item_id", "customer_order_id.number", "customer_order_id", "quantity_receipt", "quantity_closing", "warehouse_id"])
++  expect(drills[0].row).toEqual({ item_id: ids.token, customer_order_id: ids.adjustment, warehouse_id: ids.network })
++  const group = page.locator("tr.cursor-pointer").filter({ hasText: "Основной склад" })
++  await expect(group).toHaveCount(1)
++  regroup()
++  await expect(group).toHaveCount(0)
++  await page.getByRole("dialog").getByRole("button", { name: "Показать ещё" }).click()
++  await expect(page.getByRole("dialog").getByText("Показано 250 из 250")).toBeVisible()
++  expect(drills).toEqual([drills[0], { ...drills[0], offset: 200 }])
++})
++
++test("only a sum the report was formed with opens movements", async ({ page }) => {
++  const { receipt } = await setupDrillDown(page, undefined, async () => { await page.route(`**${reportPath}`, route => json(route, {
++    items: rows.map(({ item_id, item_id__name, quantity_receipt }) => ({ item_id, item_id__name, quantity_receipt })), totalItems: 2, truncated: false,
++  })) })
++  await expect(page.getByRole("row").filter({ hasText: "Масло 5W-30" }).getByRole("button")).toHaveCount(1)
++  await expect(receipt).toBeVisible()
++})
+diff --git a/frontend/tests/unit/report-cell.spec.ts b/frontend/tests/unit/report-cell.spec.ts
+new file mode 100644
+index 00000000..d83ce673
+--- /dev/null
++++ b/frontend/tests/unit/report-cell.spec.ts
+@@ -0,0 +1,14 @@
++import { expect, test } from "@playwright/test"
++import { formatReportCell } from "../../lib/report-cell"
++
++const column = { key: "quantity", label: "Количество", type: "quantity" as const }
++const plain = (value: string | number | null) => formatReportCell(value, column).replace(/\s/g, " ")
++
++test("a quantity keeps every digit of its decimal text", () => {
++  expect(plain("900000000000000.0001")).toBe("900 000 000 000 000,0001")
++  expect(plain("900000000000000")).toBe("900 000 000 000 000")
++  expect(plain("-1.25")).toBe("-1,25")
++  expect(plain(0)).toBe("0")
++  expect(plain("—")).toBe("—")
++  expect(plain(null)).toBe("—")
++})
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index 611e20d7..0a49dd82 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -334,6 +334,11 @@ export type ContractReportColumn = {
+   "refCategory"?: string
+ }
+ 
++export type ContractReportDrillDown = {
++  "columns": Array<string>
++  "dimensions": Array<string>
++}
++
+ export type ContractReportFilter = {
+   "key": string
+   "type": string
+@@ -1968,6 +1973,21 @@ export type ReportDisplayRow = {
+   "totals"?: Record<string, JsonValue>
+ }
+ 
++export type ReportDrillDownRequest = {
++  "query"?: DatasetQueryRequest
++  "column"?: string
++  "row"?: Record<string, JsonValue>
++  "offset"?: number
++}
++
++export type ReportDrillDownResponse = {
++  "columns": Array<ContractReportColumn>
++  "items": Array<Record<string, JsonValue>>
++  "totalItems": number
++  "total": string
++  "version": string
++}
++
+ export type ReportMetadataResponse = {
+   "key": string
+   "name": string
+@@ -1979,6 +1999,7 @@ export type ReportMetadataResponse = {
+   "exportFormats"?: Array<string>
+   "defaultSort"?: ContractReportSort
+   "availableFields": Array<ContractFieldTreeNode>
++  "drillDown"?: ContractReportDrillDown
+ }
+ 
+ export type ResolveRefsRequest = {
+diff --git a/frontend/types/report-meta.ts b/frontend/types/report-meta.ts
+index de4b4d24..4d5c4f47 100644
+--- a/frontend/types/report-meta.ts
++++ b/frontend/types/report-meta.ts
+@@ -22,6 +22,8 @@ export interface ReportMeta {
+   defaultSort?: ReportSortDef
+   /** Auto-discovery tree of selectable fields (from Query Engine). */
+   availableFields: FieldTreeNode[]
++  /** The columns whose sums open their movements and the keys that tell a row from the others. */
++  drillDown?: { columns: string[]; dimensions: string[] }
+ }
+ 
+ /** Node in the field selection tree for the Report Builder UI. */
+diff --git a/internal/domain/reports/contract/types.go b/internal/domain/reports/contract/types.go
+index 37534690..4d644ce1 100644
+--- a/internal/domain/reports/contract/types.go
++++ b/internal/domain/reports/contract/types.go
+@@ -28,6 +28,17 @@ type ReportMeta struct {
+ 	// Built by compiler.BuildFieldTree() from Dataset + metadata.Registry.
+ 	// Root nodes are dataset fields; children are referenced entity attributes.
+ 	AvailableFields []FieldTreeNode `json:"availableFields"`
++
++	// DrillDown is set when a sum of the report opens the movements it is
++	// made of.
++	DrillDown *ReportDrillDown `json:"drillDown,omitempty"`
++}
++
++// ReportDrillDown names the columns with such sums and the keys of the
++// dimensions that tell a row from the others.
++type ReportDrillDown struct {
++	Columns    []string `json:"columns"`
++	Dimensions []string `json:"dimensions"`
+ }
+ 
+ // FieldTreeNode describes a node in the field selection tree for the Report Builder UI.
+diff --git a/internal/domain/reports/registerreport/registerreport.go b/internal/domain/reports/registerreport/registerreport.go
+index 177ad6d4..a65be3fd 100644
+--- a/internal/domain/reports/registerreport/registerreport.go
++++ b/internal/domain/reports/registerreport/registerreport.go
+@@ -23,8 +23,10 @@ type Register interface {
+ 
+ // Dataset declares the report key named name over the view of reg: its
+ // permission is report:<key>:read, its only source the view, its fields and
+-// parameters those of Fields and Filters. A configuration may hide, rename
+-// or drop fields of the result before it registers it.
++// parameters those of Fields and Filters. A sum of the report opens the
++// movements it is made of, under the same permission; set Movements to nil to
++// forbid that. A configuration may hide, rename or drop fields of the result
++// before it registers it.
+ func Dataset(key, name string, reg Register, view schema.RegisterView) *schema.Dataset {
+ 	s := reg.Schema()
+ 	ds := &schema.Dataset{
+@@ -37,6 +39,8 @@ func Dataset(key, name string, reg Register, view schema.RegisterView) *schema.D
+ 	}
+ 	if view == schema.ViewMovements {
+ 		ds.DefaultSort = &schema.SortDef{Column: schema.ColumnPeriod, Direction: "desc"}
++	} else {
++		ds.Movements = Dataset(key, name, reg, schema.ViewMovements)
+ 	}
+ 	return ds
+ }
+diff --git a/internal/domain/reports/schema/types.go b/internal/domain/reports/schema/types.go
+index 8ccc7995..35113ce4 100644
+--- a/internal/domain/reports/schema/types.go
++++ b/internal/domain/reports/schema/types.go
+@@ -158,6 +158,10 @@ type Dataset struct {
+ 	// ExecutorKey names an optional custom query builder for complex datasets.
+ 	// If empty, the Query Compiler selects from the "base" source.
+ 	ExecutorKey string `json:"-"`
++
++	// Movements are the movements behind the sums of a register view: with
++	// them set, a sum of the report opens the movements it is made of.
++	Movements *Dataset `json:"-"`
+ }
+ 
+ // FilterDef describes a dataset-level filter parameter (not a column).
+diff --git a/internal/infrastructure/http/contracts/system.go b/internal/infrastructure/http/contracts/system.go
+index 49ab3ac4..a751b048 100644
+--- a/internal/infrastructure/http/contracts/system.go
++++ b/internal/infrastructure/http/contracts/system.go
+@@ -6,6 +6,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/userpref"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+ )
+ 
+ func systemContracts() []Contract {
+@@ -40,6 +41,8 @@ func systemContracts() []Contract {
+ 		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
+ 		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
+ 		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
++		Request[compiler.DrillDownRequest]("ReportDrillDownRequest"),
++		Response[compiler.DrillDownResponse]("ReportDrillDownResponse"),
+ 	}
+ }
+ 
+@@ -85,6 +88,7 @@ func systemRoutes() []RouteContract {
+ 	add("GET", "/reports/:dataset/metadata", "", "ReportMetadataResponse")
+ 	add("POST", "/reports/:dataset", "DatasetQueryRequest", "DatasetQueryResponse")
+ 	add("POST", "/reports/:dataset/grouped", "DatasetQueryRequest", "GroupedReportResponse")
++	add("POST", "/reports/:dataset/drilldown", "ReportDrillDownRequest", "ReportDrillDownResponse")
+ 	add("GET", "/reports/:dataset/variants", "", "VariantListResponse")
+ 	add("POST", "/reports/variants", "CreateVariantRequest", "VariantResponse")
+ 	add("PUT", "/reports/variants/:id", "UpdateVariantRequest", "StatusResponse")
+diff --git a/internal/infrastructure/http/v1/handlers/dataset_handler.go b/internal/infrastructure/http/v1/handlers/dataset_handler.go
+index 40318fe8..6ba54436 100644
+--- a/internal/infrastructure/http/v1/handlers/dataset_handler.go
++++ b/internal/infrastructure/http/v1/handlers/dataset_handler.go
+@@ -74,6 +74,29 @@ func (h *DatasetReportHandler) HandleExecute(datasetKey string) gin.HandlerFunc
+ 	}
+ }
+ 
++// HandleDrillDown serves POST /reports/{key}/drilldown → the movements behind
++// a sum of a register report.
++func (h *DatasetReportHandler) HandleDrillDown(datasetKey string) gin.HandlerFunc {
++	return func(c *gin.Context) {
++		ctx := c.Request.Context()
++
++		var req compiler.DrillDownRequest
++		if err := jsoncodec.DecodeRequestPreserveNumbers(c.Request.Body, &req); err != nil {
++			h.Error(c, apperror.NewInvalidRequest(err))
++			return
++		}
++		if !bindDatasetKey(c, &req.Query, datasetKey) {
++			return
++		}
++		result, err := h.compiler.DrillDown(h.compiler.WithReader(ctx), req)
++		if err != nil {
++			h.Error(c, err)
++			return
++		}
++		c.JSON(http.StatusOK, result)
++	}
++}
++
+ // HandleExport returns a gin.HandlerFunc that serves POST /reports/{key}/export.
+ func (h *DatasetReportHandler) HandleExport(datasetKey string) gin.HandlerFunc {
+ 	return func(c *gin.Context) {
+diff --git a/internal/infrastructure/http/v1/report_drilldown_integration_test.go b/internal/infrastructure/http/v1/report_drilldown_integration_test.go
+new file mode 100644
+index 00000000..79cf0d96
+--- /dev/null
++++ b/internal/infrastructure/http/v1/report_drilldown_integration_test.go
+@@ -0,0 +1,70 @@
++//go:build integration
++
++package v1
++
++import (
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/reporttest"
++)
++
++// TestReportDrillDownRoute: the route reads the report as the page formed it
++// and answers with its errors.
++func TestReportDrillDownRoute(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	gin.SetMode(gin.TestMode)
++	permissions := reporttest.RegisterPermissions
++	router := gin.New()
++	router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
++		set := map[string]struct{}{}
++		for _, permission := range permissions {
++			set[permission] = struct{}{}
++		}
++		c.Set("permissions_set", set)
++		c.Request = c.Request.WithContext(r.Context(permissions...))
++		c.Next()
++	})
++	mountDatasetReports(router.Group("/reports"), r.Compiler, nil, r.Compiler.AllDatasets())
++	post := func(body string) (int, map[string]any) {
++		t.Helper()
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/reports/debts-balances_and_turnovers/drilldown", strings.NewReader(body)))
++		var answer map[string]any
++		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer), w.Body.String())
++		return w.Code, answer
++	}
++	query := `"query":{"select":["lot","quantity_closing"],"filters":{"from_date":"2026-02-01","to_date":"2026-02-28"}}`
++
++	status, answer := post(`{` + query + `,"column":"quantity_closing","row":{"lot":"L1"}}`)
++	require.Equal(t, http.StatusOK, status, answer)
++	require.Equal(t, "19", answer["total"])
++	require.EqualValues(t, 4, answer["totalItems"])
++	require.Len(t, answer["items"], 4)
++
++	status, answer = post(`{` + query + `,"column":"quantity_closing"}`)
++	require.Equal(t, http.StatusBadRequest, status)
++	require.Contains(t, answer["message"], "Партия")
++	status, _ = post(`{` + query + `,"column":"quantity_closing","row":{"lot":"L4"}}`)
++	require.Equal(t, http.StatusConflict, status)
++	status, _ = post(`{"query":{"dataset":"debts-balances"},"column":"quantity","row":{}}`)
++	require.Equal(t, http.StatusBadRequest, status)
++
++	for _, denied := range []string{"register:debts:read", "report:debts-balances_and_turnovers:read"} {
++		permissions = nil
++		for _, permission := range reporttest.RegisterPermissions {
++			if permission != denied {
++				permissions = append(permissions, permission)
++			}
++		}
++		status, _ = post(`{` + query + `,"column":"quantity_closing","row":{"lot":"L1"}}`)
++		require.Equal(t, http.StatusForbidden, status, denied)
++	}
++}
+diff --git a/internal/infrastructure/http/v1/routes_documents.go b/internal/infrastructure/http/v1/routes_documents.go
+index a3f2b7b4..bd436038 100644
+--- a/internal/infrastructure/http/v1/routes_documents.go
++++ b/internal/infrastructure/http/v1/routes_documents.go
+@@ -252,6 +252,7 @@ func mountDatasetReports(group *gin.RouterGroup, comp *compiler.Compiler, reg *m
+ 		report.POST("", dsHandler.HandleExecute(ds.Key))
+ 		report.POST("/export", dsHandler.HandleExport(ds.Key))
+ 		report.POST("/grouped", dsHandler.HandleGrouped(ds.Key))
++		report.POST("/drilldown", dsHandler.HandleDrillDown(ds.Key))
+ 	}
+ }
+ 
+diff --git a/internal/infrastructure/readpolicy/register.go b/internal/infrastructure/readpolicy/register.go
+index 7330ed49..d20de1a3 100644
+--- a/internal/infrastructure/readpolicy/register.go
++++ b/internal/infrastructure/readpolicy/register.go
+@@ -137,7 +137,7 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
+ 	kind := func(t entity.RecordType) string { return fmt.Sprintf("r.record_type = '%s'", t) }
+ 
+ 	if view == schema.ViewMovements {
+-		columns = append(columns, "r.period", "r.recorder_type", "r.recorder_id")
++		columns = append(columns, "r.line_id", "r.period", "r.recorder_type", "r.recorder_id")
+ 		if meta.Balances {
+ 			columns = append(columns, "r.record_type")
+ 		}
+diff --git a/internal/infrastructure/reporting/compiler/accounting_integration_test.go b/internal/infrastructure/reporting/compiler/accounting_integration_test.go
+index fa334d3c..37811da4 100644
+--- a/internal/infrastructure/reporting/compiler/accounting_integration_test.go
++++ b/internal/infrastructure/reporting/compiler/accounting_integration_test.go
+@@ -125,7 +125,8 @@ func TestAccountingRegisterAmounts(t *testing.T) {
+ 	c := metadata.Inspect(currency.Currency{}, "Currency", metadata.TypeCatalog)
+ 	c.Key, c.TableName, c.ReadPermission, c.ReadModel = "currency", "cat_currencies", "currency:read", currency.Currency{}
+ 	meta.Register(c)
+-	meta.Register(registermeta.Describe(reg.Schema(), nil))
++	meta.Register(metadata.EntityDef{Name: "Invoice", Key: "invoice", Type: metadata.TypeDocument, TableName: "doc_invoice", ReadPermission: "invoice:read"})
++	meta.Register(registermeta.Describe(reg.Schema(), []string{"Invoice"}))
+ 	engine, err := security.NewPolicyEngine()
+ 	require.NoError(t, err)
+ 	t.Cleanup(engine.Stop)
+@@ -174,6 +175,19 @@ func TestAccountingRegisterAmounts(t *testing.T) {
+ 	require.NoError(t, err)
+ 	require.Len(t, result.Items, 1)
+ 	require.Equal(t, "150500", result.Items[0]["accounted_closing"])
++	reconcile := func(cells int) {
++		t.Helper()
++		for _, q := range []compiler.QueryRequest{
++			query, both,
++			{Dataset: "values", Select: []string{"amount"}},
++			{Dataset: "periods", Select: []string{"accounted_receipt", "accounted_closing"}},
++			{Dataset: "periods", Select: []string{"amount_closing", "accounted_closing"}},
++			{Dataset: "turnovers", Select: []string{"accounted_turnover"}},
++		} {
++			require.GreaterOrEqual(t, requireReconciled(t, reports, ctx, q), cells)
++		}
++	}
++	reconcile(1)
+ 	restricted := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"valued:read": {AllowedFields: []string{"*", "-accounting_currency_id"}}})
+ 	_, err = reports.Execute(restricted, query)
+ 	requireCode(t, err, 403)
+@@ -200,6 +214,7 @@ func TestAccountingRegisterAmounts(t *testing.T) {
+ 		totals[row["accounting_currency_code"].(string)] = row["accounted"]
+ 	}
+ 	require.Equal(t, map[string]any{"ZZC": "150500", "ZZA": "123"}, totals)
++	reconcile(2)
+ 	require.NoError(t, reg.ReverseMovements(ctx, doc, 2))
+ 	result, err = reports.Execute(ctx, query)
+ 	require.NoError(t, err)
+diff --git a/internal/infrastructure/reporting/compiler/compiler.go b/internal/infrastructure/reporting/compiler/compiler.go
+index 08770133..6d7174ef 100644
+--- a/internal/infrastructure/reporting/compiler/compiler.go
++++ b/internal/infrastructure/reporting/compiler/compiler.go
+@@ -219,7 +219,10 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
+ 	if !ok {
+ 		return squirrel.SelectBuilder{}, apperror.NewNotFound("dataset", req.Dataset)
+ 	}
++	return c.buildQuery(ctx, ds, req)
++}
+ 
++func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req QueryRequest) (squirrel.SelectBuilder, error) {
+ 	if c.reads == nil {
+ 		return squirrel.SelectBuilder{}, apperror.NewForbidden("report authorization service is unavailable")
+ 	}
+@@ -434,8 +437,12 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
+ 		return nil, err
+ 	}
+ 
++	return c.run(ctx, c.datasets[req.Dataset], req, qb)
++}
++
++// run reads the rows of qb, the query of req over ds.
++func (c *Compiler) run(ctx context.Context, ds *schema.Dataset, req QueryRequest, qb squirrel.SelectBuilder) (*QueryResult, error) {
+ 	// Resolve selected output types before acquiring a database connection.
+-	ds := c.datasets[req.Dataset]
+ 	outputs := newResolver(c.registry, ds, MaxJoinDepth)
+ 	paths := req.Select
+ 	if len(paths) == 0 {
+diff --git a/internal/infrastructure/reporting/compiler/drilldown.go b/internal/infrastructure/reporting/compiler/drilldown.go
+new file mode 100644
+index 00000000..973f1a56
+--- /dev/null
++++ b/internal/infrastructure/reporting/compiler/drilldown.go
+@@ -0,0 +1,389 @@
++package compiler
++
++import (
++	"context"
++	"fmt"
++	"slices"
++	"strings"
++	"time"
++
++	"github.com/Masterminds/squirrel"
++	"github.com/jackc/pgx/v5"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/metadata"
++)
++
++// DrillDownPage is how many movements one drill-down request returns.
++const DrillDownPage = 200
++
++// DrillDownRequest asks for the movements behind a sum of a register report.
++type DrillDownRequest struct {
++	// Query is the report as it was formed.
++	Query QueryRequest `json:"query"`
++	// Column is the key of the sum.
++	Column string `json:"column"`
++	// Row is the dimensions of the sum's row.
++	Row    map[string]any `json:"row"`
++	Offset int            `json:"offset,omitzero"`
++}
++
++// DrillDownResponse is a page of the movements, the latest first, and the sum
++// of all of them, in the units of the report's column.
++type DrillDownResponse struct {
++	Columns    []reportcontract.ReportColumn `json:"columns"`
++	Items      []map[string]any              `json:"items"`
++	TotalItems int                           `json:"totalItems"`
++	Total      string                        `json:"total"`
++	// Version changes when any of the movements does: pages of different
++	// versions do not follow each other.
++	Version string `json:"version"`
++}
++
++// registerSum is a sum of a register view: the part of the resource it holds
++// and the columns of the movements it is made of.
++type registerSum struct {
++	resource metadata.RegisterField
++	part     schema.ResourcePart
++	columns  []string
++}
++
++// registerSumOf finds the sum the report ds shows in the column key.
++func registerSumOf(meta *metadata.RegisterMeta, ds *schema.Dataset, key string) (registerSum, bool) {
++	field := ds.FindField(key)
++	if field == nil || field.Kind != schema.FieldMeasure {
++		return registerSum{}, false
++	}
++	for _, r := range meta.Resources {
++		for _, c := range schema.ViewResourceColumns(ds.Sources[0].View, meta.Balances, r.Column) {
++			if c.Name != field.Name {
++				continue
++			}
++			sum := registerSum{resource: r, part: c.Part}
++			for _, m := range schema.ViewResourceColumns(schema.ViewMovements, meta.Balances, r.Column) {
++				// A register of balances has signed sums: receipts and expenses.
++				oneKind := c.Part == schema.PartReceipt || c.Part == schema.PartExpense
++				if !meta.Balances || (m.Part != schema.PartValue && (!oneKind || m.Part == c.Part)) {
++					sum.columns = append(sum.columns, m.Name)
++				}
++			}
++			return sum, true
++		}
++	}
++	return registerSum{}, false
++}
++
++// expression is the sum over the movements m.
++func (s registerSum) expression(balances bool) string {
++	if len(s.columns) == 2 && balances {
++		return "SUM(m." + s.columns[0] + " - m." + s.columns[1] + ")"
++	}
++	return "SUM(m." + s.columns[0] + ")"
++}
++
++// drillDownMeta names the sums of ds whose movements the reader may see; nil
++// when there are none.
++func drillDownMeta(reg *metadata.Registry, ds *schema.Dataset) *reportcontract.ReportDrillDown {
++	if ds.Movements == nil || reg == nil {
++		return nil
++	}
++	def, ok := reg.Get(ds.Sources[0].Entity)
++	if !ok || def.Register == nil {
++		return nil
++	}
++	register := def.Register
++	meta := &reportcontract.ReportDrillDown{Dimensions: []string{}}
++	for _, f := range ds.Fields {
++		if _, dimension := register.Dimension(f.Name); dimension {
++			meta.Dimensions = append(meta.Dimensions, f.OutputName())
++			continue
++		}
++		sum, ok := registerSumOf(register, ds, f.OutputName())
++		if ok && !slices.ContainsFunc(sum.columns, func(column string) bool { return ds.Movements.FindField(column) == nil }) {
++			meta.Columns = append(meta.Columns, f.OutputName())
++		}
++	}
++	if len(meta.Columns) == 0 {
++		return nil
++	}
++	return meta
++}
++
++// DrillDown reads the movements behind a sum of a register report. It first
++// runs the report for the sum's row, so the reader's rights, the filters and
++// the row itself are those of the report. The movements are then read within
++// the bounds the view sums them in, so their sum is the cell.
++func (c *Compiler) DrillDown(ctx context.Context, req DrillDownRequest) (*DrillDownResponse, error) {
++	ctx, err := c.fieldOptions.Bind(ctx)
++	if err != nil {
++		return nil, err
++	}
++	ds, ok := c.datasets[req.Query.Dataset]
++	if !ok {
++		return nil, apperror.NewNotFound("dataset", req.Query.Dataset)
++	}
++	report := req.Query
++	report.Limit, report.Offset = 0, 0
++	if len(report.Select) == 0 {
++		report.Select = c.defaultSelect(ctx, ds)
++	}
++	// Refuses what the report itself would, before anything else is told.
++	if _, err := c.buildQuery(ctx, ds, report); err != nil {
++		return nil, err
++	}
++	if ds.Movements == nil || len(report.GroupBy) > 0 {
++		// A grouped query adds up rows of the report: its sums are not cells.
++		return nil, apperror.NewValidation("У этого отчёта нет расшифровки")
++	}
++	def, ok := c.registry.Get(ds.Sources[0].Entity)
++	if !ok || def.Register == nil {
++		return nil, apperror.NewInternal(fmt.Errorf("report %s has no register", ds.Key))
++	}
++	register := def.Register
++	sum, ok := registerSumOf(register, ds, req.Column)
++	if !ok || !slices.Contains(report.Select, req.Column) {
++		return nil, apperror.NewValidation("В отчёте нет такой суммы").WithDetail("field", req.Column)
++	}
++	selected, err := moneyProjectionFields(ds, report.Select)
++	if err != nil {
++		return nil, err
++	}
++	view, err := c.registerQuery(ctx, ds, report, selected)
++	if err != nil {
++		return nil, err
++	}
++	read := readDimensions(register, ds.Sources[0].View, view.Columns)
++	inReport, behind, err := rowFilters(ds, read, req)
++	if err != nil {
++		return nil, err
++	}
++	report.AdvancedFilters = slices.Concat(report.AdvancedFilters, inReport)
++	cell, err := c.buildQuery(ctx, ds, report)
++	if err != nil {
++		return nil, err
++	}
++
++	query := QueryRequest{Dataset: ds.Key, Filters: map[string]any{}, Limit: DrillDownPage, AdvancedFilters: behind}
++	from, to := sumBounds(ds.Sources[0].View, sum.part, view)
++	for key, bound := range map[string]time.Time{schema.ParamFromDate: from, schema.ParamToDate: to} {
++		if !bound.IsZero() {
++			query.Filters[key] = bound.Format(time.RFC3339Nano)
++		}
++	}
++	// A movement without the resource is no part of its sum.
++	amount := sum.resource.Column
++	if len(sum.columns) == 1 {
++		amount = sum.columns[0]
++	}
++	query.AdvancedFilters = append(query.AdvancedFilters, filter.Item{Field: amount, Operator: filter.NotEqual, Value: "0"})
++	query.Select = c.movementSelect(ctx, ds, read, sum)
++	movements, err := c.buildQuery(ctx, ds.Movements, query)
++	if err != nil {
++		return nil, err
++	}
++	movements = movements.Column("base." + columnLineID).RemoveLimit()
++	if sum.part == schema.PartOpening && view.From.IsZero() {
++		// The view has no opening balance without a start.
++		movements = movements.Where("FALSE")
++	}
++	page := squirrel.Select("*").FromSelect(movements, "m").Limit(DrillDownPage).Offset(uint64(max(req.Offset, 0))).PlaceholderFormat(squirrel.Dollar)
++	if slices.Contains(query.Select, schema.ColumnPeriod) {
++		page = page.OrderBy("m." + schema.ColumnPeriod + " DESC")
++	}
++	page = page.OrderBy("m." + columnLineID)
++	totals := squirrel.Select("COUNT(*)", "COALESCE("+sum.expression(register.Balances)+", 0)", "COALESCE(SUM(hashtextextended(ROW(m.*)::text, 0)), 0)::text").
++		FromSelect(movements, "m").PlaceholderFormat(squirrel.Dollar)
++
++	response := &DrillDownResponse{}
++	options := postgres.DefaultTxOptions()
++	options.IsolationLevel, options.AccessMode = pgx.RepeatableRead, pgx.ReadOnly
++	err = postgres.MustGetTxManager(ctx).RunInTransactionWithOptions(ctx, options, func(ctx context.Context) error {
++		rows, err := c.run(ctx, ds, report, cell)
++		if err != nil {
++			return err
++		}
++		if len(rows.Items) != 1 {
++			return apperror.NewConflict("Этой строки в отчёте больше нет. Сформируйте отчёт заново")
++		}
++		result, err := c.run(ctx, ds.Movements, query, page)
++		if err != nil {
++			return err
++		}
++		response.Items = result.Items
++		for _, item := range response.Items {
++			delete(item, columnLineID)
++		}
++		return c.readTotals(ctx, totals, sum, response)
++	})
++	if err != nil {
++		return nil, err
++	}
++	response.Columns, err = c.movementColumns(ctx, ds.Movements, query.Select)
++	return response, err
++}
++
++// columnLineID identifies a movement in ViewMovements; a report never shows it.
++const columnLineID = "line_id"
++
++// sumBounds is the period [from, to) of the movements the part sums when the
++// view is read for q.
++func sumBounds(view schema.RegisterView, part schema.ResourcePart, q readpolicy.RegisterQuery) (from, to time.Time) {
++	switch {
++	case part == schema.PartOpening:
++		return time.Time{}, q.From
++	case part == schema.PartClosing || view == schema.ViewBalances:
++		return time.Time{}, q.To
++	}
++	return q.From, q.To
++}
++
++// reportField is the field the report ds reads the view's column by.
++func reportField(ds *schema.Dataset, column string) *schema.Field {
++	i := slices.IndexFunc(ds.Fields, func(f schema.Field) bool { return f.Name == column })
++	if i < 0 {
++		return nil
++	}
++	return &ds.Fields[i]
++}
++
++// readDimensions are the dimensions the view groups its rows by when it reads
++// columns: an amount and the units of a currency are read per currency.
++func readDimensions(register *metadata.RegisterMeta, view schema.RegisterView, columns []string) []metadata.RegisterField {
++	read := func(column string) bool { return slices.Contains(columns, column) }
++	return slices.DeleteFunc(slices.Clone(register.Dimensions), func(d metadata.RegisterField) bool {
++		code, decimals := schema.CurrencyUnitColumns(d.Column)
++		units := d.Type == metadata.RegisterRef && (read(code) || read(decimals))
++		return !read(d.Column) && !units && !slices.ContainsFunc(register.Resources, func(r metadata.RegisterField) bool {
++			return r.Currency == d.Column && slices.ContainsFunc(schema.ViewResourceColumns(view, register.Balances, r.Column), func(c schema.ResourceColumn) bool { return read(c.Name) })
++		})
++	})
++}
++
++// rowFilters pin every dimension the report's rows are told apart by to its
++// value in the row, or to the one value the report is filtered by. Without
++// either the row is one of several that look the same. inReport finds the row
++// in the report, behind its movements.
++func rowFilters(ds *schema.Dataset, read []metadata.RegisterField, req DrillDownRequest) (inReport, behind []filter.Item, err error) {
++	for _, d := range read {
++		field := reportField(ds, d.Column)
++		if field == nil {
++			return nil, nil, apperror.NewInternal(fmt.Errorf("report %s has no field %s", ds.Key, d.Column))
++		}
++		item := filter.Item{Field: field.OutputName(), Operator: filter.Equal}
++		value, shown := req.Row[item.Field]
++		// A field that only filters the report is in none of its rows.
++		shown = shown && !field.FilterOnly
++		if !shown {
++			if value, shown = filteredValue(req.Query, item.Field); !shown {
++				advice := "Добавьте в отчёт колонку «%s»: без неё эту строку не отличить от других"
++				if field.FilterOnly {
++					advice = "Отберите отчёт по одному значению поля «%s»: сейчас эту строку не отличить от других"
++				}
++				return nil, nil, apperror.NewValidation(fmt.Sprintf(advice, field.Label)).WithDetail("field", item.Field)
++			}
++			behind = append(behind, filter.Item{Field: d.Column, Operator: filter.Equal, Value: value})
++			continue
++		}
++		if item.Value = value; value == nil {
++			item.Operator = filter.IsNull
++		}
++		inReport = append(inReport, item)
++		item.Field = d.Column
++		behind = append(behind, item)
++	}
++	return inReport, behind, nil
++}
++
++// filteredValue is the one value the report is filtered by in the field key.
++func filteredValue(query QueryRequest, key string) (any, bool) {
++	one := func(value any) (any, bool) {
++		if list, ok := value.([]any); ok {
++			if len(list) != 1 {
++				return nil, false
++			}
++			return list[0], true
++		}
++		return value, value != nil
++	}
++	for _, f := range query.AdvancedFilters {
++		if f.Field == key && (f.Operator == filter.Equal || f.Operator == filter.InList) {
++			if value, ok := one(f.Value); ok {
++				return value, true
++			}
++		}
++	}
++	return one(query.Filters[key])
++}
++
++// movementSelect is what a movement shows: when and what wrote it, the
++// dimensions the report folded, if the report offers them to the reader, with
++// the identity of each reference, and its part of the sum.
++func (c *Compiler) movementSelect(ctx context.Context, ds *schema.Dataset, read []metadata.RegisterField, sum registerSum) []string {
++	var paths []string
++	offered := c.readableDataset(ctx, ds).Fields
++	for _, path := range c.defaultSelect(ctx, ds.Movements) {
++		root, _, reference := strings.Cut(path, ".")
++		field := ds.Movements.FindField(root)
++		if field.Kind != schema.FieldDimension || root == schema.ColumnRecordType {
++			continue
++		}
++		if root != schema.ColumnPeriod && root != schema.ColumnRecorder {
++			if !slices.ContainsFunc(offered, func(f schema.Field) bool { return f.Name == root && !f.Hidden && !f.FilterOnly }) ||
++				slices.ContainsFunc(read, func(d metadata.RegisterField) bool { return d.Column == root }) {
++				continue
++			}
++		}
++		if reference {
++			paths = append(paths, root)
++		}
++		paths = append(paths, path)
++	}
++	return append(paths, sum.columns...)
++}
++
++// movementColumns describe the selected paths, in their order.
++func (c *Compiler) movementColumns(ctx context.Context, ds *schema.Dataset, selected []string) ([]reportcontract.ReportColumn, error) {
++	meta, err := c.readableMeta(ctx, ds)
++	if err != nil {
++		return nil, err
++	}
++	columns := []reportcontract.ReportColumn{}
++	for _, path := range selected {
++		key := strings.ReplaceAll(path, ".", "__")
++		if i := slices.IndexFunc(meta.Columns, func(column reportcontract.ReportColumn) bool { return column.Key == key }); i >= 0 {
++			columns = append(columns, meta.Columns[i])
++		}
++	}
++	return columns, nil
++}
++
++func (c *Compiler) readTotals(ctx context.Context, qb squirrel.SelectBuilder, sum registerSum, response *DrillDownResponse) error {
++	query, args, err := qb.ToSql()
++	if err != nil {
++		return apperror.NewInternal(fmt.Errorf("build drill-down totals: %w", err))
++	}
++	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, query, args...)
++	if err != nil {
++		return apperror.NewInternal(fmt.Errorf("read drill-down totals: %w", err))
++	}
++	values, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) ([]any, error) { return row.Values() })
++	if err != nil {
++		return apperror.NewInternal(fmt.Errorf("read drill-down totals: %w", err))
++	}
++	count, _ := values[0].(int64)
++	response.TotalItems = int(count)
++	response.Version, _ = values[2].(string)
++	normalize := normalizeQuantity
++	if sum.resource.Type == metadata.RegisterAmount {
++		normalize = normalizeMoney
++	}
++	if response.Total, err = normalize(values[1]); err != nil {
++		return apperror.NewInternal(fmt.Errorf("drill-down total: %w", err))
++	}
++	return nil
++}
+diff --git a/internal/infrastructure/reporting/compiler/drilldown_integration_test.go b/internal/infrastructure/reporting/compiler/drilldown_integration_test.go
+new file mode 100644
+index 00000000..f4e66f3b
+--- /dev/null
++++ b/internal/infrastructure/reporting/compiler/drilldown_integration_test.go
+@@ -0,0 +1,453 @@
++//go:build integration
++
++package compiler_test
++
++import (
++	"context"
++	"fmt"
++	"slices"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/shopspring/decimal"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
++	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/reporttest"
++)
++
++// drillRow is the dimensions of a report's row as a client sends them back.
++func drillRow(t *testing.T, c *compiler.Compiler, ctx context.Context, dataset string, item map[string]any) map[string]any {
++	t.Helper()
++	meta, err := c.ReadableMeta(ctx, dataset)
++	require.NoError(t, err)
++	require.NotNil(t, meta.DrillDown, dataset)
++	row := map[string]any{}
++	for _, key := range meta.DrillDown.Dimensions {
++		if value, ok := item[key]; ok {
++			row[key] = value
++		}
++	}
++	text, err := json.Marshal(row)
++	require.NoError(t, err)
++	row = map[string]any{}
++	require.NoError(t, json.Unmarshal(text, &row))
++	return row
++}
++
++// requireReconciled drills into every sum of every row of the report q and
++// compares the cell with the movements: their total and the sum of the pages.
++func requireReconciled(t *testing.T, c *compiler.Compiler, ctx context.Context, q compiler.QueryRequest) int {
++	t.Helper()
++	meta, err := c.ReadableMeta(ctx, q.Dataset)
++	require.NoError(t, err)
++	report, err := c.Execute(ctx, q)
++	require.NoError(t, err)
++	require.NotEmpty(t, report.Items)
++	cells := 0
++	for _, item := range report.Items {
++		for _, column := range meta.DrillDown.Columns {
++			cell, shown := item[column]
++			if !shown {
++				continue
++			}
++			cells++
++			name := fmt.Sprintf("%s %s of %v", q.Dataset, column, item)
++			result, err := c.DrillDown(ctx, compiler.DrillDownRequest{Query: q, Column: column, Row: drillRow(t, c, ctx, q.Dataset, item)})
++			require.NoError(t, err, name)
++			require.Equal(t, cell, result.Total, name)
++			require.Len(t, result.Items, result.TotalItems, name)
++			require.NotEmpty(t, result.Columns, name)
++			for _, movement := range result.Items {
++				require.False(t, sumOf(t, []map[string]any{movement}, column).IsZero(), "%s: %v is no part of the sum", name, movement)
++			}
++			require.True(t, sumOf(t, result.Items, column).Equal(decimal.RequireFromString(result.Total)), "%s: %v", name, result.Items)
++		}
++	}
++	return cells
++}
++
++// sumOf adds up the parts the movements have in the sum of column.
++func sumOf(t *testing.T, items []map[string]any, column string) decimal.Decimal {
++	t.Helper()
++	resource, _, _ := strings.Cut(column, "_")
++	total := decimal.Zero
++	for _, item := range items {
++		for key, sign := range map[string]int64{resource: 1, resource + "_receipt": 1, resource + "_expense": -1} {
++			text, ok := item[key].(string)
++			if !ok {
++				continue
++			}
++			if column == resource+"_expense" {
++				sign = 1
++			}
++			total = total.Add(decimal.RequireFromString(text).Mul(decimal.NewFromInt(sign)))
++		}
++	}
++	return total
++}
++
++func insertDebt(t *testing.T, r reporttest.Registers, period time.Time, kind string, org id.ID, lot string, currency id.ID, quantity, amount int64) {
++	t.Helper()
++	_, err := r.DB.Pool.Exec(context.Background(), `INSERT INTO reg_report_debts_movements(line_id, recorder_id, recorder_type, recorder_version, period, record_type, created_at,
++		organization_id, lot, basis_type, basis_id, currency_id, quantity, amount) VALUES(gen_random_uuid(),$1,'Invoice',1,$2,$3,now(),$4,$5,'Invoice',$1,$6,$7,$8)`,
++		r.Invoice, period, kind, org, lot, currency, quantity, amount)
++	require.NoError(t, err)
++}
++
++// TestDrillDownReconcilesWithTheCell: every sum of every view equals the
++// movements it opens, whatever the period, the filters and the columns.
++func TestDrillDownReconcilesWithTheCell(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	ctx := r.Context()
++	eur := id.New()
++	_, err := r.DB.Pool.Exec(context.Background(), `INSERT INTO report_currency VALUES($1,'EUR',2)`, eur)
++	require.NoError(t, err)
++	insertDebt(t, r, time.Date(2026, 2, 10, 9, 0, 0, 0, time.UTC), "expense", r.OrgA, "L1", eur, 20000, 900)
++	insertDebt(t, r, time.Date(2026, 2, 10, 9, 0, 0, 0, time.UTC), "receipt", r.OrgB, "", r.USD, 10000, 100)
++
++	periods := map[string]map[string]any{
++		"month":         {schema.ParamFromDate: "2026-02-01", schema.ParamToDate: "2026-02-28"},
++		"no start":      {schema.ParamToDate: "2026-02-28"},
++		"no end":        {schema.ParamFromDate: "2026-02-01"},
++		"open":          {},
++		"exact moments": {schema.ParamFromDate: "2026-01-31T21:30:00Z", schema.ParamToDate: "2026-02-28T20:59:59.999999Z"},
++	}
++	dates := map[string]map[string]any{
++		"current":        {},
++		"day":            {schema.ParamAsOfDate: "2026-02-28"},
++		"exact movement": {schema.ParamAsOfDate: "2026-01-31T21:30:00Z"},
++		"a moment later": {schema.ParamAsOfDate: "2026-02-28T20:59:59.999999Z"},
++	}
++	for view, parameters := range map[string]map[string]map[string]any{"balances": dates, "turnovers": periods, "balances_and_turnovers": periods} {
++		dataset := "debts-" + view
++		for name, filters := range parameters {
++			t.Run(view+"/"+name, func(t *testing.T) {
++				var quantities, all []string
++				meta, err := r.Compiler.ReadableMeta(ctx, dataset)
++				require.NoError(t, err)
++				// What the page selects by default: a presentation with its ID.
++				var shown []string
++				for _, column := range meta.Columns {
++					if column.RefIdKey != "" && column.RefIdKey != column.Key {
++						shown = append(shown, column.RefIdKey)
++					}
++					shown = append(shown, strings.ReplaceAll(column.Key, "__", "."))
++				}
++				for _, column := range meta.DrillDown.Columns {
++					all = append(all, column)
++					if column[:3] == "qua" {
++						quantities = append(quantities, column)
++					}
++				}
++				for _, q := range []compiler.QueryRequest{
++					{Select: shown},
++					{Select: append([]string{"lot"}, quantities...)},
++					{Select: append([]string{"lot"}, all...)},
++					{Select: quantities},
++					{Select: append([]string{"organization_id", "basis"}, all...)},
++					{Select: append([]string{"organization_id.name", "organization_id"}, quantities...), AdvancedFilters: []filter.Item{{Field: "organization_id.name", Operator: filter.Contains, Value: "A"}}},
++					{Select: append([]string{"lot"}, quantities...), AdvancedFilters: []filter.Item{{Field: "organization_id", Operator: filter.Equal, Value: r.OrgA.String()}}},
++					{Select: append([]string{"lot"}, quantities...), AdvancedFilters: []filter.Item{{Field: "organization_id", Operator: filter.InList, Value: []any{r.OrgA.String()}}}},
++					{Select: append([]string{"lot"}, quantities...), OrderBy: "lot"},
++					{Select: append([]string{"lot", "basis"}, quantities...), AdvancedFilters: []filter.Item{{Field: quantities[0], Operator: filter.GreaterOrEqual, Value: "0"}}},
++				} {
++					q.Dataset, q.Filters = dataset, filters
++					require.Positive(t, requireReconciled(t, r.Compiler, ctx, q))
++				}
++				for _, value := range []any{r.OrgA.String(), []any{r.OrgA.String()}} {
++					q := compiler.QueryRequest{Dataset: dataset, Select: append([]string{"lot"}, quantities...), Filters: map[string]any{"organization_id": value}}
++					for key, bound := range filters {
++						q.Filters[key] = bound
++					}
++					require.Positive(t, requireReconciled(t, r.Compiler, ctx, q))
++				}
++			})
++		}
++	}
++	t.Run("a register of turnovers", func(t *testing.T) {
++		require.Equal(t, 2, requireReconciled(t, r.Compiler, ctx, compiler.QueryRequest{Dataset: "sold-turnovers", Select: []string{"lot", "quantity_turnover"}, Filters: periods["month"]}))
++	})
++}
++
++// TestDrillDownRefusesAnAmbiguousRow: a row the request does not tell from
++// the others is refused, not answered with the movements of all of them.
++func TestDrillDownRefusesAnAmbiguousRow(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	q := february("balances_and_turnovers", "quantity_closing")
++	drill := func(q compiler.QueryRequest, column string, row map[string]any) error {
++		_, err := r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: q, Column: column, Row: row})
++		return err
++	}
++	require.NoError(t, drill(q, "quantity_closing", map[string]any{"lot": "L1"}))
++	requireCode(t, drill(q, "quantity_closing", nil), 400)
++
++	several := q
++	several.AdvancedFilters = []filter.Item{{Field: "organization_id", Operator: filter.InList, Value: []any{r.OrgA.String(), r.OrgB.String()}}}
++	err := drill(several, "quantity_closing", map[string]any{"lot": "L1"})
++	requireCode(t, err, 400)
++	require.ErrorContains(t, err, "Организация")
++	require.NoError(t, drill(several, "quantity_closing", map[string]any{"lot": "L1", "organization_id": r.OrgB.String()}))
++
++	requireCode(t, drill(q, "amount_closing", map[string]any{"lot": "L1", "currency_id": r.USD.String()}), 400) // a sum the report does not show
++	requireCode(t, drill(february("balances_and_turnovers", "amount_closing"), "amount_closing", map[string]any{"lot": "L1"}), 400)
++	requireCode(t, drill(q, "lot", map[string]any{"lot": "L1"}), 400)
++	requireCode(t, drill(q, "unknown", map[string]any{"lot": "L1"}), 400)
++	requireCode(t, drill(compiler.QueryRequest{Dataset: "debts-movements", Select: []string{"quantity_receipt"}}, "quantity_receipt", nil), 400)
++	grouped := q
++	grouped.GroupBy = []string{"lot"}
++	requireCode(t, drill(grouped, "quantity_closing", map[string]any{"lot": "L1"}), 400)
++	requireCode(t, drill(compiler.QueryRequest{Dataset: "unknown"}, "quantity_closing", nil), 404)
++	q.Filters = map[string]any{"unknown": "1"}
++	requireCode(t, drill(q, "quantity_closing", map[string]any{"lot": "L1"}), 400)
++}
++
++// TestDrillDownAnswersOnlyForTheReportsRows: a row the report does not hold,
++// by its filters, the reader's rules or the movements written since, is told
++// to be gone, whatever its movements are.
++func TestDrillDownAnswersOnlyForTheReportsRows(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	eur := id.New()
++	_, err := r.DB.Pool.Exec(context.Background(), `INSERT INTO report_currency VALUES($1,'EUR',2)`, eur)
++	require.NoError(t, err)
++	insertDebt(t, r, time.Date(2026, 2, 10, 9, 0, 0, 0, time.UTC), "receipt", r.OrgA, "L6", eur, 10000, 900)
++	insertDebt(t, r, time.Date(2026, 2, 10, 9, 0, 0, 0, time.UTC), "receipt", r.OrgA, "L6", r.USD, 10000, 100)
++	q := february("turnovers", "quantity_receipt", "organization_id")
++	drill := func(ctx context.Context, q compiler.QueryRequest, column string, row map[string]any) error {
++		_, err := r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{Query: q, Column: column, Row: row})
++		return err
++	}
++	b := map[string]any{"lot": "L1", "organization_id": r.OrgB.String()}
++	require.NoError(t, drill(r.Context(), q, "quantity_receipt", b))
++	for name, item := range map[string]filter.Item{
++		"dimension":    {Field: "organization_id", Operator: filter.Equal, Value: r.OrgA.String()},
++		"presentation": {Field: "organization_id.name", Operator: filter.Contains, Value: "A"},
++		"sum":          {Field: "quantity_receipt", Operator: filter.Greater, Value: "7"},
++	} {
++		filtered := q
++		filtered.AdvancedFilters = []filter.Item{item}
++		err := drill(r.Context(), filtered, "quantity_receipt", b)
++		require.Error(t, err, name)
++		requireCode(t, err, 409)
++	}
++	requireCode(t, drill(r.Context(), q, "quantity_receipt", map[string]any{"lot": "L4", "organization_id": r.OrgA.String()}), 409)
++
++	money := february("turnovers", "amount_receipt")
++	noEuro := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("currency", "doc.isoCode == 'EUR'", "deny")})
++	require.NoError(t, drill(r.Context(), money, "amount_receipt", map[string]any{"lot": "L6", "currency_id": eur.String()}))
++	requireCode(t, drill(noEuro, money, "amount_receipt", map[string]any{"lot": "L6", "currency_id": eur.String()}), 409)
++	require.Positive(t, requireReconciled(t, r.Compiler, noEuro, money))
++	require.Positive(t, requireReconciled(t, r.Compiler, noEuro, february("turnovers", "quantity_receipt")))
++
++	// A filter by an amount splits the rows by its currency.
++	split := february("turnovers", "quantity_receipt")
++	split.AdvancedFilters = []filter.Item{{Field: "amount_receipt", Operator: filter.Greater, Value: "0"}}
++	requireCode(t, drill(r.Context(), split, "quantity_receipt", map[string]any{"lot": "L6"}), 400)
++	split.Select = append(split.Select, "currency_id")
++	require.Positive(t, requireReconciled(t, r.Compiler, r.Context(), split))
++}
++
++// TestDrillDownFollowsTheReader: the movements are read under the same
++// rights as the report.
++func TestDrillDownFollowsTheReader(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	q := february("balances_and_turnovers", "quantity_opening", "quantity_receipt", "quantity_expense", "quantity_closing")
++	drill := func(ctx context.Context, column string) (*compiler.DrillDownResponse, error) {
++		return r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{Query: q, Column: column, Row: map[string]any{"lot": "L1"}})
++	}
++	for _, permission := range []string{"register:debts:read", "report:debts-balances_and_turnovers:read"} {
++		_, err := drill(r.Context(withoutPermission(permission)...), "quantity_closing")
++		requireCode(t, err, 403)
++		// Neither the zero opening nor a missing dimension is told instead.
++		_, err = r.Compiler.DrillDown(r.Context(withoutPermission(permission)...), compiler.DrillDownRequest{
++			Query: compiler.QueryRequest{Dataset: q.Dataset, Select: q.Select}, Column: "quantity_opening"})
++		requireCode(t, err, 403)
++	}
++	_, err := drill(r.Context(withoutPermission("report:debts-movements:read")...), "quantity_closing")
++	require.NoError(t, err, "the movements belong to the report, not to another one")
++
++	onlyA := security.WithDataScope(r.Context(), &security.DataScope{Dimensions: map[string][]string{"organization": {r.OrgA.String()}}})
++	require.Positive(t, requireReconciled(t, r.Compiler, onlyA, q))
++	closing, err := drill(onlyA, "quantity_closing")
++	require.NoError(t, err)
++	require.Equal(t, "12", closing.Total, "organization B's movement is hidden")
++	require.Equal(t, 3, closing.TotalItems)
++
++	expenses := security.WithPolicyRules(r.Context(), []security.PolicyRule{readRule("debts", "doc.recordType == 'expense'", "deny")})
++	require.Positive(t, requireReconciled(t, r.Compiler, expenses, q))
++	closing, err = drill(expenses, "quantity_closing")
++	require.NoError(t, err)
++	require.Equal(t, "22", closing.Total)
++
++	hide := func(field string) context.Context {
++		return security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {EntityName: "debts", Action: "read", AllowedFields: []string{"*", "-" + field}}})
++	}
++	// A balance shows no kind of movements; its movements would.
++	_, err = drill(hide("record_type"), "quantity_closing")
++	requireCode(t, err, 403)
++	_, err = drill(hide("lot"), "quantity_closing")
++	requireCode(t, err, 403)
++	_, err = drill(hide("quantity"), "quantity_closing")
++	requireCode(t, err, 403)
++	meta, err := r.Compiler.ReadableMeta(hide("record_type"), q.Dataset)
++	require.NoError(t, err)
++	require.Nil(t, meta.DrillDown, "no sum opens movements the reader may not see")
++	meta, err = r.Compiler.ReadableMeta(hide("amount"), q.Dataset)
++	require.NoError(t, err)
++	require.Equal(t, []string{"quantity_opening", "quantity_receipt", "quantity_expense", "quantity_closing"}, meta.DrillDown.Columns)
++	closing, err = drill(hide("recorder"), "quantity_closing")
++	require.NoError(t, err)
++	require.False(t, slices.ContainsFunc(closing.Items, func(item map[string]any) bool { _, ok := item["recorder"]; return ok }))
++	closing, err = drill(hide("period"), "quantity_closing")
++	requireCode(t, err, 403)
++	require.Nil(t, closing)
++}
++
++// TestDrillDownPages: pages follow each other from the latest movement to the
++// earliest without a repeat or a gap, though all movements share a moment, and
++// each carries the total of all of them.
++func TestDrillDownPages(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	at := time.Date(2026, 2, 12, 9, 0, 0, 0, time.UTC)
++	const count = compiler.DrillDownPage*2 + 3
++	total := int64(0)
++	for i := range int64(count) {
++		insertDebt(t, r, at, "receipt", r.OrgA, "L9", r.USD, (i+1)*10000, 0)
++		total += i + 1
++	}
++	q := february("turnovers", "quantity_receipt")
++	var shown []string
++	for offset := 0; offset < count; offset += compiler.DrillDownPage {
++		page, err := r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: q, Column: "quantity_receipt", Row: map[string]any{"lot": "L9"}, Offset: offset})
++		require.NoError(t, err)
++		require.Equal(t, count, page.TotalItems)
++		require.Equal(t, decimal.NewFromInt(total).String(), page.Total)
++		require.LessOrEqual(t, len(page.Items), compiler.DrillDownPage)
++		for _, item := range page.Items {
++			shown = append(shown, item["quantity_receipt"].(string))
++		}
++	}
++	rows, err := r.DB.Pool.Query(context.Background(), `SELECT (quantity / 10000)::text FROM reg_report_debts_movements WHERE lot = 'L9' ORDER BY line_id`)
++	require.NoError(t, err)
++	byLine, err := pgx.CollectRows(rows, pgx.RowTo[string])
++	require.NoError(t, err)
++	require.Equal(t, byLine, shown, "the line orders movements of one moment")
++
++	latest, err := r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: february("balances_and_turnovers", "quantity_closing"), Column: "quantity_closing", Row: map[string]any{"lot": "L1"}})
++	require.NoError(t, err)
++	var periods []string
++	for _, item := range latest.Items {
++		periods = append(periods, item["period"].(string))
++	}
++	require.True(t, slices.IsSortedFunc(periods, func(a, b string) int {
++		x, _ := time.Parse(time.RFC3339, a)
++		y, _ := time.Parse(time.RFC3339, b)
++		return y.Compare(x)
++	}), "%v", periods)
++	var columns []string
++	for _, column := range latest.Columns {
++		columns = append(columns, column.Key)
++	}
++	require.Equal(t, []string{"period", "recorder", "organization_id__name", "basis", "currency_id__name", "quantity_receipt", "quantity_expense"}, columns,
++		"the dimensions the report folded are shown, the row's own are not")
++	require.NotNil(t, latest.Items[0]["recorderDisplay"])
++}
++
++// TestDrillDownPagesOfAChangedReport: a movement posted again, with the same
++// sum and the same number of movements, changes the version of the pages.
++func TestDrillDownPagesOfAChangedReport(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	drill := func() *compiler.DrillDownResponse {
++		result, err := r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: february("turnovers", "quantity_receipt"), Column: "quantity_receipt", Row: map[string]any{"lot": "L1"}})
++		require.NoError(t, err)
++		return result
++	}
++	before := drill()
++	require.Equal(t, before.Version, drill().Version)
++	for _, item := range before.Items {
++		require.NotContains(t, item, "line_id")
++	}
++	_, err := r.DB.Pool.Exec(context.Background(), `DELETE FROM reg_report_debts_movements WHERE lot = 'L1' AND organization_id = $1`, r.OrgB)
++	require.NoError(t, err)
++	insertDebt(t, r, time.Date(2026, 2, 15, 12, 0, 0, 0, reporttest.Moscow), "receipt", r.OrgB, "L1", r.USD, 70000, 700)
++	after := drill()
++	require.Equal(t, before.Items, after.Items, "only the line is new")
++	require.Equal(t, before.Total, after.Total)
++	require.NotEqual(t, before.Version, after.Version)
++}
++
++// TestDrillDownOfAChangedDataset: a configuration may rename the report's
++// fields and ask for more rights to read them.
++func TestDrillDownOfAChangedDataset(t *testing.T) {
++	r := reporttest.NewRegisters(t)
++	change := func(view, column string, with func(*schema.Field)) {
++		for _, ds := range r.Compiler.AllDatasets() {
++			for i := range ds.Fields {
++				if ds.Key == "debts-"+view && ds.Fields[i].Name == column {
++					with(&ds.Fields[i])
++				}
++			}
++		}
++	}
++	change("balances_and_turnovers", "quantity_closing", func(f *schema.Field) { f.Alias = "balance" })
++	change("balances_and_turnovers", "lot", func(f *schema.Field) { f.Alias = "batch" })
++	change("turnovers", "lot", func(f *schema.Field) {
++		f.Access = append(f.Access, schema.FieldAccess{Entity: "debts", Fields: []string{"amount"}})
++	})
++	change("turnovers", "basis", func(f *schema.Field) { f.FilterOnly = true })
++
++	renamed := february("balances_and_turnovers")
++	renamed.Select = []string{"batch", "balance"}
++	meta, err := r.Compiler.ReadableMeta(r.Context(), renamed.Dataset)
++	require.NoError(t, err)
++	require.Contains(t, meta.DrillDown.Columns, "balance")
++	require.Contains(t, meta.DrillDown.Dimensions, "batch")
++	result, err := r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: renamed, Column: "balance", Row: map[string]any{"batch": "L1"}})
++	require.NoError(t, err)
++	require.Equal(t, "19", result.Total)
++	renamed.Select, renamed.AdvancedFilters = []string{"balance"}, []filter.Item{{Field: "batch", Operator: filter.Equal, Value: "L1"}}
++	result, err = r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: renamed, Column: "balance"})
++	require.NoError(t, err)
++	require.Equal(t, "19", result.Total)
++
++	change("turnovers", "organization_id", func(f *schema.Field) { f.FilterOnly = true })
++	filtered := february("turnovers", "quantity_receipt")
++	filtered.Filters["organization_id"] = []any{r.OrgB.String()}
++	filtered.Select = []string{"quantity_receipt"}
++	for _, row := range []map[string]any{nil, {"organization_id": r.OrgA.String()}} {
++		result, err = r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: filtered, Column: "quantity_receipt", Row: row})
++		require.NoError(t, err)
++		require.Equal(t, "7", result.Total, "the report is filtered by organization B, whatever its row says")
++	}
++	filtered.Filters["organization_id"] = []any{r.OrgA.String(), r.OrgB.String()}
++	_, err = r.Compiler.DrillDown(r.Context(), compiler.DrillDownRequest{Query: filtered, Column: "quantity_receipt", Row: map[string]any{"organization_id": r.OrgA.String()}})
++	requireCode(t, err, 400)
++	require.ErrorContains(t, err, "Отберите отчёт по одному значению поля «Организация»")
++
++	q := compiler.DrillDownRequest{Query: february("turnovers"), Column: "quantity_receipt"}
++	q.Query.Select = []string{"quantity_receipt"}
++	shown := func(ctx context.Context) []string {
++		t.Helper()
++		result, err := r.Compiler.DrillDown(ctx, q)
++		require.NoError(t, err)
++		var keys []string
++		for _, column := range result.Columns {
++			keys = append(keys, column.Key)
++		}
++		for key := range result.Items[0] {
++			keys = append(keys, key)
++		}
++		return keys
++	}
++	require.Contains(t, shown(r.Context()), "lot")
++	require.NotContains(t, shown(r.Context()), "basis")
++	noAmount := security.WithFieldPolicies(r.Context(), map[string]*security.FieldPolicy{"debts:read": {EntityName: "debts", Action: "read", AllowedFields: []string{"*", "-amount"}}})
++	require.NotContains(t, shown(noAmount), "lot", "the report would not show it")
++}
+diff --git a/internal/infrastructure/reporting/compiler/meta_builder.go b/internal/infrastructure/reporting/compiler/meta_builder.go
+index 9ca1553b..452e07a3 100644
+--- a/internal/infrastructure/reporting/compiler/meta_builder.go
++++ b/internal/infrastructure/reporting/compiler/meta_builder.go
+@@ -142,6 +142,7 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
+ 
+ 	// Auto-Discovery: build field tree
+ 	meta.AvailableFields = BuildFieldTree(ds, reg, MaxJoinDepth)
++	meta.DrillDown = drillDownMeta(reg, ds)
+ 
+ 	return meta
+ }
+@@ -183,6 +184,10 @@ func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract
+ 	if !ok {
+ 		return reportcontract.ReportMeta{}, apperror.NewNotFound("report", key)
+ 	}
++	return c.readableMeta(ctx, ds)
++}
++
++func (c *Compiler) readableMeta(ctx context.Context, ds *schema.Dataset) (reportcontract.ReportMeta, error) {
+ 	if c.reads == nil {
+ 		return DatasetToMeta(ds, c.registry), nil
+ 	}
+@@ -238,6 +243,9 @@ func (c *Compiler) readableDataset(ctx context.Context, ds *schema.Dataset) *sch
+ 			visible.Filters = append(visible.Filters, param)
+ 		}
+ 	}
++	if ds.Movements != nil {
++		visible.Movements = c.readableDataset(ctx, ds.Movements)
++	}
+ 	if visible.DefaultSort != nil && visible.FindField(visible.DefaultSort.Column) == nil {
+ 		visible.DefaultSort = nil
+ 	}
+diff --git a/internal/infrastructure/reporting/compiler/typed_ref.go b/internal/infrastructure/reporting/compiler/typed_ref.go
+index 1f9f4068..85dcdae0 100644
+--- a/internal/infrastructure/reporting/compiler/typed_ref.go
++++ b/internal/infrastructure/reporting/compiler/typed_ref.go
+@@ -95,6 +95,13 @@ func BindDataset(reg *metadata.Registry, ds *schema.Dataset) *schema.Dataset {
+ 			fail("missing typed source field or logical access")
+ 		}
+ 	}
++	if ds.Movements != nil {
++		if bound == nil {
++			copyDS := *ds
++			bound = &copyDS
++		}
++		bound.Movements = BindDataset(reg, ds.Movements)
++	}
+ 	if bound != nil {
+ 		return bound
+ 	}

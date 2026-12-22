@@ -1,0 +1,1 @@
+{"ts": "2026-12-20T14:53:25+00:00", "agent": "astra", "call": "astra-design-1", "status": "ok", "seconds": 306, "input_tokens": 2820498, "cached_input_tokens": 2688288, "cache_write_input_tokens": 0, "output_tokens": 10366, "reasoning_output_tokens": 443}

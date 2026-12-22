@@ -1,0 +1,16 @@
+6:        	Error:      	Received unexpected error:
+7:        	            	read supplier hints: ERROR: column "tax_id" does not exist (SQLSTATE 42703)
+9:--- FAIL: TestReview2AIContextReadsTheSchema (1.23s)
+12:{"level":"error","ts":1797773864.152054,"caller":"middleware/error.go:36","msg":"request error","user_id":"01a293ac-2c21-7301-82fc-303966c9bb59","tenant_id":"01a293ac-2abd-7893-b985-0e6f8e68d42f","code":"VALIDATION_ERROR","cause":"json: cannot unmarshal JSO
+17:        	Error:      	Not equal: 
+18:        	            	expected: 201
+19:        	            	actual  : 400
+21:        	Messages:   	{"code":"VALIDATION_ERROR","message":"invalid request body","details":{}}
+22:--- FAIL: TestReview2OrderLineSurvivesSave (1.24s)
+29:        	Error:      	Not equal: 
+30:        	            	expected: uuid.UUID{0x1, 0xa2, 0x93, 0xac, 0x31, 0x86, 0x76, 0x87, 0xa5, 0xac, 0x1d, 0x77, 0x38, 0x31, 0x2e, 0xb2}
+31:        	            	actual  : uuid.UUID{0x1, 0xa2, 0x93, 0xac, 0x31, 0x86, 0x76, 0x83, 0x8d, 0xe5, 0xcc, 0xc4, 0x24, 0xcd, 0x3, 0xa4}
+34:        	            	--- Expected
+42:        	Messages:   	the first line is already shipped
+43:--- FAIL: TestReview2SecondShipmentTakesTheOtherLine (1.22s)
+49:--- PASS: TestReview2OffsetWithoutAdvance (1.77s)

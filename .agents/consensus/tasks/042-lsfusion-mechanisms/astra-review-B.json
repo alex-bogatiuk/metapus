@@ -1,0 +1,54 @@
+{
+  "verdict": "approve",
+  "summary": "Критерий 5 подтверждён для основных сценариев. TestStatusDurations проверяет возвраты, закрытие, возобновление и повторное закрытие. Scaffold проверяет первую запись сразу в закрытом статусе. Браузерный сценарий проверяет отображение на подготовленных ответах. Расчёт при нескольких возобновлениях и скрытой колонке корректен по коду. Closed, SDK 11.2.0 и trade 5.2.0 обоснованы. Все 20 файлов патча сверены с HEAD по содержимому и хешам, следов других срезов нет. Тесты не запускал.",
+  "remarks": [
+    {
+      "id": "B1",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "configurations/trade/domain/catalogs/order_state/model.go:41",
+      "remark": "Ни один новый тест не проверяет Closed на настоящей модели CustomerOrder. Если убрать оба флага из order_state.Values, тесты среза продолжат проходить. Именно эта связь привела к пропущенной ошибке прошлого раунда.",
+      "fix": "В тесте trade проверить customer_order.Definition.Statuses.Closed для всех четырёх статусов и согласованность с order_state.Status.Closed().",
+      "acceptance_criterion": "5 — остановка счётчика у выполненного и отменённого заказа."
+    },
+    {
+      "id": "B2",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/http/v1/document_status_test.go:12",
+      "remark": "Таблица покрывает одно возобновление. Нет проверки накопления нескольких закрытых интервалов и исключения каждого из них из workSeconds.",
+      "fix": "Добавить последовательность work → done → work → done → work с разными длительностями. Проверить обе суммы, visits 3 и 2, единственный ongoing и workSeconds.",
+      "acceptance_criterion": "5 — длительности и сводка при повторных возвратах."
+    },
+    {
+      "id": "B3",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/document_status.go:45",
+      "remark": "Ветка скрытого статуса возвращает пустые items и summary и нулевой workSeconds. Теста этого HTTP-контракта нет. Старое покрытие также указывало на непроверенную ветку FLS.",
+      "fix": "Добавить тест обработчика с разрешённым чтением документа и запрещённым чтением колонки статуса. Проверить HTTP 200, оба пустых массива и workSeconds = 0."
+    },
+    {
+      "id": "B4",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/trade/README.md:133",
+      "remark": "Документация публичного API базы после применения патча продолжит называть текущей версию 5.1.0 и уже устаревшую версию SDK 6.0.0.",
+      "fix": "Указать trade 5.2.0 и SDK 11.2.0, кратко описать признак закрытия статусов заказа."
+    },
+    {
+      "id": "B5",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/systems/document-statuses.md:45",
+      "remark": "Формулировки «Время в нём не идёт» и «Текущий статус считается до момента запроса и отмечен ongoing» неоднозначны. После возобновления закрытый интервал получает длительность и входит в totalSeconds. Текущий закрытый статус имеет ongoing=false и не имеет durationSeconds. Комментарий StatusValue.Closed тоже не уточняет, из какого итога исключается время.",
+      "fix": "Явно разделить текущий закрытый статус, завершённый закрытый интервал и исключение закрытых интервалов из workSeconds. Уточнить комментарий публичного поля и упомянуть метод StatusModel.Closed в CHANGELOG.",
+      "acceptance_criterion": "5 — однозначная семантика длительности закрытого статуса."
+    }
+  ]
+}

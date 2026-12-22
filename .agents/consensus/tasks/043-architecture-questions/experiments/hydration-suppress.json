@@ -1,0 +1,90 @@
+{
+ "variant": "suppress",
+ "path": "/login",
+ "count": 0,
+ "darkAtDCL": true,
+ "seen": [],
+ "dom": [
+  {
+   "attr": "",
+   "prop": "2OcWHy/cVv6K6L3cxDuHCg==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "2OcWHy/cVv6K6L3cxDuHCg==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "2OcWHy/cVv6K6L3cxDuHCg==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "2OcWHy/cVv6K6L3cxDuHCg==",
+   "inline": ""
+  }
+ ],
+ "html": "<head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/fonts/inter-latin.woff2\" as=\"font\" crossorigin=\"anonymous\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/fonts/inter-cyrillic.woff2\" as=\"font\" crossorigin=\"anonymous\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/app_globals_71f961d1.css\" nonce=\"2OcWHy/cVv6K6L3cxDuHCg==\" data-precedence=\"next_static/chunks/app_globals_71f961d1.css\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" nonce=\"2OcWHy/cVv6K6L3cxDuHCg==\" href=\"/_next/static/chunks/%5Bturbopack%5D_browser_dev_hmr-client_hmr-client_ts_d4360f68._.js\"/><script src=\"/_next/static/chunks/node_modules_next_dist_compiled_react-dom_1e674e59._.js\" async=\"\" nonce=\"2OcWHy/cVv6K6L3cxDuHCg==\"></script><script src=\"/_next/static/chunks/node_modules_next_dist_compiled_react-server-dom-turbopack_9212cca"
+}
+{
+ "variant": "suppress",
+ "path": "/",
+ "count": 0,
+ "darkAtDCL": true,
+ "seen": [],
+ "dom": [
+  {
+   "attr": "",
+   "prop": "XVs+40CzjXoPQJxffoRF7Q==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "XVs+40CzjXoPQJxffoRF7Q==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "XVs+40CzjXoPQJxffoRF7Q==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "XVs+40CzjXoPQJxffoRF7Q==",
+   "inline": ""
+  }
+ ],
+ "html": "<head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/fonts/inter-latin.woff2\" as=\"font\" crossorigin=\"anonymous\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/fonts/inter-cyrillic.woff2\" as=\"font\" crossorigin=\"anonymous\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/app_globals_71f961d1.css\" nonce=\"XVs+40CzjXoPQJxffoRF7Q==\" data-precedence=\"next_static/chunks/app_globals_71f961d1.css\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" nonce=\"XVs+40CzjXoPQJxffoRF7Q==\" href=\"/_next/static/chunks/%5Bturbopack%5D_browser_dev_hmr-client_hmr-client_ts_d4360f68._.js\"/><script src=\"/_next/static/chunks/node_modules_next_dist_compiled_react-dom_1e674e59._.js\" async=\"\" nonce=\"XVs+40CzjXoPQJxffoRF7Q==\"></script><script src=\"/_next/static/chunks/node_modules_next_dist_compiled_react-server-dom-turbopack_9212cca"
+}
+{
+ "variant": "suppress",
+ "path": "/documents/customer-orders/10000000-0000-4000-8000-000000000008",
+ "count": 0,
+ "darkAtDCL": true,
+ "seen": [],
+ "dom": [
+  {
+   "attr": "",
+   "prop": "Rm9gUJ+xh/QAHIiI7qO4zg==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "Rm9gUJ+xh/QAHIiI7qO4zg==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "Rm9gUJ+xh/QAHIiI7qO4zg==",
+   "inline": ""
+  },
+  {
+   "attr": "",
+   "prop": "Rm9gUJ+xh/QAHIiI7qO4zg==",
+   "inline": ""
+  }
+ ],
+ "html": "<head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/><link rel=\"preload\" href=\"/fonts/inter-latin.woff2\" as=\"font\" crossorigin=\"anonymous\" type=\"font/woff2\"/><link rel=\"preload\" href=\"/fonts/inter-cyrillic.woff2\" as=\"font\" crossorigin=\"anonymous\" type=\"font/woff2\"/><link rel=\"stylesheet\" href=\"/_next/static/chunks/app_globals_71f961d1.css\" nonce=\"Rm9gUJ+xh/QAHIiI7qO4zg==\" data-precedence=\"next_static/chunks/app_globals_71f961d1.css\"/><link rel=\"preload\" as=\"script\" fetchPriority=\"low\" nonce=\"Rm9gUJ+xh/QAHIiI7qO4zg==\" href=\"/_next/static/chunks/%5Bturbopack%5D_browser_dev_hmr-client_hmr-client_ts_d4360f68._.js\"/><script src=\"/_next/static/chunks/node_modules_next_dist_compiled_react-dom_1e674e59._.js\" async=\"\" nonce=\"Rm9gUJ+xh/QAHIiI7qO4zg==\"></script><script src=\"/_next/static/chunks/node_modules_next_dist_compiled_react-server-dom-turbopack_9212cca"
+}

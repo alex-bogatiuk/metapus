@@ -1,0 +1,60 @@
+//go:build integration
+
+package content_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/debt_offset"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/ai_import_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+)
+
+func TestReview2AIContextReadsTheSchema(t *testing.T) {
+	f := newStockFixture(t)
+	_, err := ai_import_repo.Reader{}.LoadContext(f.ctx)
+	require.NoError(t, err)
+}
+
+func TestReview2OrderLineSurvivesSave(t *testing.T) {
+	m := newMoney(t)
+	m.fundIssues(t)
+	b := m.documentBody(goods_issue.Definition, "TRACE")
+	b["goods"] = []map[string]any{{"itemId": m.oil, "quantity": 1, "amount": "1000", "orderLineId": id.New()}}
+	b["postImmediately"] = false
+	m.call(t, "POST", "/document/goods-issue", b, 201)
+}
+
+func TestReview2SecondShipmentTakesTheOtherLine(t *testing.T) {
+	f := newStockFixture(t)
+	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(10), Amount: 1000})))
+	order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2), Amount: 200}, customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(2), Amount: 1000})
+	require.NoError(t, f.post(order))
+	first := f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(2), Amount: 200, OrderLineID: &order.Goods[0].LineID})
+	first.CustomerOrderID = &order.ID
+	require.NoError(t, f.post(first))
+	next := &goods_issue.GoodsIssue{}
+	require.NoError(t, goods_issue.FromCustomerOrder(f.ctx, order, next))
+	require.Len(t, next.Goods, 1)
+	require.Equal(t, order.Goods[1].LineID, *next.Goods[0].OrderLineID, "the first line is already shipped")
+	require.EqualValues(t, 1000, next.Goods[0].Amount)
+}
+
+func TestReview2OffsetWithoutAdvance(t *testing.T) {
+	m := newMoney(t)
+	m.fundIssues(t)
+	b := m.documentBody(goods_issue.Definition, "INV")
+	b["goods"] = []map[string]any{{"itemId": m.oil, "quantity": 1, "amount": "1000"}}
+	base := m.open(t)
+	m.save(t, "goods-issue", b, true)
+	var doc, docType, due, dir string
+	var party id.ID
+	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT settlement_doc_id, settlement_doc_type, due_date, direction, counterparty_id FROM reg_payment_schedule_balances WHERE amount=1000 LIMIT 1").Scan(&doc, &docType, &due, &dir, &party))
+	t.Logf("fields: %+v", debt_offset.DebtOffset{})
+	t.Logf("open=%d doc=%s %s due=%s dir=%s", m.open(t)-base, docType, doc, due, dir)
+}

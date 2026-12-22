@@ -1,0 +1,121 @@
+//go:build integration
+
+package content_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/debt_offset"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/payment_schedule"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/warehouse_stock"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+)
+
+func TestReview3OffsetWithoutAdvanceIsRefused(t *testing.T) {
+	m := newMoney(t)
+	m.fundIssues(t)
+	b := m.documentBody(goods_issue.Definition, "INV")
+	b["goods"] = []map[string]any{{"itemId": m.oil, "quantity": 1, "amount": "1000"}}
+	base := m.open(t)
+	path := m.save(t, "goods-issue", b, true)
+	var due string
+	var party id.ID
+	key := path[len("/document/goods-issue/"):]
+	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT due_date, counterparty_id FROM reg_payment_schedule_balances WHERE settlement_doc_id=$1", key).Scan(&due, &party))
+	docID, err := id.Parse(key)
+	require.NoError(t, err)
+	offset := &debt_offset.DebtOffset{Document: entity.NewDocument(), OrganizationID: new(m.organization), CounterpartyID: party, Direction: payment_schedule.DirectionIn, CurrencyID: m.currency,
+		Lines: []debt_offset.OffsetLine{{LineID: id.New(), LineNo: 1, SettlementDoc: entity.TypedRef{Type: "GoodsIssue", ID: docID}, DueDate: due, Amount: 5000}}}
+	offset.Number, offset.Date = "ВЗ-1", time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	err = m.post(offset)
+	t.Logf("post err=%v schedule change=%d (invoice 1000, offset 5000, advance 0)", err, m.open(t)-base)
+	require.Error(t, err)
+}
+
+func TestReview3ConcurrentPaymentsKeepScheduleNonNegative(t *testing.T) {
+	m := newMoney(t)
+	m.fundIssues(t)
+	b := m.documentBody(goods_issue.Definition, "INV")
+	b["goods"] = []map[string]any{{"itemId": m.oil, "quantity": 1, "amount": "1000"}}
+	key := m.save(t, "goods-issue", b, true)[len("/document/goods-issue/"):]
+	// A posting of one payment waits on the schedule row while the other has
+	// already read the open balance.
+	tx, err := m.db.Pool.Begin(m.ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(m.ctx, "SELECT 1 FROM reg_payment_schedule_balances WHERE settlement_doc_id=$1 FOR UPDATE", key)
+	require.NoError(t, err)
+	var group sync.WaitGroup
+	for range 2 {
+		body := m.body("cash-receipt", "customer_payment", 700)
+		body["basis"] = map[string]any{"refType": "GoodsIssue", "refId": key}
+		body["postImmediately"] = true
+		group.Go(func() { m.call(t, "POST", "/document/cash-receipt", body, 201) })
+	}
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'").Scan(&waiting))
+		return waiting == 2
+	}, 10*time.Second, 20*time.Millisecond)
+	require.NoError(t, tx.Rollback(m.ctx))
+	group.Wait()
+	var open int
+	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT COALESCE(sum(amount),0) FROM reg_payment_schedule_balances WHERE settlement_doc_id=$1", key).Scan(&open))
+	require.GreaterOrEqual(t, open, 0)
+}
+
+func TestReview3DriftRebuild(t *testing.T) {
+	f := newStockFixture(t)
+	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(10), Amount: 1000})))
+	store := register_repo.NewAccumulationStore()
+	schema := warehouse_stock.Register.Schema()
+	_, err := f.db.Pool.Exec(f.ctx, "UPDATE "+schema.Table+"_balances SET quantity = quantity + 5")
+	require.NoError(t, err)
+	before, err := store.CheckBalancesIntegrity(f.ctx, schema, 10)
+	require.NoError(t, err)
+	t.Logf("before %+v", before)
+	_, err = store.RebuildBalances(f.ctx, schema)
+	require.NoError(t, err)
+	after, err := store.CheckBalancesIntegrity(f.ctx, schema, 10)
+	require.NoError(t, err)
+	t.Logf("after %+v", after)
+	require.Equal(t, pieces(10), f.stock(t, f.oil))
+}
+
+// While the rebuild waits for a posting in flight, every other posting of the
+// register queues behind it.
+func TestReview3RebuildQueuesPostings(t *testing.T) {
+	f := newStockFixture(t)
+	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(10), Amount: 1000})))
+	schema := warehouse_stock.Register.Schema()
+	long, err := f.db.Pool.Begin(f.ctx)
+	require.NoError(t, err)
+	_, err = long.Exec(f.ctx, "UPDATE "+schema.Table+"_balances SET quantity = quantity")
+	require.NoError(t, err)
+	rebuilt := make(chan error, 1)
+	go func() { _, err := register_repo.NewAccumulationStore().RebuildBalances(f.ctx, schema); rebuilt <- err }()
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'LOCK TABLE%'").Scan(&waiting))
+		return waiting == 1
+	}, 10*time.Second, 20*time.Millisecond)
+	other := f.receipt(goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(1), Amount: 100})
+	posted := make(chan error, 1)
+	go func() { posted <- f.post(other) }()
+	select {
+	case err := <-posted:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Error("posting another item is queued behind the waiting rebuild")
+	}
+	require.NoError(t, long.Rollback(context.WithoutCancel(f.ctx)))
+	t.Logf("rebuild err=%v", <-rebuilt)
+}

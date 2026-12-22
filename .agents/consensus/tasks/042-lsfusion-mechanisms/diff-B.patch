@@ -1,0 +1,834 @@
+diff --git a/cmd/scaffold/main_integration_test.go b/cmd/scaffold/main_integration_test.go
+index 856ceb3196e0f9323706e9e7ede87707d8640c9e..8020eacba5eca4829f048f16f42ec0a4f2eb2592 100644
+--- a/cmd/scaffold/main_integration_test.go
++++ b/cmd/scaffold/main_integration_test.go
+@@ -675,7 +675,7 @@ type ticketStatus string
+ var ticketDefinition = entity.Definition{Kind: entity.DocumentKind, Key: "service_ticket", Name: "ServiceTicket", Route: "service-ticket", Table: "doc_service_tickets",
+ 	Statuses: entity.StatusModel{
+ 		Column: "status", Initial: "new",
+-		Values: []entity.StatusValue{{Value: "new", Label: "Новая"}, {Value: "work", Label: "В работе"}, {Value: "closed", Label: "Закрыта"}},
++		Values: []entity.StatusValue{{Value: "new", Label: "Новая"}, {Value: "work", Label: "В работе"}, {Value: "closed", Label: "Закрыта", Closed: true}},
+ 		Transitions: []entity.StatusTransition{
+ 			{From: []string{"new"}, To: "work"},
+ 			{From: []string{"new", "work"}, To: "closed"},
+@@ -768,12 +768,20 @@ func TestDeclaredDocumentFollowsItsStatusModel(t *testing.T) {
+ 		require.NotEmpty(t, row["changedByName"], row)
+ 	}
+ 	require.Equal(t, []string{"<nil>→Новая", "Новая→В работе", "В работе→Закрыта", "Закрыта→В работе"}, trail)
++	summary := history["summary"].([]any)
++	require.Len(t, summary, 3, "both visits to a status are one row")
++	work := summary[1].(map[string]any)
++	require.Equal(t, "В работе", work["statusLabel"])
++	require.EqualValues(t, 2, work["visits"])
++	require.Equal(t, true, work["ongoing"])
+ 
+ 	status, direct := clerk("POST", "/document/service-ticket", `{"number":"`+number()+`","date":"2026-11-20T09:00:00Z","status":"closed"}`)
+ 	require.Equal(t, 201, status, "a new document may start where a transition from the initial status leads: %v", direct)
+ 	status, history = clerk("GET", "/document/service-ticket/"+direct["id"].(string)+"/status-history", "")
+ 	require.Equal(t, 200, status, history)
+ 	require.Len(t, history["items"], 1)
++	require.NotContains(t, history["items"].([]any)[0], "durationSeconds", "a closed ticket's time does not grow, though it can be reopened")
++	require.Equal(t, false, history["summary"].([]any)[0].(map[string]any)["ongoing"])
+ 
+ 	status, _ = clerk("GET", "/document/service-ticket/"+id.New().String()+"/status-history", "")
+ 	require.Equal(t, 404, status, "the history of a missing document is not found")
+diff --git a/configurations/automotive/content/configuration_test.go b/configurations/automotive/content/configuration_test.go
+index e6fe02168810733662c1fbad616f9b4a02716c7e..da988d95554cd8528dd1390564b0a8c870d52611 100644
+--- a/configurations/automotive/content/configuration_test.go
++++ b/configurations/automotive/content/configuration_test.go
+@@ -16,11 +16,11 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Automotive()
+ 	require.Equal(t, "11.0.0", cfg.APIVersion())
+-	require.Equal(t, "11.0.0", cfg.Base().APIVersion())
++	require.Equal(t, "11.2.0", cfg.Base().APIVersion())
+ 	require.Equal(t, "5.0.0", cfg.BaseVersion())
+ 	base, ok := cfg.Base().(configuration.Versioned)
+ 	require.True(t, ok)
+-	require.Equal(t, "5.1.0", base.Version())
++	require.Equal(t, "5.2.0", base.Version())
+ 	_, err := configuration.Assemble(cfg)
+ 	require.NoError(t, err)
+ 	sdktest.Check(t, cfg)
+diff --git a/configurations/trade/content/configuration.go b/configurations/trade/content/configuration.go
+index d0ad68a096462737d2905bf7b7c1f15a7fb16ea2..674a6561325245147c4be428af37783ed3435d34 100644
+--- a/configurations/trade/content/configuration.go
++++ b/configurations/trade/content/configuration.go
+@@ -28,7 +28,7 @@ import (
+ const Name = "trade"
+ 
+ // Version is the version of the configuration add-ons are built for.
+-const Version = "5.1.0"
++const Version = "5.2.0"
+ 
+ // Trade returns the base configuration «Торговля и сервис».
+ func Trade() configuration.Configuration { return trade{} }
+@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
+ func (trade) Version() string { return Version }
+ 
+ // APIVersion declares the platform SDK version used by Trade.
+-func (trade) APIVersion() string { return "11.0.0" }
++func (trade) APIVersion() string { return "11.2.0" }
+ 
+ func (trade) Register(reg *registry.Registry) { register(reg) }
+ 
+diff --git a/configurations/trade/content/configuration_test.go b/configurations/trade/content/configuration_test.go
+index 3589fd6c08b33bdd1bc762effa82b6b66a882bc6..df081bb923add3029200a1acb3c8aa82af2047cb 100644
+--- a/configurations/trade/content/configuration_test.go
++++ b/configurations/trade/content/configuration_test.go
+@@ -13,7 +13,7 @@ import (
+ func TestTradeKeepsTheConfigurationContract(t *testing.T) {
+ 	t.Parallel()
+ 	cfg := content.Trade()
+-	require.Equal(t, "11.0.0", cfg.APIVersion())
+-	require.Equal(t, "5.1.0", cfg.(configuration.Versioned).Version())
++	require.Equal(t, "11.2.0", cfg.APIVersion())
++	require.Equal(t, "5.2.0", cfg.(configuration.Versioned).Version())
+ 	sdktest.Check(t, cfg)
+ }
+diff --git a/configurations/trade/domain/catalogs/order_state/model.go b/configurations/trade/domain/catalogs/order_state/model.go
+index 36edd4e1e0ad82c2395a5057aa576f3ea7c0cd70..66cb4c7a097bb331a45613e4f0d9de0e04f850cf 100644
+--- a/configurations/trade/domain/catalogs/order_state/model.go
++++ b/configurations/trade/domain/catalogs/order_state/model.go
+@@ -41,8 +41,8 @@ const (
+ var Values = []entity.StatusValue{
+ 	{Value: string(Open), Label: "Открыт"},
+ 	{Value: string(InProgress), Label: "В работе"},
+-	{Value: string(Completed), Label: "Выполнен"},
+-	{Value: string(Cancelled), Label: "Отменён"},
++	{Value: string(Completed), Label: "Выполнен", Closed: true},
++	{Value: string(Cancelled), Label: "Отменён", Closed: true},
+ }
+ 
+ // Closed reports whether an order of the status is closed.
+diff --git a/configurations/trade/domain/documents/customer_order/state_test.go b/configurations/trade/domain/documents/customer_order/state_test.go
+index 6e0b95449972154b155c24f5cb47716c461d2631..bfe07e01135b78728eedc42d657cceb8a4e1058a 100644
+--- a/configurations/trade/domain/documents/customer_order/state_test.go
++++ b/configurations/trade/domain/documents/customer_order/state_test.go
+@@ -11,6 +11,7 @@ import (
+ 
+ 	"github.com/stretchr/testify/require"
+ 
++	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+ 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
+ 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+@@ -167,3 +168,17 @@ func TestFillPricesAsksThePricer(t *testing.T) {
+ 		})
+ 	}
+ }
++
++// The status history stops counting at the statuses that close the order.
++func TestStatusModelClosesTheOrdersClosedStatuses(t *testing.T) {
++	t.Parallel()
++	var closed []order_state.Status
++	for _, value := range customer_order.Definition.Statuses.Values {
++		status := order_state.Status(value.Value)
++		require.Equal(t, status.Closed(), customer_order.Definition.Statuses.Closed(value.Value), value.Value)
++		if value.Closed {
++			closed = append(closed, status)
++		}
++	}
++	require.Equal(t, []order_state.Status{order_state.Completed, order_state.Cancelled}, closed)
++}
+diff --git a/docs/sdk/CHANGELOG.md b/docs/sdk/CHANGELOG.md
+index 81f4e51a4b0fbdc6a0db02839cd32daf01876717..d432d7a6e66c40af942f92c9de6d296bc9163a77 100644
+--- a/docs/sdk/CHANGELOG.md
++++ b/docs/sdk/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
+ 
++## 11.2.0 — 2026-12-20
++
++- `entity.StatusValue.Closed` отмечает статус, в котором работа с документом закончена, `entity.StatusModel.Closed(value)` это проверяет. История статусов считает [время в каждом статусе](../systems/document-statuses.md#что-делает-платформа) и останавливает счёт у закрытого документа. У заказа покупателя закрыты «Выполнен» и «Отменён».
++
+ ## 11.1.0 — 2026-12-19
+ 
+ - Тег `meta:"default:<значение>"` задаёт [значение по умолчанию](../systems/extension-api.md#2-регистрация-новых-сущностей) реквизита или колонки табличной части. AutoForm подставляет его в новую запись и новую строку. В метаданных поля появилось необязательное `default`, в `metadata.FieldDef` — `Default`. Неподходящее значение вызывает панику при регистрации сущности.
+diff --git a/docs/systems/document-statuses.md b/docs/systems/document-statuses.md
+index ee3ea5f33a0995bd2907e8281374ff56484d6ac7..56c4fde9089d5eab91442d02cd77219901147126 100644
+--- a/docs/systems/document-statuses.md
++++ b/docs/systems/document-statuses.md
+@@ -11,7 +11,7 @@ var Definition = entity.Definition{
+ 	Key: "customer_order", /* … */
+ 	Statuses: entity.StatusModel{
+ 		Column: "status", Initial: "open",
+-		Values: []entity.StatusValue{{Value: "open", Label: "Открыт"}, {Value: "in_progress", Label: "В работе"}, /* … */},
++		Values: []entity.StatusValue{{Value: "open", Label: "Открыт"}, {Value: "in_progress", Label: "В работе"}, {Value: "completed", Label: "Выполнен", Closed: true}, /* … */},
+ 		Transitions: []entity.StatusTransition{
+ 			{From: []string{"open"}, To: "in_progress"},
+ 			{From: []string{"completed", "cancelled"}, To: "in_progress", Permission: "reopen", Label: "Возобновление закрытого заказа"},
+@@ -22,7 +22,7 @@ var Definition = entity.Definition{
+ 
+ - `Column` — колонка документа со статусом, поле строкового типа (свой `type Status string` подходит).
+ - `Initial` — статус документа, записанного без статуса. Новый документ может начаться в начальном статусе или в любом, куда из него ведёт переход.
+-- `Values` — все статусы в порядке, в котором их показывает форма. Названия идут в сообщения об ошибках, в варианты поля статуса и в историю.
++- `Values` — все статусы в порядке, в котором их показывает форма. Названия идут в сообщения об ошибках, в варианты поля статуса и в историю. `Closed: true` отмечает статус, в котором работа с документом закончена, даже если документ можно возобновить. От этого зависит расчёт времени в статусах (ниже).
+ - `Transitions` — разрешённые смены. Переход без `From` ведёт в `To` из любого статуса. Без переходов разрешена любая смена между `Values`; если объявлен хотя бы один, смена, которую не разрешает ни один переход, отклоняется. Запись документа в том же статусе перехода не требует.
+ - `Permission` — действие права `<вид>:<ключ>:<действие>` (например, `document:customer_order:reopen`). Право появляется в редакторе ролей само ([`permissions.go`](../../internal/infrastructure/http/v1/permissions.go)): называется `<документы>: <Label>`. Без `Permission` достаточно права на изменение документа. Администратор и системные запросы без пользователя проходят любой объявленный переход. Несколько переходов могут делить одно право.
+ 
+@@ -42,9 +42,18 @@ var Definition = entity.Definition{
+ 
+ **История.** Каждая запись документа в новом статусе, включая первую, добавляет строку в `sys_document_status_history` в той же транзакции: тип документа, его ID, статус, прежний статус, время, автор ([миграция 00007](../../db/migrations/00007_document_status_history.sql)). Отклонённая запись строки не оставляет. История удалённого документа сохраняется. `GET /document/<route>/:id/status-history` (право `:read`) сначала читает документ с политиками пользователя (RLS, CEL). Если политика полей скрывает колонку статуса, история приходит пустой.
+ 
++**Время в статусах.** Ответ считает, сколько секунд документ пробыл в каждом статусе: `durationSeconds` у строки истории, `summary` — сумма по всем заходам в статус и их число (`visits`), `workSeconds` — время во всех незакрытых статусах.
++
++| Интервал | `durationSeconds` | В `summary` | В `workSeconds` |
++|---|---|---|---|
++| Документ был в незакрытом статусе и сменил его | до следующей смены | да | да |
++| Документ сейчас в незакрытом статусе | до момента запроса, у статуса `ongoing: true` | да | да |
++| Документ был закрыт, потом его возобновили | до возобновления | да | нет |
++| Документ закрыт сейчас | нет, `ongoing: false` | только заход | нет |
++
+ **Метаданные.** `statuses` в метаданных документа ([`metadata/statuses.go`](../../internal/metadata/statuses.go)) — поле статуса, начальный статус, статусы и переходы с кодами прав. Варианты поля статуса берутся из модели, отдельный `RegisterEnum` не нужен.
+ 
+-**Форма.** Поле статуса предлагает текущий статус документа и те, куда из него ведёт переход ([`lib/document-status.ts`](../../frontend/lib/document-status.ts)). Переход с правом тоже предлагается, право проверяет сервер. Кнопка «История статусов» на панели формы открывает историю ([`document-status-history-dialog.tsx`](../../frontend/components/shared/document-status-history-dialog.tsx)).
++**Форма.** Поле статуса предлагает текущий статус документа и те, куда из него ведёт переход ([`lib/document-status.ts`](../../frontend/lib/document-status.ts)). Переход с правом тоже предлагается, право проверяет сервер. Кнопка «История статусов» на панели формы открывает историю и время по статусам ([`document-status-history-dialog.tsx`](../../frontend/components/shared/document-status-history-dialog.tsx)).
+ 
+ ## Состояния заказа покупателя
+ 
+diff --git a/docs/trade/README.md b/docs/trade/README.md
+index 3aa68f6511da8f8729474278acdf07b3c1bc3a0f..6dda511fc99a4a946da6c4ae59946e2fb73d899a 100644
+--- a/docs/trade/README.md
++++ b/docs/trade/README.md
+@@ -130,7 +130,7 @@ RLS ограничивает доступ по организации. Поли
+ 
+ Миграции лежат в [`db/configuration/trade/`](../../db/configuration/trade), их история — `goose_db_version_trade`. Свои страницы фронтенду не нужны: справочники и документы показываются универсальными списками и формами платформы. `frontend/configuration/trade` регистрирует только контракты и навигацию.
+ 
+-Версия конфигурации для надстроек — `content.Version` (сейчас 5.1.0). В 5.1.0 добавились пакеты денежных документов, касс, банковских счетов и регистров денег. Сейчас «Торговля» собрана для SDK 6.0.0. В 5.0.0 функции `customer_order.BeforeSave` и `customer_order.FillPrices` принимают `pricing.LinePricer`. В 4.0.0 порт видов цен разделён на `price_type.Reader` и `price_type.Writer`. В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
++Версия конфигурации для надстроек — `content.Version` (сейчас 5.2.0). В 5.2.0 статусы заказа «Выполнен» и «Отменён» отмечены закрытыми (`order_state.Values`, `Closed`): в истории статусов время у закрытого заказа не растёт. В 5.1.0 добавились пакеты денежных документов, касс, банковских счетов и регистров денег. Сейчас «Торговля» собрана для SDK 11.2.0. В 5.0.0 функции `customer_order.BeforeSave` и `customer_order.FillPrices` принимают `pricing.LinePricer`. В 4.0.0 порт видов цен разделён на `price_type.Reader` и `price_type.Writer`. В 3.1.0 добавились `contract_trade` и `customer_order.ApplyContractPriceType`. В 3.0.0 изменились сигнатура `customer_order.BeforeSave` и ключ регистра `item_prices`, а вид цен стал обязательным полем установки цен. Пакеты `configurations/trade/domain` — её публичный API для надстроек. Добавления поднимают минорную версию, несовместимые изменения — мажорную.
+ 
+ Интеграционные тесты [`stock_integration_test.go`](../../configurations/trade/content/stock_integration_test.go) создают тенанта с миграциями конфигурации и проверяют проведение, перепроведение и отмену, контроль остатков при продаже, сценарий заказа с резервом и приходом под заказ, заполнение документов на основании заказа, а также что в базе нет крипто-таблиц.
+ 
+diff --git a/frontend/components/shared/document-status-history-dialog.tsx b/frontend/components/shared/document-status-history-dialog.tsx
+index c4f3f9d37d65ea3ecef0a0e3119ad99f0d405252..16e13dcbce97c9ca1481090bda212fe7063989fd 100644
+--- a/frontend/components/shared/document-status-history-dialog.tsx
++++ b/frontend/components/shared/document-status-history-dialog.tsx
+@@ -2,10 +2,13 @@
+ 
+ /**
+  * DocumentStatusHistoryDialog lists a document's status changes (история
+- * статусов), oldest first: when, from which status to which, and who.
++ * статусов), oldest first: when, from which status to which, who, and for how
++ * long the document stayed there, with the total time in each status.
+  */
+ 
+ import { useEffect, useState } from "react"
++import { Clock } from "lucide-react"
++import { Badge } from "@/components/ui/badge"
+ import {
+     Dialog,
+     DialogContent,
+@@ -18,7 +21,19 @@ import { apiFetch, ApiError } from "@/lib/api"
+ import { formatDateTime } from "@/lib/format"
+ import type * as Contract from "@/types/generated/http-contracts"
+ 
+-type Change = Contract.DocumentStatusChange
++type HistoryResponse = Contract.DocumentStatusHistoryResponse
++
++function formatDuration(seconds: number): string {
++    if (seconds < 60) return `${seconds} с`
++    const mins = Math.floor(seconds / 60)
++    if (mins < 60) return `${mins} мин`
++    const hours = Math.floor(mins / 60)
++    const remMins = mins % 60
++    if (hours < 24) return remMins > 0 ? `${hours} ч ${remMins} мин` : `${hours} ч`
++    const days = Math.floor(hours / 24)
++    const remHours = hours % 24
++    return remHours > 0 ? `${days} д ${remHours} ч` : `${days} д`
++}
+ 
+ interface DocumentStatusHistoryDialogProps {
+     open: boolean
+@@ -30,10 +45,10 @@ interface DocumentStatusHistoryDialogProps {
+ export function DocumentStatusHistoryDialog({ open, onOpenChange, documentPath }: DocumentStatusHistoryDialogProps) {
+     return (
+         <Dialog open={open} onOpenChange={onOpenChange}>
+-            <DialogContent className="max-w-lg">
++            <DialogContent className="max-w-xl">
+                 <DialogHeader>
+                     <DialogTitle>История статусов</DialogTitle>
+-                    <DialogDescription>Каждая запись документа в новом статусе.</DialogDescription>
++                    <DialogDescription>Каждая запись документа в новом статусе и время, проведённое в нём.</DialogDescription>
+                 </DialogHeader>
+                 {open && <StatusHistory documentPath={documentPath} />}
+             </DialogContent>
+@@ -43,13 +58,13 @@ export function DocumentStatusHistoryDialog({ open, onOpenChange, documentPath }
+ 
+ /** The history, read each time the dialog opens. */
+ function StatusHistory({ documentPath }: { documentPath: string }) {
+-    const [items, setItems] = useState<Change[] | null>(null)
++    const [data, setData] = useState<HistoryResponse | null>(null)
+     const [error, setError] = useState<string | null>(null)
+ 
+     useEffect(() => {
+         let cancelled = false
+-        apiFetch<Contract.DocumentStatusHistoryResponse>(`${documentPath}/status-history`)
+-            .then((answer) => { if (!cancelled) setItems(answer.items) })
++        apiFetch<HistoryResponse>(`${documentPath}/status-history`)
++            .then((answer) => { if (!cancelled) setData(answer) })
+             .catch((err: Error) => {
+                 if (cancelled) return
+                 setError(err instanceof ApiError ? err.parsedBody?.message ?? `Ошибка ${err.status}` : "Не удалось загрузить историю")
+@@ -58,22 +73,57 @@ function StatusHistory({ documentPath }: { documentPath: string }) {
+     }, [documentPath])
+ 
+     if (error) return <p className="text-sm text-destructive">{error}</p>
+-    if (items === null) return <p className="text-sm text-muted-foreground">Загрузка…</p>
+-    if (items.length === 0) return <p className="text-sm text-muted-foreground">Статус не менялся.</p>
++    if (data === null) return <p className="text-sm text-muted-foreground">Загрузка…</p>
++    if (data.items.length === 0) return <p className="text-sm text-muted-foreground">Статус не менялся.</p>
+     return (
+-        <ScrollArea className="max-h-80">
+-            <ol className="space-y-2 text-sm">
+-                {items.map((change, index) => (
+-                    <li key={index} className="grid grid-cols-[9rem_minmax(0,1fr)] gap-x-3">
+-                        <span className="tabular-nums text-muted-foreground">{formatDateTime(change.changedAt)}</span>
+-                        <span>
+-                            {change.previousStatusLabel ? `${change.previousStatusLabel} → ` : ""}
+-                            <span className="font-medium">{change.statusLabel}</span>
+-                            <span className="block truncate text-xs text-muted-foreground">{change.changedByName || "Система"}</span>
++        <div className="space-y-3">
++            {data.summary.length > 0 && (
++                <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
++                    <div className="flex items-center justify-between text-xs text-muted-foreground">
++                        <span className="flex items-center gap-1.5 font-medium text-foreground">
++                            <Clock className="h-3.5 w-3.5" />
++                            Время по статусам
+                         </span>
+-                    </li>
+-                ))}
+-            </ol>
+-        </ScrollArea>
++                        {data.workSeconds > 0 && (
++                            <span className="tabular-nums">
++                                Всего в незакрытых: {formatDuration(data.workSeconds)}
++                            </span>
++                        )}
++                    </div>
++                    <div className="flex flex-wrap gap-1.5">
++                        {data.summary.map((s) => (
++                            <Badge key={s.status} variant={s.ongoing ? "default" : "secondary"} className="gap-1 font-normal text-xs">
++                                <span>{s.statusLabel}</span>
++                                {(s.ongoing || s.totalSeconds > 0) && (
++                                    <span className="tabular-nums opacity-85">
++                                        {formatDuration(s.totalSeconds)}
++                                        {s.ongoing ? " · сейчас" : ""}
++                                    </span>
++                                )}
++                            </Badge>
++                        ))}
++                    </div>
++                </div>
++            )}
++            <ScrollArea className="max-h-80">
++                <ol className="space-y-2 text-sm">
++                    {data.items.map((change, index) => (
++                        <li key={index} className="grid grid-cols-[9rem_minmax(0,1fr)_auto] items-start gap-x-3">
++                            <span className="tabular-nums text-muted-foreground">{formatDateTime(change.changedAt)}</span>
++                            <span>
++                                {change.previousStatusLabel ? `${change.previousStatusLabel} → ` : ""}
++                                <span className="font-medium">{change.statusLabel}</span>
++                                <span className="block truncate text-xs text-muted-foreground">{change.changedByName || "Система"}</span>
++                            </span>
++                            {change.durationSeconds != null && (
++                                <span className="text-xs tabular-nums text-muted-foreground">
++                                    {formatDuration(change.durationSeconds)}
++                                </span>
++                            )}
++                        </li>
++                    ))}
++                </ol>
++            </ScrollArea>
++        </div>
+     )
+ }
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index cef354de39c1f0a0c74a55fe1a49519fefecb7f0..ca9099dfb575b233277063c5e0041e8928a5a43c 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -693,10 +693,21 @@ export const DocumentStatusChangeSchema: z.ZodType<Wire.DocumentStatusChange> =
+   "changedAt": z.string(),
+   "changedBy": z.string().optional(),
+   "changedByName": z.string().optional(),
++  "durationSeconds": z.number().int().optional(),
++}))
++
++export const DocumentStatusDurationSchema: z.ZodType<Wire.DocumentStatusDuration> = z.lazy(() => z.object({
++  "status": z.string(),
++  "statusLabel": z.string(),
++  "totalSeconds": z.number().int(),
++  "visits": z.number().int(),
++  "ongoing": z.boolean(),
+ }))
+ 
+ export const DocumentStatusHistoryResponseSchema: z.ZodType<Wire.DocumentStatusHistoryResponse> = z.lazy(() => z.object({
+   "items": z.array(DocumentStatusChangeSchema),
++  "summary": z.array(DocumentStatusDurationSchema),
++  "workSeconds": z.number().int(),
+ }))
+ 
+ export const DomainDeletedObjectResultSchema: z.ZodType<Wire.DomainDeletedObjectResult> = z.lazy(() => z.object({
+diff --git a/frontend/playwright.config.ts b/frontend/playwright.config.ts
+index b7ea7d90c0ef2a286985cb0c464821073d595df6..9fd766a1d88a1f9d7e3d02193c58c94dd1c69f62 100644
+--- a/frontend/playwright.config.ts
++++ b/frontend/playwright.config.ts
+@@ -1,7 +1,7 @@
+ import { defineConfig, devices } from '@playwright/test'
+ 
+ const configuration = process.env.E2E_CONFIGURATION === 'trade' ? 'trade' : 'crypto'
+-const tradeSpecs = ['**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts']
++const tradeSpecs = ['**/document-status-history.spec.ts', '**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts']
+ const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
+ const baseURL = `http://localhost:${port}`
+ 
+diff --git a/frontend/tests/document-status-history.spec.ts b/frontend/tests/document-status-history.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf17285a2dd335b848e6b6fa6304ff06a5532fbb
+--- /dev/null
++++ b/frontend/tests/document-status-history.spec.ts
+@@ -0,0 +1,71 @@
++import { expect, test } from "@playwright/test"
++import type { CustomerOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
++import type { DocumentStatusHistoryResponse, EntityMetadataResponse } from "@/types/generated/http-contracts"
++import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
++
++const admin = { ...erpUser, isAdmin: true }
++const order: CustomerOrderResponse = {
++  id: ids.adjustment, number: "ЗК-021", date: "2026-09-20T12:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 5,
++  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, status: "completed", description: "Закрытый заказ",
++}
++const meta: EntityMetadataResponse = {
++  key: "customer_order", name: "CustomerOrder", type: "document", routePrefix: "customer-order",
++  presentation: { singular: "Заказ покупателя", plural: "Заказы покупателей" },
++  capabilities: {
++    list: true, read: true, create: true, update: true, delete: false, setDeletionMark: true,
++    post: false, unpost: false, repost: false, copy: false, batchAction: false, batchActionByFilter: false,
++    exportList: false, printForms: false, relatedDocuments: false, movements: false,
++  },
++  fields: [{ name: "description", type: "string", label: "Комментарий" }, { name: "number", type: "string" }],
++  statuses: { field: "status", initial: "open", values: [{ value: "in_progress", label: "В работе" }, { value: "completed", label: "Выполнен" }] },
++}
++const work = { status: "in_progress", statusLabel: "В работе" }
++const done = { status: "completed", statusLabel: "Выполнен" }
++const closed: DocumentStatusHistoryResponse = {
++  items: [
++    { ...work, changedAt: "2026-09-20T12:00:00Z", durationSeconds: 8100 },
++    { ...done, previousStatus: "in_progress", previousStatusLabel: "В работе", changedAt: "2026-09-20T14:15:00Z", durationSeconds: 93600 },
++    { ...work, previousStatus: "completed", previousStatusLabel: "Выполнен", changedAt: "2026-09-21T16:15:00Z", durationSeconds: 2700 },
++    { ...done, previousStatus: "in_progress", previousStatusLabel: "В работе", changedAt: "2026-09-21T17:00:00Z" },
++  ],
++  summary: [
++    { ...work, totalSeconds: 10800, visits: 2, ongoing: false },
++    { ...done, totalSeconds: 93600, visits: 2, ongoing: false },
++  ],
++  workSeconds: 10800,
++}
++const open: DocumentStatusHistoryResponse = {
++  items: [{ ...work, changedAt: "2026-09-20T12:00:00Z", durationSeconds: 45 }],
++  summary: [{ ...work, totalSeconds: 45, visits: 1, ongoing: true }],
++  workSeconds: 45,
++}
++
++test("the status history shows the time in each status and stops at a closed document", async ({ page }) => {
++  let history = closed
++  await installSession(page, admin)
++  await page.route("**/api/v1/**", (route) => {
++    const { pathname } = new URL(route.request().url())
++    if (pathname === "/api/v1/meta/entities") {
++      const { fields: _fields, statuses: _statuses, ...summary } = meta
++      return json(route, [summary])
++    }
++    if ([meta.key, meta.name].some((name) => pathname === `/api/v1/meta/${name}`)) return json(route, meta)
++    if (pathname === `/api/v1/document/customer-order/${order.id}`) return json(route, order)
++    if (pathname === `/api/v1/document/customer-order/${order.id}/status-history`) return json(route, history)
++    if (pathname === "/api/v1/resolve-refs") return json(route, [])
++    return json(route, commonAPIResponse(pathname, admin) ?? [])
++  })
++  await page.goto(`/documents/customer-orders/${order.id}`)
++  await page.getByRole("button", { name: "История статусов" }).click()
++  const dialog = page.getByRole("dialog", { name: "История статусов" })
++  await expect(dialog.getByText("Всего в незакрытых: 3 ч", { exact: true })).toBeVisible()
++  await expect(dialog.getByRole("listitem")).toHaveCount(4)
++  await expect(dialog.getByRole("listitem").nth(1)).toContainText("1 д 2 ч")
++  await expect(dialog.getByRole("listitem").last()).toHaveText(/В работе → ВыполненСистема$/)
++  await expect(dialog.getByText("сейчас")).toHaveCount(0)
++
++  await page.keyboard.press("Escape")
++  history = open
++  await page.getByRole("button", { name: "История статусов" }).click()
++  await expect(dialog.getByText("45 с · сейчас")).toBeVisible()
++})
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index e127140d141e0282bcf1510942b23c28efa4d74f..f17c74283da914465c4db46ca88cc7f91ed704d8 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -689,10 +689,21 @@ export type DocumentStatusChange = {
+   "changedAt": string
+   "changedBy"?: string
+   "changedByName"?: string
++  "durationSeconds"?: number
++}
++
++export type DocumentStatusDuration = {
++  "status": string
++  "statusLabel": string
++  "totalSeconds": number
++  "visits": number
++  "ongoing": boolean
+ }
+ 
+ export type DocumentStatusHistoryResponse = {
+   "items": Array<DocumentStatusChange>
++  "summary": Array<DocumentStatusDuration>
++  "workSeconds": number
+ }
+ 
+ export type DomainDeletedObjectResult = {
+diff --git a/internal/core/entity/status.go b/internal/core/entity/status.go
+index a3e7f502fa0621043d3190200764da7f35946803..03568313e40081e884bf15e056c7d8ef0f841c5a 100644
+--- a/internal/core/entity/status.go
++++ b/internal/core/entity/status.go
+@@ -32,6 +32,11 @@ type StatusModel struct {
+ type StatusValue struct {
+ 	Value string
+ 	Label string
++	// Closed marks a status that ends the work on the document, though a
++	// transition may still reopen it. The status history gives a document
++	// closed now no duration and leaves the time it was closed before a
++	// reopening out of the time of work.
++	Closed bool
+ }
+ 
+ // StatusTransition allows a change into To from any status of From (from
+@@ -64,6 +69,12 @@ func (m StatusModel) Label(value string) string {
+ 	return value
+ }
+ 
++// Closed reports whether value is a status that ends the work on the
++// document.
++func (m StatusModel) Closed(value string) bool {
++	return slices.ContainsFunc(m.Values, func(v StatusValue) bool { return v.Value == value && v.Closed })
++}
++
+ // TransitionsFor returns the transitions that allow a change from → to. A
+ // change into the status a document already has needs none and returns
+ // (nil, true); a change no transition allows returns (nil, false). A new
+diff --git a/internal/core/entity/status_test.go b/internal/core/entity/status_test.go
+index 1a00833821d73174d059221362e45f486ae384d6..3372118f236566d75c2de9db89fded8cc4466f40 100644
+--- a/internal/core/entity/status_test.go
++++ b/internal/core/entity/status_test.go
+@@ -9,7 +9,7 @@ import (
+ func orderStatuses() StatusModel {
+ 	return StatusModel{
+ 		Column: "status", Initial: "open",
+-		Values: []StatusValue{{"open", "Открыт"}, {"in_progress", "В работе"}, {"done", "Выполнен"}},
++		Values: []StatusValue{{Value: "open", Label: "Открыт"}, {Value: "in_progress", Label: "В работе"}, {Value: "done", Label: "Выполнен", Closed: true}},
+ 		Transitions: []StatusTransition{
+ 			{From: []string{"open"}, To: "in_progress"},
+ 			{To: "done"},
+@@ -53,6 +53,9 @@ func TestStatusModelLabelsAndPermissions(t *testing.T) {
+ 	require.Equal(t, "lost", model.Label("lost"))
+ 	require.True(t, model.Known("done"))
+ 	require.False(t, model.Known(""))
++	require.True(t, model.Closed("done"), "a closed status may be reopened")
++	require.False(t, model.Closed("in_progress"))
++	require.False(t, model.Closed("lost"))
+ 	require.Equal(t, []StatusTransition{{Permission: "reopen", Label: "Возобновление"}}, model.Permissions())
+ }
+ 
+@@ -68,7 +71,7 @@ func TestDefinitionRefusesAnInconsistentStatusModel(t *testing.T) {
+ 		"no column":        func(m *StatusModel) { m.Column = "" },
+ 		"no values":        func(m *StatusModel) { m.Values = nil },
+ 		"unknown initial":  func(m *StatusModel) { m.Initial = "lost" },
+-		"twice":            func(m *StatusModel) { m.Values = append(m.Values, StatusValue{"open", "Снова"}) },
++		"twice":            func(m *StatusModel) { m.Values = append(m.Values, StatusValue{Value: "open", Label: "Снова"}) },
+ 		"unnamed":          func(m *StatusModel) { m.Values[0].Label = "" },
+ 		"unknown target":   func(m *StatusModel) { m.Transitions[0].To = "lost" },
+ 		"unknown source":   func(m *StatusModel) { m.Transitions[0].From = []string{"lost"} },
+diff --git a/internal/infrastructure/http/contracts/registry.go b/internal/infrastructure/http/contracts/registry.go
+index 4a3fcd399c9ec9ba67cbe9221f4114e30961ff61..c30c8c2ff657876504a0570643b1d3cb5adee75c 100644
+--- a/internal/infrastructure/http/contracts/registry.go
++++ b/internal/infrastructure/http/contracts/registry.go
+@@ -77,6 +77,7 @@ func Registry(bundles ...spec.Bundle) []Contract {
+ 		Response[dto.EffectiveCELRule]("EffectiveCELRule"),
+ 		Response[dto.EffectiveFLSPolicy]("EffectiveFLSPolicy"),
+ 		Response[dto.DocumentStatusChange]("DocumentStatusChange"),
++		Response[dto.DocumentStatusDuration]("DocumentStatusDuration"),
+ 		Response[dto.DocumentStatusHistoryResponse]("DocumentStatusHistoryResponse"),
+ 		Response[dto.SequenceStateResponse]("SequenceStateResponse"),
+ 		Response[dto.EventLogResponse]("EventLogResponse"),
+diff --git a/internal/infrastructure/http/v1/document_status.go b/internal/infrastructure/http/v1/document_status.go
+index ef6dbfd0693a88fc562564caa1be72a8c82691e4..74d72ca9940750b48693583577b413c2f779c1d6 100644
+--- a/internal/infrastructure/http/v1/document_status.go
++++ b/internal/infrastructure/http/v1/document_status.go
+@@ -4,6 +4,8 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"net/http"
++	"slices"
++	"time"
+ 
+ 	"github.com/gin-gonic/gin"
+ 
+@@ -41,7 +43,10 @@ func statusHistoryHandler[PT any](def entity.Definition, get func(context.Contex
+ 			return
+ 		}
+ 		if policy := security.GetFieldPolicy(ctx, def.Key, "read"); policy != nil && !policy.IsFieldAllowed(model.Column) {
+-			c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{Items: []dto.DocumentStatusChange{}})
++			c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{
++				Items:   []dto.DocumentStatusChange{},
++				Summary: []dto.DocumentStatusDuration{},
++			})
+ 			return
+ 		}
+ 		history, err := postgres.DocumentStatusHistory(ctx, def.Key, docID)
+@@ -77,10 +82,45 @@ func statusHistoryHandler[PT any](def entity.Definition, get func(context.Contex
+ 			}
+ 			items[i] = item
+ 		}
+-		c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{Items: items})
++		summary, work := statusDurations(model, items, time.Now())
++		c.JSON(http.StatusOK, dto.DocumentStatusHistoryResponse{Items: items, Summary: summary, WorkSeconds: work})
+ 	}
+ }
+ 
++// statusDurations sets how long the document stayed in the status of each of
++// items (oldest first) and returns the time in each status and the time in
++// the statuses that are not closed. The current status counts until now
++// unless it is closed.
++func statusDurations(model entity.StatusModel, items []dto.DocumentStatusChange, now time.Time) ([]dto.DocumentStatusDuration, int64) {
++	summary := []dto.DocumentStatusDuration{}
++	var work int64
++	for i := range items {
++		item := &items[i]
++		closed, current := model.Closed(item.Status), i == len(items)-1
++		at := slices.IndexFunc(summary, func(s dto.DocumentStatusDuration) bool { return s.Status == item.Status })
++		if at < 0 {
++			at = len(summary)
++			summary = append(summary, dto.DocumentStatusDuration{Status: item.Status, StatusLabel: item.StatusLabel})
++		}
++		summary[at].Visits++
++		if current && closed {
++			continue
++		}
++		until := now
++		if !current {
++			until = items[i+1].ChangedAt
++		}
++		seconds := max(int64(until.Sub(item.ChangedAt)/time.Second), 0)
++		item.DurationSeconds = &seconds
++		summary[at].TotalSeconds += seconds
++		summary[at].Ongoing = current
++		if !closed {
++			work += seconds
++		}
++	}
++	return summary, work
++}
++
+ // DocumentSequenceHandler serves GET /:id/sequence of a document that
+ // restores a sequence (entity.SequenceRule.Restores); nil for the others.
+ type DocumentSequenceHandler interface {
+diff --git a/internal/infrastructure/http/v1/document_status_test.go b/internal/infrastructure/http/v1/document_status_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6218eda150b1128879ac88816b085db0ac8ffcc1
+--- /dev/null
++++ b/internal/infrastructure/http/v1/document_status_test.go
+@@ -0,0 +1,112 @@
++package v1
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"github.com/gin-gonic/gin"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
++)
++
++func TestStatusDurations(t *testing.T) {
++	t.Parallel()
++	// A done document can be reopened, like a customer order.
++	model := entity.StatusModel{
++		Column: "status", Initial: "open",
++		Values: []entity.StatusValue{{Value: "open", Label: "Открыт"}, {Value: "work", Label: "В работе"}, {Value: "done", Label: "Выполнен", Closed: true}},
++		Transitions: []entity.StatusTransition{
++			{From: []string{"open"}, To: "work"}, {From: []string{"work"}, To: "open"}, {From: []string{"work"}, To: "done"},
++			{From: []string{"done"}, To: "work", Permission: "reopen", Label: "Возобновление"},
++		},
++	}
++	start := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
++	type change struct {
++		status string
++		minute int
++	}
++	row := func(status string, minutes int64, visits int, ongoing bool) dto.DocumentStatusDuration {
++		return dto.DocumentStatusDuration{Status: status, StatusLabel: model.Label(status), TotalSeconds: minutes * 60, Visits: visits, Ongoing: ongoing}
++	}
++	const none = int64(-1)
++	tests := []struct {
++		name    string
++		give    []change
++		now     int
++		want    []int64 // minutes in each status of give
++		summary []dto.DocumentStatusDuration
++		work    int64
++	}{
++		{name: "no history", now: 5, summary: []dto.DocumentStatusDuration{}},
++		{
++			name: "the current status counts until now",
++			give: []change{{"open", 0}, {"work", 30}}, now: 90,
++			want: []int64{30, 60}, summary: []dto.DocumentStatusDuration{row("open", 30, 1, false), row("work", 60, 1, true)}, work: 90,
++		},
++		{
++			name: "returns add up and a closed document stops the clock",
++			give: []change{{"open", 0}, {"work", 10}, {"open", 25}, {"work", 30}, {"done", 50}}, now: 300,
++			want: []int64{10, 15, 5, 20, none}, summary: []dto.DocumentStatusDuration{row("open", 15, 2, false), row("work", 35, 2, false), row("done", 0, 1, false)}, work: 50,
++		},
++		{
++			name: "the time a document was closed before it was reopened is not work",
++			give: []change{{"work", 0}, {"done", 10}, {"work", 110}}, now: 115,
++			want: []int64{10, 100, 5}, summary: []dto.DocumentStatusDuration{row("work", 15, 2, true), row("done", 100, 1, false)}, work: 15,
++		},
++		{
++			name: "closed again after a reopening",
++			give: []change{{"work", 0}, {"done", 10}, {"work", 30}, {"done", 35}}, now: 500,
++			want: []int64{10, 20, 5, none}, summary: []dto.DocumentStatusDuration{row("work", 15, 2, false), row("done", 20, 2, false)}, work: 15,
++		},
++		{
++			name: "every closed interval is kept apart from the work",
++			give: []change{{"work", 0}, {"done", 1}, {"work", 3}, {"done", 7}, {"work", 15}}, now: 31,
++			want: []int64{1, 2, 4, 8, 16}, summary: []dto.DocumentStatusDuration{row("work", 21, 3, true), row("done", 10, 2, false)}, work: 21,
++		},
++		{
++			name: "a clock behind the database's gives no negative time",
++			give: []change{{"open", 10}}, now: 9,
++			want: []int64{0}, summary: []dto.DocumentStatusDuration{row("open", 0, 1, true)},
++		},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			t.Parallel()
++			items := make([]dto.DocumentStatusChange, len(tt.give))
++			for i, c := range tt.give {
++				items[i] = dto.DocumentStatusChange{Status: c.status, StatusLabel: model.Label(c.status), ChangedAt: start.Add(time.Duration(c.minute) * time.Minute)}
++			}
++			summary, work := statusDurations(model, items, start.Add(time.Duration(tt.now)*time.Minute))
++			require.Equal(t, tt.summary, summary)
++			require.Equal(t, tt.work*60, work)
++			for i, want := range tt.want {
++				if want == none {
++					require.Nil(t, items[i].DurationSeconds)
++					continue
++				}
++				require.NotNil(t, items[i].DurationSeconds)
++				require.Equal(t, want*60, *items[i].DurationSeconds)
++			}
++		})
++	}
++}
++
++// A user who reads the document but not its status gets an empty history; the
++// handler answers before it reads the history (there is no database here).
++func TestStatusHistoryHidesTheStatusFieldPolicy(t *testing.T) {
++	def := entity.Definition{Key: "ticket", Statuses: entity.StatusModel{Column: "status", Initial: "open", Values: []entity.StatusValue{{Value: "open", Label: "Открыт"}}}}
++	router := gin.New()
++	router.GET("/:id", statusHistoryHandler(def, func(context.Context, id.ID) (*struct{}, error) { return new(struct{}), nil }))
++	ctx := security.WithFieldPolicies(t.Context(), map[string]*security.FieldPolicy{"ticket:read": {AllowedFields: []string{"*", "-status"}}})
++	rec := httptest.NewRecorder()
++	router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/"+id.New().String(), nil))
++	require.Equal(t, http.StatusOK, rec.Code)
++	require.JSONEq(t, `{"items":[],"summary":[],"workSeconds":0}`, rec.Body.String())
++}
+diff --git a/internal/infrastructure/http/v1/dto/document_status.go b/internal/infrastructure/http/v1/dto/document_status.go
+index 43fbd63f787e6507c77b1f710e8036a1de198ac5..7576efec978bcb0b4794ed93b06b2da9d14ccdf7 100644
+--- a/internal/infrastructure/http/v1/dto/document_status.go
++++ b/internal/infrastructure/http/v1/dto/document_status.go
+@@ -5,7 +5,9 @@ import "time"
+ // DocumentStatusChange is one row of a document's status history: the
+ // status the document was written in and the one it had before (empty for a
+ // new document), with their names, when, and who wrote it (empty for the
+-// system).
++// system). DurationSeconds is the time the document stayed in Status: until
++// the next change, or until now for the current status. A document closed
++// now (entity.StatusValue.Closed) has none.
+ type DocumentStatusChange struct {
+ 	Status              string    `json:"status"`
+ 	StatusLabel         string    `json:"statusLabel"`
+@@ -14,12 +16,27 @@ type DocumentStatusChange struct {
+ 	ChangedAt           time.Time `json:"changedAt"`
+ 	ChangedBy           string    `json:"changedBy,omitempty"`
+ 	ChangedByName       string    `json:"changedByName,omitempty"`
++	DurationSeconds     *int64    `json:"durationSeconds,omitempty"`
++}
++
++// DocumentStatusDuration is the time a document spent in one status over all
++// its visits. Ongoing marks the current status while its time still grows.
++type DocumentStatusDuration struct {
++	Status       string `json:"status"`
++	StatusLabel  string `json:"statusLabel"`
++	TotalSeconds int64  `json:"totalSeconds"`
++	Visits       int    `json:"visits"`
++	Ongoing      bool   `json:"ongoing"`
+ }
+ 
+ // DocumentStatusHistoryResponse is GET /document/<route>/:id/status-history:
+-// the document's status changes, oldest first.
++// the document's status changes, oldest first, and the time in each status in
++// the order the document reached them. WorkSeconds is the time in the statuses
++// that are not closed.
+ type DocumentStatusHistoryResponse struct {
+-	Items []DocumentStatusChange `json:"items"`
++	Items       []DocumentStatusChange   `json:"items"`
++	Summary     []DocumentStatusDuration `json:"summary"`
++	WorkSeconds int64                    `json:"workSeconds"`
+ }
+ 
+ // SequenceStateResponse is GET /document/<route>/:id/sequence of a document
+diff --git a/pkg/sdk/sdk.go b/pkg/sdk/sdk.go
+index 3b949fd430a856835845c70b1c8003ff0e6a51f0..1d96b209a7fdb416217565f605cfbd12d704dd30 100644
+--- a/pkg/sdk/sdk.go
++++ b/pkg/sdk/sdk.go
+@@ -27,7 +27,7 @@ import (
+ )
+ 
+ // APIVersion is the semantic version of this API.
+-const APIVersion = "11.1.0"
++const APIVersion = "11.2.0"
+ 
+ // Compatible reports whether the platform's API serves a configuration built
+ // for version required: the same major version and at least its minor one.
+diff --git a/pkg/sdk/sdk_test.go b/pkg/sdk/sdk_test.go
+index 022b362d15f734eede23d09c4648cf3e479046ca..77a431ecb92e5d0c06c46c9574d9ecbb3ef7e7a3 100644
+--- a/pkg/sdk/sdk_test.go
++++ b/pkg/sdk/sdk_test.go
+@@ -4,8 +4,8 @@ import "testing"
+ 
+ func TestCompatible(t *testing.T) {
+ 	t.Parallel()
+-	if APIVersion != "11.1.0" {
+-		t.Fatalf("APIVersion = %q, want 11.1.0", APIVersion)
++	if APIVersion != "11.2.0" {
++		t.Fatalf("APIVersion = %q, want 11.2.0", APIVersion)
+ 	}
+ 	tests := []struct {
+ 		give string
+@@ -14,7 +14,8 @@ func TestCompatible(t *testing.T) {
+ 		{"11.0.0", true},
+ 		{"v11.0.0", true},
+ 		{"11.1.0", true},
+-		{"11.2.0", false},
++		{"11.2.0", true},
++		{"11.3.0", false},
+ 		{"10.0.0", false},
+ 		{"12.0.0", false},
+ 		{"5.0", false},

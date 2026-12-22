@@ -1,0 +1,12 @@
+{
+ "id": "043-architecture-questions",
+ "plan_ref": "вопросы пользователя 2026-12-20",
+ "stage": "design",
+ "design_round": 1,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "paused",
+ "commit": null,
+ "architect": "astra",
+ "note": "Консультация завершена, позиции согласованы (Astra agree_with_changes, отклонённых нет). Реализация — срезами по слову пользователя."
+}

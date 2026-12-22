@@ -1,0 +1,25 @@
+{
+  "verdict": "rework",
+  "summary": "Исправления D9–D12 принимаю. Обнаружен ещё один случай раскрытия значения при маскировке SQL. Проверил патч статически, тесты не запускал.",
+  "remarks": [
+    {
+      "id": "D13",
+      "severity": "major",
+      "category": "security",
+      "cause": "executor_error",
+      "file": "internal/domain/diagnostics/sql_preview.go:13",
+      "remark": "Однострочный комментарий распознаётся до LF, хотя [лексер PostgreSQL](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/parser/scan.l#L190-L210) завершает его также по CR. При смешанных окончаниях строк комментарий может поглотить открывающую кавычку следующего многострочного литерала. Его оставшаяся часть попадёт в снимок и аудит без маскировки.",
+      "fix": "Учитывать CR и LF во всех выражениях для однострочных комментариев, включая продолжение E-строк. Добавить регрессионный тест с комментарием, завершённым CR, и следующим многострочным литералом.",
+      "acceptance_criterion": "1.2 — скрытие значений SQL в диагностике и аудите."
+    },
+    {
+      "id": "D14",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/systems/operational-modes.md:43",
+      "remark": "Описание прав отмены неполное. PostgreSQL разрешает отмену также члену роли целевого процесса. Для отмены запроса суперпользователя требуется суперпользователь даже при наличии pg_signal_backend. См. [pg_cancel_backend](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL).",
+      "fix": "Уточнить оба условия в эксплуатационной документации."
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "verdict": "agree_with_changes",
+  "summary": "1. Объединить журналы в sys_event_log, сохранив отдельные права на подробности аудита, защиту записей и политику хранения. 2. Вынести три крипто-таблицы в необязательную историю мета-миграций конфигурации с проверкой версии при запуске. 3. Удалить все 43 индекса и генерацию новых, для ERP выбрать регистрацию изменений по получателям через transactional outbox, затем убрать ненужный _txid. 4. Сузить SDK по предложению Lead с одновременным выпуском 12.0.0, поскольку компилятор запрещает второй источник для отчёта по регистру. 5. Наиболее вероятная причина предупреждения гидратации — скрытый браузером nonce скрипта темы, гипотеза требует браузерного опыта Lead.",
+  "objections": [
+    {
+      "id": "N1",
+      "severity": "blocker",
+      "category": "security",
+      "topic": "1. Раскрытие политик безопасности через details",
+      "objection": "Перенос полного diff расширяет доступ к значениям ограничений данных и полевых политик. История профиля требует system:admin, общий журнал доступен с event_log:read. Список, карточка и трассировка возвращают details целиком.",
+      "proposal": "В общем журнале показывать действие и перечень изменённых полей. Подробный allowlist-diff выдавать через административную проекцию истории профиля. Проверить все три маршрута журнала под ролью без system:admin. Исключить секреты ещё при записи.",
+      "evidence": "internal/infrastructure/http/v1/routes_system.go:74,92,128–133, handlers/security_profile.go:370–389, dto/event_log.go:47, handlers/event_log.go:131,156,175. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)."
+    },
+    {
+      "id": "N2",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "1. Неизменяемость, объём и сроки хранения",
+      "objection": "Отдельный аудит оправдан при разных сроках хранения, правах и требованиях неизменяемости. Сейчас обе таблицы имеют только DEFAULT-секции, роль воркера получает UPDATE и DELETE, а крипто-триггер защищает лишь конкретный тип события. Удаление общей временной секции может уничтожить обязательный аудит вместе с диагностикой.",
+      "proposal": "Сейчас оставить единый журнал, ограничить рабочие роли чтением и добавлением событий, включая секции, определить классы хранения и измерять объём. До внедрения различающихся сроков выделить защищаемые события в отдельные секции либо архив. Восстановление версий объектов проектировать отдельно.",
+      "evidence": "db/migrations/00001_core.sql:207–259, deployments/postgres/worker-role-tenant.sql:35–48, db/configuration/crypto/00002_crypto_outbound.sql:678–685,711–723. 1С разделяет [журнал регистрации](https://v8.1c.ru/platforma/zhurnal-registracii/) и [историю данных](https://v8.1c.ru/platforma/istoriya-dannyh/), БСП отдельно управляет [хранением версий объектов](https://infostart.ru/1c/articles/2594357/). SAP разделяет [Security Audit Log](https://help.sap.com/docs/SAP_S4HANA_CLOUD/55a7cb346519450cb9e6d21c1ecd6ec1/ebbbc901f3b6411c8c2ed87e7a4ed71d.html) и [Change Documents CDHDR/CDPOS](https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/2240005993f2429088e42085ebf697c5/e9573c85cbe6487ab8f677c53de6a07a.html), ERPNext — [Activity Log](https://github.com/frappe/frappe/blob/develop/frappe/core/doctype/activity_log/test_activity_log.py) и [Document Versioning](https://docs.frappe.io/erpnext/document-versioning)."
+    },
+    {
+      "id": "N3",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "1. Достоверность истории изменений профиля",
+      "objection": "Общей транзакции недостаточно. Старое состояние читается без блокировки, UPDATE не проверяет версию, назначение профиля удаляет прежние назначения, повторное назначение может ничего не изменить. Изменения CEL-правил проходят отдельным обработчиком без истории.",
+      "proposal": "Перенести команды профиля в сервис с транзакцией, блокировкой изменяемого объекта до чтения и аудитом фактических изменений. Отражать обе стороны переназначения, отличать повтор команды от изменения, включить CEL-правила. Кэш инвалидировать после commit. Проверить конкурентное редактирование и откат при отказе writer.",
+      "evidence": "internal/infrastructure/storage/postgres/security_repo/profile.go:208–244,273–316, internal/infrastructure/http/v1/handlers/security_profile.go:122–154,261–273, handlers/policy_rule.go:154–162,236–267, frontend/lib/audit-format.ts:32–41."
+    },
+    {
+      "id": "N4",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "1. Обязательность аудита документов не доказана",
+      "objection": "Факт из спецификации неверен для общего декоратора документов. WithEventLog оборачивает WithOutboxEvents, вызывает writer после next и поглощает ошибку. Внешняя транзакция HTTP может обеспечить совместный откат, но сам декоратор обязательность записи не гарантирует.",
+      "proposal": "За образец для профилей взять транзакционные хуки справочников. Для документов отдельно проверить отказ writer до выполнения SQL с внешней транзакцией и без неё. Если аудит обязателен, ошибка должна возвращаться вызывающему коду.",
+      "evidence": "internal/infrastructure/http/v1/auto_registration.go:298–301, internal/domain/document_middleware.go:46–52, internal/domain/document_eventlog.go:69–75,95–99, internal/domain/catalog_eventlog.go:21–39. Тест internal/infrastructure/http/v1/handlers/document_presenter_integration_test.go:311–320 проверяет отказ представления ответа."
+    },
+    {
+      "id": "N5",
+      "severity": "major",
+      "category": "architecture",
+      "topic": "2. Контракт мета-миграций и независимые истории",
+      "objection": "Своя история окупается независимым выпуском конфигураций даже для трёх таблиц. Однако tenant-runner запрещает чужие истории, текущий init-meta не получает конфигурацию, а embed не захватывает вложенный каталог мета-миграций.",
+      "proposal": "Добавить необязательный контракт MetaMigrations() в internal/configuration и алиас SDK. Передавать стек в init-meta, встроить db/configuration/<имя>/meta/*.sql, перенести триггеры вместе с таблицами. Переиспользовать goose provider и блокировку всей сессии, пропускать отсутствующие источники, разрешать сосуществование чужих историй. Проверить оба порядка установки trade/crypto, повторный и конкурентный запуск, Up → Down → Up.",
+      "evidence": "db/assets.go:23, db/meta/00001_tenants.sql:75–135,150–192, internal/bootstrap/tenant/tenant.go:144,182, internal/infrastructure/storage/postgres/migration/runner.go:113–139,196–225,242–245,330–362."
+    },
+    {
+      "id": "N6",
+      "severity": "major",
+      "category": "security",
+      "topic": "2. Права ролей и проверка версии при старте",
+      "objection": "worker-role-meta.sql безусловно выдаёт права на крипто-таблицы и упадёт на чистой платформе. После REVOKE воркер также не сможет прочитать истории goose. Проверка ExpectedSchema относится к tenant-базе, Ping мета-базы не подтверждает наличие нужной схемы.",
+      "proposal": "Разделить общие и конфигурационные GRANT, сохранить запрет доступа воркера к merchant_api_key_index. Дать процессам только SELECT необходимых историй либо защищённое представление версий. При старте сервера и воркера проверять платформенную и собственные мета-истории без запуска DDL. Проверить недостающую, устаревшую и несовместимо новую схему под реальными ролями.",
+      "evidence": "deployments/postgres/worker-role-meta.sql:6–15, deployments/postgres/approval-signer-role-meta.sql:3–9, internal/bootstrap/server/server.go:94–104,159, internal/bootstrap/worker/worker.go:116–135, internal/configuration/migrations.go:44–60."
+    },
+    {
+      "id": "N7",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "2. Несколько конфигураций на одной мета-базе",
+      "objection": "Раздельные истории ещё не обеспечивают изоляцию исполнения. ListActive выбирает всех активных тенантов, а refreshTenants запускает обработку каждого без отбора по базе и надстройке. Проверка воркера смотрит на общие таблицы платформы.",
+      "proposal": "До запуска заданий фильтровать тенантов по точному стеку процесса и проверять совместимость версий. На общей мета-базе с trade, automotive и crypto доказать, что каждый воркер обрабатывает только своих тенантов.",
+      "evidence": "internal/infrastructure/tenantdb/registry.go:65–75, internal/infrastructure/tenantdb/manager.go:570–572, internal/bootstrap/worker/worker.go:284–335, internal/bootstrap/worker/lifecycle.go:56–68."
+    },
+    {
+      "id": "N8",
+      "severity": "major",
+      "category": "tests",
+      "topic": "2. Архитектурная проверка мета-базы",
+      "objection": "tooling_gap — проверка границ сканирует только tenant-миграции. Платформенный тест прямо требует наличия крипто-таблиц в 00001_tenants.sql, а проверка итогового DDL не увидит новый каталог.",
+      "proposal": "Расширить проверку принадлежности таблиц на обе истории мета-базы, контракт checkout перенести в тесты крипто. Проверять встроенные файлы, нумерацию и отсутствие конфигурационных таблиц после установки одной платформы.",
+      "evidence": "internal/architecture/configuration_storage_test.go:75–86,129–138, internal/infrastructure/storage/postgres/migration/migration_contract_test.go:27–52, internal/infrastructure/storage/postgres/tenant_provisioning_integration_test.go:74–85."
+    },
+    {
+      "id": "N9",
+      "severity": "minor",
+      "category": "performance",
+      "topic": "3. Применимость существующих индексов",
+      "objection": "Из 43 индексов 38 частичных и 5 полных. Частичный может ускорить опрос активных строк при отдельной доставке удалений. Полный пригоден для диапазонного опроса. Опыт Lead подтверждает стоимость обновлений и ограничение конкретного запроса, универсальной бесполезности он не доказывает.",
+      "proposal": "Удалить все 43 и строку scaffold из-за отсутствия потребителя. Для ERP выбрать регистрацию изменений по получателям в транзакции с объектом, доставку через outbox, подтверждения и дедупликацию по ID события, явные удаление и восстановление. Логическое декодирование оставить вариантом для внешней репликации. Индексы будущего опроса выбирать по реальному запросу.",
+      "evidence": "db/migrations/00004_platform.sql:84–85,227–228,296–297,324, db/configuration/crypto/00004_crypto_custody.sql:3681, cmd/scaffold/templates/migration.sql.tmpl:28, internal/domain/document_automation.go:113–125,169–175, internal/infrastructure/storage/postgres/outbox.go:259–268. [PostgreSQL Partial Indexes](https://www.postgresql.org/docs/17/indexes-partial.html), [План обмена 1С](https://v8.1c.ru/platforma/plan-obmena/), [SAP ALE Change Pointers](https://help.sap.com/docs/SUPPORT_CONTENT/abap/3353525715.html?locale=en-US)."
+    },
+    {
+      "id": "N10",
+      "severity": "major",
+      "category": "correctness",
+      "topic": "3. Судьба _txid и триггеров",
+      "objection": "Сохранённая колонка создаёт ложную гарантию CDC. Автоматический CRUD включает TxID в INSERT через StructToMap, поэтому ноль может перекрывать DEFAULT txid_current(), а триггер работает только на UPDATE. Кроме того, Finish загрузки курсов использует запись _txid для захвата строки по lease-токену.",
+      "proposal": "В первом изменении убрать индексы. После принятия модели обмена удалить CDC-поле и специализированные триггеры отдельным согласованным изменением правил, SDK и DDL. В смешанных триггерах сохранить updated_at и soft delete, в Finish заменить запись захватом строки с проверкой lease. До этого проверить фактический _txid после стандартного Create. Не затрагивать самостоятельные transition_txid.",
+      "evidence": "internal/core/entity/cdc.go:13–15, internal/infrastructure/http/v1/auto_registration.go:140,267, internal/infrastructure/storage/postgres/struct_utils.go:179–190, catalog_repo/base.go:187–202, document_repo/base.go:275–292, register_repo/rate_feed_state.go:66–80, db/configuration/trade/00001_trade_catalogs.sql:23,33, db/configuration/crypto/00002_crypto_outbound.sql:16–28, docs/reference/development-rules.md:66. [PostgreSQL Transaction IDs](https://www.postgresql.org/docs/17/transaction-id.html)."
+    },
+    {
+      "id": "N11",
+      "severity": "minor",
+      "category": "architecture",
+      "topic": "4. Основание для сужения SDK и момент смены версии",
+      "objection": "Сценарий с registerreport.Fields для нескольких источников исключён самим компилятором. Dataset уже возвращает редактируемые поля и фильтры, реестр автоматически привязывает оба хранилища. Откладывать смену версии после удаления публичных функций нельзя.",
+      "proposal": "Удалить перечисленные фасады одним изменением с SDK 12.0.0, APIVersion всех конфигураций, тестами и CHANGELOG. Сохранить публичные механизмы ручных регистров. Если понадобится отчёт по нескольким регистрам, расширять компилятор платформы с проверкой прав каждого источника.",
+      "evidence": "internal/infrastructure/reporting/compiler/register_bind.go:29–49, register_bind_test.go:79–85,143–146, internal/domain/reports/registerreport/registerreport.go:24–41, internal/infrastructure/http/v1/factory_registry.go:191–221, auto_movements.go:118–139, pkg/sdk/sdk.go:30, docs/sdk/README.md:78–86."
+    },
+    {
+      "id": "N12",
+      "severity": "minor",
+      "category": "correctness",
+      "topic": "5. Проверка гипотезы nonce",
+      "objection": "Гипотеза Lead сильная. Proxy задаёт nonce документа, React dev сравнивает обычный атрибут через getAttribute, браузер возвращает пустую строку. Подавление предупреждения на html не распространяется на script. Форма заказа появляется после эффекта MainLayout. Браузерного подтверждения пока нет.",
+      "proposal": "На полной загрузке заказа и другой страницы сравнить diff React, nonce в исходном HTML, script.nonce и getAttribute('nonce'). Провести A/B с suppressHydrationWarning только на скрипте темы, сохранив CSP. Если исчезает исключительно расхождение nonce, принять локальное подавление и проверить исполнение темы. При расхождении содержимого скрипта или других узлов продолжить диагностику.",
+      "evidence": "frontend/proxy.ts:24–34, frontend/app/layout.tsx:59–72, frontend/app/(main)/layout.tsx:26–38,79–88, frontend/app/(main)/documents/[routePrefix]/[id]/page.tsx:38–84, frontend/node_modules/react-dom/cjs/react-dom-client.development.js:21479,21953–21994, frontend/node_modules/next/dist/compiled/react-dom/cjs/react-dom-client.development.js:22939,23422. [MDN Nonce hiding](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/nonce)."
+    }
+  ]
+}

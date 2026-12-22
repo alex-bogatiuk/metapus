@@ -1,0 +1,165 @@
+Изменённых строк с операторами: 4433, без покрытия: 2288
+Профили: cover-unit-r1.out, cover-int-r1.out
+
+configurations/crypto/infrastructure/http/cryptohttp/contracts.go  routes  не покрыто 1 из 1 изменённых строк: 199
+configurations/crypto/infrastructure/http/cryptohttp/routes.go  Module.registerMerchantPublicRoutes  не покрыто 1 из 1 изменённых строк: 296
+configurations/trade/application/receipt_ai_import/service.go  Service.ExtractGoodsReceipt  не покрыто 23 из 134 изменённых строк: 183-184,187-188,190-194,198-199,209-210,224-225,229-230,281-282,284-285,287-288
+configurations/trade/application/receipt_ai_import/service.go  parseDecimalScaled  не покрыто 11 из 25 изменённых строк: 346-347,350-351,360-364,367-368
+configurations/trade/domain/catalogs/item/model.go  Item.Validate  не покрыто 4 из 6 изменённых строк: 45-46,48-49
+configurations/trade/domain/documents/additional_expense/allocate.go  Allocate  не покрыто 5 из 35 изменённых строк: 34-35,38-39,56
+configurations/trade/domain/documents/additional_expense/allocate.go  BeforeSave  не покрыто 54 из 55 изменённых строк: 79-89,92-94,96-103,106-113,115-129,132-140
+configurations/trade/domain/documents/additional_expense/allocate.go  metricBase  не покрыто 11 из 11 изменённых строк: 145,147,150-153,155-158,160
+configurations/trade/domain/documents/additional_expense/basis.go  FromGoodsReceipt  не покрыто 20 из 20 изменённых строк: 14-33
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.CanPost  не покрыто 18 из 18 изменённых строк: 140-157
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.GetDocumentType  не покрыто 1 из 1 изменённых строк: 86
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.GetRLSDimensions  не покрыто 2 из 2 изменённых строк: 89-90
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.RegisterMovements  не покрыто 33 из 33 изменённых строк: 161-183,185-193,195
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.SetOrganizationID  не покрыто 2 из 2 изменённых строк: 103-104
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.SettlementParties  не покрыто 7 из 7 изменённых строк: 93-99
+configurations/trade/domain/documents/additional_expense/model.go  AdditionalExpense.Validate  не покрыто 29 из 29 изменённых строк: 107-134,136
+configurations/trade/domain/documents/additional_expense/model.go  AllocationMethod.Valid  не покрыто 3 из 3 изменённых строк: 41,43,45
+configurations/trade/domain/documents/bank_payment/basis.go  FromAdditionalExpense  не покрыто 8 из 8 изменённых строк: 24-31
+configurations/trade/domain/documents/bank_payment/basis.go  FromGoodsReceipt  не покрыто 8 из 8 изменённых строк: 13-20
+configurations/trade/domain/documents/bank_payment/basis.go  applyBasis  не покрыто 10 из 10 изменённых строк: 34-43
+configurations/trade/domain/documents/bank_receipt/basis.go  FromCustomerOrder  не покрыто 9 из 9 изменённых строк: 25-33
+configurations/trade/domain/documents/bank_receipt/basis.go  FromGoodsIssue  не покрыто 9 из 9 изменённых строк: 13-21
+configurations/trade/domain/documents/bank_receipt/basis.go  applyBasis  не покрыто 10 из 10 изменённых строк: 36-45
+configurations/trade/domain/documents/cash_payment/basis.go  FromAdditionalExpense  не покрыто 8 из 8 изменённых строк: 24-31
+configurations/trade/domain/documents/cash_payment/basis.go  FromGoodsReceipt  не покрыто 8 из 8 изменённых строк: 13-20
+configurations/trade/domain/documents/cash_payment/basis.go  applyBasis  не покрыто 10 из 10 изменённых строк: 34-43
+configurations/trade/domain/documents/cash_receipt/basis.go  FromCustomerOrder  не покрыто 9 из 9 изменённых строк: 25-33
+configurations/trade/domain/documents/cash_receipt/basis.go  FromGoodsIssue  не покрыто 9 из 9 изменённых строк: 13-21
+configurations/trade/domain/documents/cash_receipt/basis.go  applyBasis  не покрыто 10 из 10 изменённых строк: 36-45
+configurations/trade/domain/documents/customer_order/model.go  CustomerOrder.TotalAmount  не покрыто 5 из 5 изменённых строк: 108-112
+configurations/trade/domain/documents/debt_offset/model.go  DebtOffset.CanPost  не покрыто 7 из 7 изменённых строк: 91-97
+configurations/trade/domain/documents/debt_offset/model.go  DebtOffset.GetDocumentType  не покрыто 1 из 1 изменённых строк: 50
+configurations/trade/domain/documents/debt_offset/model.go  DebtOffset.GetRLSDimensions  не покрыто 2 из 2 изменённых строк: 53-54
+configurations/trade/domain/documents/debt_offset/model.go  DebtOffset.RegisterMovements  не покрыто 16 из 16 изменённых строк: 101-116
+configurations/trade/domain/documents/debt_offset/model.go  DebtOffset.SetOrganizationID  не покрыто 2 из 2 изменённых строк: 57-58
+configurations/trade/domain/documents/debt_offset/model.go  DebtOffset.Validate  не покрыто 26 из 26 изменённых строк: 61-85,87
+configurations/trade/domain/documents/goods_issue/model.go  GoodsIssue.TotalAmount  не покрыто 5 из 5 изменённых строк: 90-94
+configurations/trade/domain/documents/goods_receipt/model.go  GoodsReceipt.TotalAmount  не покрыто 5 из 5 изменённых строк: 90-94
+configurations/trade/domain/documents/month_closing/fifo.go  ComputeFIFO  не покрыто 17 из 203 изменённых строк: 142-143,145,172-173,185-187,222-226,249,259,271,284
+configurations/trade/domain/documents/month_closing/fifo.go  MonthClosing.registerFIFO  не покрыто 51 из 51 изменённых строк: 368-418
+configurations/trade/domain/documents/month_closing/fifo.go  getLedgerReader  не покрыто 4 из 4 изменённых строк: 66-69
+configurations/trade/domain/documents/month_closing/model.go  MonthClosing.CanPost  не покрыто 2 из 4 изменённых строк: 89-90
+configurations/trade/domain/documents/month_closing/model.go  MonthClosing.RegisterMovements  не покрыто 2 из 3 изменённых строк: 113-114
+configurations/trade/domain/payments/basis.go  BasisValues.Validate  не покрыто 4 из 4 изменённых строк: 22-25
+configurations/trade/domain/payments/basis.go  CopyID  не покрыто 4 из 4 изменённых строк: 30-33
+configurations/trade/domain/payments/movements.go  Header.RegisterMovements  не покрыто 32 из 36 изменённых строк: 64-81,83-84,86-97
+configurations/trade/domain/registers/payment_schedule/movement.go  Direction.Valid  не покрыто 2 из 2 изменённых строк: 29-30
+configurations/trade/domain/registers/payment_schedule/movement.go  DueDateKey  не покрыто 2 из 4 изменённых строк: 35-36
+configurations/trade/domain/treasury/calendar.go  BuildPaymentCalendar  не покрыто 7 из 87 изменённых строк: 163-164,209,226-227,255-256
+configurations/trade/domain/treasury/calendar.go  ComputeAging  не покрыто 10 из 46 изменённых строк: 65,81-82,104-110
+configurations/trade/infrastructure/http/tradehttp/ai_import.go  Module.extractGoodsReceiptFromFile  не покрыто 57 из 57 изменённых строк: 23-39,41-50,52-81
+configurations/trade/infrastructure/http/tradehttp/fulfillment.go  Module.getOrderFulfillment  не покрыто 13 из 13 изменённых строк: 13-25
+configurations/trade/infrastructure/http/tradehttp/module.go  Module.RegisterRoutes  не покрыто 26 из 26 изменённых строк: 38-63
+configurations/trade/infrastructure/http/tradehttp/treasury.go  Module.getAging  не покрыто 43 из 43 изменённых строк: 23-37,40-67
+configurations/trade/infrastructure/http/tradehttp/treasury.go  Module.getPaymentCalendar  не покрыто 72 из 72 изменённых строк: 73-82,84-92,94-103,105-117,119-143,145-149
+configurations/trade/infrastructure/http/tradehttp/treasury.go  mapCalendarDocs  не покрыто 14 из 14 изменённых строк: 153-166
+configurations/trade/infrastructure/storage/postgres/ai_import_repo/repo.go  r.LoadContext  не покрыто 89 из 89 изменённых строк: 42-61,63-66,68-85,87-90,93-114,116-119,121-132,134-138
+configurations/trade/infrastructure/storage/postgres/ai_import_repo/repo.go  r.Resolve  не покрыто 12 из 12 изменённых строк: 26-37
+configurations/trade/infrastructure/storage/postgres/costing_repo/repo.go  r.PurchaseEntries  не покрыто 27 из 27 изменённых строк: 18-40,42-45
+configurations/trade/infrastructure/storage/postgres/costing_repo/repo.go  r.SaleEntries  не покрыто 26 из 26 изменённых строк: 50-71,73-76
+configurations/trade/infrastructure/storage/postgres/expense_repo/repo.go  r.ReadMetrics  не покрыто 31 из 31 изменённых строк: 18-44,46-49
+configurations/trade/infrastructure/storage/postgres/order_fulfillment_repo/repo.go  orderScope.GetRLSDimensions  не покрыто 2 из 2 изменённых строк: 26-27
+configurations/trade/infrastructure/storage/postgres/order_fulfillment_repo/repo.go  r.GetFulfillment  не покрыто 132 из 132 изменённых строк: 35-51,53-81,83-85,87-89,92-108,110-113,116-145,149-152,154-156,158-163,166-168,171-179,183-186
+configurations/trade/infrastructure/storage/postgres/treasury_repo/repo.go  allowedOrganizations  не покрыто 18 из 18 изменённых строк: 181-197,199
+configurations/trade/infrastructure/storage/postgres/treasury_repo/repo.go  enrichCurrencies  не покрыто 15 из 15 изменённых строк: 161-175
+configurations/trade/infrastructure/storage/postgres/treasury_repo/repo.go  r.ReadOpenSchedule  не покрыто 64 из 64 изменённых строк: 25-29,31-77,79-81,83-88,91-93
+configurations/trade/infrastructure/storage/postgres/treasury_repo/repo.go  r.ReadOpeningCash  не покрыто 55 из 55 изменённых строк: 98-102,104-141,143-145,147-152,155-157
+internal/core/entity/status.go  StatusModel.IsTerminal  не покрыто 2 из 10 изменённых строк: 71-72
+internal/core/security/field_context.go  GetBatchWriteFieldPolicy  не покрыто 2 из 10 изменённых строк: 65-66
+internal/core/security/field_context.go  intersectFieldDSL  не покрыто 6 из 35 изменённых строк: 97-98,124-125,130,133
+internal/core/security/field_context.go  intersectFieldPolicies  не покрыто 12 из 19 изменённых строк: 77-83,85-88,90
+internal/domain/diagnostics/lock_chains.go  BuildLockChains  не покрыто 3 из 41 изменённых строк: 79-80,94
+internal/domain/diagnostics/lock_chains.go  SanitizeQueryPreview  не покрыто 4 из 46 изменённых строк: 17-18,68-69
+internal/domain/diagnostics/lock_chains.go  buildLockNode  не покрыто 2 из 24 изменённых строк: 143-144
+internal/domain/printing/registry.go  PrintFormRegistry.AllRegistered  не покрыто 30 из 30 изменённых строк: 115-126,128-144,146
+internal/infrastructure/diagnostics/inflight.go  InFlightTracker.ListByTenant  не покрыто 9 из 31 изменённых строк: 89-90,93-99
+internal/infrastructure/diagnostics/inflight.go  InFlightTracker.Track  не покрыто 2 из 16 изменённых строк: 46-47
+internal/infrastructure/http/contracts/generator.go  generator.describe  не покрыто 1 из 4 изменённых строк: 335
+internal/infrastructure/http/contracts/generator.go  generator.register  не покрыто 2 из 5 изменённых строк: 246-247
+internal/infrastructure/http/v1/document_status.go  statusHistoryHandler  не покрыто 10 из 10 изменённых строк: 45-48,84-89
+internal/infrastructure/http/v1/handlers/dataset_handler.go  DatasetReportHandler.HandleDrillDown  не покрыто 19 из 20 изменённых строк: 81-99
+internal/infrastructure/http/v1/handlers/diagnostics.go  DiagnosticsHandler.CancelProcess  не покрыто 9 из 40 изменённых строк: 70-73,90-92,94-95
+internal/infrastructure/http/v1/handlers/diagnostics.go  DiagnosticsHandler.ListProcesses  не покрыто 4 из 15 изменённых строк: 40-43
+internal/infrastructure/http/v1/handlers/maintenance.go  NewRegisterMaintenanceHandler  не покрыто 1 из 25 изменённых строк: 38
+internal/infrastructure/http/v1/handlers/maintenance.go  RegisterMaintenanceHandler.Analyze  не покрыто 9 из 31 изменённых строк: 167-170,189-191,193-194
+internal/infrastructure/http/v1/handlers/maintenance.go  RegisterMaintenanceHandler.CheckIntegrity  не покрыто 18 из 38 изменённых строк: 67-73,78-84,93-96
+internal/infrastructure/http/v1/handlers/maintenance.go  RegisterMaintenanceHandler.Rebuild  не покрыто 9 из 43 изменённых строк: 124-127,151-153,155-156
+internal/infrastructure/http/v1/handlers/notifications.go  NotificationHandler.List  не покрыто 13 из 13 изменённых строк: 99-110,112
+internal/infrastructure/http/v1/handlers/print.go  DocumentPrintHandler.ListPrintForms  не покрыто 14 из 14 изменённых строк: 163-170,172-177
+internal/infrastructure/http/v1/handlers/print_templates.go  PrintTemplatesAdminHandler.Delete  не покрыто 19 из 19 изменённых строк: 192-198,200-209,211-212
+internal/infrastructure/http/v1/handlers/print_templates.go  PrintTemplatesAdminHandler.List  не покрыто 40 из 40 изменённых строк: 46-53,55-58,60-66,68-86,88,91
+internal/infrastructure/http/v1/handlers/print_templates.go  PrintTemplatesAdminHandler.Preview  не покрыто 40 из 40 изменённых строк: 217-249,251-257
+internal/infrastructure/http/v1/handlers/print_templates.go  PrintTemplatesAdminHandler.Upsert  не покрыто 83 из 83 изменённых строк: 96-103,105-110,112-117,119-123,125-134,136-139,141-146,149-162,164-187
+internal/infrastructure/http/v1/handlers/print_templates.go  PrintTemplatesAdminHandler.auditChange  не покрыто 25 из 25 изменённых строк: 261-285
+internal/infrastructure/http/v1/handlers/profiler.go  ProfilerHandler.Report  не покрыто 7 из 7 изменённых строк: 27-33
+internal/infrastructure/http/v1/handlers/profiler.go  ProfilerHandler.Start  не покрыто 8 из 18 изменённых строк: 40-43,46-49
+internal/infrastructure/http/v1/handlers/profiler.go  ProfilerHandler.Stop  не покрыто 4 из 7 изменённых строк: 62-65
+internal/infrastructure/http/v1/middleware/inflight.go  InFlightRequests  не покрыто 8 из 36 изменённых строк: 18-20,24-26,39-40
+internal/infrastructure/http/v1/middleware/profiler.go  LiveProfiler  не покрыто 16 из 32 изменённых строк: 18-20,24-26,34-35,42-48,51
+internal/infrastructure/http/v1/routes_documents.go  registerDocumentRoutes  не покрыто 1 из 3 изменённых строк: 55
+internal/infrastructure/integrations/docai/openai_extractor.go  OpenAICompatibleExtractor.Extract  не покрыто 38 из 104 изменённых строк: 106-107,109-110,114-115,117-118,122-123,126-127,136-137,150-151,164-165,169-170,176-177,182-183,185-186,190-195,205-206,210-211,215-216
+internal/infrastructure/integrations/docai/openai_extractor.go  buildCompletionsURL  не покрыто 4 из 9 изменённых строк: 229-230,232-233
+internal/infrastructure/integrations/docai/openai_extractor.go  buildUserParts  не покрыто 11 из 28 изменённых строк: 251-258,261-262,268
+internal/infrastructure/printing/custom_template.go  Renderer.DefaultTemplateSource  не покрыто 9 из 9 изменённых строк: 64-72
+internal/infrastructure/printing/custom_template.go  Renderer.InvalidateOverride  не покрыто 4 из 4 изменённых строк: 56-59
+internal/infrastructure/printing/custom_template.go  Renderer.OverrideStore  не покрыто 2 из 2 изменённых строк: 51-52
+internal/infrastructure/printing/custom_template.go  Renderer.PreviewCustomTemplate  не покрыто 4 из 4 изменённых строк: 85-88
+internal/infrastructure/printing/custom_template.go  Renderer.RenderForForm  не покрыто 8 из 25 изменённых строк: 99-100,110-111,113-114,119-120
+internal/infrastructure/printing/custom_template.go  Renderer.compileAndDryRun  не покрыто 4 из 12 изменённых строк: 174-175,177-178
+internal/infrastructure/printing/custom_template.go  Renderer.compiledOverride  не покрыто 6 из 23 изменённых строк: 135-136,140-141,145-146
+internal/infrastructure/printing/custom_template.go  Renderer.parseCustomTemplate  не покрыто 2 из 12 изменённых строк: 158-159
+internal/infrastructure/printing/custom_template.go  validateTemplateStatic  не покрыто 2 из 17 изменённых строк: 188-189
+internal/infrastructure/profiler/profiler.go  Collector.RecordQuery  не покрыто 4 из 20 изменённых строк: 53-54,57-58
+internal/infrastructure/profiler/profiler.go  Collector.finish  не покрыто 6 из 21 изменённых строк: 82-83,90,92,95-96
+internal/infrastructure/profiler/profiler.go  Manager.BeginRequest  не покрыто 13 из 75 изменённых строк: 204-206,226-228,230-232,248-251
+internal/infrastructure/profiler/profiler.go  Manager.Start  не покрыто 4 из 26 изменённых строк: 138-139,156-157
+internal/infrastructure/profiler/profiler.go  Manager.evictOldestLocked  не покрыто 14 из 14 изменённых строк: 274-284,286-288
+internal/infrastructure/profiler/profiler.go  buildReportLocked  не покрыто 8 из 52 изменённых строк: 326-330,332,335-336
+internal/infrastructure/reporting/compiler/compiler.go  Compiler.Execute  не покрыто 2 из 5 изменённых строк: 445-446
+internal/infrastructure/reporting/compiler/drilldown.go  Compiler.ExecuteDrillDown  не покрыто 51 из 51 изменённых строк: 191-202,204-208,210-213,215-221,223-231,233-240,242-247
+internal/infrastructure/reporting/compiler/drilldown.go  buildDrillDownFilters  не покрыто 32 из 89 изменённых строк: 256-262,270-272,319-320,322-327,334,340-344,347-354
+internal/infrastructure/reporting/compiler/drilldown.go  buildMovementsDataset  не покрыто 4 из 95 изменённых строк: 61-62,95-96
+internal/infrastructure/reporting/compiler/drilldown.go  hasRecorderField  не покрыто 1 из 5 изменённых строк: 173
+internal/infrastructure/reporting/compiler/drilldown.go  openingBoundBefore  не покрыто 3 из 7 изменённых строк: 371-372,376
+internal/infrastructure/storage/postgres/currency_lookup.go  CurrencyUnits  не покрыто 21 из 21 изменённых строк: 19-35,37-40
+internal/infrastructure/storage/postgres/diagnostics_repo/processes.go  ProcessRepo.CancelDBQuery  не покрыто 18 из 18 изменённых строк: 110-127
+internal/infrastructure/storage/postgres/diagnostics_repo/processes.go  ProcessRepo.ListDBProcesses  не покрыто 71 из 71 изменённых строк: 33-99,101-104
+internal/infrastructure/storage/postgres/print_template_repo.go  PrintTemplateRepo.Delete  не покрыто 9 из 9 изменённых строк: 112-120
+internal/infrastructure/storage/postgres/print_template_repo.go  PrintTemplateRepo.GetActive  не покрыто 19 из 19 изменённых строк: 28-46
+internal/infrastructure/storage/postgres/print_template_repo.go  PrintTemplateRepo.ListAll  не покрыто 8 из 8 изменённых строк: 52-59
+internal/infrastructure/storage/postgres/print_template_repo.go  PrintTemplateRepo.ListByEntity  не покрыто 9 из 9 изменённых строк: 63-71
+internal/infrastructure/storage/postgres/print_template_repo.go  PrintTemplateRepo.Upsert  не покрыто 31 из 31 изменённых строк: 76-106
+internal/infrastructure/storage/postgres/print_template_repo.go  scanPrintTemplates  не покрыто 21 из 21 изменённых строк: 124-140,142-145
+internal/infrastructure/storage/postgres/profiler_tracer.go  attachProfilerTracer  не покрыто 1 из 4 изменённых строк: 71
+internal/infrastructure/storage/postgres/profiler_tracer.go  chainedQueryTracer.TraceQueryEnd  не покрыто 6 из 6 изменённых строк: 59-64
+internal/infrastructure/storage/postgres/profiler_tracer.go  chainedQueryTracer.TraceQueryStart  не покрыто 7 из 7 изменённых строк: 49-55
+internal/infrastructure/storage/postgres/profiler_tracer.go  r.TraceQueryEnd  не покрыто 5 из 9 изменённых строк: 36-40
+internal/infrastructure/storage/postgres/profiler_tracer.go  r.TraceQueryStart  не покрыто 4 из 7 изменённых строк: 25-28
+internal/infrastructure/storage/postgres/register_repo/integrity.go  AccumulationStore.AnalyzeRegisterTables  не покрыто 28 из 28 изменённых строк: 143-154,156-158,160-161,164-169,172-176
+internal/infrastructure/storage/postgres/register_repo/integrity.go  AccumulationStore.CheckBalancesIntegrity  не покрыто 67 из 67 изменённых строк: 20-25,27-41,43-70,72,74-76,78-81,83-92
+internal/infrastructure/storage/postgres/register_repo/integrity.go  AccumulationStore.RebuildBalances  не покрыто 36 из 36 изменённых строк: 99-101,103-124,126-128,130-137
+internal/infrastructure/storage/postgres/tx_manager.go  TxManager.startNewTransaction  не покрыто 3 из 5 изменённых строк: 231-233
+internal/infrastructure/storage/postgres/tx_manager.go  TxManager.startNewTransactionWithRetries  не покрыто 8 из 38 изменённых строк: 187-188,201-205,209
+internal/infrastructure/storage/postgres/tx_manager.go  retryBackoffDelay  не покрыто 6 из 21 изменённых строк: 261-262,273-274,280-281
+internal/infrastructure/storage/postgres/tx_manager.go  waitRetryDelay  не покрыто 2 из 8 изменённых строк: 287-288
+internal/metadata/ref_filter.go  parseRefFilter  не покрыто 3 из 42 изменённых строк: 21,57-58
+pkg/sdk/postgres/postgres.go  CurrencyUnits  не покрыто 2 из 2 изменённых строк: 197-198
+
+Нет в профилях покрытия (пакет не тестировался):
+  configurations/trade/domain/registers/purchases/movement.go
+  configurations/trade/infrastructure/http/tradehttp/tradedto/ai_import.go
+  configurations/trade/infrastructure/http/tradehttp/tradedto/fulfillment.go
+  configurations/trade/infrastructure/http/tradehttp/tradedto/treasury.go
+  internal/domain/diagnostics/model.go
+  internal/domain/diagnostics/profiler.go
+  internal/domain/integrations/document_ai.go
+  internal/domain/printing/override.go
+  internal/domain/registers/accumulation/integrity.go
+  internal/domain/reports/contract/types.go
+  internal/infrastructure/http/v1/dto/document_status.go
+  internal/infrastructure/http/v1/dto/print_templates.go
+  internal/infrastructure/http/v1/dto/system_contracts.go

@@ -1,0 +1,14 @@
+{
+ "id": "042-lsfusion-mechanisms",
+ "plan_ref": "platform-master/implementation_plan.md",
+ "stage": "review",
+ "design_round": 0,
+ "review_cycle": 1,
+ "gates_failures": 1,
+ "status": "active",
+ "commit": "8e88b79f",
+ "architect": "astra",
+ "note": "Шаги A–H закоммичены (H: 8e88b79f, SDK 11.7.0), не запушены.",
+ "review_verdict": "approve",
+ "step": "H"
+}

@@ -1,0 +1,102 @@
+{
+  "verdict": "rework",
+  "summary": "Критерий 3 доказан частично. TestRebuildRepairsBalancesThatDrifted проверяет обнаружение, ремонт, повторную сверку и откат при отказе аудита. Два конкурентных теста не гарантируют нужного порядка захвата блокировок. FULL JOIN по физическим измерениям корректен, множества ключей INSERT и DELETE не пересекаются. Слои соблюдены, следов других срезов в 23 файлах патча нет. Проверил применимость патча к HEAD по контекстам и хешам. Тесты не запускал, ревью выполнено только чтением.",
+  "remarks": [
+    {
+      "id": "C1",
+      "severity": "major",
+      "category": "security",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/routes_system.go:207",
+      "remark": "RequireSystemAdmin пропускает роль admin при IsAdmin=false. Для такого пользователя readaccess.BuildSecurityContext сохраняет ограничения профиля. Сверка обходит их и возвращает до 50 комбинаций с UUID, количествами и суммами по каждому регистру, включая недоступные организации и поля. Штатное чтение регистра эти данные скрывает.",
+      "fix": "Разрешить получение необработанных диагностических данных только безусловному администратору либо выдавать ограниченному администратору обезличенную сводку без примеров и закрытых регистров. Добавить маршрутные тесты для admin с ограниченным профилем, security_admin, обычного пользователя и пересчёта без свежего step-up."
+    },
+    {
+      "id": "C2",
+      "severity": "major",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/register_repo/integrity.go:78",
+      "remark": "Свежий снимок после LOCK гарантирован для штатной READ COMMITTED. Вложенный RunInTransaction переиспользует внешнюю транзакцию. В REPEATABLE READ вызов SELECT set_config уже фиксирует снимок до LOCK. Параллельное проведение может успеть обнулить комбинацию с drop_zero и удалить её, а пересчёт увидит прежнюю сумму и заново вставит устаревший остаток. Это ограничение прямо описано в [PostgreSQL LOCK](https://www.postgresql.org/docs/17/sql-lock.html).",
+      "fix": "До захвата блокировок проверять фактическую изоляцию и отклонять пересчёт вне READ COMMITTED по образцу RequireCascadeReadCommitted. Добавить интеграционный тест с внешней REPEATABLE READ и двумя соединениями.",
+      "acceptance_criterion": "3 — безопасно при параллельном проведении."
+    },
+    {
+      "id": "C3",
+      "severity": "major",
+      "category": "domain",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/register_repo/integrity.go:106",
+      "remark": "HAVING nonZero исключает все комбинации с нулевой суммой. DELETE затем удаляет их даже в обычном регистре без drop_zero, где есть взаимопогашающиеся движения и корректная нулевая строка. Это расходится с планом 1.3 и разделом «Составные ссылки» posting-engine.md. Новый тест проверяет только искусственную нулевую строку без движений.",
+      "fix": "Разделить отсутствие движений и нулевую сумму существующих движений. Для пересчёта применять политику удаления нулей из того же источника, что migration.TriggerArguments. Проверить приход и равный расход в обоих режимах, включая TypedRef с одинаковым UUID у разных типов, и повторный пересчёт без изменений.",
+      "acceptance_criterion": "3 — рассинхрон чинится корректно, повторная проверка чистая."
+    },
+    {
+      "id": "C4",
+      "severity": "major",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/register_repo/integrity_integration_test.go:114",
+      "remark": "TestRebuildGivesWayToPostings запускает две горутины без барьера. Проведение может завершиться раньше попытки LOCK, а таймаут в 10 секунд пропустит регрессию до нескольких секунд. TestRebuildAmongPostingsKeepsBalances допускает успешный пересчёт уже после всех проведений и начинает с исправных остатков. Оба теста оставляют непроверенным ключевой сценарий из #23.",
+      "fix": "Синхронизировать соединения по pg_locks или pg_blocking_pids. Сначала подтвердить ожидающий LOCK пересчёта, затем очередь второго проведения и его продолжение после 409 в пределах короткого бюджета. Отдельно задержать незавершённое проведение с движениями, дождаться пересчёта, зафиксировать проведение до таймаута и проверить ремонт заранее испорченного остатка с учётом этого движения.",
+      "acceptance_criterion": "3 — безопасно при параллельном проведении."
+    },
+    {
+      "id": "C5",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/register_repo/integrity.go:13",
+      "remark": "Утверждение, что при взаимоблокировке всегда уступает пересчёт, неверно. deadlock_timeout настраивается, проведение может ждать раньше пересчёта. PostgreSQL не гарантирует выбор жертвы. Кроме того, 500 мс действуют отдельно на каждую попытку захвата, а очередь проведений возникает уже за ожидающим LOCK. Код переводит в 409 только 55P03. См. [блокировки PostgreSQL](https://www.postgresql.org/docs/17/explicit-locking.html#LOCKING-DEADLOCKS) и [lock_timeout](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-LOCK-TIMEOUT).",
+      "fix": "Убрать безусловную гарантию из комментария и уточнить документацию. Если требуется гарантированная уступка при занятой таблице, использовать LOCK NOWAIT. Проверить поведение при уменьшенном deadlock_timeout и обработку 40P01, полученного пересчётом.",
+      "acceptance_criterion": "3 — безопасно при параллельном проведении."
+    },
+    {
+      "id": "C6",
+      "severity": "minor",
+      "category": "performance",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/register_repo/integrity.go:167",
+      "remark": "В INSERT поступают все ненулевые итоги. PostgreSQL блокирует каждую конфликтующую строку ещё до проверки WHERE в DO UPDATE. Даже чистый регистр получает массовые блокировки строк под общей блокировкой записи. Проверка неизменности updated_at этого расхода не обнаруживает. См. [PostgreSQL INSERT](https://www.postgresql.org/docs/17/sql-insert.html#SQL-ON-CONFLICT).",
+      "fix": "Отбирать отсутствующие и отличающиеся ключи до INSERT, сохранив однократное вычисление computed. Сравнить EXPLAIN (ANALYZE, BUFFERS, WAL) на чистом регистре и при единичном расхождении. Аналогичные цели у [разделения итогов 1С](https://downloads.v8.1c.ru/content/Comm/Platform/8_1_7_37/V8AddDoc81.htm) и [Skip Unchanged Entries в ERPNext](https://docs.frappe.io/erpnext/repost-item-valuation)."
+    },
+    {
+      "id": "C7",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/systems/posting-engine.md:27",
+      "remark": "Обещание «не записано событие — нет и изменения» чрезмерно для ANALYZE. Команда допустима в транзакции, но PostgreSQL обновляет часть статистики pg_class нетранзакционно. Кроме того, ANALYZE может пропустить таблицу без достаточных прав, а сервис всё равно включит её в число обновлённых. См. [vac_update_relstats](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/commands/vacuum.c#L1280-L1367) и [ANALYZE](https://www.postgresql.org/docs/17/sql-analyze.html).",
+      "fix": "Ограничить гарантию полного отката пересчётом остатков. Для ANALYZE описать фактические гарантии аудита и проверить права роли БД. Добавить опыт с отказом Writer после ANALYZE и проверкой pg_class, pg_statistic и журнала событий."
+    },
+    {
+      "id": "C8",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "frontend/app/(main)/admin/maintenance/_components/registers-tab.tsx:217",
+      "remark": "Предупреждение недооценивает область блокировки. При перепроведении и отмене engine.reverseAllMovements вызывает ReverseMovements каждого установленного регистра. Даже DELETE без подходящих строк требует блокировку таблицы движений. Поэтому ждать могут документы, у которых движений по выбранному регистру нет.",
+      "fix": "Предупредить в диалоге и posting-engine.md, что пересчёт может задержать также перепроведение и отмену других документов. Проверить на движке с двумя регистрами и документом, который использует только второй.",
+      "acceptance_criterion": "3 — безопасно при параллельном проведении."
+    },
+    {
+      "id": "C9",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/hooks/useRegisterMaintenance.ts:26",
+      "remark": "Общая сверка и пересчёт могут выполняться одновременно. Поздний ответ общей сверки со старым снимком перезапишет результат точечной проверки после успешного ремонта. Если сама точечная проверка упадёт, интерфейс оставит старое расхождение рядом с сообщением об успешном пересчёте.",
+      "fix": "Исключить одновременный запуск общей проверки и пересчёта либо учитывать порядок запросов. Отдельно обрабатывать ошибку повторной сверки и помечать прежний результат устаревшим. Добавить браузерный тест с задержанным ответом.",
+      "acceptance_criterion": "3 — повторная проверка чистая."
+    },
+    {
+      "id": "C10",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "frontend/app/(main)/admin/maintenance/page.tsx:35",
+      "remark": "PermissionGate и навигация проверяют system:admin, который можно выдать отдельной роли. Сервер дополнительно требует IsSystemAdmin. Пользователь только с выданным разрешением увидит страницу и получит 403 при любой операции. В сообщении отказа также неверный падеж «Нет доступа к диагностику и обслуживание».",
+      "fix": "Согласовать доступность страницы, карточки и навигации с серверным предикатом через существующий isSystemAdmin. Исправить текст на «диагностике и обслуживанию»."
+    }
+  ]
+}

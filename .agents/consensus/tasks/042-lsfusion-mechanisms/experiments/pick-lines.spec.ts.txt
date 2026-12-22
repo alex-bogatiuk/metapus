@@ -1,0 +1,8 @@
+import { expect, test } from "@playwright/test"
+import { setDocumentItemQuantity } from "../../lib/pick-lines"
+test("unchanged total keeps both lines of one item", () => {
+  const target = { item: { name: "itemId" }, quantity: { name: "quantity" } } as never
+  const rows = [{ itemId: "a", quantity: 2, price: "100" }, { itemId: "a", quantity: 3, price: "900" }]
+  const out = setDocumentItemQuantity(rows, { id: "a", name: "A" }, "5", target)
+  expect(out.rows).toEqual(rows)
+})

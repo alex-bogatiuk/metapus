@@ -1,0 +1,7 @@
+7:    zz_review3_integration_test.go:40: post err=<nil> schedule change=-4000 (invoice 1000, offset 5000, advance 0)
+10:        	Error:      	An error is expected but got nil.
+12:--- FAIL: TestReview3OffsetWithoutAdvanceIsRefused (1.40s)
+20:        	Error:      	"-400" is not greater than or equal to "0"
+22:--- FAIL: TestReview3ConcurrentPaymentsKeepScheduleNonNegative (1.35s)
+27:--- PASS: TestReview3DriftRebuild (1.58s)
+33:--- FAIL: TestReview3RebuildQueuesPostings (4.29s)

@@ -1,0 +1,143 @@
+//go:build integration
+
+package content_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/additional_expense"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/document_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
+)
+
+func (m *moneyFixture) open(t *testing.T) int {
+	t.Helper()
+	var got int
+	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT COALESCE(sum(amount),0) FROM reg_payment_schedule_balances").Scan(&got))
+	return got
+}
+
+// paidInvoice posts a 1000 invoice and a receipt of amount based on it.
+func (m *moneyFixture) paidInvoice(t *testing.T, amount int) (string, map[string]any) {
+	t.Helper()
+	m.fundIssues(t)
+	b := m.documentBody(goods_issue.Definition, "INV")
+	b["goods"] = []map[string]any{{"itemId": m.oil, "quantity": 1, "amount": "1000"}}
+	base := m.open(t)
+	invoice := m.save(t, "goods-issue", b, true)
+	require.Equal(t, base+1000, m.open(t), "invoice opens 1000")
+	body := m.body("cash-receipt", "customer_payment", amount)
+	body["basis"] = map[string]any{"refType": "GoodsIssue", "refId": invoice[len("/document/goods-issue/"):]}
+	path := m.save(t, "cash-receipt", body, true)
+	require.Equal(t, base+1000-amount, m.open(t), "payment closes the invoice")
+	return path, body
+}
+
+func TestReviewRepostKeepsPaidSchedule(t *testing.T) {
+	m := newMoney(t)
+	path, body := m.paidInvoice(t, 1000)
+	before := m.open(t)
+	m.call(t, "PUT", path+"/repost", body, 200)
+	require.Equal(t, before, m.open(t), "repost without changes must not reopen the debt")
+}
+
+func TestReviewBasisTakesRemainder(t *testing.T) {
+	m := newMoney(t)
+	m.paidInvoice(t, 400)
+	var key id.ID
+	require.NoError(t, m.db.Pool.QueryRow(m.ctx, "SELECT id FROM doc_goods_issues LIMIT 1").Scan(&key))
+	issue := m.issue(goods_issue.GoodsLine{ItemID: m.oil, Quantity: pieces(1), Amount: 1000})
+	issue.ID = key
+	draft := &cash_receipt.CashReceipt{}
+	require.NoError(t, cash_receipt.FromGoodsIssue(m.ctx, issue, draft))
+	require.EqualValues(t, 600, draft.Amount, "second payment must offer the unpaid remainder")
+}
+
+func TestReviewAverageThenFIFO(t *testing.T) {
+	f := newCostFixture(t)
+	f.bought(t, day(9, 5), 10, 100000)
+	avg := f.closing(time.Date(2026, 9, 30, 20, 0, 0, 0, time.UTC))
+	require.NoError(t, store(f, f.closings, avg))
+	f.sold(t, day(10, 5), f.supplier, 3)
+	fifo := f.closing(time.Date(2026, 10, 31, 20, 0, 0, 0, time.UTC))
+	fifo.CostingMethod = inventory_cost.MethodFIFO
+	err := store(f, f.closings, fifo)
+	require.NoError(t, err, "switch to FIFO after an average month")
+	qty, amount := f.stockCost(t, day(11, 1))
+	var batchQty, batchAmount int64
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT COALESCE(sum(quantity),0), COALESCE(sum(amount),0) FROM reg_inventory_batches_balances").Scan(&batchQty, &batchAmount))
+	require.EqualValues(t, int64(qty), batchQty, "batches vs inventory_cost quantity")
+	require.EqualValues(t, int64(amount), batchAmount, "batches vs inventory_cost amount")
+}
+
+func TestReviewLandedCostOnSoldBatch(t *testing.T) {
+	for _, method := range []inventory_cost.Method{inventory_cost.MethodFIFO, inventory_cost.MethodWeightedAverage} {
+		t.Run(string(method), func(t *testing.T) {
+			f := newCostFixture(t)
+			receipt := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(10), Amount: 100000})
+			receipt.Number, receipt.Date = "ПН-1", day(9, 5)
+			require.NoError(t, store(f, f.receipts, receipt))
+			f.sold(t, day(9, 10), f.supplier, 10)
+			first := f.closing(time.Date(2026, 9, 30, 20, 0, 0, 0, time.UTC))
+			first.CostingMethod = method
+			require.NoError(t, store(f, f.closings, first))
+
+			expenses := document_repo.NewDocumentRepoForDefinition(additional_expense.Definition, postgres.ExtractDBColumns[additional_expense.AdditionalExpense](),
+				func() *additional_expense.AdditionalExpense { return new(additional_expense.AdditionalExpense) })
+			expense := &additional_expense.AdditionalExpense{OrganizationID: new(f.organization), SupplierID: f.other, CurrencyID: f.currency, AllocationMethod: additional_expense.AllocationByAmount, TotalAmount: 5000,
+				Targets: []additional_expense.TargetLine{{LineID: id.New(), LineNo: 1, GoodsReceiptID: receipt.ID, WarehouseID: f.warehouse, ItemID: f.oil, BaseValue: pieces(10), AllocatedAmount: 5000}}}
+			expense.Document = f.closing(day(10, 3)).Document
+			require.NoError(t, store(f, expenses, expense))
+
+			second := f.closing(time.Date(2026, 10, 31, 20, 0, 0, 0, time.UTC))
+			second.CostingMethod = method
+			require.NoError(t, store(f, f.closings, second), "the month with a late delivery bill must close")
+			qty, amount := f.stockCost(t, day(11, 1))
+			require.Zero(t, qty)
+			require.EqualValues(t, 0, int64(amount), "no stock left: no cost must be left")
+		})
+	}
+}
+
+type metrics struct{ rows []additional_expense.TargetMetrics }
+
+func TestReviewAllocationMethodFromBasis(t *testing.T) {
+	f := newStockFixture(t)
+	receipt := f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(1), Amount: 9000}, goods_receipt.GoodsLine{ItemID: f.pads, Quantity: pieces(9), Amount: 1000})
+	draft := &additional_expense.AdditionalExpense{}
+	require.NoError(t, additional_expense.FromGoodsReceipt(f.ctx, receipt, draft))
+	draft.TotalAmount, draft.AllocationMethod = 1000, additional_expense.AllocationByQuantity
+	reader := metrics{rows: []additional_expense.TargetMetrics{
+		{ReceiptID: receipt.ID, ItemID: f.oil, Quantity: pieces(1), Amount: 9000}, {ReceiptID: receipt.ID, ItemID: f.pads, Quantity: pieces(9), Amount: 1000}}}
+	require.NoError(t, additional_expense.BeforeSave(reader)(f.ctx, draft))
+	require.Equal(t, []types.MinorUnits{100, 900}, []types.MinorUnits{draft.Targets[0].AllocatedAmount, draft.Targets[1].AllocatedAmount}, "by quantity 1:9")
+}
+
+// The Kanban board sends the status back in a PUT: the server must store it
+// or refuse it.
+func TestReviewOrderStatusFromKanban(t *testing.T) {
+	m := newMoney(t)
+	b := m.documentBody(customer_order.Definition, "ORD")
+	path := m.save(t, "customer-order", b, false)
+	full := m.call(t, "GET", path, nil, 200)
+	t.Logf("status=%v stateId=%v", full["status"], full["stateId"])
+	b["status"], b["version"] = "closed", full["version"]
+	b["stateId"] = full["stateId"]
+	out := m.call(t, "PUT", path, b, 200)
+	require.Equal(t, "closed", out["status"])
+}
+
+func (r metrics) ReadMetrics(context.Context, []id.ID) ([]additional_expense.TargetMetrics, error) {
+	return r.rows, nil
+}

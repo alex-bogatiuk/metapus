@@ -1,0 +1,12 @@
+{
+ "id": "045-document-ai-import",
+ "plan_ref": "platform-master/implementation_plan.md 4.4; ревью 042 #14, #43, #44",
+ "stage": "design",
+ "design_round": 0,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "paused",
+ "commit": null,
+ "architect": null,
+ "note": "Вынесена из 042 отдельной задачей. Первый вариант кода — в 042/worktree-archive. Ждёт слова пользователя."
+}

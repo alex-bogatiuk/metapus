@@ -1,0 +1,86 @@
+{
+  "verdict": "rework",
+  "summary": "Критерий 2 доказан частично. TestProcessesOfOneDatabase проверяет две базы и устаревший query_start, TestProcessMonitorAccess — права, step-up, реальную отмену и событие, TestCancelRecordsFirst — порядок и отказ аудита. Защита собственного backend и исключение межбазового блокировщика остаются без прямого теста. Замечания #25 и #31 закрыты не полностью. Проверил только diff-D.patch относительно f16d8031, без запуска тестов.",
+  "remarks": [
+    {
+      "id": "D1",
+      "severity": "major",
+      "category": "security",
+      "cause": "executor_error",
+      "file": "internal/domain/diagnostics/sql_preview.go:11",
+      "remark": "Маскировка раскрывает значения. В `SELECT E'a'\\n'b\\'secret'` с настоящим переводом строки PostgreSQL продолжает E-строку, а регулярное выражение разбирает вторую часть как обычную строку и оставляет secret. При standard_conforming_strings=off достаточно `SELECT 'b\\'secret'`. Ещё один пример — `SELECT $€$secret$€$`: PostgreSQL разрешает такие символы в теге, регулярное выражение их пропускает. Текст сохраняется и в журнале, доступном по event_log:read. См. [лексер PostgreSQL](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/parser/scan.l) и [правила строк](https://www.postgresql.org/docs/17/sql-syntax-lexical.html).",
+      "fix": "Сохранять режим строки при продолжении через перевод строки, поддержать допустимые символы dollar-тегов. При неоднозначном экранировании скрывать остаток текста. Добавить тесты этих случаев для снимка и аудита, включая обрезанные строки.",
+      "acceptance_criterion": "1.2 — QueryPreview без значений, CWE-209. Замечание #31."
+    },
+    {
+      "id": "D2",
+      "severity": "major",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/storage/postgres/diagnostics_repo/processes.go:75",
+      "remark": "Один SELECT сокращает окно гонки, но не гарантирует отмену именно показанного запроса. PostgreSQL читает снимок активности, затем pg_cancel_backend отправляет SIGINT по PID. Между этими действиями соединение может начать следующий запрос. Добавление backend_start эту гонку тоже не устраняет. Тест меняет запрос до начала SELECT. Диалог и документация обещают, что следующий запрос не пострадает. См. [снимок активности](https://www.postgresql.org/docs/17/monitoring-stats.html) и [отправку сигнала](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SIGNAL).",
+      "fix": "Для строгой гарантии выполнять отмену через владельца операции с идентификатором выполнения и синхронизацией с возвратом соединения в пул. Если принимается остаточный риск штатной отмены PostgreSQL, явно согласовать это ограничение и убрать гарантии из диалога, документации и комментариев. Проверить смену запроса после чтения снимка с управляемой задержкой перед сигналом.",
+      "acceptance_criterion": "1.2 — безопасная отмена зависшего запроса и согласованное требование точной идентичности из #25."
+    },
+    {
+      "id": "D3",
+      "severity": "minor",
+      "category": "tests",
+      "cause": "executor_error",
+      "file": "internal/infrastructure/storage/postgres/diagnostics_repo/processes_integration_test.go:93",
+      "remark": "Ни один тест не передаёт собственный PID и соответствующий query_start в RunningQuery и CancelQuery. TestProcessesWaitingForALock также не проверяет отсутствие собственного PID в списке. Две базы проверяются на независимых pg_sleep, поэтому удаление фильтра блокировщиков из другой базы останется незамеченным.",
+      "fix": "В закреплённой транзакции получить собственные PID и query_start из снимка pg_stat_activity, проверить отсутствие в List и отказ обеих операций. Отдельно создать ожидание на общем каталоге в двух тестовых базах и проверить отсутствие чужого PID в BlockingPIDs и LockChains.",
+      "acceptance_criterion": "2 — видна только своя база, отмена не трогает собственный backend. Замечание #27."
+    },
+    {
+      "id": "D4",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/domain/diagnostics/lock_chains.go:33",
+      "remark": "Обход завершается для каждого корня отдельно. При 1→3, 3→4 и 2→4 процесс 4 попадёт под 3, хотя непосредственно ждёт корень 2. Для цикла 5↔6 с ожидающим 1, который ждёт 5, процесс 1 станет отдельным ложным корнем. Отсутствующий в снимке блокировщик тоже превращается в корень, хотя текущий SQL это предотвращает.",
+      "fix": "Начать обход в ширину общей очередью всех настоящих корней. В оставшихся компонентах выбирать представителя исходного цикла, затем обходить его потомков. Ограничить вершины PID из снимка. Добавить все три примера в TestBuildLockChains.",
+      "acceptance_criterion": "1.2 — дерево «корневой блокировщик → ожидающие» и заявленное размещение под ближайшим к корню блокировщиком."
+    },
+    {
+      "id": "D5",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/storage/postgres/diagnostics_repo/processes.go:43",
+      "remark": "Условие wait_event_type = 'Lock' пропускает параллельный запрос, когда блокировку ждёт дочерний worker, а лидер ждёт IPC. pg_blocking_pids умеет учитывать всю группу, но здесь для лидера не вызывается, а дочерние процессы исключены из own. См. [описание pg_blocking_pids](https://www.postgresql.org/docs/17/functions-info.html) и [GetBlockerStatusData](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/storage/lmgr/lock.c#L3532).",
+      "fix": "Учитывать ожидания Lock у parallel worker текущей базы по leader_pid и запрашивать блокировщиков для соответствующего лидера. Проверить план с параллельным выполнением и ожидающим дочерним процессом.",
+      "acceptance_criterion": "1.2 — граф блокировок PostgreSQL."
+    },
+    {
+      "id": "D6",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "executor_error",
+      "file": "docs/systems/operational-modes.md:43",
+      "remark": "Обещание показать все worker и автоочистку зависит от роли подключения. PostgreSQL скрывает backend_type при недостатке прав, поэтому фильтр IN исключает такие строки. В проекте предусмотрена отдельная роль metapus_worker. Кроме того, UI считает ожидающими только процессы с видимым блокировщиком, поэтому ожидание чужой базы выглядит как отсутствие ожидания. См. [права просмотра статистики](https://www.postgresql.org/docs/17/monitoring-stats.html) и [реализацию pg_stat_get_activity](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/utils/adt/pgstatfuncs.c#L580).",
+      "fix": "Документировать зависимость полноты снимка от прав роли мониторинга и проверить его под обычной ролью приложения. Показывать «Ждёт блокировку, источник недоступен» при Lock без видимого PID и учитывать такое ожидание в счётчике. Не раскрывать чужой PID.",
+      "acceptance_criterion": "1.2 — достоверный монитор процессов при изоляции баз."
+    },
+    {
+      "id": "D7",
+      "severity": "minor",
+      "category": "correctness",
+      "cause": "executor_error",
+      "file": "internal/application/processmonitor/service.go:39",
+      "remark": "Snapshot исключает все запросы с совпавшим RequestID. Middleware Trace принимает X-Request-ID от клиента, поэтому два одновременных запроса могут иметь одинаковый ID. Тогда монитор скроет и чужой выполняющийся запрос. В таблице этот же ID используется как React key.",
+      "fix": "Исключать собственную запись по уникальному внутреннему идентификатору регистрации либо не регистрировать GET снимка. Для React использовать уникальный ключ записи. Проверить два параллельных запроса с одинаковым X-Request-ID.",
+      "acceptance_criterion": "1.2 — достоверный список текущих HTTP-запросов."
+    },
+    {
+      "id": "D8",
+      "severity": "minor",
+      "category": "docs",
+      "cause": "spec_gap",
+      "file": "internal/infrastructure/http/v1/router.go:196",
+      "remark": "Реестр охватывает только цепочку authenticated после AdminGuard. SSE остаётся в нём до возврата обработчика, defer очищает запись при панике. WebSocket, отдельная группа административных маршрутов и операции worker в реестр не попадают. Кроме того, os.Hostname не различает два процесса server на одном хосте. Формулировки страницы и документации шире фактического охвата.",
+      "fix": "Уточнить охват списка и отличие длительного SSE от фоновых операций. Для различения экземпляров использовать стабильное имя экземпляра или имя хоста с идентификатором процесса. Добавить проверку middleware на длительный запрос и очистку после паники.",
+      "acceptance_criterion": "1.2 — монитор Go-операций и согласованное требование учитывать несколько экземпляров сервера."
+    }
+  ]
+}

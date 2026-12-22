@@ -1,0 +1,1747 @@
+diff --git a/docs/systems/posting-engine.md b/docs/systems/posting-engine.md
+index c26a1f2f2fb61734e12d7c2cf840754e8dfe038d..a340e345a35136d525c4c328f6f4fb4cab3884fe 100644
+--- a/docs/systems/posting-engine.md
++++ b/docs/systems/posting-engine.md
+@@ -20,6 +20,11 @@
+ - Сервер подключает регистры собранного реестра через `InstallRegisters` (`routes_documents.go`). Та же функция доступна воркерам и тестам в `pkg/sdk/http/v1`. Для движка без реестра остаются `accumulation.Install` и `information.Install`, которые используют общий visitor.
+ - Миграция тенанта сверяет таблицы регистра с объявлением (`migration.CheckAccumulationRegisters`): колонки, типы, NOT NULL, первичный ключ остатков и триггеры. При расхождении она останавливается и показывает ожидаемый SQL (`migration.AccumulationDDL`).
+ - Запросы: `Balances` (текущие из таблицы остатков), `BalancesAt` (сумма движений до момента), `Turnovers` (изменение за полуинтервал периода), фильтр — по колонкам измерений.
++- **Сверка и пересчёт остатков.** Триггеры держат остатки в согласии с движениями, но правка таблиц в обход проведения может его нарушить. Системный администратор сверяет их на странице «Диагностика и обслуживание» ([`registermaintenance`](../../internal/application/registermaintenance/service.go), [`integrity.go`](../../internal/infrastructure/storage/postgres/register_repo/integrity.go)):
++  - `GET /system/diagnostics/registers/integrity` сравнивает остатки с суммой движений и перечисляет до 50 расхождений на регистр, `?register=<ключ>` проверяет один регистр. Проведение при этом не ждёт. Нулевая строка и отсутствие строки значат одно и то же, расхождением это не считается. Примеры расхождений видит только администратор без ограничений профиля безопасности, остальные — их число.
++  - `POST /system/diagnostics/registers/:key/rebuild` записывает остатки, которые расходятся с движениями, и удаляет ненулевые остатки там, где движения дают ноль. Верные строки он не трогает. Это аварийное действие: нужны флаг `isAdmin` или роль `admin` (`RequireSystemAdmin`) и повторное подтверждение входа (step-up). Сверке и статистике хватает права `system:admin`. Пересчёт блокирует запись в таблицы регистра: пока он суммирует движения, проведение по этому регистру ждёт. Перепроведение и отмена ждут у любого документа: движок снимает движения во всех регистрах. Каждую из двух таблиц пересчёт ждёт не дольше 500 мс, потом отступает с ответом 409, чтобы за ним не росла очередь проведений.
++  - `POST /system/diagnostics/registers/analyze` обновляет статистику планировщика (`ANALYZE`) по таблицам всех регистров накопления.
++  - Пересчёт записывается в журнал событий той же транзакцией: не записано событие — остатки не меняются. Обновление статистики тоже записывается, но `ANALYZE` откатывается не полностью.
+ - **Чтение регистра пользователем.** Отчёты и вкладка «Движения» документа читают регистр по праву `register:<ключ>:read` ([отчёты](reporting-system.md#регистры-накопления-как-источник), [права](auth-security.md)).
+   - `Definition.RLSDimensions` связывает измерение RLS профиля со ссылочным измерением регистра, например `{settlement_parties.OrganizationDimension: "organization_id"}`.
+   - Без этого поля RLS регистр не ограничивает.
+diff --git a/frontend/app/(main)/admin/maintenance/_components/registers-tab.tsx b/frontend/app/(main)/admin/maintenance/_components/registers-tab.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..5baf56936547d8e518a439b8dacef5f2f53683c6
+--- /dev/null
++++ b/frontend/app/(main)/admin/maintenance/_components/registers-tab.tsx
+@@ -0,0 +1,231 @@
++"use client"
++
++import { Fragment, useState } from "react"
++import {
++  AlertTriangle,
++  CheckCircle2,
++  ChevronDown,
++  ChevronRight,
++  DatabaseZap,
++  Loader2,
++  RefreshCw,
++  Wrench,
++} from "lucide-react"
++
++import {
++  AlertDialog,
++  AlertDialogAction,
++  AlertDialogCancel,
++  AlertDialogContent,
++  AlertDialogDescription,
++  AlertDialogFooter,
++  AlertDialogHeader,
++  AlertDialogTitle,
++} from "@/components/ui/alert-dialog"
++import { Badge } from "@/components/ui/badge"
++import { Button } from "@/components/ui/button"
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
++import {
++  Table,
++  TableBody,
++  TableCell,
++  TableHead,
++  TableHeader,
++  TableRow,
++} from "@/components/ui/table"
++import type { useRegisterMaintenance } from "@/hooks/useRegisterMaintenance"
++import { formatDateTime } from "@/lib/format"
++import { isSystemAdmin, useAuthStore } from "@/stores/useAuthStore"
++
++type RegistersTabProps = ReturnType<typeof useRegisterMaintenance>
++
++const pairs = (values: Record<string, string>) => Object.entries(values).map(([column, value]) => `${column}=${value}`).join(", ")
++
++export function RegistersTab({ registers, checking, error, rebuildingKey, analyzing, check, rebuild, analyze }: RegistersTabProps) {
++  // The server rebuilds for the administrator's role only, not for a granted system:admin.
++  const canRebuild = useAuthStore((s) => isSystemAdmin(s.user))
++  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
++  const [confirming, setConfirming] = useState<NonNullable<typeof registers>[number] | null>(null)
++
++  const toggleExpand = (key: string) => {
++    setExpandedKeys((prev) => {
++      const next = new Set(prev)
++      if (next.has(key)) next.delete(key)
++      else next.add(key)
++      return next
++    })
++  }
++
++  return (
++    <div className="space-y-4">
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <div className="text-xs text-muted-foreground">
++          {registers && `Регистров: ${registers.length}, с расхождениями: ${registers.filter((r) => r.mismatches > 0).length}`}
++        </div>
++        <div className="flex items-center gap-2">
++          <Button size="sm" variant="outline" onClick={() => void analyze()} disabled={analyzing}>
++            {analyzing ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <DatabaseZap className="mr-1.5 h-3.5 w-3.5" />}
++            Обновить статистику
++          </Button>
++          <Button size="sm" onClick={() => void check()} disabled={checking || rebuildingKey !== null}>
++            {checking ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1.5 h-3.5 w-3.5" />}
++            Проверить остатки
++          </Button>
++        </div>
++      </div>
++
++      {error && (
++        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
++          {error}
++        </div>
++      )}
++
++      <Card>
++        <CardHeader className="pb-2">
++          <CardTitle className="text-sm">Остатки регистров накопления</CardTitle>
++          <CardDescription className="text-xs">
++            Проверка сравнивает сохранённые остатки с суммой движений. Пересчёт записывает остатки по движениям.
++          </CardDescription>
++        </CardHeader>
++        <CardContent className="p-0">
++          <Table>
++            <TableHeader>
++              <TableRow>
++                <TableHead className="w-8" />
++                <TableHead>Регистр</TableHead>
++                <TableHead className="w-44">Таблица остатков</TableHead>
++                <TableHead className="w-28">Статус</TableHead>
++                <TableHead className="w-28 text-right">Расхождения</TableHead>
++                <TableHead className="w-32 text-right">Действие</TableHead>
++              </TableRow>
++            </TableHeader>
++            <TableBody>
++              {!registers || registers.length === 0 ? (
++                <TableRow>
++                  <TableCell colSpan={6} className="h-20 text-center text-xs text-muted-foreground">
++                    {registers ? "В конфигурации нет регистров остатков" : "Остатки ещё не проверялись"}
++                  </TableCell>
++                </TableRow>
++              ) : (
++                registers.map((reg) => {
++                  const isExpanded = expandedKeys.has(reg.registerKey)
++                  const hasSamples = reg.samples.length > 0
++                  return (
++                    <Fragment key={reg.registerKey}>
++                      <TableRow>
++                        <TableCell>
++                          {hasSamples && (
++                            <Button
++                              size="icon"
++                              variant="ghost"
++                              className="h-6 w-6"
++                              aria-label={`Расхождения регистра «${reg.registerLabel}»`}
++                              aria-expanded={isExpanded}
++                              onClick={() => toggleExpand(reg.registerKey)}
++                            >
++                              {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
++                            </Button>
++                          )}
++                        </TableCell>
++                        <TableCell>
++                          <div className="text-xs font-medium">{reg.registerLabel}</div>
++                          <div className="text-xs text-muted-foreground">Проверен {formatDateTime(reg.checkedAt)}</div>
++                        </TableCell>
++                        <TableCell className="font-mono text-xs text-muted-foreground">{reg.balancesTable}</TableCell>
++                        <TableCell>
++                          {reg.mismatches === 0 ? (
++                            <Badge variant="outline" className="gap-1 text-xs">
++                              <CheckCircle2 className="h-3 w-3 text-success" />
++                              OK
++                            </Badge>
++                          ) : (
++                            <Badge variant="destructive" className="gap-1 text-xs">
++                              <AlertTriangle className="h-3 w-3" />
++                              Расхождение
++                            </Badge>
++                          )}
++                        </TableCell>
++                        <TableCell className="text-right font-mono text-xs tabular-nums">
++                          {reg.mismatches}
++                        </TableCell>
++                        <TableCell className="text-right">
++                          {canRebuild && (
++                            <Button
++                              size="sm"
++                              variant={reg.mismatches > 0 ? "destructive" : "outline"}
++                              className="h-7 text-xs"
++                              disabled={checking || rebuildingKey !== null}
++                              onClick={() => setConfirming(reg)}
++                            >
++                              {rebuildingKey === reg.registerKey ? (
++                                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
++                              ) : (
++                                <Wrench className="mr-1 h-3.5 w-3.5" />
++                              )}
++                              Пересчитать
++                            </Button>
++                          )}
++                        </TableCell>
++                      </TableRow>
++                      {isExpanded && hasSamples && (
++                        <TableRow className="bg-muted/30">
++                          <TableCell colSpan={6} className="p-3">
++                            <div className="mb-2 text-xs font-medium text-muted-foreground">
++                              Расхождения: показано {reg.samples.length} из {reg.mismatches}. Количества и суммы — в единицах хранения.
++                            </div>
++                            <div className="space-y-1.5 font-mono text-xs">
++                              {reg.samples.map((m, idx) => (
++                                <div
++                                  key={`${reg.registerKey}-drift-${idx}`}
++                                  className="grid grid-cols-1 gap-2 rounded border border-border bg-background p-2 md:grid-cols-3"
++                                >
++                                  <div>
++                                    <span className="text-muted-foreground">Измерения: </span>
++                                    {pairs(m.dimensions)}
++                                  </div>
++                                  <div>
++                                    <span className="text-muted-foreground">В остатках: </span>
++                                    <span className="text-destructive">
++                                      {pairs(m.stored)}
++                                    </span>
++                                  </div>
++                                  <div>
++                                    <span className="text-muted-foreground">По движениям: </span>
++                                    <span className="text-success">
++                                      {pairs(m.computed)}
++                                    </span>
++                                  </div>
++                                </div>
++                              ))}
++                            </div>
++                          </TableCell>
++                        </TableRow>
++                      )}
++                    </Fragment>
++                  )
++                })
++              )}
++            </TableBody>
++          </Table>
++        </CardContent>
++      </Card>
++
++      <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
++        <AlertDialogContent>
++          <AlertDialogHeader>
++            <AlertDialogTitle>Пересчитать остатки регистра «{confirming?.registerLabel}»?</AlertDialogTitle>
++            <AlertDialogDescription>
++              Пока идёт пересчёт, проведение по этому регистру ждёт его окончания. Перепроведение и отмена проведения
++              ждут у любых документов.
++              Запись о пересчёте попадёт в журнал событий.
++            </AlertDialogDescription>
++          </AlertDialogHeader>
++          <AlertDialogFooter>
++            <AlertDialogCancel>Отмена</AlertDialogCancel>
++            <AlertDialogAction onClick={() => { if (confirming) void rebuild(confirming) }}>Пересчитать</AlertDialogAction>
++          </AlertDialogFooter>
++        </AlertDialogContent>
++      </AlertDialog>
++    </div>
++  )
++}
+diff --git a/frontend/app/(main)/admin/maintenance/page.tsx b/frontend/app/(main)/admin/maintenance/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..327788bc0c3e2bcead65c85aca14d9ac3672f9df
+--- /dev/null
++++ b/frontend/app/(main)/admin/maintenance/page.tsx
+@@ -0,0 +1,39 @@
++"use client"
++
++import { Gauge } from "lucide-react"
++
++import { PermissionGate } from "@/components/auth/permission-gate"
++import { ScrollArea } from "@/components/ui/scroll-area"
++import { useRegisterMaintenance } from "@/hooks/useRegisterMaintenance"
++import { SYSTEM_ADMIN } from "@/lib/system-permissions"
++
++import { RegistersTab } from "./_components/registers-tab"
++
++function MaintenancePageContent() {
++  const registers = useRegisterMaintenance()
++
++  return (
++    <div className="flex h-full flex-col">
++      <div className="flex items-center gap-2.5 border-b border-border px-6 py-4">
++        <Gauge className="h-5 w-5 text-primary" />
++        <div>
++          <h1 className="text-base font-semibold tracking-tight">Диагностика и обслуживание</h1>
++          <p className="text-xs text-muted-foreground">Сверка и пересчёт остатков регистров, статистика таблиц</p>
++        </div>
++      </div>
++      <ScrollArea className="flex-1">
++        <div className="mx-auto max-w-7xl p-6">
++          <RegistersTab {...registers} />
++        </div>
++      </ScrollArea>
++    </div>
++  )
++}
++
++export default function MaintenancePage() {
++  return (
++    <PermissionGate permission={SYSTEM_ADMIN} subject="диагностике и обслуживанию">
++      <MaintenancePageContent />
++    </PermissionGate>
++  )
++}
+diff --git a/frontend/app/(main)/admin/page.tsx b/frontend/app/(main)/admin/page.tsx
+index 4c0433acf5a4a370ee6532a3de776e4ca9bb8e78..0c2b88992fc679ef348a59585efe5cf27378defb 100644
+--- a/frontend/app/(main)/admin/page.tsx
++++ b/frontend/app/(main)/admin/page.tsx
+@@ -14,6 +14,7 @@ import {
+   Trash2,
+   Info,
+   Cloud,
++  Gauge,
+   Plug,
+   Pencil,
+ } from "lucide-react"
+@@ -104,6 +105,12 @@ const tools: ToolItem[] = [
+     icon: Pencil,
+     href: "/admin/batch-modify",
+   },
++  {
++    title: "Диагностика и обслуживание",
++    description: "Сверка и пересчёт остатков регистров, статистика таблиц",
++    icon: Gauge,
++    href: "/admin/maintenance",
++  },
+ ]
+ 
+ const platformComponents: Record<string, React.ComponentType> = {
+diff --git a/frontend/hooks/useRegisterMaintenance.ts b/frontend/hooks/useRegisterMaintenance.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca3441fc025463ace000270d3d3626bd96c68e50
+--- /dev/null
++++ b/frontend/hooks/useRegisterMaintenance.ts
+@@ -0,0 +1,70 @@
++"use client"
++
++import { useCallback, useState } from "react"
++import { toast } from "sonner"
++
++import { api } from "@/lib/api"
++import type { RegisterIntegrityCheckResponse } from "@/types/generated/http-contracts"
++
++type RegisterReport = RegisterIntegrityCheckResponse["registers"][number]
++
++/**
++ * Checks the balances of accumulation registers against their movements and
++ * rebuilds them. A check sums every movement, so it runs only when asked for.
++ */
++export function useRegisterMaintenance() {
++  const [registers, setRegisters] = useState<RegisterReport[] | null>(null)
++  const [checking, setChecking] = useState(false)
++  const [error, setError] = useState<string | null>(null)
++  const [rebuildingKey, setRebuildingKey] = useState<string | null>(null)
++  const [analyzing, setAnalyzing] = useState(false)
++
++  const check = useCallback(async () => {
++    setChecking(true)
++    setError(null)
++    try {
++      setRegisters((await api.system.diagnostics.registerIntegrity()).registers)
++    } catch (err) {
++      setError(err instanceof Error ? err.message : "Не удалось проверить регистры")
++    } finally {
++      setChecking(false)
++    }
++  }, [])
++
++  const rebuild = useCallback(async (register: RegisterReport) => {
++    setRebuildingKey(register.registerKey)
++    try {
++      const { writtenRows, deletedRows } = await api.system.diagnostics.rebuildRegisterBalances(register.registerKey)
++      toast.success(`Регистр «${register.registerLabel}» пересчитан: записано строк ${writtenRows}, удалено ${deletedRows}`)
++    } catch (err) {
++      toast.error(err instanceof Error ? err.message : "Не удалось пересчитать остатки")
++      setRebuildingKey(null)
++      return
++    }
++    try {
++      const { registers: [checked] } = await api.system.diagnostics.registerIntegrity(register.registerKey)
++      setRegisters((all) => all?.map((r) => r.registerKey === checked?.registerKey ? checked : r) ?? null)
++      setError(null)
++    } catch {
++      // What was checked before the rebuild no longer holds.
++      setRegisters(null)
++      setError(`Регистр «${register.registerLabel}» пересчитан, но проверить его ещё раз не удалось. Проверьте остатки снова`)
++    } finally {
++      setRebuildingKey(null)
++    }
++  }, [])
++
++  const analyze = useCallback(async () => {
++    setAnalyzing(true)
++    try {
++      const { tables } = await api.system.diagnostics.analyzeRegisters()
++      toast.success(`Статистика обновлена, таблиц: ${tables.length}`)
++    } catch (err) {
++      toast.error(err instanceof Error ? err.message : "Не удалось обновить статистику")
++    } finally {
++      setAnalyzing(false)
++    }
++  }, [])
++
++  return { registers, checking, error, rebuildingKey, analyzing, check, rebuild, analyze }
++}
+diff --git a/frontend/lib/api/system.ts b/frontend/lib/api/system.ts
+index c1adc81eb6f6c23e4eaf1264f6495ee4e531c7c7..cbf3575cd950ad61321208bbc21874c0701e641c 100644
+--- a/frontend/lib/api/system.ts
++++ b/frontend/lib/api/system.ts
+@@ -102,6 +102,23 @@ export const systemApi = {
+         markAllAsRead: () =>
+             apiFetch<void>(`/system/notifications/mark-all-read`, { method: "PUT" }),
+     },
++
++    diagnostics: {
++        registerIntegrity: (register?: string) =>
++            apiFetch<import("@/types/generated/http-contracts").RegisterIntegrityCheckResponse>(
++                `/system/diagnostics/registers/integrity${register ? `?register=${encodeURIComponent(register)}` : ""}`
++            ).then(value => wireSchemas.RegisterIntegrityCheckResponseSchema.parse(value)),
++        rebuildRegisterBalances: (registerKey: string) =>
++            apiFetch<import("@/types/generated/http-contracts").RebuildRegisterBalancesResponse>(
++                `/system/diagnostics/registers/${encodeURIComponent(registerKey)}/rebuild`,
++                { method: "POST" }
++            ).then(value => wireSchemas.RebuildRegisterBalancesResponseSchema.parse(value)),
++        analyzeRegisters: () =>
++            apiFetch<import("@/types/generated/http-contracts").AnalyzeRegistersResponse>(
++                "/system/diagnostics/registers/analyze",
++                { method: "POST" }
++            ).then(value => wireSchemas.AnalyzeRegistersResponseSchema.parse(value)),
++    },
+ }
+ 
+ export const adminApi = {
+diff --git a/frontend/lib/entity-icon.ts b/frontend/lib/entity-icon.ts
+index 132ecfb8ad35d4ec75a630ca85eb19e83f9f25ba..43c86ce00a86e86ca6e049969e58a42ba934d7fa 100644
+--- a/frontend/lib/entity-icon.ts
++++ b/frontend/lib/entity-icon.ts
+@@ -14,6 +14,7 @@ import {
+   Building2,
+   FileSignature,
+   FileText,
++  Gauge,
+   HelpCircle,
+   KeyRound,
+   Layers,
+@@ -64,6 +65,7 @@ let pageIcons: [prefix: string, icon: LucideIcon][] = ([
+   ["/reports", BarChart3],
+   ["/admin/event-log", ScrollText],
+   ["/admin/worker-jobs", Activity],
++  ["/admin/maintenance", Gauge],
+   ["/admin/automation-rules", Workflow],
+   ["/admin/batch-modify", ListChecks],
+   ["/admin/find-references", Search],
+diff --git a/frontend/lib/generated/http-contract-routes.ts b/frontend/lib/generated/http-contract-routes.ts
+index 819ce730bbd980da1f6927d52c4172241b771efa..ea2eac9845d0d4bc7e5ee239c30a3a9a5c99a00e 100644
+--- a/frontend/lib/generated/http-contract-routes.ts
++++ b/frontend/lib/generated/http-contract-routes.ts
+@@ -48,6 +48,9 @@ export const httpRoutes = [
+   { scope: "api", method: "GET", path: "/system/event-log/:id", request: null, requestFields: null, response: Wire.EventLogResponseSchema },
+   { scope: "api", method: "GET", path: "/system/worker-jobs", request: null, requestFields: null, response: Wire.WorkerJobListResponseSchema },
+   { scope: "api", method: "GET", path: "/system/worker-jobs/stats", request: null, requestFields: null, response: Wire.WorkerJobStatsResponseSchema },
++  { scope: "api", method: "GET", path: "/system/diagnostics/registers/integrity", request: null, requestFields: null, response: Wire.RegisterIntegrityCheckResponseSchema },
++  { scope: "api", method: "POST", path: "/system/diagnostics/registers/:key/rebuild", request: null, requestFields: null, response: Wire.RebuildRegisterBalancesResponseSchema },
++  { scope: "api", method: "POST", path: "/system/diagnostics/registers/analyze", request: null, requestFields: null, response: Wire.AnalyzeRegistersResponseSchema },
+   { scope: "api", method: "GET", path: "/system/notifications", request: null, requestFields: null, response: Wire.NotificationListResponseSchema },
+   { scope: "api", method: "PUT", path: "/system/notifications/mark-all-read", request: null, requestFields: null, response: null },
+   { scope: "api", method: "PUT", path: "/system/notifications/:id/read", request: null, requestFields: null, response: null },
+diff --git a/frontend/lib/generated/http-contract-schemas.ts b/frontend/lib/generated/http-contract-schemas.ts
+index ca9099dfb575b233277063c5e0041e8928a5a43c..7c3a2450df132378b70b0d06ef6f3aed6966240d 100644
+--- a/frontend/lib/generated/http-contract-schemas.ts
++++ b/frontend/lib/generated/http-contract-schemas.ts
+@@ -7,11 +7,30 @@ import type * as Wire from "@/types/generated/http-contracts"
+ 
+ import { quantityInputSchema } from "@/lib/quantity"
+ 
++export const AccumulationBalanceDriftSchema: z.ZodType<Wire.AccumulationBalanceDrift> = z.lazy(() => z.object({
++  "dimensions": z.record(z.string(), z.string()),
++  "stored": z.record(z.string(), z.string()),
++  "computed": z.record(z.string(), z.string()),
++}))
++
++export const AccumulationIntegrityReportSchema: z.ZodType<Wire.AccumulationIntegrityReport> = z.lazy(() => z.object({
++  "registerKey": z.string(),
++  "registerLabel": z.string(),
++  "balancesTable": z.string(),
++  "checkedAt": z.string(),
++  "mismatches": z.number().int(),
++  "samples": z.array(AccumulationBalanceDriftSchema),
++}))
++
+ export const AdminUserListResponseSchema: z.ZodType<Wire.AdminUserListResponse> = z.lazy(() => z.object({
+   "items": z.array(UserResponseSchema.nullable()),
+   "total": z.number().int(),
+ }))
+ 
++export const AnalyzeRegistersResponseSchema: z.ZodType<Wire.AnalyzeRegistersResponse> = z.lazy(() => z.object({
++  "tables": z.array(z.string()),
++}))
++
+ export const AssignProfileRequestSchema: z.ZodType<Wire.AssignProfileRequest> = z.lazy(() => z.strictObject({
+   "userId": z.string(),
+ }))
+@@ -1733,6 +1752,11 @@ export const RateSourceResponseSchema: z.ZodType<Wire.RateSourceResponse> = z.la
+   "integrationPool": PostgresRefDisplaySchema.optional(),
+ }))
+ 
++export const RebuildRegisterBalancesResponseSchema: z.ZodType<Wire.RebuildRegisterBalancesResponse> = z.lazy(() => z.object({
++  "writtenRows": z.number().int(),
++  "deletedRows": z.number().int(),
++}))
++
+ export const RegisterImportErrorsResponseSchema: z.ZodType<Wire.RegisterImportErrorsResponse> = z.lazy(() => z.array(RegisterimportRowErrorSchema))
+ 
+ export const RegisterImportFieldsResponseSchema: z.ZodType<Wire.RegisterImportFieldsResponse> = z.lazy(() => z.object({
+@@ -1786,6 +1810,10 @@ export const RegisterImportUploadResponseSchema: z.ZodType<Wire.RegisterImportUp
+   "chunks": z.number().int(),
+ }))
+ 
++export const RegisterIntegrityCheckResponseSchema: z.ZodType<Wire.RegisterIntegrityCheckResponse> = z.lazy(() => z.object({
++  "registers": z.array(AccumulationIntegrityReportSchema),
++}))
++
+ export const RegisterRequestSchema: z.ZodType<Wire.RegisterRequest> = z.lazy(() => z.strictObject({
+   "email": z.string(),
+   "password": z.string(),
+diff --git a/frontend/lib/navigation.ts b/frontend/lib/navigation.ts
+index 3eb692e24ebf4ecf0acd5c2e87ce296314413e44..937939bfaf61047f7e76613250d1783b0dec0948 100644
+--- a/frontend/lib/navigation.ts
++++ b/frontend/lib/navigation.ts
+@@ -12,6 +12,7 @@ import {
+   BookOpen,
+   FileText,
+   FileUp,
++  Gauge,
+   HelpCircle,
+   Plus,
+   ScrollText,
+@@ -142,6 +143,7 @@ const platformNavigation: Navigation = {
+     { title: "Управление", url: "/admin", icon: ShieldCheck, permission: SYSTEM_ADMIN },
+     { title: "Журнал событий", url: "/admin/event-log", icon: ScrollText, permission: EVENT_LOG_READ },
+     { title: "Задачи воркера", url: "/admin/worker-jobs", icon: Activity, permission: WORKER_JOB_READ },
++    { title: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, permission: SYSTEM_ADMIN },
+     { title: "Загрузка регистров", url: "/registers/imports", icon: FileUp, permission: REGISTER_IMPORT_ANY },
+     { title: "Помощь", url: "/help", icon: HelpCircle },
+   ],
+@@ -164,6 +166,7 @@ const platformNavigation: Navigation = {
+     { id: "sys:automation-rules", label: "Правила автоматизации", url: "/admin/automation-rules", keywords: "автоматизация правила события уведомления расписание automation rules", section: "system", permission: SYSTEM_ADMIN },
+     { id: "sys:event-log", label: "Журнал событий", url: "/admin/event-log", keywords: "журнал событий лог event log", section: "system", permission: EVENT_LOG_READ },
+     { id: "sys:worker-jobs", label: "Задачи воркера", url: "/admin/worker-jobs", keywords: "задачи воркер worker jobs фоновые background", section: "system", permission: WORKER_JOB_READ },
++    { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, keywords: "диагностика обслуживание регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
+     { id: "sys:register-imports", label: "Загрузка регистров", url: "/registers/imports", keywords: "загрузка регистров сведений импорт файл csv xlsx register import", section: "system", permission: REGISTER_IMPORT_ANY },
+     { id: "sys:help", label: "Помощь", url: "/help", keywords: "помощь help", section: "system" },
+   ],
+diff --git a/frontend/lib/tab-utils.ts b/frontend/lib/tab-utils.ts
+index 60f01dd3f971178c0a22a969fda5c3d22cdcae27..9c14c0333286ac6ca451740f12e8fa7d2f402ff2 100644
+--- a/frontend/lib/tab-utils.ts
++++ b/frontend/lib/tab-utils.ts
+@@ -15,6 +15,7 @@ const sectionLabels: Record<string, string> = {
+   "marked-objects": "Удаление помеченных",
+   "batch-modify": "Групповое изменение",
+   "event-log": "Журнал событий",
++  maintenance: "Диагностика и обслуживание",
+   "automation-rules": "Правила автоматизации",
+   crm: "CRM",
+   help: "Помощь",
+diff --git a/frontend/tests/register-maintenance.spec.ts b/frontend/tests/register-maintenance.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4fea2b5ee2d137fa03e81455269ac4fc078c846c
+--- /dev/null
++++ b/frontend/tests/register-maintenance.spec.ts
+@@ -0,0 +1,76 @@
++import { expect, test } from "@playwright/test"
++import type { RebuildRegisterBalancesResponse, RegisterIntegrityCheckResponse } from "@/types/generated/http-contracts"
++import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
++
++const admin = { ...erpUser, isAdmin: true }
++const report = (registerKey: string, registerLabel: string): RegisterIntegrityCheckResponse["registers"][number] => ({
++  registerKey, registerLabel, balancesTable: `reg_${registerKey}_balances`, checkedAt: "2026-12-20T12:00:00Z", mismatches: 0, samples: [],
++})
++const stock = report("stock", "Запасы")
++const funds = report("cash_funds", "Денежные средства")
++const drifted = { ...stock, mismatches: 1, samples: [{ dimensions: { item_id: "oil" }, stored: { quantity: "150000" }, computed: { quantity: "100000" } }] }
++const rebuilt: RebuildRegisterBalancesResponse = { writtenRows: 1, deletedRows: 0 }
++
++test("an administrator checks the registers when asked to, sees a drift and rebuilds it", async ({ page }) => {
++  let repaired = false
++  let busy = true
++  let recheckFails = false
++  const checks: string[] = []
++  await installSession(page, admin)
++  await page.route("**/api/v1/**", (route) => {
++    const { pathname, search } = new URL(route.request().url())
++    if (pathname.endsWith("/registers/integrity")) {
++      checks.push(search)
++      if (search && recheckFails) return json(route, { code: "INTERNAL_ERROR", message: "Сбой" }, 500)
++      return json(route, { registers: search ? [stock] : [funds, repaired ? stock : drifted] })
++    }
++    if (pathname.endsWith("/registers/stock/rebuild")) {
++      if (busy) return json(route, { code: "CONFLICT", message: "Регистр «Запасы» занят проведением документов. Повторите пересчёт позже" }, 409)
++      repaired = true
++      return json(route, rebuilt)
++    }
++    return json(route, commonAPIResponse(pathname, admin) ?? { items: [] })
++  })
++  await page.goto("/admin/maintenance")
++  await expect(page.getByRole("heading", { name: "Диагностика и обслуживание" })).toBeVisible()
++  await expect(page.getByText("Остатки ещё не проверялись")).toBeVisible()
++  expect(checks).toEqual([])
++
++  await page.getByRole("button", { name: "Проверить остатки" }).click()
++  await expect(page.getByText("Регистров: 2, с расхождениями: 1")).toBeVisible()
++  await page.getByRole("button", { name: "Расхождения регистра «Запасы»" }).click()
++  await expect(page.getByText("quantity=150000")).toBeVisible()
++  await expect(page.getByText("quantity=100000")).toBeVisible()
++
++  const rebuild = async () => {
++    await page.getByRole("row", { name: /Запасы/ }).getByRole("button", { name: "Пересчитать" }).click()
++    await page.getByRole("alertdialog").getByRole("button", { name: "Пересчитать" }).click()
++  }
++  await rebuild()
++  await expect(page.getByText("занят проведением документов")).toBeVisible()
++  await expect(page.getByText("с расхождениями: 1")).toBeVisible()
++
++  busy = false
++  await rebuild()
++  await expect(page.getByText("с расхождениями: 0")).toBeVisible()
++  expect(checks).toEqual(["", "?register=stock"])
++
++  recheckFails = true
++  await rebuild()
++  await expect(page.getByText("Регистр «Запасы» пересчитан, но проверить его ещё раз не удалось")).toBeVisible()
++  await expect(page.getByRole("row", { name: /Запасы/ })).toHaveCount(0)
++})
++
++test("a granted system:admin checks the registers but does not rebuild them", async ({ page }) => {
++  await installSession(page, erpUser)
++  await page.route("**/api/v1/**", (route) => {
++    const { pathname } = new URL(route.request().url())
++    if (pathname.endsWith("/auth/me/permissions")) return json(route, { items: ["system:admin"] })
++    if (pathname.endsWith("/registers/integrity")) return json(route, { registers: [{ ...drifted, samples: [] }] })
++    return json(route, commonAPIResponse(pathname, erpUser) ?? { items: [] })
++  })
++  await page.goto("/admin/maintenance")
++  await page.getByRole("button", { name: "Проверить остатки" }).click()
++  await expect(page.getByText("Регистров: 1, с расхождениями: 1")).toBeVisible()
++  await expect(page.getByRole("button", { name: "Пересчитать" })).toHaveCount(0)
++})
+diff --git a/frontend/tests/unit/navigation-registry.spec.ts b/frontend/tests/unit/navigation-registry.spec.ts
+index 219f29fc0028fdb8a80de10e7b1f2735a465d6ee..f2090dbc4af17d89d1d0ffa830b0c07b5697d999 100644
+--- a/frontend/tests/unit/navigation-registry.spec.ts
++++ b/frontend/tests/unit/navigation-registry.spec.ts
+@@ -52,10 +52,12 @@ test("system administration links and commands require their permissions, help d
+   expect(linkPermission("/admin")).toBe(SYSTEM_ADMIN)
+   expect(linkPermission("/admin/event-log")).toBe(EVENT_LOG_READ)
+   expect(linkPermission("/admin/worker-jobs")).toBe(WORKER_JOB_READ)
++  expect(linkPermission("/admin/maintenance")).toBe(SYSTEM_ADMIN)
+   const commandPermission = (id: string) => commands.find(c => c.id === id)?.permission
+   expect(commandPermission("sys:settings")).toBe(SYSTEM_ADMIN)
+   expect(commandPermission("sys:admin")).toBe(SYSTEM_ADMIN)
+   expect(commandPermission("sys:automation-rules")).toBe(SYSTEM_ADMIN)
+   expect(commandPermission("sys:event-log")).toBe(EVENT_LOG_READ)
+   expect(commandPermission("sys:worker-jobs")).toBe(WORKER_JOB_READ)
++  expect(commandPermission("sys:maintenance")).toBe(SYSTEM_ADMIN)
+ })
+diff --git a/frontend/types/generated/http-contracts.ts b/frontend/types/generated/http-contracts.ts
+index f17c74283da914465c4db46ca88cc7f91ed704d8..5050d795cc5ad0488686ca90f60c9fce6b7919f2 100644
+--- a/frontend/types/generated/http-contracts.ts
++++ b/frontend/types/generated/http-contracts.ts
+@@ -3,11 +3,30 @@
+ import type { JsonValue } from "@/lib/json-value"
+ import type { MinorUnits } from "@/lib/money"
+ 
++export type AccumulationBalanceDrift = {
++  "dimensions": Record<string, string>
++  "stored": Record<string, string>
++  "computed": Record<string, string>
++}
++
++export type AccumulationIntegrityReport = {
++  "registerKey": string
++  "registerLabel": string
++  "balancesTable": string
++  "checkedAt": string
++  "mismatches": number
++  "samples": Array<AccumulationBalanceDrift>
++}
++
+ export type AdminUserListResponse = {
+   "items": Array<UserResponse | null>
+   "total": number
+ }
+ 
++export type AnalyzeRegistersResponse = {
++  "tables": Array<string>
++}
++
+ export type AssignProfileRequest = {
+   "userId": string
+ }
+@@ -1729,6 +1748,11 @@ export type RateSourceResponse = {
+   "integrationPool"?: PostgresRefDisplay
+ }
+ 
++export type RebuildRegisterBalancesResponse = {
++  "writtenRows": number
++  "deletedRows": number
++}
++
+ export type RegisterImportErrorsResponse = Array<RegisterimportRowError>
+ 
+ export type RegisterImportFieldsResponse = {
+@@ -1782,6 +1806,10 @@ export type RegisterImportUploadResponse = {
+   "chunks": number
+ }
+ 
++export type RegisterIntegrityCheckResponse = {
++  "registers": Array<AccumulationIntegrityReport>
++}
++
+ export type RegisterRequest = {
+   "email": string
+   "password": string
+diff --git a/internal/application/registermaintenance/service.go b/internal/application/registermaintenance/service.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6022fe74c6c742dd14e20db9acedce118f618403
+--- /dev/null
++++ b/internal/application/registermaintenance/service.go
+@@ -0,0 +1,126 @@
++// Package registermaintenance checks the balances of accumulation registers
++// against their movements, rebuilds them and refreshes the planner statistics
++// of the registers' tables.
++package registermaintenance
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"slices"
++	"strings"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/tx"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++)
++
++// Service maintains the registers the server declares. A rebuild and the event
++// that records it are one transaction: without the record there is no change.
++type Service struct {
++	store     accumulation.IntegrityStore
++	txm       tx.Manager
++	events    eventlog.Writer
++	registers []*accumulation.Schema
++}
++
++// New creates the service over the declared registers.
++func New(store accumulation.IntegrityStore, txm tx.Manager, events eventlog.Writer, registers []accumulation.Declared) *Service {
++	schemas := make([]*accumulation.Schema, len(registers))
++	for i, r := range registers {
++		schemas[i] = r.Schema()
++	}
++	slices.SortFunc(schemas, func(a, b *accumulation.Schema) int { return strings.Compare(a.Key, b.Key) })
++	return &Service{store: store, txm: txm, events: events, registers: schemas}
++}
++
++// Check compares the balances of the register key, or of every register that
++// keeps balances when key is empty, with their movements. The differing
++// combinations are rows of any organization, so only a reader whose profile
++// limits nothing sees them; the others see how many there are.
++func (s *Service) Check(ctx context.Context, key string) (accumulation.IntegrityCheckResult, error) {
++	result := accumulation.IntegrityCheckResult{Registers: []accumulation.IntegrityReport{}}
++	checked := s.registers
++	if key != "" {
++		schema, err := s.balances(key)
++		if err != nil {
++			return result, err
++		}
++		checked = []*accumulation.Schema{schema}
++	}
++	for _, schema := range checked {
++		if schema.Kind != accumulation.Balances {
++			continue
++		}
++		report, err := s.store.CheckBalances(ctx, schema)
++		if err != nil {
++			return result, err
++		}
++		if !security.GetDataScope(ctx).IsAdmin {
++			report.Samples = []accumulation.BalanceDrift{}
++		}
++		result.Registers = append(result.Registers, report)
++	}
++	return result, nil
++}
++
++// Rebuild writes the balances of the register key anew from its movements.
++func (s *Service) Rebuild(ctx context.Context, key, clientIP string) (accumulation.RebuildBalancesResult, error) {
++	var result accumulation.RebuildBalancesResult
++	schema, err := s.balances(key)
++	if err != nil {
++		return result, err
++	}
++	err = s.txm.RunInTransaction(ctx, func(ctx context.Context) error {
++		var err error
++		if result, err = s.store.RebuildBalances(ctx, schema); err != nil {
++			return err
++		}
++		return s.events.Write(ctx, eventlog.Event{
++			Category: eventlog.CategorySystem, Severity: eventlog.SeverityWarning, EventType: eventlog.EventSystemBalancesRebuilt,
++			ClientIP: clientIP, EntityType: schema.Key,
++			Message: fmt.Sprintf("Пересчитаны остатки регистра «%s»", schema.Label),
++			Details: map[string]any{"writtenRows": result.WrittenRows, "deletedRows": result.DeletedRows},
++		})
++	})
++	if errors.Is(err, accumulation.ErrRegisterBusy) {
++		return result, apperror.NewConflict(fmt.Sprintf("Регистр «%s» занят проведением документов. Повторите пересчёт позже", schema.Label)).WithCause(err)
++	}
++	return result, err
++}
++
++// Analyze refreshes the planner statistics of the tables of every register.
++func (s *Service) Analyze(ctx context.Context, clientIP string) (accumulation.AnalyzeResult, error) {
++	result := accumulation.AnalyzeResult{Tables: []string{}}
++	for _, schema := range s.registers {
++		result.Tables = append(result.Tables, schema.MovementsTable())
++		if schema.Kind == accumulation.Balances {
++			result.Tables = append(result.Tables, schema.BalancesTable())
++		}
++	}
++	err := s.txm.RunInTransaction(ctx, func(ctx context.Context) error {
++		for _, table := range result.Tables {
++			if err := s.store.AnalyzeTable(ctx, table); err != nil {
++				return err
++			}
++		}
++		return s.events.Write(ctx, eventlog.Event{
++			Category: eventlog.CategorySystem, Severity: eventlog.SeverityInfo, EventType: eventlog.EventSystemTablesAnalyzed,
++			ClientIP: clientIP, Message: "Обновлена статистика таблиц регистров",
++			Details: map[string]any{"tables": len(result.Tables)},
++		})
++	})
++	return result, err
++}
++
++// balances is the register key, which has to keep balances.
++func (s *Service) balances(key string) (*accumulation.Schema, error) {
++	for _, schema := range s.registers {
++		if schema.Key == key && schema.Kind == accumulation.Balances {
++			return schema, nil
++		}
++	}
++	return nil, apperror.NewNotFound("регистр остатков", key)
++}
+diff --git a/internal/application/registermaintenance/service_test.go b/internal/application/registermaintenance/service_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6fda9d2487fab9b842bf11a05e88c9bb7aa43f2b
+--- /dev/null
++++ b/internal/application/registermaintenance/service_test.go
+@@ -0,0 +1,76 @@
++package registermaintenance
++
++import (
++	"context"
++	"net/http"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/security"
++	"github.com/alex-bogatiuk/metapus/internal/core/types"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++)
++
++type movement struct {
++	entity.MovementBase
++	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
++	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
++}
++
++// checks is a store that only checks; a rebuild would panic.
++type checks struct{ accumulation.IntegrityStore }
++
++func (checks) CheckBalances(_ context.Context, schema *accumulation.Schema) (accumulation.IntegrityReport, error) {
++	return accumulation.IntegrityReport{RegisterKey: schema.Key, Mismatches: 1, Samples: []accumulation.BalanceDrift{{}}}, nil
++}
++
++// Only registers that keep balances are checked and rebuilt, in key order.
++func TestOnlyBalancesRegistersAreChecked(t *testing.T) {
++	t.Parallel()
++	register := func(key string, kind accumulation.Kind) accumulation.Declared {
++		return accumulation.New[movement](accumulation.Definition{Key: key, Label: key, Table: "reg_" + key, Kind: kind})
++	}
++	s := New(checks{}, nil, nil, []accumulation.Declared{
++		register("stock", accumulation.Balances), register("sales", accumulation.Turnovers), register("funds", accumulation.Balances),
++	})
++	keys := func(key string) []string {
++		result, err := s.Check(t.Context(), key)
++		require.NoError(t, err)
++		var keys []string
++		for _, r := range result.Registers {
++			keys = append(keys, r.RegisterKey)
++		}
++		return keys
++	}
++	require.Equal(t, []string{"funds", "stock"}, keys(""))
++	require.Equal(t, []string{"stock"}, keys("stock"))
++
++	for _, key := range []string{"sales", "unknown"} {
++		_, checkErr := s.Check(t.Context(), key)
++		_, rebuildErr := s.Rebuild(t.Context(), key, "")
++		for _, err := range []error{checkErr, rebuildErr} {
++			var missing *apperror.AppError
++			require.ErrorAs(t, err, &missing)
++			require.Equal(t, http.StatusNotFound, missing.HTTPStatus)
++		}
++	}
++}
++
++// The differing combinations bypass the reader's profile, so a limited
++// administrator learns only how many there are.
++func TestSamplesNeedAnUnlimitedReader(t *testing.T) {
++	t.Parallel()
++	s := New(checks{}, nil, nil, []accumulation.Declared{
++		accumulation.New[movement](accumulation.Definition{Key: "stock", Label: "stock", Table: "reg_stock", Kind: accumulation.Balances}),
++	})
++	for _, unlimited := range []bool{true, false} {
++		result, err := s.Check(security.WithDataScope(t.Context(), &security.DataScope{IsAdmin: unlimited}), "")
++		require.NoError(t, err)
++		require.Equal(t, 1, result.Registers[0].Mismatches)
++		require.Equal(t, unlimited, len(result.Registers[0].Samples) == 1)
++	}
++}
+diff --git a/internal/domain/eventlog/types.go b/internal/domain/eventlog/types.go
+index bc8afc0eddf910f47810a255894a250329a647aa..03fd79a0808f82572291c9c2d66c473503b7ac5e 100644
+--- a/internal/domain/eventlog/types.go
++++ b/internal/domain/eventlog/types.go
+@@ -108,11 +108,13 @@ const (
+ 
+ // System events
+ const (
+-	EventSystemOptionChanged EventType = "system.option_changed"
+-	EventSystemMigration     EventType = "system.migration"
+-	EventSystemPanic         EventType = "system.panic"
+-	EventSystemStartup       EventType = "system.startup"
+-	EventSystemShutdown      EventType = "system.shutdown"
++	EventSystemOptionChanged   EventType = "system.option_changed"
++	EventSystemMigration       EventType = "system.migration"
++	EventSystemPanic           EventType = "system.panic"
++	EventSystemStartup         EventType = "system.startup"
++	EventSystemShutdown        EventType = "system.shutdown"
++	EventSystemBalancesRebuilt EventType = "system.balances_rebuilt"
++	EventSystemTablesAnalyzed  EventType = "system.tables_analyzed"
+ )
+ 
+ // ---------------------------------------------------------------------------
+diff --git a/internal/domain/registers/accumulation/integrity.go b/internal/domain/registers/accumulation/integrity.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..be2e31ca99ca62df85a7cbb9db2fa47cf969f76c
+--- /dev/null
++++ b/internal/domain/registers/accumulation/integrity.go
+@@ -0,0 +1,64 @@
++package accumulation
++
++import (
++	"context"
++	"errors"
++	"time"
++)
++
++// IntegritySampleLimit is how many differing combinations a check lists.
++const IntegritySampleLimit = 50
++
++// ErrRegisterBusy means a rebuild gave up waiting for the postings that hold
++// the register's tables.
++var ErrRegisterBusy = errors.New("register is busy")
++
++// BalanceDrift is a combination of dimensions whose stored balance is not the
++// sum of its movements. The maps are keyed by column; resources are in their
++// stored units.
++type BalanceDrift struct {
++	Dimensions map[string]string `json:"dimensions"`
++	Stored     map[string]string `json:"stored"`
++	Computed   map[string]string `json:"computed"`
++}
++
++// IntegrityReport compares the balances of one register with its movements.
++// A stored zero and no row mean the same, so neither is a mismatch.
++type IntegrityReport struct {
++	RegisterKey   string         `json:"registerKey"`
++	RegisterLabel string         `json:"registerLabel"`
++	BalancesTable string         `json:"balancesTable"`
++	CheckedAt     time.Time      `json:"checkedAt"`
++	Mismatches    int            `json:"mismatches"`
++	Samples       []BalanceDrift `json:"samples"`
++}
++
++// IntegrityCheckResult is the reports of the checked registers, by key.
++type IntegrityCheckResult struct {
++	Registers []IntegrityReport `json:"registers"`
++}
++
++// RebuildBalancesResult is what a rebuild changed in the balances table.
++type RebuildBalancesResult struct {
++	WrittenRows int64 `json:"writtenRows"`
++	DeletedRows int64 `json:"deletedRows"`
++}
++
++// AnalyzeResult lists the tables whose planner statistics were refreshed.
++type AnalyzeResult struct {
++	Tables []string `json:"tables"`
++}
++
++// IntegrityStore checks and repairs the balances tables of Balances
++// registers.
++type IntegrityStore interface {
++	// CheckBalances compares the balances with the movements and lists up to
++	// IntegritySampleLimit differing combinations.
++	CheckBalances(ctx context.Context, schema *Schema) (IntegrityReport, error)
++	// RebuildBalances writes the balances the movements sum up to. It needs a
++	// read committed transaction and holds the postings of the register back until it ends;
++	// ErrRegisterBusy when the tables are not free soon.
++	RebuildBalances(ctx context.Context, schema *Schema) (RebuildBalancesResult, error)
++	// AnalyzeTable refreshes the planner statistics of a register's table.
++	AnalyzeTable(ctx context.Context, table string) error
++}
+diff --git a/internal/infrastructure/http/contracts/system.go b/internal/infrastructure/http/contracts/system.go
+index 307f8f8f92b5e4ec01bb6b19fe13c2cd5854d289..80c635c378e9cdb29f1b3293ea36e21158b52853 100644
+--- a/internal/infrastructure/http/contracts/system.go
++++ b/internal/infrastructure/http/contracts/system.go
+@@ -1,6 +1,7 @@
+ package contracts
+ 
+ import (
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/userpref"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
+@@ -32,6 +33,9 @@ func systemContracts() []Contract {
+ 		Response[dto.TenantListResponse]("TenantListResponse"),
+ 		Response[[]dto.ListViewResponse]("ListViewListResponse"),
+ 		Response[[]dto.VariantResponse]("VariantListResponse"),
++		Response[accumulation.IntegrityCheckResult]("RegisterIntegrityCheckResponse"),
++		Response[accumulation.RebuildBalancesResult]("RebuildRegisterBalancesResponse"),
++		Response[accumulation.AnalyzeResult]("AnalyzeRegistersResponse"),
+ 	}
+ }
+ 
+@@ -55,6 +59,9 @@ func systemRoutes() []RouteContract {
+ 	add("GET", "/system/event-log/:id", "", "EventLogResponse")
+ 	add("GET", "/system/worker-jobs", "", "WorkerJobListResponse")
+ 	add("GET", "/system/worker-jobs/stats", "", "WorkerJobStatsResponse")
++	add("GET", "/system/diagnostics/registers/integrity", "", "RegisterIntegrityCheckResponse")
++	add("POST", "/system/diagnostics/registers/:key/rebuild", "", "RebuildRegisterBalancesResponse")
++	add("POST", "/system/diagnostics/registers/analyze", "", "AnalyzeRegistersResponse")
+ 	add("GET", "/system/notifications", "", "NotificationListResponse")
+ 	add("PUT", "/system/notifications/mark-all-read", "", "")
+ 	add("PUT", "/system/notifications/:id/read", "", "")
+diff --git a/internal/infrastructure/http/v1/handlers/maintenance.go b/internal/infrastructure/http/v1/handlers/maintenance.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fed0a64ec9fd7d9829c5cf5967283ff5ca1354d
+--- /dev/null
++++ b/internal/infrastructure/http/v1/handlers/maintenance.go
+@@ -0,0 +1,48 @@
++package handlers
++
++import (
++	"net/http"
++
++	"github.com/gin-gonic/gin"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/registermaintenance"
++)
++
++// RegisterMaintenanceHandler serves the checks, rebuilds and statistics of
++// accumulation registers under /system/diagnostics/registers.
++type RegisterMaintenanceHandler struct {
++	service *registermaintenance.Service
++}
++
++// NewRegisterMaintenanceHandler creates the handler.
++func NewRegisterMaintenanceHandler(service *registermaintenance.Service) *RegisterMaintenanceHandler {
++	return &RegisterMaintenanceHandler{service: service}
++}
++
++// CheckIntegrity handles GET /system/diagnostics/registers/integrity; the
++// query parameter register limits the check to one register.
++func (h *RegisterMaintenanceHandler) CheckIntegrity(c *gin.Context) {
++	result, err := h.service.Check(c.Request.Context(), c.Query("register"))
++	respondMaintenance(c, result, err)
++}
++
++// Rebuild handles POST /system/diagnostics/registers/:key/rebuild.
++func (h *RegisterMaintenanceHandler) Rebuild(c *gin.Context) {
++	result, err := h.service.Rebuild(c.Request.Context(), c.Param("key"), c.ClientIP())
++	respondMaintenance(c, result, err)
++}
++
++// Analyze handles POST /system/diagnostics/registers/analyze.
++func (h *RegisterMaintenanceHandler) Analyze(c *gin.Context) {
++	result, err := h.service.Analyze(c.Request.Context(), c.ClientIP())
++	respondMaintenance(c, result, err)
++}
++
++func respondMaintenance(c *gin.Context, result any, err error) {
++	if err != nil {
++		_ = c.Error(err)
++		c.Abort()
++		return
++	}
++	c.JSON(http.StatusOK, result)
++}
+diff --git a/internal/infrastructure/http/v1/register_maintenance_integration_test.go b/internal/infrastructure/http/v1/register_maintenance_integration_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6dfed63dfc1e265031ec09b24a4de7e508deb1aa
+--- /dev/null
++++ b/internal/infrastructure/http/v1/register_maintenance_integration_test.go
+@@ -0,0 +1,110 @@
++//go:build integration
++
++package v1
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
++	"github.com/alex-bogatiuk/metapus/internal/core/entity"
++	"github.com/alex-bogatiuk/metapus/internal/core/id"
++	"github.com/alex-bogatiuk/metapus/internal/core/json"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/core/types"
++	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
++)
++
++type maintainedMovement struct {
++	entity.MovementBase
++	Channel  string         `db:"channel" json:"channel" meta:"label:Канал" register:"dimension"`
++	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
++}
++
++// maintenanceUsers are the sessions by token.
++type maintenanceUsers map[string]appctx.UserContext
++
++func (u maintenanceUsers) ValidateToken(ctx context.Context, token string) (*appctx.UserContext, error) {
++	user, ok := u[token]
++	if !ok {
++		return nil, apperror.NewUnauthorized("invalid session")
++	}
++	user.UserID, user.SessionID, user.TenantID = id.New().String(), id.New().String(), tenant.GetTenantID(ctx)
++	return &user, nil
++}
++
++type noProfiles struct{ security_profile.ProfileProvider }
++
++func (noProfiles) GetUserProfile(context.Context, id.ID) (*security_profile.SecurityProfile, error) {
++	return nil, nil
++}
++
++type rebuildStepUp struct {
++	auth.MFARepository
++	fresh bool
++}
++
++func (m *rebuildStepUp) HasFreshStepUp(_ context.Context, _, _ id.ID, _, action string, _ time.Time) (bool, error) {
++	return m.fresh && action == "system.diagnostics.rebuild_balances", nil
++}
++
++// The registers are checked with system:admin, but rebuilt only by the
++// administrator's role with a fresh step-up: the admin network and MFA rules
++// hold for the role, not for a granted permission.
++func TestRegisterMaintenanceAccess(t *testing.T) {
++	f := newWebhookFixture(t, 0)
++	register := accumulation.New[maintainedMovement](accumulation.Definition{Key: "kept", Label: "Учёт", Table: "reg_kept", Kind: accumulation.Balances})
++	f.cfg.Registry.RegisterAccumulation(register)
++	db := f.dbs[0]
++	_, err := db.Pool.Exec(t.Context(), migration.AccumulationDDL(register.Schema()))
++	require.NoError(t, err)
++	_, err = db.Pool.Exec(t.Context(), "INSERT INTO reg_kept_balances (channel, quantity, updated_at) VALUES ('ghost', 5, NOW())")
++	require.NoError(t, err)
++
++	granted := []string{auth.PermissionSystemAdmin}
++	f.cfg.JWTValidator = maintenanceUsers{
++		"owner": {IsAdmin: true}, "admin": {Roles: []string{"admin"}}, "clerk": {},
++		"granted": {Permissions: granted}, "security": {Roles: []string{"security_admin"}, Permissions: granted},
++	}
++	stepUp := &rebuildStepUp{}
++	f.cfg.MFARepo, f.cfg.ProfileProvider = stepUp, noProfiles{}
++	router := NewRouter(f.cfg)
++	call := func(token, method, path string) *httptest.ResponseRecorder {
++		req := httptest.NewRequest(method, "/api/v1/system/diagnostics/registers/"+path, http.NoBody)
++		req.Header.Set("Authorization", "Bearer "+token)
++		req.Header.Set(middleware.TenantHeader, db.ID.String())
++		w := httptest.NewRecorder()
++		router.ServeHTTP(w, req)
++		return w
++	}
++
++	require.Equal(t, http.StatusForbidden, call("clerk", http.MethodGet, "integrity").Code)
++	for token, samples := range map[string]int{"owner": 1, "admin": 0, "granted": 0, "security": 0} {
++		w := call(token, http.MethodGet, "integrity?register=kept")
++		require.Equal(t, http.StatusOK, w.Code, "%s: %s", token, w.Body)
++		var result accumulation.IntegrityCheckResult
++		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
++		require.Len(t, result.Registers, 1)
++		require.Equal(t, 1, result.Registers[0].Mismatches, token)
++		require.Len(t, result.Registers[0].Samples, samples, token)
++	}
++
++	require.Equal(t, http.StatusForbidden, call("admin", http.MethodPost, "kept/rebuild").Code, "without a step-up")
++	stepUp.fresh = true
++	for _, token := range []string{"clerk", "granted", "security"} {
++		require.Equal(t, http.StatusForbidden, call(token, http.MethodPost, "kept/rebuild").Code, token)
++	}
++	w := call("admin", http.MethodPost, "kept/rebuild")
++	require.Equal(t, http.StatusOK, w.Code, w.Body)
++	require.JSONEq(t, `{"writtenRows":0,"deletedRows":1}`, w.Body.String())
++}
+diff --git a/internal/infrastructure/http/v1/routes_system.go b/internal/infrastructure/http/v1/routes_system.go
+index b533e179e1848177d1c3104485c146791cc78b49..1cd01e5c7f821494c35c702a567e6698ded0c5df 100644
+--- a/internal/infrastructure/http/v1/routes_system.go
++++ b/internal/infrastructure/http/v1/routes_system.go
+@@ -11,6 +11,7 @@ import (
+ 
+ 	"github.com/gin-gonic/gin"
+ 
++	"github.com/alex-bogatiuk/metapus/internal/application/registermaintenance"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
+ 	"github.com/alex-bogatiuk/metapus/internal/domain/listview"
+@@ -20,6 +21,7 @@ import (
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
+ 	"github.com/alex-bogatiuk/metapus/internal/metadata"
+ )
+@@ -200,6 +202,13 @@ func registerSystemRoutes(rg, sysGroup, wsGroup *gin.RouterGroup, cfg RouterConf
+ 	workerJobRepo := postgres.NewWorkerJobReadRepo()
+ 	workerJobHandler := handlers.NewWorkerJobHandler(workerJobRepo)
+ 	workerJobHandler.RegisterRoutes(rg.Group("/system", middleware.RequirePermissionOrSystemAdmin(auth.PermissionWorkerJobRead)))
++
++	// Maintenance of the registers (/system/diagnostics/registers/*).
++	diagGroup := sysGroup.Group("/diagnostics")
++	maintHandler := handlers.NewRegisterMaintenanceHandler(registermaintenance.New(register_repo.NewAccumulationStore(), tenant.ContextTxManager{}, cfg.EventLogRepo, factories.AccumulationRegisters()))
++	diagGroup.GET("/registers/integrity", maintHandler.CheckIntegrity)
++	diagGroup.POST("/registers/:key/rebuild", middleware.RequireSystemAdmin(), requireStepUp("system.diagnostics.rebuild_balances"), maintHandler.Rebuild)
++	diagGroup.POST("/registers/analyze", maintHandler.Analyze)
+ }
+ 
+ // registerUserPrefsRoutes registers user preferences endpoints.
+diff --git a/internal/infrastructure/storage/postgres/register_repo/integrity.go b/internal/infrastructure/storage/postgres/register_repo/integrity.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7fcffa488a8a2fb0afef54da5f1e392737b8fd46
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/register_repo/integrity.go
+@@ -0,0 +1,192 @@
++package register_repo
++
++import (
++	"context"
++	"fmt"
++	"strings"
++	"time"
++
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++)
++
++// _rebuildLockTimeout bounds each lock wait of a rebuild: new postings of the
++// register queue behind a waiting table lock, so the wait is short.
++const _rebuildLockTimeout = "500ms"
++
++var _ accumulation.IntegrityStore = (*AccumulationStore)(nil)
++
++// CheckBalances compares the stored balances with the sums of the movements.
++// One statement reads one snapshot, so a posting running at the same time is
++// seen in both tables or in neither.
++func (s *AccumulationStore) CheckBalances(ctx context.Context, schema *accumulation.Schema) (accumulation.IntegrityReport, error) {
++	report := accumulation.IntegrityReport{
++		RegisterKey: schema.Key, RegisterLabel: schema.Label, BalancesTable: schema.BalancesTable(),
++		CheckedAt: time.Now().UTC(), Samples: []accumulation.BalanceDrift{},
++	}
++	driftSQL, err := s.driftSQL(schema)
++	if err != nil {
++		return report, err
++	}
++	dimensions, resources := schema.DimensionColumns(), schema.ResourceColumns()
++	txm := postgres.MustGetTxManager(ctx)
++	err = txm.ReadOnly(ctx, func(ctx context.Context) error {
++		q := txm.GetQuerier(ctx)
++		rows, err := q.Query(ctx, driftSQL, accumulation.IntegritySampleLimit)
++		if err != nil {
++			return fmt.Errorf("compare balances of %s: %w", schema.Key, err)
++		}
++		defer rows.Close()
++		values := make([]string, len(dimensions)+2*len(resources))
++		targets := []any{&report.Mismatches}
++		for i := range values {
++			targets = append(targets, &values[i])
++		}
++		for rows.Next() {
++			if err := rows.Scan(targets...); err != nil {
++				return fmt.Errorf("scan balance drift of %s: %w", schema.Key, err)
++			}
++			rest := values[len(dimensions):]
++			report.Samples = append(report.Samples, accumulation.BalanceDrift{
++				Dimensions: byColumn(dimensions, values), Stored: byColumn(resources, rest), Computed: byColumn(resources, rest[len(resources):]),
++			})
++		}
++		return rows.Err()
++	})
++	return report, err
++}
++
++// RebuildBalances writes the balances the movements sum up to, touching only
++// the rows that differ. The lock lets readers through and holds back writers:
++// a posting between the sum and the write would be lost.
++func (s *AccumulationStore) RebuildBalances(ctx context.Context, schema *accumulation.Schema) (accumulation.RebuildBalancesResult, error) {
++	var result accumulation.RebuildBalancesResult
++	tx := postgres.MustGetTxManager(ctx).GetTx(ctx)
++	if tx == nil {
++		return result, fmt.Errorf("a balance rebuild needs a transaction")
++	}
++	rebuildSQL, err := s.rebuildSQL(schema)
++	if err != nil {
++		return result, err
++	}
++	// Any other isolation could sum the movements as they were before the lock.
++	var isolation string
++	if err := tx.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
++		return result, fmt.Errorf("read rebuild isolation: %w", err)
++	}
++	if isolation != "read committed" {
++		return result, fmt.Errorf("a balance rebuild needs read committed isolation, not %s", isolation)
++	}
++	if err := postgres.SetLocalLockTimeout(ctx, tx, _rebuildLockTimeout); err != nil {
++		return result, fmt.Errorf("set rebuild lock timeout: %w", err)
++	}
++	// The order of a posting: the movements first, then their trigger writes
++	// the balances.
++	_, err = tx.Exec(ctx, fmt.Sprintf("LOCK TABLE %s, %s IN SHARE ROW EXCLUSIVE MODE", quote(schema.MovementsTable()), quote(schema.BalancesTable())))
++	if err == nil {
++		err = tx.QueryRow(ctx, rebuildSQL).Scan(&result.WrittenRows, &result.DeletedRows)
++	}
++	if state := postgres.SQLState(err); state == "55P03" || state == "40P01" {
++		return result, fmt.Errorf("%w: %w", accumulation.ErrRegisterBusy, err)
++	}
++	if err != nil {
++		return result, fmt.Errorf("rebuild balances of %s: %w", schema.Key, err)
++	}
++	return result, nil
++}
++
++// AnalyzeTable refreshes the planner statistics of a register's table.
++func (s *AccumulationStore) AnalyzeTable(ctx context.Context, table string) error {
++	if _, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, "ANALYZE "+quote(table)); err != nil {
++		return fmt.Errorf("analyze %s: %w", table, err)
++	}
++	return nil
++}
++
++// computedSQL sums the movements into the balances they make, without the
++// combinations that come to zero.
++func (s *AccumulationStore) computedSQL(schema *accumulation.Schema) (string, error) {
++	sql, _, err := s.sums(schema).GroupBy(quoted(schema.DimensionColumns())...).Having(nonZero(schema, "SUM")).ToSql()
++	if err != nil {
++		return "", fmt.Errorf("build movement sums: %w", err)
++	}
++	return sql, nil
++}
++
++// driftSQL selects the combinations whose balance differs: how many there are,
++// the dimensions, the stored resources and the computed ones.
++func (s *AccumulationStore) driftSQL(schema *accumulation.Schema) (string, error) {
++	computed, err := s.computedSQL(schema)
++	if err != nil {
++		return "", err
++	}
++	dimensions := quoted(schema.DimensionColumns())
++	columns := make([]string, 0, len(dimensions))
++	for _, d := range dimensions {
++		columns = append(columns, d+"::text")
++	}
++	var stored, summed, differs []string
++	for _, r := range quoted(schema.ResourceColumns()) {
++		stored = append(stored, fmt.Sprintf("COALESCE(b.%s, 0)::text", r))
++		summed = append(summed, fmt.Sprintf("COALESCE(m.%s, 0)::text", r))
++		differs = append(differs, fmt.Sprintf("COALESCE(b.%[1]s, 0) <> COALESCE(m.%[1]s, 0)", r))
++	}
++	list := strings.Join(dimensions, ", ")
++	return fmt.Sprintf(`
++		WITH computed AS (%s)
++		SELECT COUNT(*) OVER (), %s, %s, %s
++		FROM %s b FULL JOIN computed m USING (%s)
++		WHERE %s
++		ORDER BY %s
++		LIMIT $1`,
++		computed, strings.Join(columns, ", "), strings.Join(stored, ", "), strings.Join(summed, ", "),
++		quote(schema.BalancesTable()), list, strings.Join(differs, " OR "), list), nil
++}
++
++// rebuildSQL sums the movements once, writes the balances that differ and
++// deletes the rows no sum stands behind; it returns how many of each. Zero
++// rows stay as they are.
++func (s *AccumulationStore) rebuildSQL(schema *accumulation.Schema) (string, error) {
++	computed, err := s.computedSQL(schema)
++	if err != nil {
++		return "", err
++	}
++	dimensions, resources := quoted(schema.DimensionColumns()), quoted(schema.ResourceColumns())
++	each := func(columns []string, format, separator string) string {
++		parts := make([]string, len(columns))
++		for i, c := range columns {
++			parts[i] = fmt.Sprintf(format, c)
++		}
++		return strings.Join(parts, separator)
++	}
++	same := each(dimensions, "b.%[1]s = m.%[1]s", " AND ")
++	list, sums := strings.Join(dimensions, ", "), strings.Join(resources, ", ")
++	return fmt.Sprintf(`
++		WITH computed AS MATERIALIZED (%[1]s),
++		written AS (
++			INSERT INTO %[2]s (%[3]s, %[4]s, updated_at)
++			SELECT %[3]s, %[4]s, NOW() FROM computed m
++			WHERE NOT EXISTS (SELECT 1 FROM %[2]s b WHERE %[5]s AND %[6]s)
++			ON CONFLICT (%[3]s) DO UPDATE SET %[7]s, updated_at = NOW()
++			RETURNING 1
++		),
++		deleted AS (
++			DELETE FROM %[2]s b
++			WHERE (%[8]s) AND NOT EXISTS (SELECT 1 FROM computed m WHERE %[5]s)
++			RETURNING 1
++		)
++		SELECT (SELECT COUNT(*) FROM written), (SELECT COUNT(*) FROM deleted)`,
++		computed, quote(schema.BalancesTable()), list, sums, same,
++		each(resources, "b.%[1]s = m.%[1]s", " AND "),
++		each(resources, "%[1]s = EXCLUDED.%[1]s", ", "),
++		each(resources, "b.%s <> 0", " OR ")), nil
++}
++
++// byColumn names the first values by columns.
++func byColumn(columns, values []string) map[string]string {
++	named := make(map[string]string, len(columns))
++	for i, c := range columns {
++		named[c] = values[i]
++	}
++	return named
++}
+diff --git a/internal/infrastructure/storage/postgres/register_repo/integrity_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/integrity_integration_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..459cc425247b2d2fc024c2d1b681b9d4d3650a12
+--- /dev/null
++++ b/internal/infrastructure/storage/postgres/register_repo/integrity_integration_test.go
+@@ -0,0 +1,248 @@
++//go:build integration
++
++package register_repo_test
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/stretchr/testify/require"
++
++	"github.com/alex-bogatiuk/metapus/internal/application/registermaintenance"
++	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
++	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
++	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
++	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
++	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
++	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
++)
++
++type brokenEventLog struct{ eventlog.Writer }
++
++func (brokenEventLog) Write(context.Context, eventlog.Event) error {
++	return errors.New("event log is down")
++}
++
++func (f *accumulationFixture) maintenance(events eventlog.Writer) *registermaintenance.Service {
++	return registermaintenance.New(register_repo.NewAccumulationStore(), tenant.ContextTxManager{}, events, []accumulation.Declared{f.register})
++}
++
++func (f *accumulationFixture) exec(t *testing.T, sql string, args ...any) {
++	t.Helper()
++	_, err := f.tenant.Pool.Exec(f.ctx, sql, args...)
++	require.NoError(t, err)
++}
++
++func (f *accumulationFixture) report(t *testing.T, s *registermaintenance.Service) accumulation.IntegrityReport {
++	t.Helper()
++	result, err := s.Check(f.ctx, "test_sales")
++	require.NoError(t, err)
++	require.Len(t, result.Registers, 1)
++	return result.Registers[0]
++}
++
++func (f *accumulationFixture) events(t *testing.T, eventType eventlog.EventType) int {
++	t.Helper()
++	var count int
++	require.NoError(t, f.tenant.Pool.QueryRow(f.ctx, "SELECT COUNT(*) FROM sys_event_log WHERE event_type = $1", eventType).Scan(&count))
++	return count
++}
++
++// postAside posts from another goroutine, where require may not stop the test.
++func (f *accumulationFixture) postAside(doc *salesDocument) error {
++	return f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
++		return f.engine.Post(ctx, doc, func(context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
++	})
++}
++
++// A check names a wrong, a missing and an invented balance; the rebuild
++// repairs them, leaves a right one alone and records itself. Without the
++// record nothing is repaired.
++func TestRebuildRepairsBalancesThatDrifted(t *testing.T) {
++	f := newAccumulationFixture(t)
++	s := f.maintenance(postgres.NewEventLogRepo())
++	f.post(t, f.document(time.Now(), salesLine{"kiosk", 2, 200, false}, salesLine{"shop", 10, 1000, false}, salesLine{"shop", 3, 300, true}, salesLine{"stall", 1, 100, false}, salesLine{"stall", 1, 100, true}, salesLine{"web", 4, 400, false}))
++	require.Zero(t, f.report(t, s).Mismatches)
++
++	f.exec(t, "UPDATE reg_test_sales_balances SET updated_at = '2026-01-01'")
++	f.exec(t, "UPDATE reg_test_sales_balances SET amount = amount + 5 WHERE channel = 'shop'")
++	f.exec(t, "DELETE FROM reg_test_sales_balances WHERE channel = 'web'")
++	f.exec(t, "INSERT INTO reg_test_sales_balances (currency_id, channel, quantity, amount, updated_at) VALUES ($1, 'ghost', 1, 0, NOW()), ($1, 'empty', 0, 0, NOW())", f.currency)
++	dimensions := func(channel string) map[string]string {
++		return map[string]string{"currency_id": f.currency.String(), "channel": channel}
++	}
++	resources := func(quantity, amount string) map[string]string {
++		return map[string]string{"quantity": quantity, "amount": amount}
++	}
++	drifted := f.report(t, s)
++	require.Equal(t, 3, drifted.Mismatches)
++	require.Equal(t, []accumulation.BalanceDrift{
++		{Dimensions: dimensions("ghost"), Stored: resources("1", "0"), Computed: resources("0", "0")},
++		{Dimensions: dimensions("shop"), Stored: resources("7", "705"), Computed: resources("7", "700")},
++		{Dimensions: dimensions("web"), Stored: resources("0", "0"), Computed: resources("4", "400")},
++	}, drifted.Samples)
++
++	_, err := f.maintenance(brokenEventLog{}).Rebuild(f.ctx, "test_sales", "")
++	require.ErrorContains(t, err, "event log is down")
++	require.Equal(t, 3, f.report(t, s).Mismatches, "a rebuild without its record is rolled back")
++
++	result, err := s.Rebuild(f.ctx, "test_sales", "10.0.0.1")
++	require.NoError(t, err)
++	require.Equal(t, accumulation.RebuildBalancesResult{WrittenRows: 2, DeletedRows: 1}, result)
++	require.Zero(t, f.report(t, s).Mismatches)
++	require.Equal(t, 1, f.events(t, eventlog.EventSystemBalancesRebuilt))
++	var untouched int
++	require.NoError(t, f.tenant.Pool.QueryRow(f.ctx, "SELECT COUNT(*) FROM reg_test_sales_balances WHERE channel IN ('kiosk', 'stall') AND updated_at = '2026-01-01' OR channel = 'empty'").Scan(&untouched))
++	require.Equal(t, 3, untouched, "right balances and zero rows are left alone")
++	result, err = s.Rebuild(f.ctx, "test_sales", "")
++	require.NoError(t, err)
++	require.Zero(t, result, "a right register is not written")
++
++	analyzed, err := s.Analyze(f.ctx, "")
++	require.NoError(t, err)
++	require.Equal(t, []string{"reg_test_sales_movements", "reg_test_sales_balances"}, analyzed.Tables)
++	require.Equal(t, 1, f.events(t, eventlog.EventSystemTablesAnalyzed))
++}
++
++// rebuildAside rebuilds from another goroutine and returns once its table lock
++// waits for the transactions that hold the register.
++func (f *accumulationFixture) rebuildAside(t *testing.T, s *registermaintenance.Service) <-chan error {
++	t.Helper()
++	rebuilt := make(chan error, 1)
++	go func() {
++		_, err := s.Rebuild(f.ctx, "test_sales", "")
++		rebuilt <- err
++	}()
++	require.Eventually(t, func() bool {
++		var waits bool
++		err := f.tenant.Pool.QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
++			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'LOCK TABLE%')`).Scan(&waits)
++		return err == nil && waits
++	}, 5*time.Second, 5*time.Millisecond)
++	return rebuilt
++}
++
++func within(t *testing.T, done <-chan error, what string) error {
++	t.Helper()
++	select {
++	case err := <-done:
++		return err
++	case <-time.After(5 * time.Second):
++		t.Fatal(what)
++		return nil
++	}
++}
++
++// While a long posting holds the register, a rebuild gives up soon and says
++// so, and a posting that came after it goes on before the long one ends.
++func TestRebuildGivesWayToPostings(t *testing.T) {
++	f := newAccumulationFixture(t)
++	s := f.maintenance(postgres.NewEventLogRepo())
++	f.post(t, f.document(time.Now(), salesLine{"shop", 10, 1000, false}))
++	long, err := f.tenant.Pool.Begin(f.ctx)
++	require.NoError(t, err)
++	defer func() { _ = long.Rollback(f.ctx) }()
++	_, err = long.Exec(f.ctx, "UPDATE reg_test_sales_balances SET updated_at = NOW()")
++	require.NoError(t, err)
++
++	rebuilt := f.rebuildAside(t, s)
++	posted := make(chan error, 1)
++	go func() { posted <- f.postAside(f.document(time.Now(), salesLine{"web", 1, 100, false})) }()
++	err = within(t, rebuilt, "the rebuild waits for the long posting")
++	require.ErrorIs(t, err, accumulation.ErrRegisterBusy)
++	var refused *apperror.AppError
++	require.ErrorAs(t, err, &refused)
++	require.Equal(t, http.StatusConflict, refused.HTTPStatus)
++	require.NoError(t, within(t, posted, "a posting is queued behind the rebuild"))
++	require.Zero(t, f.events(t, eventlog.EventSystemBalancesRebuilt))
++}
++
++// A rebuild that waited for a posting sums its movements too.
++func TestRebuildCountsThePostingItWaitedFor(t *testing.T) {
++	f := newAccumulationFixture(t)
++	s := f.maintenance(postgres.NewEventLogRepo())
++	f.post(t, f.document(time.Now(), salesLine{"shop", 10, 1000, false}, salesLine{"web", 1, 100, false}))
++	f.exec(t, "UPDATE reg_test_sales_balances SET quantity = quantity + 7")
++
++	doc := f.document(time.Now(), salesLine{"shop", 5, 500, false}, salesLine{"web", 1, 100, true})
++	written, held, posted := make(chan struct{}), make(chan struct{}), make(chan error, 1)
++	commit := sync.OnceFunc(func() { close(held) })
++	defer commit() // a failed test must not leave the transaction open
++	go func() {
++		posted <- f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
++			err := f.engine.Post(ctx, doc, func(context.Context) (posting.Postable, error) { return doc, nil }, func(context.Context) error { return nil })
++			close(written)
++			<-held
++			return err
++		})
++	}()
++	<-written
++	rebuilt := f.rebuildAside(t, s)
++	commit()
++	require.NoError(t, within(t, posted, "the posting does not commit"))
++	require.NoError(t, within(t, rebuilt, "the rebuild waits for a finished posting"))
++	require.Zero(t, f.report(t, s).Mismatches)
++	balances, err := f.register.Balances(f.ctx, nil)
++	require.NoError(t, err)
++	require.Equal(t, map[string][2]int64{"shop": {15, 1500}}, byChannel(balances))
++}
++
++func TestRebuildRefusesAnOldSnapshot(t *testing.T) {
++	f := newAccumulationFixture(t)
++	options := postgres.DefaultTxOptions()
++	options.IsolationLevel = pgx.RepeatableRead
++	err := f.tenant.Tx.RunInTransactionWithOptions(f.ctx, options, func(ctx context.Context) error {
++		_, err := register_repo.NewAccumulationStore().RebuildBalances(ctx, f.register.Schema())
++		return err
++	})
++	require.ErrorContains(t, err, "needs read committed isolation")
++}
++
++// Rebuilds among postings of the same combination lose none of them, and no
++// posting fails because of a rebuild.
++func TestRebuildAmongPostingsKeepsBalances(t *testing.T) {
++	f := newAccumulationFixture(t)
++	s := f.maintenance(postgres.NewEventLogRepo())
++	const workers, postings = 4, 15
++	var group sync.WaitGroup
++	failed := make(chan error, workers*postings)
++	for range workers {
++		group.Go(func() {
++			for range postings {
++				failed <- f.postAside(f.document(time.Now(), salesLine{"shop", 1, 100, false}))
++			}
++		})
++	}
++	done := make(chan struct{})
++	go func() { group.Wait(); close(done) }()
++	rebuilds := 0
++	for running := true; running; {
++		_, err := s.Rebuild(f.ctx, "test_sales", "")
++		if err != nil {
++			require.ErrorIs(t, err, accumulation.ErrRegisterBusy)
++		}
++		select {
++		case <-done:
++			running = false
++		default:
++			if err == nil {
++				rebuilds++
++			}
++		}
++	}
++	close(failed)
++	for err := range failed {
++		require.NoError(t, err)
++	}
++	require.Positive(t, rebuilds, "no rebuild ended among the postings")
++	require.Zero(t, f.report(t, s).Mismatches)
++	balances, err := f.register.Balances(f.ctx, nil)
++	require.NoError(t, err)
++	require.Equal(t, map[string][2]int64{"shop": {workers * postings, workers * postings * 100}}, byChannel(balances))
++}
+diff --git a/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go b/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
+index a3044b5180a5273f06aaaa1f26315f4cd28d1dbd..2b99606ae3ece6d7a3dc607509346b5ec7b9eed8 100644
+--- a/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
++++ b/internal/infrastructure/storage/postgres/register_repo/typed_ref_integration_test.go
+@@ -3,6 +3,7 @@
+ package register_repo_test
+ 
+ import (
++	"context"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -94,6 +95,23 @@ func TestTypedRefDimension(t *testing.T) {
+ 	require.NoError(t, store.SelectBalancesOf(ctx, schema, [][]any{{refs[0]}}, &got))
+ 	require.Len(t, got, 1)
+ 	assertRows(got, 0)
++	t.Run("rebuild keeps references of two types with one ID apart", func(t *testing.T) {
++		_, err := tenant.Pool.Exec(ctx, "UPDATE reg_pairs_balances SET units = 9 WHERE target_type = 'A' AND target_id = $1", first)
++		require.NoError(t, err)
++		_, err = tenant.Pool.Exec(ctx, "DELETE FROM reg_pairs_balances WHERE target_type = 'B' AND target_id = $1", first)
++		require.NoError(t, err)
++		report, err := store.CheckBalances(ctx, schema)
++		require.NoError(t, err)
++		require.Equal(t, 2, report.Mismatches)
++		require.NoError(t, tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
++			result, err := store.RebuildBalances(ctx, schema)
++			require.Equal(t, accumulation.RebuildBalancesResult{WrittenRows: 2}, result)
++			return err
++		}))
++		got, err := reg.Balances(ctx, nil)
++		require.NoError(t, err)
++		assertRows(got, 0, 1, 2, 3)
++	})
+ 	t.Run("TestZeroBalancesAreRemoved", func(t *testing.T) {
+ 		count := func(want int) {
+ 			var n int
