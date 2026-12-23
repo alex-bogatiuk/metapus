@@ -50,16 +50,14 @@ func (s *ReadSchema) HasListField(key string) bool {
 // FieldByPublicKey resolves a top-level public JSON key (either a field key
 // such as "customerId" / "number" or a reference display key such as
 // "customer" / "basisDisplay") to its ReadField. Dotted keys are rejected.
-func (s *ReadSchema) FieldByPublicKey(key string) (ReadField, bool, bool) {
+func (s *ReadSchema) FieldByPublicKey(key string) (ReadField, bool) {
 	if key == "" || strings.Contains(key, ".") {
-		return ReadField{}, false, false
+		return ReadField{}, false
 	}
 	if fieldKey, isDisplay := s.displayToField[key]; isDisplay {
-		f, ok := s.Field(fieldKey)
-		return f, true, ok
+		return s.Field(fieldKey)
 	}
-	f, ok := s.Field(key)
-	return f, false, ok
+	return s.Field(key)
 }
 
 // CurrencyField returns the entity's header currency reference field, if any.

@@ -2,7 +2,6 @@ package readaccess
 
 import (
 	"context"
-	"slices"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
@@ -10,12 +9,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
-// ListPlan separates the public fields serialized in <Name>ListRow, the
-// reference presentations to resolve, and the DB/extension columns required to
-// read and authorize the page.
+// ListPlan separates the public fields serialized in <Name>ListRow, which also
+// say what reference names to resolve, from the DB/extension columns required
+// to read and authorize the page.
 type ListPlan struct {
 	ResponseFields map[string]bool
-	Presentations  []string
 	Projection     domain.ListProjection
 }
 
@@ -78,8 +76,6 @@ func (s *Service) PlanList(ctx context.Context, key string, requested []string) 
 	extSeen := map[string]map[string]bool{}
 	extCols := map[string][]string{}
 	responseFields := make(map[string]bool, len(requested)+4)
-	presSeen := map[string]bool{}
-	presentations := make([]string, 0, len(requested))
 
 	addStorage := func(f metadata.ReadField) {
 		if f.Extension != nil {
@@ -118,7 +114,7 @@ func (s *Service) PlanList(ctx context.Context, key string, requested []string) 
 		if !d.Schema.HasListField(rawKey) {
 			return ListPlan{}, apperror.NewValidation("invalid fields parameter")
 		}
-		field, isDisplay, exists := d.Schema.FieldByPublicKey(rawKey)
+		field, exists := d.Schema.FieldByPublicKey(rawKey)
 		if !exists || field.WriteOnly {
 			return ListPlan{}, apperror.NewValidation("invalid fields parameter")
 		}
@@ -127,10 +123,6 @@ func (s *Service) PlanList(ctx context.Context, key string, requested []string) 
 		}
 		addStorage(field)
 		responseFields[rawKey] = true
-		if isDisplay && !presSeen[rawKey] {
-			presSeen[rawKey] = true
-			presentations = append(presentations, rawKey)
-		}
 		if field.IsMoney {
 			needCurrency = true
 		}
@@ -141,18 +133,12 @@ func (s *Service) PlanList(ctx context.Context, key string, requested []string) 
 			addStorage(currField)
 			if currField.DisplayKey != "" && d.Schema.HasListField(currField.DisplayKey) {
 				responseFields[currField.DisplayKey] = true
-				if !presSeen[currField.DisplayKey] {
-					presSeen[currField.DisplayKey] = true
-					presentations = append(presentations, currField.DisplayKey)
-				}
 			}
 		}
 	}
 
-	slices.Sort(presentations)
 	return ListPlan{
 		ResponseFields: responseFields,
-		Presentations:  presentations,
 		Projection: domain.ListProjection{
 			BaseColumns:      baseCols,
 			ExtensionColumns: extCols,
