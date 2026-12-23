@@ -55,7 +55,7 @@ func TestGlobalSearchProfile(t *testing.T) {
  id uuid PRIMARY KEY, code text NOT NULL, name text NOT NULL,
  organization_id uuid, address text NOT NULL, parent_id uuid, is_folder bool NOT NULL DEFAULT false,
  deletion_mark bool NOT NULL DEFAULT false, version int NOT NULL DEFAULT 1,
- attributes jsonb NOT NULL DEFAULT '{}', _deleted_at timestamptz, _txid bigint NOT NULL DEFAULT 0,
+ attributes jsonb NOT NULL DEFAULT '{}', _deleted_at timestamptz, 
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
  INSERT INTO test_search_profile(id,code,name,address,attributes)
  SELECT gen_random_uuid_v7(), 'P-'||i,'Needle '||i, repeat(md5(i::text),128),jsonb_build_object('text',repeat(md5((i*3)::text),128))

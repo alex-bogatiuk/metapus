@@ -22,7 +22,6 @@ CREATE TABLE cat_part_brands (
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
  _deleted_at TIMESTAMPTZ,
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -30,7 +29,6 @@ COMMENT ON TABLE cat_part_brands IS 'Бренды запчастей';
 CREATE UNIQUE INDEX idx_cat_part_brands_code ON cat_part_brands (code) WHERE deletion_mark = FALSE;
 CREATE UNIQUE INDEX ux_cat_part_brands_spelling ON cat_part_brands (spelling) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_part_brands_keyset ON cat_part_brands (name,id);
-CREATE TRIGGER trg_cat_part_brands_txid BEFORE UPDATE ON cat_part_brands FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_part_brands_soft_delete BEFORE UPDATE OF deletion_mark ON cat_part_brands FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_part_brands_updated_at BEFORE UPDATE ON cat_part_brands FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
@@ -46,7 +44,6 @@ CREATE TABLE cat_part_brand_synonyms (
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
  _deleted_at TIMESTAMPTZ,
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -55,7 +52,6 @@ CREATE INDEX idx_cat_part_brand_synonyms_owner ON cat_part_brand_synonyms (owner
 CREATE UNIQUE INDEX idx_cat_part_brand_synonyms_code ON cat_part_brand_synonyms (owner_id, code) WHERE deletion_mark = FALSE;
 CREATE UNIQUE INDEX ux_cat_part_brand_synonyms_spelling ON cat_part_brand_synonyms (spelling) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_part_brand_synonyms_keyset ON cat_part_brand_synonyms (name,id);
-CREATE TRIGGER trg_cat_part_brand_synonyms_txid BEFORE UPDATE ON cat_part_brand_synonyms FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_cat_part_brand_synonyms_soft_delete BEFORE UPDATE OF deletion_mark ON cat_part_brand_synonyms FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_part_brand_synonyms_updated_at BEFORE UPDATE ON cat_part_brand_synonyms FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 

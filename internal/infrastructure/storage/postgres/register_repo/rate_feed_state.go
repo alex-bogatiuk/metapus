@@ -63,8 +63,8 @@ func (r *ExchangeRateRepo) Finish(ctx context.Context, cfg er.Configuration, tok
 	txm := postgres.MustGetTxManager(ctx)
 	err := txm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := txm.GetQuerier(ctx)
-		// Acquiring the row for this token fences both imports and lease renewal.
-		tag, err := q.Exec(ctx, `UPDATE sys_rate_feed_state SET _txid=txid_current() WHERE rate_source_id=$1 AND base_currency_id=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`, sourceID(cfg), cfg.BaseCurrency.ID, token)
+		// Locking the row for this token fences both imports and lease renewal.
+		tag, err := q.Exec(ctx, `SELECT 1 FROM sys_rate_feed_state WHERE rate_source_id=$1 AND base_currency_id=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR UPDATE`, sourceID(cfg), cfg.BaseCurrency.ID, token)
 		if err != nil {
 			return err
 		}

@@ -33,7 +33,6 @@ CREATE TABLE doc_customer_orders (
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
  _deleted_at TIMESTAMPTZ,
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -46,7 +45,6 @@ CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organi
 CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_price_type ON doc_customer_orders (price_type_id) WHERE price_type_id IS NOT NULL;
-CREATE TRIGGER trg_doc_customer_orders_txid BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_customer_orders_soft_delete BEFORE UPDATE OF deletion_mark ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
@@ -113,7 +111,6 @@ CREATE TABLE doc_goods_receipts (
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
  _deleted_at TIMESTAMPTZ,
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -123,7 +120,6 @@ CREATE UNIQUE INDEX idx_doc_goods_receipts_number ON doc_goods_receipts (number)
 CREATE INDEX idx_doc_goods_receipts_keyset ON doc_goods_receipts (date,id);
 CREATE INDEX idx_doc_goods_receipts_organization ON doc_goods_receipts (organization_id);
 CREATE INDEX idx_doc_goods_receipts_contract ON doc_goods_receipts (contract_id) WHERE contract_id IS NOT NULL;
-CREATE TRIGGER trg_doc_goods_receipts_txid BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_goods_receipts_soft_delete BEFORE UPDATE OF deletion_mark ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_goods_receipts_updated_at BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 

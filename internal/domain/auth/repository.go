@@ -99,9 +99,6 @@ type PermissionRepository interface {
 
 	// List retrieves all permissions.
 	List(ctx context.Context) ([]Permission, error)
-
-	// ListByResource retrieves permissions for a resource.
-	ListByResource(ctx context.Context, resource string) ([]Permission, error)
 }
 
 // TokenRepository defines token storage operations.

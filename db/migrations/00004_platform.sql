@@ -10,10 +10,8 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 -- Function bodies are validated when first executed; definitions precede the tables they use.
 SET LOCAL check_function_bodies = off;
 
-
 -- ---- Types ----
 CREATE TYPE worker_job_status AS ENUM ('success', 'error', 'skipped');
-
 
 -- ---- Tables ----
 -- sys_settings: single-row tenant-level configuration.
@@ -89,8 +87,7 @@ CREATE TABLE sys_automation_accounts (
     version           INT           NOT NULL DEFAULT 1,
     created_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     updated_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at       TIMESTAMPTZ,
-    _txid             BIGINT        DEFAULT txid_current()
+    _deleted_at       TIMESTAMPTZ
 );
 CREATE INDEX idx_sys_auto_accounts_type
     ON sys_automation_accounts(account_type, status);
@@ -106,7 +103,7 @@ CREATE TABLE cat_integration_accounts (
     parent_id UUID, is_folder BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT is_folder),
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE, version INT NOT NULL DEFAULT 1,
     attributes JSONB NOT NULL DEFAULT '{}', _deleted_at TIMESTAMPTZ,
-    _txid BIGINT DEFAULT txid_current(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     provider TEXT NOT NULL CHECK(provider ~ '^[a-z][a-z0-9_]{0,63}$'),
     external_account_ref VARCHAR(255) NOT NULL DEFAULT '', is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -135,7 +132,7 @@ CREATE TABLE cat_integration_pools (
     parent_id UUID, is_folder BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT is_folder),
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE, version INT NOT NULL DEFAULT 1,
     attributes JSONB NOT NULL DEFAULT '{}', _deleted_at TIMESTAMPTZ,
-    _txid BIGINT DEFAULT txid_current(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     provider TEXT NOT NULL CHECK(provider ~ '^[a-z][a-z0-9_]{0,63}$'), is_active BOOLEAN NOT NULL DEFAULT TRUE,
     CHECK (parent_id IS NULL)
@@ -217,7 +214,6 @@ CREATE TABLE sys_automation_rules (
     created_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     updated_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     _deleted_at        TIMESTAMPTZ,
-    _txid              BIGINT        DEFAULT txid_current(),
     webhook_token_hash BYTEA,
     webhook_token_issued_at TIMESTAMPTZ,
     CHECK ((webhook_token_hash IS NULL) = (webhook_token_issued_at IS NULL)),
@@ -245,7 +241,6 @@ CREATE TABLE sys_automation_schedules (
  -- NULL: the period of the rule is over.
  next_run_at TIMESTAMPTZ,
  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  _deleted_at TIMESTAMPTZ
 );
 
@@ -263,7 +258,6 @@ CREATE TABLE sys_automation_runs (
  last_error TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  _deleted_at TIMESTAMPTZ,
  UNIQUE(rule_id,scheduled_for)
 );
@@ -294,8 +288,7 @@ CREATE TABLE sys_automation_channels (
     version           INT           NOT NULL DEFAULT 1,
     created_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     updated_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at       TIMESTAMPTZ,
-    _txid             BIGINT        DEFAULT txid_current()
+    _deleted_at       TIMESTAMPTZ
 );
 CREATE INDEX idx_sys_auto_channels_account
     ON sys_automation_channels(account_id);
@@ -320,8 +313,7 @@ CREATE TABLE sys_notifications (
     
     created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at TIMESTAMPTZ,
-    _txid BIGINT DEFAULT txid_current()
+    _deleted_at TIMESTAMPTZ
 );
 CREATE INDEX idx_sys_notifications_user_unread ON sys_notifications(user_id) WHERE is_read = false AND deletion_mark = false;
 CREATE INDEX idx_sys_notifications_created_at_desc ON sys_notifications(created_at DESC);
@@ -422,7 +414,6 @@ CREATE TABLE sys_report_variants (
     -- CDC 
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
     _deleted_at TIMESTAMPTZ,
-    _txid BIGINT DEFAULT txid_current(),
     version INT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -444,7 +435,6 @@ CREATE TABLE sys_list_views (
     -- CDC
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
     _deleted_at TIMESTAMPTZ,
-    _txid BIGINT DEFAULT txid_current(),
     version INT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -491,8 +481,7 @@ CREATE TABLE sys_worker_jobs (
     duration_ms     INTEGER,
     items_processed INTEGER,
     error_message   TEXT,
-    metadata        JSONB,
-    _txid           BIGINT             DEFAULT txid_current()
+    metadata        JSONB
 );
 -- Fast lookups: latest runs per job, and all errors
 CREATE INDEX idx_worker_jobs_name_started   ON sys_worker_jobs (job_name, started_at DESC);
@@ -503,7 +492,6 @@ COMMENT ON COLUMN sys_worker_jobs.job_name     IS 'Stable identifier, e.g. crypt
 COMMENT ON COLUMN sys_worker_jobs.job_category IS 'Grouping: crypto | outbox | cleanup | automation';
 COMMENT ON COLUMN sys_worker_jobs.items_processed IS 'Rows/records affected (invoices expired, messages relayed, etc.)';
 COMMENT ON COLUMN sys_worker_jobs.metadata    IS 'Arbitrary context, e.g. {tenant_id, threshold}';
-
 
 -- ---- Exchange rates ----
 -- Rate sources, source mappings, immutable observations and feed state of
@@ -536,7 +524,6 @@ CREATE TABLE cat_rate_sources (
     attributes    JSONB       DEFAULT '{}',
 
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -567,7 +554,6 @@ CREATE TABLE reg_rate_source_mappings (
     version INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     PRIMARY KEY (currency_id, base_currency_id, rate_source_id),
     CHECK (currency_id <> base_currency_id)
@@ -587,7 +573,6 @@ CREATE TABLE reg_exchange_rates (
     version INT NOT NULL CHECK (version > 0),
     mapping_version INT NOT NULL CHECK (mapping_version > 0),
     feed_attempt_id UUID NOT NULL,
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     CHECK (provider_updated_at <= received_at),
     UNIQUE (currency_id, base_currency_id, rate_source_id, provider_updated_at, version),
@@ -613,14 +598,9 @@ CREATE TABLE sys_rate_feed_state (
     repeated INT NOT NULL DEFAULT 0,
     rejected INT NOT NULL DEFAULT 0,
     problems JSONB NOT NULL DEFAULT '[]',
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     PRIMARY KEY (rate_source_id, base_currency_id)
 );
-
-CREATE TRIGGER trg_cat_rate_sources_txid
-    BEFORE UPDATE ON cat_rate_sources
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_cat_rate_sources_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_rate_sources
@@ -629,10 +609,6 @@ CREATE TRIGGER trg_cat_rate_sources_soft_delete
 CREATE TRIGGER trg_cat_rate_sources_updated_at
     BEFORE UPDATE ON cat_rate_sources
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_rate_source_mappings_txid BEFORE UPDATE ON reg_rate_source_mappings FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
-CREATE TRIGGER trg_rate_feed_state_txid BEFORE UPDATE ON sys_rate_feed_state FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_exchange_rate_immutable BEFORE UPDATE OR DELETE ON reg_exchange_rates FOR EACH ROW EXECUTE FUNCTION guard_exchange_rate_history();
 
@@ -643,21 +619,13 @@ CREATE TRIGGER trg_sys_automation_accounts_modtime
     BEFORE UPDATE ON sys_automation_accounts
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER set_sys_automation_accounts_txid
-    BEFORE INSERT OR UPDATE ON sys_automation_accounts
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER soft_delete_sys_automation_accounts
     BEFORE UPDATE ON sys_automation_accounts
     FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
-CREATE TRIGGER trg_cat_integration_accounts_txid BEFORE INSERT OR UPDATE ON cat_integration_accounts FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_cat_integration_accounts_modtime BEFORE UPDATE ON cat_integration_accounts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_cat_integration_accounts_delete BEFORE UPDATE OF deletion_mark ON cat_integration_accounts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
-CREATE TRIGGER trg_cat_integration_pools_txid BEFORE INSERT OR UPDATE ON cat_integration_pools FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_cat_integration_pools_modtime BEFORE UPDATE ON cat_integration_pools FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
@@ -667,27 +635,13 @@ CREATE TRIGGER trg_sys_automation_rules_modtime
     BEFORE UPDATE ON sys_automation_rules
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER set_sys_automation_rules_txid
-    BEFORE INSERT OR UPDATE ON sys_automation_rules
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER soft_delete_sys_automation_rules
     BEFORE UPDATE ON sys_automation_rules
     FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
-CREATE TRIGGER trg_automation_schedules_txid BEFORE INSERT OR UPDATE ON sys_automation_schedules
- FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
-CREATE TRIGGER trg_automation_runs_txid BEFORE INSERT OR UPDATE ON sys_automation_runs
- FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_sys_automation_channels_modtime
     BEFORE UPDATE ON sys_automation_channels
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER set_sys_automation_channels_txid
-    BEFORE INSERT OR UPDATE ON sys_automation_channels
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER soft_delete_sys_automation_channels
     BEFORE UPDATE ON sys_automation_channels
@@ -697,11 +651,6 @@ CREATE TRIGGER update_sys_notifications_modtime
     BEFORE UPDATE ON sys_notifications
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER set_sys_notifications_txid
-    BEFORE INSERT OR UPDATE ON sys_notifications
-    FOR EACH ROW
-    EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER soft_delete_sys_notifications
     BEFORE UPDATE ON sys_notifications
@@ -714,10 +663,6 @@ CREATE TRIGGER trg_sys_report_variants_modtime
     EXECUTE FUNCTION update_updated_at_column();
 
 -- Triggers for CDC
-CREATE TRIGGER trg_sys_report_variants_update_txid
-    BEFORE UPDATE ON sys_report_variants
-    FOR EACH ROW
-    EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_sys_report_variants_soft_delete
     BEFORE UPDATE ON sys_report_variants
@@ -730,16 +675,11 @@ CREATE TRIGGER trg_sys_list_views_modtime
     EXECUTE FUNCTION update_updated_at_column();
 
 -- Triggers for CDC
-CREATE TRIGGER trg_sys_list_views_update_txid
-    BEFORE UPDATE ON sys_list_views
-    FOR EACH ROW
-    EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_sys_list_views_soft_delete
     BEFORE UPDATE ON sys_list_views
     FOR EACH ROW
     EXECUTE FUNCTION soft_delete_with_timestamp();
-
 
 -- ---- Seed data ----
 -- Seed the single row with defaults

@@ -50,7 +50,6 @@ CREATE TABLE doc_price_list_loads (
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
  _deleted_at TIMESTAMPTZ,
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -59,7 +58,6 @@ CREATE UNIQUE INDEX idx_doc_price_list_loads_number ON doc_price_list_loads (num
  WHERE _deleted_at IS NULL AND number != '';
 CREATE INDEX idx_doc_price_list_loads_keyset ON doc_price_list_loads (date,id);
 CREATE INDEX idx_doc_price_list_loads_supplier ON doc_price_list_loads (supplier_id);
-CREATE TRIGGER trg_doc_price_list_loads_txid BEFORE UPDATE ON doc_price_list_loads FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_price_list_loads_soft_delete BEFORE UPDATE OF deletion_mark ON doc_price_list_loads FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_price_list_loads_updated_at BEFORE UPDATE ON doc_price_list_loads FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 -- +goose StatementEnd

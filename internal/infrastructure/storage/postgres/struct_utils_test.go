@@ -22,7 +22,7 @@ func TestExtractDBColumns_CDCFields(t *testing.T) {
 	cols := ExtractDBColumns[MockCatalog]()
 
 	expectedCols := []string{
-		"id", "deletion_mark", "version", "attributes", "_deleted_at", "_txid", "code", "name",
+		"id", "deletion_mark", "version", "attributes", "_deleted_at", "code", "name",
 	}
 
 	for _, expected := range expectedCols {
@@ -36,7 +36,6 @@ func TestStructToMap_CDCFields(t *testing.T) {
 		ID:           id.New(),
 		DeletionMark: true,
 		Version:      5,
-		TxID:         12345,
 		DeletedAt:    &now,
 		Code:         "TEST",
 		Name:         "Test Name",
@@ -47,7 +46,6 @@ func TestStructToMap_CDCFields(t *testing.T) {
 	assert.Equal(t, cat.ID, m["id"])
 	assert.Equal(t, true, m["deletion_mark"])
 	assert.Equal(t, 5, m["version"])
-	assert.Equal(t, int64(12345), m["_txid"])
 	assert.Equal(t, &now, m["_deleted_at"])
 	assert.Equal(t, "TEST", m["code"])
 	assert.Equal(t, "Test Name", m["name"])

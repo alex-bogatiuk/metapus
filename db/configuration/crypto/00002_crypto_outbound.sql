@@ -16,7 +16,6 @@ SET LOCAL check_function_bodies = off;
 CREATE OR REPLACE FUNCTION fn_doc_crypto_withdrawals_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         NEW.updated_at := NOW();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
@@ -32,7 +31,6 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_doc_crypto_sweeps_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         NEW.updated_at := NOW();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
@@ -71,7 +69,6 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_doc_withdrawal_requests_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         NEW.updated_at := NOW();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
@@ -145,7 +142,6 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_doc_treasury_withdrawals_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         NEW.updated_at := NOW();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
@@ -513,7 +509,6 @@ $$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION fn_crypto_network_operations_cdc() RETURNS TRIGGER AS $$
 BEGIN
-    NEW._txid := txid_current();
     NEW.updated_at := NOW();
     IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
         NEW._deleted_at := NOW();
@@ -545,7 +540,6 @@ $$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION fn_crypto_provider_accounts_cdc() RETURNS TRIGGER AS $$
 BEGIN
-    NEW._txid := txid_current();
     NEW.updated_at := NOW();
     IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
         NEW._deleted_at := NOW();
@@ -558,7 +552,6 @@ $$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION fn_crypto_resource_rentals_cdc() RETURNS TRIGGER AS $$
 BEGIN
-    NEW._txid := txid_current();
     NEW.updated_at := NOW();
     IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
         NEW._deleted_at := NOW();
@@ -792,7 +785,6 @@ CREATE TABLE doc_crypto_withdrawals (
     energy_fee        NUMERIC(78,0) NOT NULL DEFAULT 0,
     net_usage         BIGINT NOT NULL DEFAULT 0,
 
-    _txid             BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at       TIMESTAMPTZ,
 
     CONSTRAINT doc_crypto_withdrawals_settlement_status_check
@@ -839,7 +831,6 @@ CREATE TABLE doc_crypto_sweeps (
     total_fee         NUMERIC(78,0) NOT NULL DEFAULT 0,
     status            TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','signed','broadcast','confirmed','partial_failed','held')),
 
-    _txid             BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at       TIMESTAMPTZ,
 
     CONSTRAINT doc_crypto_sweeps_no_internal_attempt_basis
@@ -932,7 +923,6 @@ CREATE TABLE doc_withdrawal_requests (
     withdrawal_id    UUID REFERENCES doc_crypto_withdrawals(id),
     _deleted_at      TIMESTAMPTZ,
 
-    _txid            BIGINT NOT NULL DEFAULT txid_current(),
     risk_class       TEXT CHECK(risk_class IN ('low','medium','high','unknown'))
 );
 -- A document number belongs to one document: a retried write or a stale copy
@@ -1127,7 +1117,6 @@ CREATE TABLE doc_treasury_withdrawals (
     energy_fee        NUMERIC(78,0) NOT NULL DEFAULT 0,
     net_usage         BIGINT NOT NULL DEFAULT 0,
 
-    _txid             BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at       TIMESTAMPTZ,
 
     -- Revenue, or the refund of an unidentified receipt to its sender: suspense
@@ -1461,7 +1450,6 @@ CREATE TABLE doc_crypto_network_operations (
     chain_settlement_id   UUID,
     network_fee_reservation_id UUID UNIQUE REFERENCES reg_crypto_fee_reservations(id),
     finalized_at          TIMESTAMPTZ,
-    _txid                 BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at           TIMESTAMPTZ,
 
     CONSTRAINT chk_crypto_network_operation_wallets
@@ -1671,7 +1659,6 @@ CREATE TABLE cat_crypto_provider_accounts (
     updated_by            UUID,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid                 BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at           TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX idx_crypto_provider_accounts_code
@@ -1734,7 +1721,6 @@ CREATE TABLE doc_crypto_resource_rentals (
     claimed_by            TEXT NOT NULL DEFAULT '',
     claimed_at            TIMESTAMPTZ,
     lease_expires_at      TIMESTAMPTZ,
-    _txid                 BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at           TIMESTAMPTZ,
     maintenance_claim_token UUID,
 
@@ -1877,7 +1863,6 @@ CREATE TABLE doc_crypto_provider_balance_operations (
     rejection_reason    TEXT NOT NULL DEFAULT '',
     decision_mode       TEXT NOT NULL DEFAULT '',
     decision_policy_version INT NOT NULL DEFAULT 0,
-    _txid               BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at         TIMESTAMPTZ,
     provider_observation_id UUID REFERENCES reg_crypto_provider_balance_observations(id),
     CONSTRAINT chk_crypto_provider_balance_maker_checker

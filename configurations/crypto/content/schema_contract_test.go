@@ -57,7 +57,6 @@ func TestWithdrawalRequestMigrationUsesGoGeneratedDocumentID(t *testing.T) {
 	require.NotContains(t, table, "DEFAULT gen_random_uuid_v7()")
 	require.Contains(t, sql, "NEW._deleted_at := NOW();")
 	require.Contains(t, sql, "NEW._deleted_at := NULL;")
-	require.Contains(t, sql, "NEW._txid := txid_current();")
 	require.Contains(t, sql, "NEW.updated_at := NOW();")
 	require.Contains(t, sql, "'partial_failed','held'")
 }

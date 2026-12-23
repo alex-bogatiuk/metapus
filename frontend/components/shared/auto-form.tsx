@@ -177,7 +177,7 @@ const EXTRA_TAB = "__extra"
 const HIDDEN_FIELDS = new Set([
     "id", "version", "deletionMark", "attributes",
     "createdAt", "updatedAt", "createdBy", "updatedBy",
-    "posted", "postedVersion", "txid", "deletedAt",
+    "posted", "postedVersion", "deletedAt",
 ])
 
 function isFormToolbarAction(action: EntityActionDef): boolean {

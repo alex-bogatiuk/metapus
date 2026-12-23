@@ -10,7 +10,6 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 -- Function bodies are validated when first executed; definitions precede the tables they use.
 SET LOCAL check_function_bodies = off;
 
-
 -- ---- Functions ----
 -- Independent of transfer evidence/signing byte schemas. The preimage matches
 -- AccountingEffectIdentity.Key and is protected by cross-language golden tests.
@@ -127,9 +126,9 @@ BEGIN
     END IF;
     IF OLD.posted OR NOT NEW.posted OR NEW.posted_version<>1
        OR NEW.version<>OLD.version+1
-       OR (to_jsonb(NEW)-ARRAY['posted','posted_version','version','updated_at','updated_by','_txid'])
+       OR (to_jsonb(NEW)-ARRAY['posted','posted_version','version','updated_at','updated_by'])
           IS DISTINCT FROM
-          (to_jsonb(OLD)-ARRAY['posted','posted_version','version','updated_at','updated_by','_txid']) THEN
+          (to_jsonb(OLD)-ARRAY['posted','posted_version','version','updated_at','updated_by']) THEN
         RAISE EXCEPTION 'custody receipt only permits its first posting' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -237,9 +236,9 @@ BEGIN
     IF TG_OP='DELETE' THEN RAISE EXCEPTION 'merchant credit history is immutable' USING ERRCODE='23514'; END IF;
     IF TG_OP='UPDATE' THEN
         IF OLD.status<>'prepared' OR NEW.status='prepared'
-           OR (to_jsonb(NEW)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by','_txid'])
+           OR (to_jsonb(NEW)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by'])
               IS DISTINCT FROM
-              (to_jsonb(OLD)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by','_txid']) THEN
+              (to_jsonb(OLD)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by']) THEN
             RAISE EXCEPTION 'merchant credit only permits its single decision' USING ERRCODE='23514';
         END IF;
         IF NEW.status='posted' AND EXISTS(SELECT 1 FROM reg_crypto_custody_receipt_audits WHERE receipt_id=NEW.receipt_id AND status='orphaned') THEN
@@ -427,9 +426,9 @@ BEGIN
     SELECT * INTO tie FROM fn_crypto_receipt_merchant_link(NEW.receipt_id);
     IF TG_OP='UPDATE' THEN
         IF OLD.status<>'prepared' OR NEW.status='prepared'
-           OR (to_jsonb(NEW)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by','_txid'])
+           OR (to_jsonb(NEW)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by'])
               IS DISTINCT FROM
-              (to_jsonb(OLD)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by','_txid']) THEN
+              (to_jsonb(OLD)-ARRAY['status','posted','posted_version','decided_by','decided_at','decision_reason','version','updated_at','updated_by']) THEN
             RAISE EXCEPTION 'platform funding only permits its single decision' USING ERRCODE='23514';
         END IF;
         IF NEW.status='posted' THEN
@@ -3199,7 +3198,7 @@ BEGIN
   IF NEW.mode NOT IN ('solidified','hybrid') THEN RAISE EXCEPTION 'financial activation requires a financial mode' USING ERRCODE='23514'; END IF;
   NEW.activation_basis:=jsonb_build_object('height',NEW.start_height,'hash',NEW.start_hash,'timestamp',NEW.start_timestamp,'mode',NEW.mode,'decoderVersion',NEW.decoder_version,'activatedAt',NEW.activated_at);
  END IF;
- IF TG_OP='UPDATE' AND (to_jsonb(NEW)-ARRAY['updated_at','_txid']) IS NOT DISTINCT FROM (to_jsonb(OLD)-ARRAY['updated_at','_txid']) THEN RETURN NULL; END IF;
+ IF TG_OP='UPDATE' AND (to_jsonb(NEW)-ARRAY['updated_at']) IS NOT DISTINCT FROM (to_jsonb(OLD)-ARRAY['updated_at']) THEN RETURN NULL; END IF;
  RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -3561,7 +3560,6 @@ BEGIN
  RETURN NULL;
 END; $$;
 
-
 -- ---- Tables ----
 CREATE TABLE reg_crypto_accounting_effects (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -3648,7 +3646,6 @@ CREATE TABLE doc_crypto_custody_receipts (
     version INT NOT NULL DEFAULT 1 CHECK(version>0),
     attributes JSONB NOT NULL DEFAULT '{}',
     _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_by UUID,
@@ -3716,7 +3713,6 @@ CREATE TABLE doc_crypto_merchant_credits (
     version INT NOT NULL DEFAULT 1 CHECK(version>0),
     attributes JSONB NOT NULL DEFAULT '{}',
     _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_by UUID,
@@ -3782,7 +3778,6 @@ CREATE TABLE doc_crypto_platform_fundings (
     version INT NOT NULL DEFAULT 1 CHECK(version>0),
     attributes JSONB NOT NULL DEFAULT '{}',
     _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_by UUID,
@@ -4029,13 +4024,13 @@ CREATE INDEX idx_network_fee_bindings_recorder ON reg_crypto_network_fee_binding
 CREATE TABLE reg_crypto_expected_transfer_requests (
  expected_effect_id UUID PRIMARY KEY REFERENCES reg_crypto_expected_chain_effects(id),
  owner_type TEXT NOT NULL,owner_id UUID NOT NULL,first_event JSONB NOT NULL,
- requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),_txid BIGINT NOT NULL DEFAULT txid_current(),_deleted_at TIMESTAMPTZ
+ requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),_deleted_at TIMESTAMPTZ
 );
 
 CREATE TABLE sys_crypto_expected_transfer_deliveries (
  expected_effect_id UUID PRIMARY KEY REFERENCES reg_crypto_expected_transfer_requests(expected_effect_id),
  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),delivered_at TIMESTAMPTZ,attempts INT NOT NULL DEFAULT 0 CHECK(attempts>=0),
- version INT NOT NULL DEFAULT 1,_txid BIGINT NOT NULL DEFAULT txid_current(),_deleted_at TIMESTAMPTZ
+ version INT NOT NULL DEFAULT 1,_deleted_at TIMESTAMPTZ
 );
 CREATE INDEX idx_expected_transfer_delivery_due ON sys_crypto_expected_transfer_deliveries(next_attempt_at) WHERE delivered_at IS NULL;
 
@@ -4044,13 +4039,13 @@ CREATE TABLE reg_crypto_expected_transfer_routes (
  expected_effect_id UUID NOT NULL UNIQUE REFERENCES reg_crypto_expected_transfer_requests(expected_effect_id),
  first_verification_id UUID NOT NULL REFERENCES reg_crypto_transfer_verifications(id),
  owner_type TEXT NOT NULL,owner_id UUID NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- _txid BIGINT NOT NULL DEFAULT txid_current(),_deleted_at TIMESTAMPTZ
+ _deleted_at TIMESTAMPTZ
 );
 
 CREATE TABLE reg_crypto_expected_transfer_evidence (
  verification_id UUID PRIMARY KEY REFERENCES reg_crypto_transfer_verifications(id),
  effect_id UUID NOT NULL REFERENCES reg_crypto_expected_transfer_routes(effect_id),
- created_at TIMESTAMPTZ NOT NULL DEFAULT now(),_txid BIGINT NOT NULL DEFAULT txid_current(),_deleted_at TIMESTAMPTZ
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),_deleted_at TIMESTAMPTZ
 );
 
 CREATE TABLE reg_crypto_activation_dispatches (
@@ -4061,11 +4056,9 @@ CREATE TABLE reg_crypto_activation_dispatches (
  network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
  unsigned_fingerprint TEXT NOT NULL CHECK(unsigned_fingerprint<>''),
  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  PRIMARY KEY(authorization_id,phase,claim_token)
 );
 CREATE UNIQUE INDEX idx_crypto_activation_single_sign_dispatch ON reg_crypto_activation_dispatches(authorization_id) WHERE phase='sign';
-
 
 -- ---- References to tables of this module ----
 ALTER TABLE reg_crypto_inbound_chain_events ADD CONSTRAINT reg_crypto_inbound_chain_events_receipt_id_fkey FOREIGN KEY (receipt_id) REFERENCES doc_crypto_custody_receipts(id);
@@ -4073,7 +4066,6 @@ ALTER TABLE doc_crypto_payments ADD CONSTRAINT doc_crypto_payments_receipt_id_fk
 ALTER TABLE doc_treasury_withdrawals ADD CONSTRAINT fk_treasury_withdrawal_receipt FOREIGN KEY (receipt_id) REFERENCES doc_crypto_custody_receipts(id);
 ALTER TABLE reg_crypto_wallet_fundings ADD CONSTRAINT reg_crypto_wallet_fundings_occurrence_id_fkey FOREIGN KEY (occurrence_id) REFERENCES reg_crypto_accounting_effect_occurrences(id);
 ALTER TABLE reg_crypto_wallet_fundings ADD CONSTRAINT reg_crypto_wallet_fundings_posting_id_fkey FOREIGN KEY (posting_id) REFERENCES reg_crypto_custody_effect_postings(id);
-
 
 -- ---- Views ----
 CREATE OR REPLACE VIEW crypto_aml_allocatable_transfers AS
@@ -4164,10 +4156,7 @@ CREATE OR REPLACE VIEW crypto_aml_valid_withdrawal_facts AS
           AND mr.merchant_id=plan.merchant_id AND mr.token_id=l.token_id AND mr.amount=l.amount))
  );
 
-
 -- ---- Triggers ----
-CREATE TRIGGER trg_crypto_merchant_credit_txid BEFORE UPDATE ON doc_crypto_merchant_credits
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_crypto_accounting_effect_immutable
     BEFORE UPDATE OR DELETE ON reg_crypto_accounting_effects
@@ -4192,9 +4181,6 @@ CREATE CONSTRAINT TRIGGER trg_crypto_accounting_effect_coverage
 CREATE CONSTRAINT TRIGGER trg_crypto_accounting_occurrence_coverage
     AFTER INSERT ON reg_crypto_accounting_effect_occurrences DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_accounting_coverage_guard();
-
-CREATE TRIGGER trg_crypto_custody_receipt_txid BEFORE UPDATE ON doc_crypto_custody_receipts
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_crypto_custody_receipt_mutation BEFORE UPDATE OR DELETE ON doc_crypto_custody_receipts
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_custody_receipt_mutation_guard();
@@ -4625,9 +4611,6 @@ CREATE TRIGGER trg_crypto_merchant_credit_reversal_guard BEFORE INSERT OR UPDATE
 
 CREATE CONSTRAINT TRIGGER trg_crypto_merchant_credit_reversal_complete AFTER INSERT ON reg_crypto_merchant_credit_reversals
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fn_crypto_merchant_credit_complete();
-
-CREATE TRIGGER trg_crypto_platform_funding_txid BEFORE UPDATE ON doc_crypto_platform_fundings
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_crypto_platform_funding_guard BEFORE INSERT OR UPDATE OR DELETE ON doc_crypto_platform_fundings
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_platform_funding_guard();

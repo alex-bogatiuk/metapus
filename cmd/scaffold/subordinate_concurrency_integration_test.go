@@ -574,7 +574,7 @@ func testSubordinateCodeWait(t *testing.T, f *subordinateFixture, outcome string
 	require.NoError(t, err)
 	defer func() { _ = writer.Rollback(t.Context()) }()
 	sibling := id.New()
-	_, err = writer.Exec(t.Context(), "INSERT INTO cat_sub_models (id, owner_id, code, name, _txid) VALUES ($1, $2, $3, $4, txid_current())",
+	_, err = writer.Exec(t.Context(), "INSERT INTO cat_sub_models (id, owner_id, code, name) VALUES ($1, $2, $3, $4)",
 		sibling, root.ID, model.Code, "Повторная выдача")
 	require.NoError(t, err)
 

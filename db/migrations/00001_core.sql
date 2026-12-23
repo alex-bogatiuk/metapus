@@ -13,7 +13,6 @@ SET LOCAL check_function_bodies = off;
 -- ---- Extensions ----
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS btree_gin;
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 
@@ -51,15 +50,6 @@ CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER AS $func$
 BEGIN
     NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$func$ LANGUAGE plpgsql;
-
--- CDC: update _txid on any change
-CREATE OR REPLACE FUNCTION update_txid_column()
-RETURNS TRIGGER AS $func$
-BEGIN
-    NEW._txid = txid_current();
     RETURN NEW;
 END;
 $func$ LANGUAGE plpgsql;
@@ -196,9 +186,6 @@ CREATE TABLE sys_idempotency (
         OR (status IN ('success','failed') AND completed_at IS NOT NULL AND outcome <> '')
     )
 );
-CREATE INDEX idx_idempotency_resource
-    ON sys_idempotency (resource_type, resource_id)
-    WHERE resource_type <> '' AND resource_id <> '';
 COMMENT ON TABLE sys_idempotency IS 'Durable application command results. Financial command identities are never deleted.';
 
 -- sys_event_log (partitioned)
@@ -272,13 +259,11 @@ DROP TABLE sys_sequences;
 DROP FUNCTION fn_sys_event_log_append_only();
 DROP FUNCTION fn_sys_idempotency_guard();
 DROP FUNCTION soft_delete_with_timestamp();
-DROP FUNCTION update_txid_column();
 DROP FUNCTION update_updated_at_column();
 DROP FUNCTION gen_random_uuid_v7();
 DROP TYPE idempotency_status;
 DROP TYPE outbox_status;
 DROP EXTENSION btree_gist;
-DROP EXTENSION btree_gin;
 DROP EXTENSION pg_trgm;
 DROP EXTENSION pgcrypto;
 -- +goose StatementEnd

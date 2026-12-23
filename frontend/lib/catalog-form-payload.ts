@@ -6,7 +6,7 @@ interface CatalogFormField {
 
 const SERVER_MANAGED_FIELDS = new Set([
   "id", "version", "deletionMark", "createdAt", "updatedAt",
-  "createdBy", "updatedBy", "txid", "deletedAt",
+  "createdBy", "updatedBy", "deletedAt",
 ])
 
 /** Project form state onto catalog requisites; resolved references belong only to responses. */

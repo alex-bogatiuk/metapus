@@ -34,7 +34,7 @@ type BaseEntity struct {
 	// Attributes stores custom fields (JSONB in PostgreSQL)
 	Attributes Attributes `db:"attributes" json:"attributes,omitempty"`
 
-	// CDCFields contains Change Data Capture system fields (_txid, _deleted_at)
+	// CDCFields contains Change Data Capture system fields (_deleted_at)
 	CDCFields
 
 	// Extensions holds the fields add-ons declare for this object

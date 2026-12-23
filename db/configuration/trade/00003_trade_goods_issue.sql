@@ -31,7 +31,6 @@ CREATE TABLE doc_goods_issues (
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
  _deleted_at TIMESTAMPTZ,
- _txid BIGINT NOT NULL DEFAULT txid_current(),
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -42,7 +41,6 @@ CREATE INDEX idx_doc_goods_issues_keyset ON doc_goods_issues (date,id);
 CREATE INDEX idx_doc_goods_issues_organization ON doc_goods_issues (organization_id);
 CREATE INDEX idx_doc_goods_issues_payer ON doc_goods_issues (payer_id) WHERE payer_id IS NOT NULL;
 CREATE INDEX idx_doc_goods_issues_contract ON doc_goods_issues (contract_id) WHERE contract_id IS NOT NULL;
-CREATE TRIGGER trg_doc_goods_issues_txid BEFORE UPDATE ON doc_goods_issues FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 CREATE TRIGGER trg_doc_goods_issues_soft_delete BEFORE UPDATE OF deletion_mark ON doc_goods_issues FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_goods_issues_updated_at BEFORE UPDATE ON doc_goods_issues FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 

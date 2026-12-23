@@ -35,7 +35,7 @@ go run ./cmd/scaffold --name vehicle --type catalog --table cat_vehicles
 
 Для новой сущности добавьте исходную goose-миграцию со свободной версией; миграция конфигурации лежит в `db/configuration/<имя>/` в её собственной нумерации, миграция расширения — в `db/extensions/<name>/` с версией от 10000. Изменения существующей сущности до production вносятся в миграцию, владеющую таблицей. [Правила миграций](../../db/migrations/README.md) определяют CDC, UUIDv7 и типы служебных таблиц.
 
-Модель встраивает `entity.Catalog`, добавляет поля с `db`, `json` и `meta` тегами. `Validate(ctx)` проверяет только данные в памяти. FK, колонки и nullability модели должны совпасть с SQL. `attributes` и `_txid` получают NOT NULL/default по выбранному аналогу.
+Модель встраивает `entity.Catalog`, добавляет поля с `db`, `json` и `meta` тегами. `Validate(ctx)` проверяет только данные в памяти. FK, колонки и nullability модели должны совпасть с SQL. `attributes` получает NOT NULL/default по выбранному аналогу.
 
 ### Ссылочные поля (meta ref-теги)
 

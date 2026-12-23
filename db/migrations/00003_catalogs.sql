@@ -8,7 +8,6 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 -- Function bodies are validated when first executed; definitions precede the tables they use.
 SET LOCAL check_function_bodies = off;
 
-
 -- ---- Tables ----
 CREATE TABLE cat_currencies (
     -- Base fields
@@ -19,7 +18,6 @@ CREATE TABLE cat_currencies (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -49,7 +47,6 @@ CREATE UNIQUE INDEX idx_cat_currencies_base ON cat_currencies (is_base) WHERE is
 -- Search / filter indexes
 CREATE INDEX idx_cat_currencies_name   ON cat_currencies USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_currencies_parent ON cat_currencies (parent_id) WHERE deletion_mark = FALSE;
-CREATE INDEX idx_cat_currencies_attrs  ON cat_currencies USING gin (attributes);
 -- Keyset pagination
 CREATE INDEX idx_cat_currencies_name_id ON cat_currencies (name ASC, id ASC);
 COMMENT ON TABLE cat_currencies IS 'Справочник Валюты — денежные единицы с курсами обмена';
@@ -63,7 +60,6 @@ CREATE TABLE cat_organizations (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -99,7 +95,6 @@ CREATE UNIQUE INDEX idx_org_code ON cat_organizations (code) WHERE deletion_mark
 CREATE UNIQUE INDEX idx_org_inn  ON cat_organizations (inn) WHERE deletion_mark = FALSE AND inn IS NOT NULL;
 -- Search / filter indexes
 CREATE INDEX idx_cat_organizations_parent          ON cat_organizations (parent_id) WHERE deletion_mark = FALSE;
-CREATE INDEX idx_org_attributes                    ON cat_organizations USING GIN (attributes);
 -- Keyset pagination
 CREATE INDEX idx_cat_organizations_name_id ON cat_organizations (name ASC, id ASC);
 COMMENT ON TABLE cat_organizations IS 'Legal entities owned by tenant';
@@ -114,7 +109,6 @@ CREATE TABLE cat_counterparties (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -157,7 +151,6 @@ CREATE INDEX idx_cat_counterparties_phone_trgm ON cat_counterparties USING gin (
 CREATE INDEX idx_cat_counterparties_email_trgm ON cat_counterparties USING gin (email gin_trgm_ops);
 CREATE INDEX idx_cat_counterparties_type      ON cat_counterparties (type) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_counterparties_parent    ON cat_counterparties (parent_id) WHERE deletion_mark = FALSE;
-CREATE INDEX idx_cat_counterparties_attrs     ON cat_counterparties USING gin (attributes);
 -- Keyset pagination
 CREATE INDEX idx_cat_counterparties_name_id ON cat_counterparties (name ASC, id ASC);
 COMMENT ON TABLE cat_counterparties IS 'Справочник Контрагенты — покупатели, поставщики и другие бизнес-партнеры';
@@ -171,7 +164,6 @@ CREATE TABLE cat_contracts (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -209,11 +201,7 @@ CREATE INDEX idx_cat_contracts_code_trgm    ON cat_contracts USING gin (code gin
 CREATE INDEX idx_cat_contracts_name_id ON cat_contracts (name ASC, id ASC);
 COMMENT ON TABLE cat_contracts IS 'Справочник Договоры контрагентов';
 
-
 -- ---- Triggers ----
-CREATE TRIGGER trg_cat_currencies_txid
-    BEFORE UPDATE ON cat_currencies
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_cat_currencies_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_currencies
@@ -223,10 +211,6 @@ CREATE TRIGGER trg_cat_currencies_updated_at
     BEFORE UPDATE ON cat_currencies
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_cat_organizations_txid
-    BEFORE UPDATE ON cat_organizations
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_cat_organizations_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_organizations
     FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
@@ -235,10 +219,6 @@ CREATE TRIGGER trg_cat_organizations_updated_at
     BEFORE UPDATE ON cat_organizations
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_cat_counterparties_txid
-    BEFORE UPDATE ON cat_counterparties
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_cat_counterparties_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_counterparties
     FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
@@ -246,10 +226,6 @@ CREATE TRIGGER trg_cat_counterparties_soft_delete
 CREATE TRIGGER trg_cat_counterparties_updated_at
     BEFORE UPDATE ON cat_counterparties
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_cat_contracts_txid
-    BEFORE UPDATE ON cat_contracts
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_cat_contracts_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_contracts

@@ -81,7 +81,6 @@
 CREATE TABLE cat_new_entity (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
     -- ... columns ...
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ
 );
 
@@ -104,14 +103,13 @@ session pooling. Режим transaction pooling для мигратора не �
 
 ### 2. CDC и тип таблицы
 
-Mutable catalog/document/configuration tables содержат `version`, `_txid`,
+Mutable catalog/document/configuration tables содержат `version`,
 `deletion_mark`, `_deleted_at`, `created_at`, `updated_at` и соответствующие
 triggers. Application update выполняется с optimistic lock по `version`.
 
-Индекс по `_txid` не создавайте (проверяет `internal/architecture`). По этой
-колонке никто не ищет, а значение меняется при каждом UPDATE: с индексом
-PostgreSQL не может обновить строку на месте (HOT) и пишет во все индексы
-таблицы. Индексы для обмена данными выбираются вместе с запросом обмена.
+Колонку `_txid` не добавляйте (проверяет `internal/architecture`): её никто не
+читал, а триггер срабатывал на каждый UPDATE. Колонку и индекс для обмена
+данными выбирайте вместе с запросом обмена.
 
 Append-only event, movement и delivery audit tables не получают искусственный
 soft delete: их контракт — immutable rows и reversal/compensating records.

@@ -213,7 +213,6 @@ var _createEnvelopeFields = map[string]struct{}{
 	"created_at":    {},
 	"updated_at":    {},
 	"_deleted_at":   {},
-	"_txid":         {},
 	"deletion_mark": {},
 	"posted":        {},
 	"date":          {},

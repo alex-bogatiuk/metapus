@@ -95,12 +95,13 @@ func TestPlatformMigrationsDoNotNameConfigurationTables(t *testing.T) {
 	}
 }
 
-var _txidIndexPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?INDEX\b[^;]*\b_txid\b[^;]*;`)
+var _removedColumnPattern = regexp.MustCompile(`(?i)\b_txid\b`)
 
-// TestMigrationsDoNotIndexTxid: every UPDATE changes _txid, so an index on it
-// rules out heap-only updates of the table, and no query looks rows up by it.
-// The scaffold's template is checked with the migrations it starts.
-func TestMigrationsDoNotIndexTxid(t *testing.T) {
+// TestMigrationsDoNotBringBackRemovedColumns: _txid cost every UPDATE a trigger
+// and nothing read it. An exchange of changes selects its column together with
+// the query that reads it. The scaffold's template is checked with the
+// migrations it starts.
+func TestMigrationsDoNotBringBackRemovedColumns(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
 	files := []string{filepath.Join(repoRoot, "cmd", "scaffold", "templates", "migration.sql.tmpl")}
@@ -114,8 +115,8 @@ func TestMigrationsDoNotIndexTxid(t *testing.T) {
 	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
-		for _, index := range _txidIndexPattern.FindAllString(sqlWithoutComments(string(raw)), -1) {
-			t.Errorf("%s indexes _txid: %s", filepath.Base(path), strings.Join(strings.Fields(index), " "))
+		if column := _removedColumnPattern.FindString(sqlWithoutComments(string(raw))); column != "" {
+			t.Errorf("%s names the removed column %s", filepath.Base(path), column)
 		}
 	}
 }

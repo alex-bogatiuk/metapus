@@ -10,7 +10,6 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 -- Function bodies are validated when first executed; definitions precede the tables they use.
 SET LOCAL check_function_bodies = off;
 
-
 -- ---- Functions ----
 -- Trigger: auto-update balances on movement insert/delete
 CREATE OR REPLACE FUNCTION update_crypto_balance()
@@ -138,7 +137,6 @@ $func$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_cat_merchants_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
         ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
@@ -196,7 +194,6 @@ BEGIN
 	SELECT chain_family INTO family FROM cat_blockchain_networks WHERE id=NEW.network_id;
 	NEW.address_key := CASE WHEN family='evm' THEN LOWER(NEW.address) ELSE NEW.address END;
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
         ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
@@ -255,7 +252,6 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_doc_crypto_payments_cdc() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        NEW._txid := txid_current();
         NEW.updated_at := NOW();
         IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
             NEW._deleted_at := NOW();
@@ -556,7 +552,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-
 -- ---- Tables ----
 -- Blockchain Networks catalog (Справочник «Блокчейн-сети»)
 CREATE TABLE cat_blockchain_networks (
@@ -568,7 +563,6 @@ CREATE TABLE cat_blockchain_networks (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -636,7 +630,6 @@ CREATE TABLE cat_tokens (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -697,7 +690,7 @@ CREATE TABLE sys_crypto_rpc_endpoints(
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),code VARCHAR(50) NOT NULL,name VARCHAR(255) NOT NULL,
  parent_id UUID CHECK(parent_id IS NULL),is_folder BOOLEAN NOT NULL DEFAULT FALSE CHECK(NOT is_folder),
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,version INT NOT NULL DEFAULT 1,attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,_txid BIGINT DEFAULT txid_current(),created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ _deleted_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
  role TEXT NOT NULL CHECK(role IN ('rpc','indexer','fullnode','solidity')),
  provider_id VARCHAR(64) NOT NULL,trust_group VARCHAR(64) NOT NULL,
@@ -723,7 +716,6 @@ CREATE TABLE doc_crypto_invoices (
 
     -- CDC
     _deleted_at TIMESTAMPTZ,
-    _txid       BIGINT DEFAULT txid_current(),
 
     -- Audit fields
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -958,7 +950,6 @@ CREATE TABLE cat_merchants (
     kyb_status      TEXT NOT NULL DEFAULT 'pending' CHECK (kyb_status IN ('pending','approved','rejected')),
 
     -- CDC fields
-    _txid           BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at     TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX idx_cat_merchants_code ON cat_merchants (code) WHERE deletion_mark = FALSE;
@@ -1021,7 +1012,6 @@ CREATE TABLE cat_wallets (
     last_swept_at   TIMESTAMPTZ,      -- when last sweep was executed
 
     -- CDC fields
-    _txid           BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at     TIMESTAMPTZ,
     custody_merchant_id UUID REFERENCES cat_merchants(id),
     CONSTRAINT uq_crypto_wallet_custody_scope UNIQUE(id,network_id,custody_merchant_id)
@@ -1089,7 +1079,6 @@ CREATE TABLE reg_crypto_deposit_address_rotations (
     version INT NOT NULL CHECK (version>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     UNIQUE (merchant_id,idempotency_key),
     CHECK (old_wallet_id<>new_wallet_id)
@@ -1098,7 +1087,6 @@ CREATE INDEX idx_deposit_rotations_customer
     ON reg_crypto_deposit_address_rotations (merchant_id,customer_id,created_at DESC);
 CREATE INDEX idx_deposit_rotations_merchant_window
     ON reg_crypto_deposit_address_rotations (merchant_id,network_id,created_at DESC);
-
 
 -- Merchant Token Config (Регистр сведений «Настройки токенов мерчанта»)
 -- NULL = use token default from cat_tokens
@@ -1318,7 +1306,6 @@ CREATE TABLE doc_payment_links (
 
     -- CDC
     _deleted_at     TIMESTAMPTZ,
-    _txid           BIGINT DEFAULT txid_current(),
 
     CONSTRAINT uq_payment_link_public_ref UNIQUE (public_ref),
     CONSTRAINT chk_payment_link_amount_positive CHECK (amount > 0),
@@ -1369,7 +1356,6 @@ CREATE TABLE sys_crypto_wallet_pool_policies (
     last_error_message              TEXT NOT NULL DEFAULT '',
     last_emitted_state              TEXT NOT NULL DEFAULT '',
     created_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid                           BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at                     TIMESTAMPTZ,
     CONSTRAINT chk_wallet_pool_watermarks
         CHECK (low_watermark >= 0
@@ -1422,7 +1408,6 @@ CREATE TABLE reg_merchant_wallet_allocation_overrides (
     created_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by                       TEXT NOT NULL DEFAULT '',
-    _txid                            BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at                      TIMESTAMPTZ,
     PRIMARY KEY (merchant_id, network_id),
     CONSTRAINT chk_merchant_wallet_allocation_override_limits
@@ -1442,7 +1427,6 @@ CREATE TABLE reg_merchant_wallet_lease_rate_windows (
     version           INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid             BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at       TIMESTAMPTZ,
     PRIMARY KEY (merchant_id, network_id)
 );
@@ -1462,7 +1446,6 @@ CREATE TABLE sys_crypto_wallet_derivations (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     version          INT NOT NULL DEFAULT 1 CHECK (version > 0),
-    _txid            BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at      TIMESTAMPTZ,
     PRIMARY KEY (network_id, derivation_path),
     CONSTRAINT chk_crypto_wallet_derivation_path_nonempty
@@ -1477,7 +1460,6 @@ CREATE TABLE sys_crypto_wallet_derivation_cursors (
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     version              INT NOT NULL DEFAULT 1 CHECK (version > 0),
-    _txid                BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at          TIMESTAMPTZ,
     CONSTRAINT uq_wallet_derivation_cursor_namespace
         UNIQUE (network_id, derivation_namespace)
@@ -1501,7 +1483,6 @@ CREATE TABLE sys_crypto_wallet_provisioning_jobs (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at        TIMESTAMPTZ,
     version             INT NOT NULL DEFAULT 1 CHECK (version > 0),
-    _txid               BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at         TIMESTAMPTZ,
     CONSTRAINT uq_wallet_provisioning_derivation_path
         UNIQUE (network_id, derivation_path),
@@ -1535,7 +1516,6 @@ CREATE TABLE sys_crypto_network_policies (
     updated_by                         TEXT NOT NULL DEFAULT '',
     created_at                         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid                              BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at                        TIMESTAMPTZ,
     CONSTRAINT chk_crypto_network_policy_enablement CHECK (
         enabled = FALSE OR (
@@ -1770,7 +1750,6 @@ CREATE TABLE reg_crypto_wallet_allocations (
     version         INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid           BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at     TIMESTAMPTZ,
     CONSTRAINT chk_allocation_close CHECK (
         (closed_at IS NULL AND cooldown_until IS NULL AND close_reason = '')
@@ -1821,7 +1800,6 @@ CREATE TABLE cat_merchant_webhook_endpoints (
     attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     CONSTRAINT chk_merchant_webhook_endpoint_name CHECK (BTRIM(name) <> ''),
     CONSTRAINT chk_merchant_webhook_endpoint_url CHECK (url ~ '^https://'),
@@ -1997,7 +1975,6 @@ CREATE TABLE sys_crypto_block_ingestion (
     last_error_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     registration_basis JSONB,
     activation_basis JSONB
@@ -2011,7 +1988,6 @@ CREATE TABLE sys_crypto_watch_targets (
     start_height BIGINT NOT NULL CHECK (start_height >= 0),
     source TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     PRIMARY KEY (network_id,target_kind,target_key)
 );
@@ -2030,7 +2006,6 @@ CREATE TABLE reg_crypto_transfer_verifications (
     evidence JSONB NOT NULL,
     verified_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at TIMESTAMPTZ,
     UNIQUE (network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,confirmations,evidence_hash)
 );
@@ -2094,7 +2069,6 @@ CREATE TABLE doc_crypto_payments (
     confirmation_lease_expires_at TIMESTAMPTZ,
 
     -- CDC fields
-    _txid             BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at       TIMESTAMPTZ,
     next_confirmation_check_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     confirmation_check_attempts INT NOT NULL DEFAULT 0
@@ -2209,7 +2183,6 @@ CREATE TABLE reg_crypto_inbound_chain_events (
     version          INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _txid            BIGINT NOT NULL DEFAULT txid_current(),
     _deleted_at      TIMESTAMPTZ,
     receipt_id       UUID UNIQUE,
     receipt_check_at TIMESTAMPTZ,
@@ -2335,11 +2308,7 @@ CREATE TABLE reg_crypto_wallet_variance_movements (
     period TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-
 -- ---- Triggers ----
-CREATE TRIGGER trg_cat_blockchain_networks_txid
-    BEFORE UPDATE ON cat_blockchain_networks
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_cat_blockchain_networks_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_blockchain_networks
@@ -2349,10 +2318,6 @@ CREATE TRIGGER trg_cat_blockchain_networks_updated_at
     BEFORE UPDATE ON cat_blockchain_networks
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_cat_tokens_txid
-    BEFORE UPDATE ON cat_tokens
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_cat_tokens_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_tokens
     FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
@@ -2361,15 +2326,9 @@ CREATE TRIGGER trg_cat_tokens_updated_at
     BEFORE UPDATE ON cat_tokens
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_rpc_endpoint_txid BEFORE INSERT OR UPDATE ON sys_crypto_rpc_endpoints FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_rpc_endpoint_modtime BEFORE UPDATE ON sys_crypto_rpc_endpoints FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_rpc_endpoint_delete BEFORE UPDATE OF deletion_mark ON sys_crypto_rpc_endpoints FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
-CREATE TRIGGER trg_doc_crypto_invoices_txid
-    BEFORE UPDATE ON doc_crypto_invoices
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_doc_crypto_invoices_soft_delete
     BEFORE UPDATE OF deletion_mark ON doc_crypto_invoices
@@ -2445,10 +2404,6 @@ CREATE TRIGGER trg_crypto_fee_balance
     AFTER INSERT OR DELETE ON reg_crypto_fee_movements
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_fee_balance_update();
 
-CREATE TRIGGER trg_doc_payment_links_txid
-    BEFORE UPDATE ON doc_payment_links
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_doc_payment_links_soft_delete
     BEFORE UPDATE OF deletion_mark ON doc_payment_links
     FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
@@ -2469,49 +2424,25 @@ CREATE TRIGGER trg_wallet_pool_policies_updated_at
     BEFORE UPDATE ON sys_crypto_wallet_pool_policies
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_wallet_pool_policies_txid
-    BEFORE UPDATE ON sys_crypto_wallet_pool_policies
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_merchant_wallet_allocation_overrides_updated_at
     BEFORE UPDATE ON reg_merchant_wallet_allocation_overrides
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_merchant_wallet_allocation_overrides_txid
-    BEFORE UPDATE ON reg_merchant_wallet_allocation_overrides
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_merchant_wallet_lease_rate_windows_updated_at
     BEFORE UPDATE ON reg_merchant_wallet_lease_rate_windows
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_merchant_wallet_lease_rate_windows_txid
-    BEFORE UPDATE ON reg_merchant_wallet_lease_rate_windows
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_wallet_derivations_updated_at
     BEFORE UPDATE ON sys_crypto_wallet_derivations
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_wallet_derivations_txid
-    BEFORE UPDATE ON sys_crypto_wallet_derivations
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_wallet_derivation_cursors_updated_at
     BEFORE UPDATE ON sys_crypto_wallet_derivation_cursors
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_wallet_derivation_cursors_txid
-    BEFORE UPDATE ON sys_crypto_wallet_derivation_cursors
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_wallet_provisioning_jobs_updated_at
     BEFORE UPDATE ON sys_crypto_wallet_provisioning_jobs
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_wallet_provisioning_jobs_txid
-    BEFORE UPDATE ON sys_crypto_wallet_provisioning_jobs
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_blockchain_network_init_crypto_policy
     AFTER INSERT ON cat_blockchain_networks
@@ -2520,10 +2451,6 @@ CREATE TRIGGER trg_blockchain_network_init_crypto_policy
 CREATE TRIGGER trg_crypto_network_policies_updated_at
     BEFORE UPDATE ON sys_crypto_network_policies
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_crypto_network_policies_txid
-    BEFORE UPDATE ON sys_crypto_network_policies
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_crypto_fee_reservations_updated_at
     BEFORE UPDATE ON reg_crypto_fee_reservations
@@ -2549,25 +2476,13 @@ CREATE TRIGGER trg_crypto_wallet_allocations_updated_at
     BEFORE UPDATE ON reg_crypto_wallet_allocations
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_crypto_wallet_allocations_txid
-    BEFORE UPDATE ON reg_crypto_wallet_allocations
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_crypto_inbound_chain_events_updated_at
     BEFORE UPDATE ON reg_crypto_inbound_chain_events
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_crypto_inbound_chain_events_txid
-    BEFORE UPDATE ON reg_crypto_inbound_chain_events
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_merchant_webhook_endpoints_updated_at
     BEFORE UPDATE ON cat_merchant_webhook_endpoints
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_merchant_webhook_endpoints_txid
-    BEFORE UPDATE ON cat_merchant_webhook_endpoints
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
 
 CREATE TRIGGER trg_merchant_webhook_endpoints_soft_delete
     BEFORE UPDATE OF deletion_mark ON cat_merchant_webhook_endpoints
@@ -2593,9 +2508,6 @@ CREATE TRIGGER trg_crypto_register_watch_asset
     AFTER INSERT OR UPDATE OF network_id,contract_address,is_active,deletion_mark ON cat_tokens
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_register_watch_asset();
 
-CREATE TRIGGER trg_crypto_block_ingestion_txid BEFORE UPDATE ON sys_crypto_block_ingestion
-    FOR EACH ROW EXECUTE FUNCTION update_txid_column();
-
 CREATE TRIGGER trg_crypto_adjustment_guard
     BEFORE UPDATE ON doc_crypto_adjustments
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_adjustment_guard();
@@ -2620,7 +2532,6 @@ CREATE TRIGGER trg_crypto_fee_reversal_cap BEFORE INSERT ON reg_crypto_fee_movem
 CREATE TRIGGER trg_crypto_wallet_variance_immutable
     BEFORE UPDATE OR DELETE ON reg_crypto_wallet_variance_movements
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_financial_movement_immutable();
-
 
 INSERT INTO cat_blockchain_networks (
     id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,

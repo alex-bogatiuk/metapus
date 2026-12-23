@@ -111,7 +111,7 @@
 - Конфигурация может ссылаться на таблицы платформы (FK, CHECK своих правил); платформа на таблицы конфигурации — никогда.
 - Конфигурация отдаёт миграции через `Migrations()` (`configuration.EmbeddedMigrations(Name)`), формат и версии проверяет `sdktest.Check`.
 - До первого production-релиза миграции любой истории, платформенной тоже: итоговая схема — в миграции, владеющей таблицей, без переходных ALTER/backfill; ненужная миграция удаляется; проверка на свежей базе (`Up → Down → Up`), базы разработчиков пересоздаются. После релиза — только новые forward-only миграции в любой истории; порядок перехода — `db/migrations/README.md` §5.
-- Строгий DDL (`IF NOT EXISTS` только для PostgreSQL extensions), `TIMESTAMPTZ`, у изменяемых таблиц `version`, `_txid`, `_deleted_at` и CDC-триггеры; UUID по умолчанию — `gen_random_uuid_v7()`.
+- Строгий DDL (`IF NOT EXISTS` только для PostgreSQL extensions), `TIMESTAMPTZ`, у изменяемых таблиц `version`, `_deleted_at` и CDC-триггеры; UUID по умолчанию — `gen_random_uuid_v7()`.
 
 Полные правила — `db/migrations/README.md`.
 

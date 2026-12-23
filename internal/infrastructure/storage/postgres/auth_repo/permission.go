@@ -82,36 +82,5 @@ func (r *PermissionRepo) List(ctx context.Context) ([]auth.Permission, error) {
 	return permissions, nil
 }
 
-// ListByResource retrieves permissions for a resource.
-func (r *PermissionRepo) ListByResource(ctx context.Context, resource string) ([]auth.Permission, error) {
-	q := r.getTxManager(ctx).GetQuerier(ctx)
-
-	query := `
-		SELECT id, code, name, description, resource, action
-		FROM auth_permissions WHERE resource = $1 ORDER BY action
-	`
-
-	rows, err := q.Query(ctx, query, resource)
-	if err != nil {
-		return nil, fmt.Errorf("query permissions: %w", err)
-	}
-	defer rows.Close()
-
-	var permissions []auth.Permission
-	for rows.Next() {
-		var perm auth.Permission
-		err := rows.Scan(
-			&perm.ID, &perm.Code, &perm.Name, &perm.Description,
-			&perm.Resource, &perm.Action,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("scan permission: %w", err)
-		}
-		permissions = append(permissions, perm)
-	}
-
-	return permissions, nil
-}
-
 // Ensure interface compliance
 var _ auth.PermissionRepository = (*PermissionRepo)(nil)

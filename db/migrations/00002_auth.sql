@@ -30,7 +30,6 @@ CREATE TABLE auth_users (
     attributes            JSONB        DEFAULT '{}',
     CONSTRAINT users_email_unique UNIQUE (email)
 );
-CREATE INDEX idx_users_email     ON auth_users (email) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_users_is_active ON auth_users (is_active) WHERE deletion_mark = FALSE;
 
 CREATE TABLE auth_roles (
@@ -50,7 +49,6 @@ CREATE TABLE auth_permissions (
     resource    VARCHAR(50)  NOT NULL,
     action      VARCHAR(50)  NOT NULL
 );
-CREATE INDEX idx_permissions_resource ON auth_permissions (resource);
 
 -- Role ↔ Permission (M2M)
 CREATE TABLE auth_role_permissions (
@@ -68,7 +66,6 @@ CREATE TABLE auth_user_roles (
     granted_by UUID REFERENCES auth_users(id),
     PRIMARY KEY (user_id, role_id)
 );
-CREATE INDEX idx_user_roles_user_id ON auth_user_roles (user_id);
 CREATE INDEX idx_user_roles_role_id ON auth_user_roles (role_id);
 
 -- Auth Policy State
@@ -166,8 +163,6 @@ CREATE TABLE auth_security_profile_dimensions (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_dim UNIQUE (profile_id, entity_name, dimension_name)
 );
-CREATE INDEX idx_spd_profile   ON auth_security_profile_dimensions (profile_id);
-CREATE INDEX idx_spd_dimension ON auth_security_profile_dimensions (dimension_name);
 COMMENT ON TABLE auth_security_profile_dimensions IS 'RLS dimensions — grants access to specific entity IDs per dimension';
 COMMENT ON COLUMN auth_security_profile_dimensions.entity_name IS 'Entity scope (empty = all, or one entity key)';
 COMMENT ON COLUMN auth_security_profile_dimensions.dimension_name IS 'Dimension name (for example organization or counterparty)';
@@ -185,8 +180,6 @@ CREATE TABLE auth_security_profile_field_policies (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_fls UNIQUE (profile_id, entity_name, action)
 );
-CREATE INDEX idx_fls_profile ON auth_security_profile_field_policies (profile_id);
-CREATE INDEX idx_fls_entity  ON auth_security_profile_field_policies (entity_name);
 COMMENT ON TABLE auth_security_profile_field_policies IS 'FLS — controls field-level access per entity and action';
 
 -- User ↔ Security Profile (M2M)
@@ -195,7 +188,6 @@ CREATE TABLE auth_user_security_profiles (
     profile_id UUID NOT NULL REFERENCES auth_security_profiles(id) ON DELETE CASCADE,
     PRIMARY KEY (user_id, profile_id)
 );
-CREATE INDEX idx_usp_user    ON auth_user_security_profiles (user_id);
 CREATE INDEX idx_usp_profile ON auth_user_security_profiles (profile_id);
 
 CREATE TABLE auth_security_policy_rules (
@@ -214,7 +206,6 @@ CREATE TABLE auth_security_policy_rules (
     CONSTRAINT chk_effect CHECK (effect IN ('deny', 'allow'))
 );
 CREATE INDEX idx_spr_profile ON auth_security_policy_rules (profile_id);
-CREATE INDEX idx_spr_entity  ON auth_security_policy_rules (entity_name) WHERE enabled = TRUE;
 COMMENT ON TABLE auth_security_policy_rules IS 'CEL-based fine-grained authorization rules';
 COMMENT ON COLUMN auth_security_policy_rules.expression IS 'CEL expression evaluated at runtime';
 COMMENT ON COLUMN auth_security_policy_rules.actions IS 'Array of actions: create, read, update, delete, post, unpost';

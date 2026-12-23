@@ -95,7 +95,7 @@ func (*ExpectedTransferRepo) NudgePending(ctx context.Context, limit int) (int, 
 				deliveredAt = time.Now().UTC()
 			}
 			_, err = q.Exec(ctx, `INSERT INTO sys_crypto_expected_transfer_deliveries(expected_effect_id,next_attempt_at,delivered_at,attempts) VALUES($1,now()+interval '30 seconds',$2,1)
-    ON CONFLICT(expected_effect_id) DO UPDATE SET next_attempt_at=EXCLUDED.next_attempt_at,delivered_at=COALESCE(sys_crypto_expected_transfer_deliveries.delivered_at,EXCLUDED.delivered_at),attempts=sys_crypto_expected_transfer_deliveries.attempts+1,version=sys_crypto_expected_transfer_deliveries.version+1,_txid=txid_current()`, value, deliveredAt)
+    ON CONFLICT(expected_effect_id) DO UPDATE SET next_attempt_at=EXCLUDED.next_attempt_at,delivered_at=COALESCE(sys_crypto_expected_transfer_deliveries.delivered_at,EXCLUDED.delivered_at),attempts=sys_crypto_expected_transfer_deliveries.attempts+1,version=sys_crypto_expected_transfer_deliveries.version+1`, value, deliveredAt)
 			return err
 		})
 		if err != nil {

@@ -141,7 +141,7 @@ description: Главный инженер и архитектор транза�
 
 ```text
 1. Миграция      → Редактировать существующую (ранний этап) или добавить cat_/doc_/reg_ миграцию.
-                   Обязательно: CDC-колонки (_txid, _deleted_at), version, TIMESTAMPTZ, UUIDv7.
+                   Обязательно: _deleted_at, version, TIMESTAMPTZ, UUIDv7.
 2. Domain Model  → internal/domain/... Модель, методы Validate(ctx), source-интерфейсы движений.
 3. Repository    → internal/infrastructure/storage/postgres/... Встроить BaseCatalog/DocumentRepo.
 4. Service       → internal/domain/... Бизнес-логика, хуки OnBeforeCreate/Post.
