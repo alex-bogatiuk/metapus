@@ -5,7 +5,6 @@ package content_test
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -133,35 +132,6 @@ func TestPriceTypeMainFillsANewOrder(t *testing.T) {
 	body["priceTypeId"] = id.Nil()
 	out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 400)
 	require.Equal(t, apperror.CodeValidation, out["code"])
-
-	t.Run("stored_draft_before_create", func(t *testing.T) {
-		// The HTTP create body cannot address a stored ID. Observe the actual
-		// PostAndSave hook chain before the version-1 INSERT would run.
-		stop := errors.New("observed price type after BeforeCreate")
-		var service *domain.BaseDocumentService[*customer_order.CustomerOrder]
-		deps, _ := f.documentDeps(t)
-		for _, document := range f.reg.Documents() {
-			if document.EntityDefinition().Key == customer_order.Definition.Key {
-				document.(interface {
-					Configure(func(*domain.BaseDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
-				}).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
-					service = s
-					s.GetHooks().OnBeforeCreate(func(_ context.Context, doc *customer_order.CustomerOrder) error {
-						require.Nil(t, doc.PriceTypeID)
-						require.Zero(t, doc.Goods[0].Price)
-						return stop
-					})
-				})
-				document.Build(deps)
-				break
-			}
-		}
-		require.NotNil(t, service)
-		stored, err := service.GetByID(f.ctx, id.MustParse(draft["id"].(string)))
-		require.NoError(t, err)
-		require.Equal(t, 1, stored.GetVersion())
-		require.ErrorIs(t, service.PostAndSave(f.ctx, stored), stop)
-	})
 
 	out = callDocument(t, router, f.ctx, http.MethodPost, path+"/"+draft["id"].(string)+"/post", nil, 200)
 	require.True(t, out["posted"].(bool))

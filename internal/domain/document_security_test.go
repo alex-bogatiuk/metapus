@@ -46,7 +46,10 @@ func (r *rlsTestDocRepo) Update(_ context.Context, doc *rlsTestDocument) error {
 	return nil
 }
 
-func (r *rlsTestDocRepo) GetByID(context.Context, id.ID) (*rlsTestDocument, error) {
+func (r *rlsTestDocRepo) GetByID(_ context.Context, docID id.ID) (*rlsTestDocument, error) {
+	if docID != r.stored.ID {
+		return nil, apperror.NewNotFound("rls_doc", docID)
+	}
 	copyDoc := *r.stored
 	return &copyDoc, nil
 }
@@ -121,20 +124,20 @@ func TestDocumentCreateAndPostEnforceReadOnlyRLSAndPostCEL(t *testing.T) {
 			wantDeny:  true,
 		},
 		{
-			name:      "postAndSave denied for foreign RLS dimension",
+			name:      "createAndPost denied for foreign RLS dimension",
 			giveScope: &security.DataScope{Dimensions: map[string][]string{"organization": {"org-a"}}},
 			giveOrg:   "org-b",
-			op:        "postAndSave",
+			op:        "createAndPost",
 			wantDeny:  true,
 		},
 		{
-			name:      "postAndSave denied by CEL post rule",
+			name:      "createAndPost denied by CEL post rule",
 			giveScope: &security.DataScope{Dimensions: map[string][]string{"organization": {"org-a"}}},
 			giveRules: []security.PolicyRule{
 				testPolicyRule{id: "deny-post", expr: "true", effect: "deny", actions: map[string]bool{"post": true}},
 			},
 			giveOrg:  "org-a",
-			op:       "postAndSave",
+			op:       "createAndPost",
 			wantDeny: true,
 		},
 		{
@@ -148,10 +151,10 @@ func TestDocumentCreateAndPostEnforceReadOnlyRLSAndPostCEL(t *testing.T) {
 			wantDeny: true,
 		},
 		{
-			name:      "allowed org passes create and postAndSave",
+			name:      "allowed org passes create and createAndPost",
 			giveScope: &security.DataScope{Dimensions: map[string][]string{"organization": {"org-a"}}},
 			giveOrg:   "org-a",
-			op:        "postAndSave",
+			op:        "createAndPost",
 			wantDeny:  false,
 		},
 	}
@@ -170,15 +173,17 @@ func TestDocumentCreateAndPostEnforceReadOnlyRLSAndPostCEL(t *testing.T) {
 						ctx = security.WithPolicyRules(ctx, tt.giveRules)
 					}
 					doc := &rlsTestDocument{Document: entity.NewDocument(), OrgID: tt.giveOrg}
-					doc.ID = stored.ID
+					if tt.op == "repost" {
+						doc.ID = stored.ID
+					}
 					doc.Number = "D-1"
 
 					var callErr error
 					switch tt.op {
 					case "create":
 						callErr = target.svc.Create(ctx, doc)
-					case "postAndSave":
-						callErr = target.svc.PostAndSave(ctx, doc)
+					case "createAndPost":
+						callErr = target.svc.CreateAndPost(ctx, doc)
 					case "repost":
 						callErr = target.svc.UpdateAndRepost(ctx, doc)
 					}

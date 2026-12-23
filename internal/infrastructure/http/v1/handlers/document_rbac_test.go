@@ -33,7 +33,7 @@ func (s *rbacDocService) Create(context.Context, *rbacDoc) error {
 	return nil
 }
 
-func (s *rbacDocService) PostAndSave(context.Context, *rbacDoc) error {
+func (s *rbacDocService) CreateAndPost(context.Context, *rbacDoc) error {
 	s.postedAndSaved++
 	return nil
 }

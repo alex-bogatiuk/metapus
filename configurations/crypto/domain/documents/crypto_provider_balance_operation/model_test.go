@@ -69,7 +69,7 @@ func TestProviderOpeningDecisionAndGenericMutationGuards(t *testing.T) {
 	require.Error(t, service.SetDeletionMark(context.Background(), doc.ID, true))
 	require.Error(t, service.Post(context.Background(), doc.ID))
 	require.Error(t, service.Unpost(context.Background(), doc.ID))
-	require.Error(t, service.PostAndSave(context.Background(), doc))
+	require.Error(t, service.CreateAndPost(context.Background(), doc))
 	require.Error(t, service.UpdateAndRepost(context.Background(), doc))
 }
 

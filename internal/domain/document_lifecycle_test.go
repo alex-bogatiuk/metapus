@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
@@ -26,6 +27,7 @@ type lifecycleRepository struct {
 	DocumentRepository[*lifecycleDocument]
 	doc                *lifecycleDocument
 	writes, lineWrites int
+	missing            bool // the document is not stored yet
 }
 
 func (r *lifecycleRepository) Create(context.Context, *lifecycleDocument) error {
@@ -37,7 +39,10 @@ func (r *lifecycleRepository) Update(context.Context, *lifecycleDocument) error 
 	return nil
 }
 func (r *lifecycleRepository) Delete(context.Context, id.ID) error { r.writes++; return nil }
-func (r *lifecycleRepository) GetByID(context.Context, id.ID) (*lifecycleDocument, error) {
+func (r *lifecycleRepository) GetByID(_ context.Context, docID id.ID) (*lifecycleDocument, error) {
+	if r.missing {
+		return nil, apperror.NewNotFound("lifecycle", docID)
+	}
 	copy := *r.doc
 	return &copy, nil
 }
@@ -61,7 +66,7 @@ func lifecycleService(lines bool, repo *lifecycleRepository, manager *outboxTest
 
 func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T) {
 	for _, lines := range []bool{false, true} {
-		for _, operation := range []string{"create", "update", "delete", "postAndSave", "repost", "mark", "unmark"} {
+		for _, operation := range []string{"create", "update", "delete", "createAndPost", "repost", "mark", "unmark"} {
 			t.Run(operation+map[bool]string{false: "/header", true: "/lines"}[lines], func(t *testing.T) {
 				for _, fail := range []bool{false, true} {
 					manager := &outboxTestTx{}
@@ -73,11 +78,11 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 					if operation == "repost" {
 						doc.MarkPosted()
 					}
-					repo := &lifecycleRepository{doc: doc}
+					repo := &lifecycleRepository{doc: doc, missing: operation == "createAndPost"}
 					svc, hooks := lifecycleService(lines, repo, manager)
 					before, mandatory := BeforeUpdate, TransactionUpdate
 					switch operation {
-					case "create", "postAndSave":
+					case "create", "createAndPost":
 						before, mandatory = BeforeCreate, TransactionCreate
 					case "delete":
 						before, mandatory = BeforeDelete, TransactionDelete
@@ -116,8 +121,8 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 						err = svc.Update(ctx, doc)
 					case "delete":
 						err = svc.Delete(ctx, doc.ID)
-					case "postAndSave":
-						err = svc.PostAndSave(ctx, doc)
+					case "createAndPost":
+						err = svc.CreateAndPost(ctx, doc)
 					case "repost":
 						err = svc.UpdateAndRepost(ctx, doc)
 					case "mark":
@@ -142,5 +147,23 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 				}
 			})
 		}
+	}
+}
+
+// A stored document is not created again: neither an updated one nor a draft
+// that is still at version 1, which only the storage tells from a new one.
+func TestCreateAndPostRefusesAStoredDocument(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		doc := &lifecycleDocument{Document: entity.NewDocument()}
+		doc.Number = "L-1"
+		doc.SetVersion(version)
+		repo := &lifecycleRepository{doc: doc}
+		manager := &outboxTestTx{}
+		svc, _ := lifecycleService(true, repo, manager)
+		err := svc.CreateAndPost(tenant.WithTxManager(security.WithSystemScope(t.Context()), manager), doc)
+		appErr, ok := apperror.AsAppError(err)
+		require.True(t, ok, "%v", err)
+		require.Equal(t, apperror.CodeConflict, appErr.Code)
+		require.Zero(t, repo.writes+repo.lineWrites)
 	}
 }

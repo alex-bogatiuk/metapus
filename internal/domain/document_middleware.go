@@ -22,7 +22,9 @@ type DocumentService[T any] interface {
 	Delete(ctx context.Context, id id.ID) error
 	Post(ctx context.Context, id id.ID) error
 	Unpost(ctx context.Context, id id.ID) error
-	PostAndSave(ctx context.Context, entity T) error
+	// CreateAndPost saves and posts a new document; a stored one is refused.
+	CreateAndPost(ctx context.Context, entity T) error
+	// UpdateAndRepost saves a stored document and posts it, posted before or not.
 	UpdateAndRepost(ctx context.Context, entity T) error
 	SetDeletionMark(ctx context.Context, id id.ID, marked bool) error
 	List(ctx context.Context, filter ListFilter) (CursorListResult[T], error)
@@ -122,9 +124,9 @@ func (s *LoggingDocumentService[T]) Unpost(ctx context.Context, docID id.ID) (er
 	return s.next.Unpost(ctx, docID)
 }
 
-func (s *LoggingDocumentService[T]) PostAndSave(ctx context.Context, entity T) (err error) {
-	defer func(start time.Time) { s.log(ctx, "PostAndSave", start, err) }(time.Now())
-	return s.next.PostAndSave(ctx, entity)
+func (s *LoggingDocumentService[T]) CreateAndPost(ctx context.Context, entity T) (err error) {
+	defer func(start time.Time) { s.log(ctx, "CreateAndPost", start, err) }(time.Now())
+	return s.next.CreateAndPost(ctx, entity)
 }
 
 func (s *LoggingDocumentService[T]) UpdateAndRepost(ctx context.Context, entity T) (err error) {

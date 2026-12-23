@@ -293,7 +293,7 @@ func (r *AutoDocument[T, PT]) installPartExtensions(service *domain.BaseDocument
 		return nil
 	}
 	service.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
-		return write(ctx, doc, doc.GetVersion() > 1)
+		return write(ctx, doc, false)
 	})
 	service.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
 		return write(ctx, doc, true)

@@ -584,7 +584,7 @@ func (s *fakeInvoiceDocumentService) Update(ctx context.Context, doc *crypto_inv
 func (s *fakeInvoiceDocumentService) Delete(context.Context, id.ID) error { return nil }
 func (s *fakeInvoiceDocumentService) Post(context.Context, id.ID) error   { return nil }
 func (s *fakeInvoiceDocumentService) Unpost(context.Context, id.ID) error { return nil }
-func (s *fakeInvoiceDocumentService) PostAndSave(ctx context.Context, doc *crypto_invoice.CryptoInvoice) error {
+func (s *fakeInvoiceDocumentService) CreateAndPost(ctx context.Context, doc *crypto_invoice.CryptoInvoice) error {
 	return s.Create(ctx, doc)
 }
 func (s *fakeInvoiceDocumentService) UpdateAndRepost(ctx context.Context, doc *crypto_invoice.CryptoInvoice) error {

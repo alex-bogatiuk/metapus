@@ -314,7 +314,7 @@ func (h *BaseDocumentHandler[T, CreateDTO, UpdateDTO]) Create(c *gin.Context) {
 		if prefix := h.permissionPrefix(); prefix != "" && !middleware.CheckPermission(c, prefix+":post") {
 			return
 		}
-		if err := h.service.PostAndSave(ctx, doc); err != nil {
+		if err := h.service.CreateAndPost(ctx, doc); err != nil {
 			h.Error(c, err)
 			return
 		}

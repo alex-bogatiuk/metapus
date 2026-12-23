@@ -145,9 +145,9 @@ func (d *DocumentOutboxDecorator[T]) Unpost(ctx context.Context, entityID id.ID)
 	return d.mutateByID(ctx, entityID, "unposted", d.next.Unpost)
 }
 
-func (d *DocumentOutboxDecorator[T]) PostAndSave(ctx context.Context, entity T) error {
+func (d *DocumentOutboxDecorator[T]) CreateAndPost(ctx context.Context, entity T) error {
 	return d.mutate(ctx, func(ctx context.Context) error {
-		if err := d.next.PostAndSave(ctx, entity); err != nil {
+		if err := d.next.CreateAndPost(ctx, entity); err != nil {
 			return err
 		}
 		return d.emit(ctx, "posted", entity)

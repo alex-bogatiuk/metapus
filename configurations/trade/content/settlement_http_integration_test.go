@@ -301,19 +301,14 @@ func checkOrganizationService[T entity.DefinitionProvider, PT registry.DocumentM
 	require.NoError(t, service.Create(f.ctx, doc))
 	require.Equal(t, f.organization, **organization)
 
-	// Missing organizations are rejected on the first stored version as well
-	// as on later versions, even though PostAndSave calls BeforeCreate.
+	// Only a new document takes the default: a stored one is not created
+	// again, and without an organization it is refused.
 	require.Equal(t, 1, doc.GetVersion())
-	*organization = nil
-	err := service.PostAndSave(f.ctx, doc)
-	require.Equal(t, 400, apperror.GetHTTPStatus(err))
-	require.ErrorContains(t, err, "Укажите организацию")
-	require.Nil(t, *organization)
+	require.Equal(t, 409, apperror.GetHTTPStatus(service.CreateAndPost(f.ctx, doc)))
 
 	*organization = &other
 	require.NoError(t, service.Update(f.ctx, doc))
-	require.Greater(t, doc.GetVersion(), 1)
-	for _, save := range []func(context.Context, PT) error{service.Update, service.UpdateAndRepost, service.PostAndSave} {
+	for _, save := range []func(context.Context, PT) error{service.Update, service.UpdateAndRepost} {
 		*organization = nil
 		err := save(f.ctx, doc)
 		require.Equal(t, 400, apperror.GetHTTPStatus(err))

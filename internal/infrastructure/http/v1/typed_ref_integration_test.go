@@ -190,7 +190,7 @@ func TestTypedRefRecorderRule(t *testing.T) {
 	f := newPairFixture(t)
 	doc := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: f.target}}, register: f.reg}
 	doc.Number = "P1"
-	require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
+	require.NoError(t, f.svc.CreateAndPost(f.ctx, doc))
 	rows, err := f.reg.Movements(f.ctx, doc.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -328,7 +328,7 @@ func TestTypedRefShortageMessage(t *testing.T) {
 			f.reg.BindNames(postgres.NewRefResolverRepo(f.meta))
 			want = "P-100 от"
 		}
-		err := f.svc.PostAndSave(f.ctx, doc)
+		err := f.svc.CreateAndPost(f.ctx, doc)
 		app, ok := apperror.AsAppError(err)
 		require.True(t, ok, "%v", err)
 		require.Equal(t, "INSUFFICIENT_BALANCE", app.Code)
@@ -343,7 +343,7 @@ func TestTypedRefMovementsView(t *testing.T) {
 	f := newPairFixture(t)
 	doc := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: f.target, Target: f.target}
 	doc.Number = "P-300"
-	require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
+	require.NoError(t, f.svc.CreateAndPost(f.ctx, doc))
 	rows, err := f.reg.GetDocumentMovements(f.ctx, doc.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -701,7 +701,7 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
 		f := newPairFixture(t)
 		d := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: f.target, Lines: []pairLine{{Target: f.target}}}
 		d.Number = "Posted"
-		require.NoError(t, f.svc.PostAndSave(f.ctx, d))
+		require.NoError(t, f.svc.CreateAndPost(f.ctx, d))
 		counts := func(want int) {
 			for _, table := range []string{"reg_pair_movements", "reg_pair_balances"} {
 				var n int
@@ -713,7 +713,7 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
 		exec := func(query string) { _, err := f.db.Pool.Exec(f.ctx, query); require.NoError(t, err) }
 		spent := &pairDoc{Document: entity.NewDocument(), Target: f.target, register: f.reg, move: f.target, expense: true}
 		spent.Number = "Spent"
-		require.NoError(t, f.svc.PostAndSave(f.ctx, spent))
+		require.NoError(t, f.svc.CreateAndPost(f.ctx, spent))
 		refusal := f.svc.SetDeletionMark(f.ctx, d.ID, true)
 		app, ok := apperror.AsAppError(refusal)
 		require.True(t, ok, "%v", refusal)
@@ -748,7 +748,7 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
 		exec("ALTER TABLE doc_pair ADD CONSTRAINT block_post CHECK (NOT posted)")
 		failed := &pairDoc{Document: entity.NewDocument(), register: f.reg}
 		failed.Number = "Failed"
-		require.Error(t, f.svc.PostAndSave(f.ctx, failed))
+		require.Error(t, f.svc.CreateAndPost(f.ctx, failed))
 		counts(0)
 	})
 }
@@ -756,7 +756,7 @@ func TestTypedRefRecorderRuleStored(t *testing.T) {
 type manualPairService interface {
 	Create(context.Context, *pairDoc) error
 	GetByID(context.Context, id.ID) (*pairDoc, error)
-	PostAndSave(context.Context, *pairDoc) error
+	CreateAndPost(context.Context, *pairDoc) error
 	UpdateAndRepost(context.Context, *pairDoc) error
 	Unpost(context.Context, id.ID) error
 	SetDeletionMark(context.Context, id.ID, bool) error
@@ -786,7 +786,7 @@ func TestTypedRefManualServices(t *testing.T) {
 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO cat_pair(id,name,code) VALUES ($1,'B','B')", b.ID)
 	require.NoError(t, err)
 	d.Lines[0].Target = b
-	require.NoError(t, svc.PostAndSave(f.ctx, d))
+	require.NoError(t, svc.CreateAndPost(f.ctx, d))
 	require.Equal(t, 409, apperror.GetHTTPStatus(cat.Delete(f.ctx, f.target.ID)))
 	check := func(want entity.TypedRef, version int) {
 		t.Helper()
@@ -875,7 +875,7 @@ func TestTypedRefFinalMovements(t *testing.T) {
 	f := newPairFixture(t)
 	d := &pairDoc{Document: entity.NewDocument(), register: f.turnover, Target: f.target, move: entity.NewTypedRef("PairCat", id.New())}
 	d.Number = "Turnover"
-	require.ErrorContains(t, f.svc.PostAndSave(f.ctx, d), "pair_turn.target")
+	require.ErrorContains(t, f.svc.CreateAndPost(f.ctx, d), "pair_turn.target")
 	var count int
 	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_turn_movements").Scan(&count))
 	require.Zero(t, count)
@@ -884,7 +884,7 @@ func TestTypedRefFinalMovements(t *testing.T) {
 	require.NoError(t, err)
 	receipt := &pairDoc{Document: entity.NewDocument(), Target: f.target, register: f.reg, move: f.target}
 	receipt.Number = "Start"
-	require.NoError(t, f.svc.PostAndSave(f.ctx, receipt))
+	require.NoError(t, f.svc.CreateAndPost(f.ctx, receipt))
 	var mutate pairVisitor
 	f.engine.AddVisitor(pairVisitor(func(doc *pairDoc, m *pairEntry) { mutate(doc, m) }))
 	for name, change := range map[string]pairVisitor{
@@ -902,7 +902,7 @@ func TestTypedRefFinalMovements(t *testing.T) {
 			mutate = change
 			expense := &pairDoc{Document: entity.NewDocument(), Target: f.target, Lines: []pairLine{{Target: other}}, register: f.reg, move: f.target, expense: true}
 			expense.Number = "Attempt"
-			require.ErrorContains(t, f.svc.PostAndSave(f.ctx, expense), "planned movements changed")
+			require.ErrorContains(t, f.svc.CreateAndPost(f.ctx, expense), "planned movements changed")
 			var rows, units, docs int
 			require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT (SELECT count(*) FROM reg_pair_movements),(SELECT units FROM reg_pair_balances WHERE target_id=$1),(SELECT count(*) FROM doc_pair)", f.target.ID).Scan(&rows, &units, &docs))
 			require.Equal(t, []int{1, 1, 1}, []int{rows, units, docs})
@@ -1139,7 +1139,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		doc.Number = "OP-1"
 
 		postDone := make(chan error, 1)
-		go func() { postDone <- docSvc.PostAndSave(ctx, doc) }()
+		go func() { postDone <- docSvc.CreateAndPost(ctx, doc) }()
 		waiting := func(owner int) int {
 			var pid int
 			require.Eventually(t, func() bool {
@@ -1244,7 +1244,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 
 		// Record movements referencing self (new doc!), the header and Extend regular refs, the ExtendPart composite ref and the AddPart regular ref.
 		f.engine.AddVisitor(recordPairInfoVisitor{reg: recReg, ord: ordCat, ext: extCat, part: partCat, note: noteCat})
-		require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
+		require.NoError(t, f.svc.CreateAndPost(f.ctx, doc))
 
 		accRows, err := f.reg.Movements(f.ctx, doc.ID)
 		require.NoError(t, err)
@@ -1266,7 +1266,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		f.engine.AddVisitor(foreignRecorderVisitor{reg: recReg, owner: ordCat})
 		foreign := &pairDoc{Document: entity.NewDocument(), OrdinaryID: &ordCat, register: f.reg, move: entity.NewTypedRef("PairCat", ordCat)}
 		foreign.Number = "FOREIGN"
-		require.ErrorContains(t, f.svc.PostAndSave(f.ctx, foreign), "confirmed_links: unexpected movement recorder")
+		require.ErrorContains(t, f.svc.CreateAndPost(f.ctx, foreign), "confirmed_links: unexpected movement recorder")
 		var stray int
 		require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_confirmed_links WHERE recorder_id<>$1", doc.ID).Scan(&stray))
 		require.Zero(t, stray)

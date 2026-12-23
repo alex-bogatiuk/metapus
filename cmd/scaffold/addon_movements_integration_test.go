@@ -402,7 +402,7 @@ func TestAddOnMovementsPostWithTheBaseDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, reconstructed.GetVersion(), 1)
 	reconstructed.Extensions = nil
-	require.NoError(t, f.service.PostAndSave(f.ctx, reconstructed))
+	require.NoError(t, f.service.UpdateAndRepost(f.ctx, reconstructed))
 	resaved := f.request(t, http.MethodGet, path, 200, nil)
 	f.assertPosted(t, resaved, 2, 10)
 	require.Equal(t, restored["boost"], resaved["boost"])

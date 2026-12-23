@@ -12,7 +12,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/document_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
@@ -29,14 +28,6 @@ func (r settlementReaderStub) DefaultOrganizations(context.Context) ([]id.ID, er
 
 func (r settlementReaderStub) ActiveContract(_ context.Context, contract id.ID) (*settlement_parties.Contract, error) {
 	return r.contract(contract), nil
-}
-
-type missingGoodsIssueRepo struct {
-	*document_repo.BaseDocumentRepo[*goods_issue.GoodsIssue]
-}
-
-func (missingGoodsIssueRepo) GetByID(_ context.Context, document id.ID) (*goods_issue.GoodsIssue, error) {
-	return nil, apperror.NewNotFound(goods_issue.Definition.Key, document)
 }
 
 func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) {
@@ -80,9 +71,7 @@ func TestSettlementBeforeCreateReadsTheDefaultOrganizationOnce(t *testing.T) {
 			return &settlement_parties.Contract{CounterpartyID: customer, Kind: settlement_parties.Sale}
 		},
 	}
-	svc := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*goods_issue.GoodsIssue]{
-		Repo: missingGoodsIssueRepo{},
-	})
+	svc := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*goods_issue.GoodsIssue]{})
 	configureSettlementHooks(svc, reader)
 	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), CustomerID: customer, ContractID: &contractID}
 

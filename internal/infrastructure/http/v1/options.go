@@ -138,10 +138,7 @@ func installOptionHook[T any](hooks *domain.HookRegistry[T], gate optionGate) {
 	if gate.opt == nil {
 		return
 	}
-	hooks.OnWithPriority(domain.BeforeCreate, math.MinInt, "functional_option", func(ctx context.Context, model T) error {
-		if versioned, ok := any(model).(interface{ GetVersion() int }); ok && versioned.GetVersion() > 1 {
-			return nil
-		}
+	hooks.OnWithPriority(domain.BeforeCreate, math.MinInt, "functional_option", func(ctx context.Context, _ T) error {
 		return gate.check(ctx)
 	})
 }

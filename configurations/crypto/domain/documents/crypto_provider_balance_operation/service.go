@@ -39,7 +39,7 @@ func (*Service) Delete(context.Context, id.ID) error                { return wor
 func (*Service) SetDeletionMark(context.Context, id.ID, bool) error { return workflowRequired() }
 func (*Service) Post(context.Context, id.ID) error                  { return workflowRequired() }
 func (*Service) Unpost(context.Context, id.ID) error                { return workflowRequired() }
-func (*Service) PostAndSave(context.Context, *CryptoProviderBalanceOperation) error {
+func (*Service) CreateAndPost(context.Context, *CryptoProviderBalanceOperation) error {
 	return workflowRequired()
 }
 func (*Service) UpdateAndRepost(context.Context, *CryptoProviderBalanceOperation) error {

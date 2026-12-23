@@ -397,7 +397,7 @@ func TestAddOnPartExtension(t *testing.T) {
 			save    func(context.Context, *visitOrder) error
 		}{
 			{"Update", nil, service.Update},
-			{"PostAndSave", func(_ id.ID, draft *visitOrder) error { return service.Update(docContext, draft) }, service.PostAndSave},
+			{"UpdateAndRepost of a draft", nil, service.UpdateAndRepost},
 			{"UpdateAndRepost", func(docID id.ID, _ *visitOrder) error { return service.Post(docContext, docID) }, service.UpdateAndRepost},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
@@ -498,7 +498,7 @@ func TestAddOnPartExtension(t *testing.T) {
 		require.NoError(t, err)
 		require.Greater(t, draft.GetVersion(), 1)
 		(*addon.Of(draft))[0].Note = "saved"
-		require.NoError(t, service.PostAndSave(docContext, draft))
+		require.NoError(t, service.UpdateAndRepost(docContext, draft))
 		require.True(t, draft.IsPosted())
 		require.Equal(t, "SAVED", stored(t, doc)[0].Computed)
 		require.Equal(t, before+3, writes)
@@ -518,7 +518,7 @@ func TestAddOnPartExtension(t *testing.T) {
 				posted bool
 			}{
 				{"Create", service.Create, false},
-				{"PostAndSave", service.PostAndSave, true},
+				{"CreateAndPost", service.CreateAndPost, true},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
 					fresh := &visitOrder{Document: entity.NewDocument()}

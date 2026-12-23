@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
@@ -417,7 +418,7 @@ func (s *BaseDocumentService[T]) Post(ctx context.Context, docID id.ID) error {
 	updateDoc := func(ctx context.Context) error {
 		return s.Repo.Update(ctx, doc)
 	}
-	return s.postStored(ctx, doc, updateDoc)
+	return s.post(ctx, doc, false, updateDoc)
 }
 
 // Unpost reverses document movements.
@@ -442,29 +443,19 @@ func (s *BaseDocumentService[T]) Unpost(ctx context.Context, docID id.ID) error 
 	return s.PostingEngine.Unpost(ctx, doc, updateDoc)
 }
 
-// PostAndSave posts document and saves changes atomically.
-func (s *BaseDocumentService[T]) PostAndSave(ctx context.Context, doc T) error {
+// CreateAndPost saves a new document and posts it, both or neither. A stored
+// one is refused: it is written by Update or UpdateAndRepost and posted by
+// Post, whose hooks and checks compare it with what is stored.
+func (s *BaseDocumentService[T]) CreateAndPost(ctx context.Context, doc T) error {
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
 		}
-		if writePolicy := security.GetFieldPolicy(ctx, s.EntityName, "write"); writePolicy != nil {
-			if doc.GetVersion() <= 1 {
-				if err := security.ValidateCreate(doc, writePolicy); err != nil {
-					return err
-				}
-			} else {
-				oldDoc, err := s.getStored(ctx, doc.GetID())
-				if err != nil {
-					return fmt.Errorf("fetch existing document: %w", err)
-				}
-				if err := validateFieldWrite(ctx, s.EntityName, oldDoc, doc, writePolicy); err != nil {
-					return err
-				}
-			}
-		}
 		if doc.GetVersion() > 1 {
-			if err := s.restoreMissingParts(ctx, doc); err != nil {
+			return errDocumentStored()
+		}
+		if writePolicy := security.GetFieldPolicy(ctx, s.EntityName, "write"); writePolicy != nil {
+			if err := security.ValidateCreate(doc, writePolicy); err != nil {
 				return err
 			}
 		}
@@ -474,11 +465,7 @@ func (s *BaseDocumentService[T]) PostAndSave(ctx context.Context, doc T) error {
 		if err := s.checkRLSAccess(ctx, doc); err != nil {
 			return err
 		}
-		saveAction := "create"
-		if doc.GetVersion() > 1 {
-			saveAction = "update"
-		}
-		if err := s.checkCELPolicy(ctx, saveAction, doc); err != nil {
+		if err := s.checkCELPolicy(ctx, "create", doc); err != nil {
 			return err
 		}
 		if err := s.checkCELPolicy(ctx, "post", doc); err != nil {
@@ -488,29 +475,24 @@ func (s *BaseDocumentService[T]) PostAndSave(ctx context.Context, doc T) error {
 		// The engine writes the document after its movements, so the number
 		// is taken here: the series counter stays locked only from this write
 		// to commit, not for the whole posting.
-		updateDoc := func(ctx context.Context) error {
+		create := func(ctx context.Context) error {
 			if err := s.GenerateNumber(ctx, doc); err != nil {
 				return err
 			}
-			if doc.GetVersion() == 1 {
-				if err := s.Repo.Create(ctx, doc); err != nil {
-					return err
-				}
-				if err := s.saveParts(ctx, doc); err != nil {
-					return err
-				}
-				return s.hooks.Run(ctx, TransactionCreate, doc)
-			}
-			if err := s.Repo.Update(ctx, doc); err != nil {
+			if err := s.Repo.Create(ctx, doc); err != nil {
 				return err
 			}
 			if err := s.saveParts(ctx, doc); err != nil {
 				return err
 			}
-			return s.hooks.Run(ctx, TransactionUpdate, doc)
+			return s.hooks.Run(ctx, TransactionCreate, doc)
 		}
-		return s.postStored(ctx, doc, updateDoc)
+		return s.post(ctx, doc, true, create)
 	})
+}
+
+func errDocumentStored() error {
+	return apperror.NewConflict("Документ уже записан")
 }
 
 // UpdateAndRepost atomically updates a posted document and re-posts it.
@@ -570,7 +552,7 @@ func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) err
 			}
 			return s.hooks.Run(ctx, TransactionUpdate, doc)
 		}
-		return s.postStored(ctx, doc, updateDoc)
+		return s.post(ctx, doc, false, updateDoc)
 	})
 }
 
@@ -602,7 +584,7 @@ func (s *BaseDocumentService[T]) ListIDs(ctx context.Context, filter ListFilter,
 	return listReadableDocumentIDs[T](ctx, s.Repo, s.PolicyEngine, s.EntityName, filter, maxIDs)
 }
 
-func (s *BaseDocumentService[T]) postStored(ctx context.Context, doc T, save func(context.Context) error) error {
+func (s *BaseDocumentService[T]) post(ctx context.Context, doc T, creating bool, save func(context.Context) error) error {
 	var checkWrite func(context.Context, bool, []posting.PlannedTypedRef) (context.Context, error)
 	if s.typedRefs != nil {
 		checkWrite = func(ctx context.Context, existing bool, extra []posting.PlannedTypedRef) (context.Context, error) {
@@ -610,12 +592,29 @@ func (s *BaseDocumentService[T]) postStored(ctx context.Context, doc T, save fun
 		}
 	}
 	load := func(ctx context.Context) (posting.Postable, error) { return s.getStored(ctx, doc.GetID()) }
-	if reader, ok := s.Repo.(posting.StateReader); ok {
-		return s.PostingEngine.PostStoredWithState(ctx, doc, save, func(ctx context.Context) (*posting.StoredState, error) {
+	loadState := func(ctx context.Context) (*posting.StoredState, error) {
+		if reader, ok := s.Repo.(posting.StateReader); ok {
 			return reader.ReadPostingState(ctx, doc.GetID())
-		}, load, checkWrite)
+		}
+		stored, err := load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return posting.StateOf(stored), nil
 	}
-	return s.PostingEngine.PostStored(ctx, doc, save, load, checkWrite)
+	if creating {
+		// The engine reads the state under the document's lock: a draft saved
+		// before, still at version 1, is found here.
+		read := loadState
+		loadState = func(ctx context.Context) (*posting.StoredState, error) {
+			state, err := read(ctx)
+			if err == nil && state != nil {
+				return nil, errDocumentStored()
+			}
+			return state, err
+		}
+	}
+	return s.PostingEngine.PostStoredWithState(ctx, doc, save, loadState, load, checkWrite)
 }
 
 // numberPeriod is the date whose year (or month) numbers a document: its

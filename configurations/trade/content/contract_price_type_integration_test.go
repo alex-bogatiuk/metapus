@@ -3,9 +3,7 @@
 package content_test
 
 import (
-	"context"
 	"encoding/base64"
-	"errors"
 	"net/http"
 	"net/url"
 	"sync"
@@ -28,7 +26,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -273,38 +270,6 @@ func TestContractPriceTypeFillsANewOrder(t *testing.T) {
 	out = callDocument(t, router, f.ctx, http.MethodPut, path+"/"+out["id"].(string), body, 200)
 	require.Nil(t, out["priceTypeId"])
 	checkStored(t, out, nil, 0)
-
-	t.Run("stored_version_one_before_create", func(t *testing.T) {
-		// Stop PostAndSave after its BeforeCreate hooks so it exercises the
-		// existing-draft branch without attempting a second version-1 INSERT.
-		stop := errors.New("observed PostAndSave hooks")
-		var service *domain.BaseDocumentService[*customer_order.CustomerOrder]
-		deps, _ := f.documentDeps(t)
-		for _, document := range f.reg.Documents() {
-			if document.EntityDefinition().Key != customer_order.Definition.Key {
-				continue
-			}
-			document.(interface {
-				Configure(func(*domain.BaseDocumentService[*customer_order.CustomerOrder])) *registry.AutoDocument[customer_order.CustomerOrder, *customer_order.CustomerOrder]
-			}).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
-				service = s
-				s.GetHooks().OnBeforeCreate(func(_ context.Context, doc *customer_order.CustomerOrder) error {
-					require.Nil(t, doc.PriceTypeID)
-					require.Zero(t, doc.Goods[0].Price)
-					return stop
-				})
-			})
-			document.Build(deps)
-			break
-		}
-		require.NotNil(t, service)
-		doc, err := service.GetByID(f.ctx, id.MustParse(draft["id"].(string)))
-		require.NoError(t, err)
-		require.Equal(t, 1, doc.GetVersion())
-		require.NotNil(t, doc.ContractID)
-		require.Equal(t, withoutPrice, doc.ContractID.String())
-		require.ErrorIs(t, service.PostAndSave(f.ctx, doc), stop)
-	})
 	out = callDocument(t, router, f.ctx, http.MethodPost, path+"/"+draft["id"].(string)+"/post", nil, 200)
 	require.Equal(t, true, out["posted"])
 	require.Nil(t, out["priceTypeId"])

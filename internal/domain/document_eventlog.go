@@ -135,9 +135,9 @@ func (s *EventLogDocumentService[T]) Unpost(ctx context.Context, docID id.ID) (e
 	return
 }
 
-func (s *EventLogDocumentService[T]) PostAndSave(ctx context.Context, entity T) (err error) {
+func (s *EventLogDocumentService[T]) CreateAndPost(ctx context.Context, entity T) (err error) {
 	start := time.Now()
-	err = s.next.PostAndSave(ctx, entity)
+	err = s.next.CreateAndPost(ctx, entity)
 	s.emit(ctx, eventlog.EventDocumentPost, extractID(entity), extractNumber(entity), start, err)
 	return
 }

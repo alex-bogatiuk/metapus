@@ -407,7 +407,7 @@ func checkPaymentService[T entity.DefinitionProvider, PT registry.DocumentModel[
 		}
 	}
 	require.NotNil(t, s)
-	for i, save := range []func(context.Context, PT) error{s.Create, s.PostAndSave, s.Update, s.UpdateAndRepost} {
+	for i, save := range []func(context.Context, PT) error{s.Create, s.CreateAndPost, s.Update, s.UpdateAndRepost} {
 		for _, tt := range []struct {
 			org      *id.ID
 			currency id.ID
@@ -419,7 +419,7 @@ func checkPaymentService[T entity.DefinitionProvider, PT registry.DocumentModel[
 			case 2:
 				require.NoError(t, s.Create(m.ctx, d))
 			case 3:
-				require.NoError(t, s.PostAndSave(m.ctx, d))
+				require.NoError(t, s.CreateAndPost(m.ctx, d))
 			}
 			org, currency := refs(d)
 			*org, *currency = tt.org, tt.currency
@@ -670,7 +670,9 @@ func TestMoneyAccountsBelongToAnOrganization(t *testing.T) {
 				require.Equal(t, "bic", out["details"].(map[string]any)["field"])
 			}
 		})
-		conflict(m.call(t, "POST", route, b, 409), "accountNumber")
+		out = m.call(t, "POST", route, b, 409)
+		conflict(out, "accountNumber")
+		require.Equal(t, "Такое сочетание уже есть у другого элемента: «БИК», «Номер счёта»", out["message"])
 		m.importAccount(t, path, "DUP", "RUB", "40702810", "CONFLICT")
 		mark := path + "/" + created["id"].(string) + "/deletion-mark"
 		m.call(t, "POST", mark, map[string]any{"marked": true}, 200)

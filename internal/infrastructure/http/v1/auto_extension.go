@@ -502,35 +502,18 @@ func (x *Extension[T, E, PT]) extension() *extensionSpec { return x.spec }
 func (x *Extension[T, E, PT]) HTTPContracts() spec.Bundle { return x.spec.HTTPContracts() }
 
 // installHooks runs the extension's checks and hooks before every write:
-// the field policies of its fields, its Validate and its OnWrite hooks. A
-// document saved and posted at once runs the create hooks even when it was
-// saved before (version above 1): its stored extension is then the one the
-// field policies compare with.
+// the field policies of its fields, its Validate and its OnWrite hooks.
 func (x *Extension[T, E, PT]) installHooks(hooks *domain.HookRegistry[PT], table *extension_repo.Table) {
 	entityName := x.spec.target.Key
-	stored := func(ctx context.Context, item PT) (reflect.Value, error) {
-		value, err := table.Stored(ctx, item.GetID())
-		if err != nil {
-			return reflect.Value{}, err
-		}
-		return reflect.ValueOf(value).Elem(), nil
-	}
 	hooks.OnBeforeCreate(func(ctx context.Context, item PT) error {
-		if versioned, ok := any(item).(interface{ GetVersion() int }); !ok || versioned.GetVersion() <= 1 {
-			return x.beforeWrite(ctx, entityName, item, reflect.Value{})
-		}
-		previous, err := stored(ctx, item)
-		if err != nil {
-			return err
-		}
-		return x.beforeWrite(ctx, entityName, item, previous)
+		return x.beforeWrite(ctx, entityName, item, reflect.Value{})
 	})
 	hooks.OnBeforeUpdate(func(ctx context.Context, item PT) error {
-		previous, err := stored(ctx, item)
+		stored, err := table.Stored(ctx, item.GetID())
 		if err != nil {
 			return err
 		}
-		return x.beforeWrite(ctx, entityName, item, previous)
+		return x.beforeWrite(ctx, entityName, item, reflect.ValueOf(stored).Elem())
 	})
 }
 

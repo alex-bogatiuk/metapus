@@ -283,7 +283,7 @@ func TestDocumentLineExtension(t *testing.T) {
 		require.NoError(t, err)
 		require.Greater(t, draft.GetVersion(), 1)
 		extension.OfLine(draft, draft.Goods[0].LineID).RequestedArticle = "saved"
-		require.NoError(t, service.PostAndSave(docContext, draft))
+		require.NoError(t, service.UpdateAndRepost(docContext, draft))
 		require.True(t, draft.IsPosted())
 		require.Equal(t, lineOrderShop{"saved", "SAVED", false}, stored(t, doc, lines[0]["lineId"]))
 		require.Equal(t, before+3, writes)

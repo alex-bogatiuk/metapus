@@ -60,7 +60,7 @@ func (s *invoiceDocumentServiceStub) Update(context.Context, *crypto_invoice.Cry
 func (s *invoiceDocumentServiceStub) Delete(context.Context, id.ID) error { return nil }
 func (s *invoiceDocumentServiceStub) Post(context.Context, id.ID) error   { return nil }
 func (s *invoiceDocumentServiceStub) Unpost(context.Context, id.ID) error { return nil }
-func (s *invoiceDocumentServiceStub) PostAndSave(context.Context, *crypto_invoice.CryptoInvoice) error {
+func (s *invoiceDocumentServiceStub) CreateAndPost(context.Context, *crypto_invoice.CryptoInvoice) error {
 	return nil
 }
 func (s *invoiceDocumentServiceStub) UpdateAndRepost(context.Context, *crypto_invoice.CryptoInvoice) error {

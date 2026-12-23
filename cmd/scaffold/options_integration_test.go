@@ -281,7 +281,7 @@ func TestFunctionalOptionGatesCreation(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, existing.GetVersion(), 1)
 	existing.Distance = 35
-	require.NoError(t, waybills.PostAndSave(ctx, existing))
+	require.NoError(t, waybills.UpdateAndRepost(ctx, existing))
 	saved := object("GET", docPath, "", 200)
 	require.Equal(t, true, saved["posted"])
 	require.EqualValues(t, 35, saved["distance"])

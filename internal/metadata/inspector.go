@@ -375,6 +375,28 @@ func mapFieldType(def *FieldDef, field reflect.StructField, owner string) {
 	}
 }
 
+// ColumnField returns the JSON name and the label of the model's field that is
+// stored in column.
+func ColumnField(model reflect.Type, column string) (name, label string, ok bool) {
+	for model.Kind() == reflect.Pointer {
+		model = model.Elem()
+	}
+	if model.Kind() != reflect.Struct {
+		return "", "", false
+	}
+	for _, field := range reflect.VisibleFields(model) {
+		if field.Anonymous || dbColumnName(field) != column {
+			continue
+		}
+		label := metaLabel(field)
+		if label == "" {
+			label = guessLabel(field.Name)
+		}
+		return jsonName(field), label, true
+	}
+	return "", "", false
+}
+
 func jsonName(field reflect.StructField) string {
 	if name := metaName(field); name != "" {
 		return name

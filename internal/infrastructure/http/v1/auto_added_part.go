@@ -399,7 +399,7 @@ func (r *AutoDocument[T, PT]) installAddedParts(service *domain.BaseDocumentServ
 			return store
 		})
 		service.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
-			return hook.writePart(ctx, doc, store, doc.GetVersion() > 1)
+			return hook.writePart(ctx, doc, store, false)
 		})
 		service.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
 			return hook.writePart(ctx, doc, store, true)

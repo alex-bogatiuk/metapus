@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -16,26 +18,39 @@ func IsUniqueViolation(err error) bool {
 }
 
 // UniqueViolationOn reports whether err violates a unique index that covers
-// column, read from the violation's "Key (a, b)=(...)" detail.
+// column.
 func UniqueViolationOn(err error, column string) bool {
+	return len(UniqueViolationColumns(err, []string{column})) > 0
+}
+
+var (
+	_keyCast = regexp.MustCompile(`::[a-z_ ]+`)
+	_keyName = regexp.MustCompile(`[a-z_][a-z0-9_]*`)
+)
+
+// UniqueViolationColumns are those of columns that the unique index err
+// violates covers, in the order of the index; none for another error. They
+// are read from the violation's detail, "Key (a, COALESCE(b, ”::text))=(...)".
+func UniqueViolationColumns(err error, columns []string) []string {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
-		return false
+		return nil
 	}
-	columns, ok := strings.CutPrefix(pgErr.Detail, "Key (")
+	key, ok := strings.CutPrefix(pgErr.Detail, "Key (")
 	if !ok {
-		return false
+		return nil
 	}
-	columns, _, ok = strings.Cut(columns, ")=")
+	key, _, ok = strings.Cut(key, ")=(")
 	if !ok {
-		return false
+		return nil
 	}
-	for _, name := range strings.Split(columns, ",") {
-		if strings.TrimSpace(name) == column {
-			return true
+	var covered []string
+	for _, name := range _keyName.FindAllString(_keyCast.ReplaceAllString(key, ""), -1) {
+		if slices.Contains(columns, name) && !slices.Contains(covered, name) {
+			covered = append(covered, name)
 		}
 	}
-	return false
+	return covered
 }
 
 // IsForeignKeyViolation checks whether the error is a Postgres FK constraint violation (23503).

@@ -7,7 +7,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -24,21 +23,13 @@ func configureSettlementHooks[T any, PT interface {
 		if err := settlement_parties.ValidateOptionalReferences(parties.PayerID, parties.ContractID); err != nil {
 			return err
 		}
-		if doc.GetVersion() <= 1 && (parties.OrganizationID == nil || id.IsNil(*parties.OrganizationID)) {
-			// PostAndSave also calls BeforeCreate for a stored document. A
-			// draft that has never been updated still has version 1.
-			_, err := service.Repo.GetByID(ctx, doc.GetID())
-			if apperror.IsNotFound(err) {
-				organization, err := settlement_parties.DefaultOrganization(ctx, reader)
-				if err != nil {
-					return err
-				}
-				doc.SetOrganizationID(*organization)
-				return settlement_parties.CheckContract(ctx, reader, doc.SettlementParties())
-			}
+		if parties.OrganizationID == nil || id.IsNil(*parties.OrganizationID) {
+			organization, err := settlement_parties.DefaultOrganization(ctx, reader)
 			if err != nil {
 				return err
 			}
+			doc.SetOrganizationID(*organization)
+			return settlement_parties.CheckContract(ctx, reader, doc.SettlementParties())
 		}
 		return settlement_parties.Check(ctx, reader, parties)
 	})

@@ -34,7 +34,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -193,29 +192,24 @@ func configureVAT[T any, PT interface {
 // configureReceiptVAT is configureVAT for a receipt, whose lines may keep the
 // supplier's tax: it tells the tax the user entered from the one saved before.
 func configureReceiptVAT(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
-	apply := func(ctx context.Context, receipt *goods_receipt.GoodsReceipt) error {
+	s.GetHooks().OnBeforeCreate(func(ctx context.Context, receipt *goods_receipt.GoodsReceipt) error {
+		return vat.Apply(ctx, vat_repo.Reader{}, receipt.VATTerms())
+	})
+	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, receipt *goods_receipt.GoodsReceipt) error {
 		terms := receipt.VATTerms()
 		var err error
 		if terms.Stored, err = vat_repo.StoredReceiptLines(ctx, receipt.GetID()); err != nil {
 			return err
 		}
 		return vat.Apply(ctx, vat_repo.Reader{}, terms)
-	}
-	s.GetHooks().OnBeforeCreate(apply)
-	s.GetHooks().OnBeforeUpdate(apply)
+	})
 }
 
+// configurePriceTypeHooks calls hook with the document as it is stored, nil for
+// a new one.
 func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.BaseDocumentService[PT], hook func(context.Context, PT, PT) error) {
 	s.GetHooks().OnBeforeCreate(func(ctx context.Context, doc PT) error {
-		// PostAndSave also runs BeforeCreate, including for a draft at version 1.
-		stored, err := s.Repo.GetByID(ctx, doc.GetID())
-		if doc.GetVersion() <= 1 && apperror.IsNotFound(err) {
-			return hook(ctx, doc, nil)
-		}
-		if err != nil {
-			return err
-		}
-		return hook(ctx, doc, stored)
+		return hook(ctx, doc, nil)
 	})
 	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
 		stored, err := s.Repo.GetByID(ctx, doc.GetID())

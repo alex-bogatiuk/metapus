@@ -57,7 +57,7 @@ func (s *outboxTestService) Update(ctx context.Context, _ *outboxTestDocument) e
 func (s *outboxTestService) Delete(ctx context.Context, _ id.ID) error { return s.mutate(ctx) }
 func (s *outboxTestService) Post(ctx context.Context, _ id.ID) error   { return s.mutate(ctx) }
 func (s *outboxTestService) Unpost(ctx context.Context, _ id.ID) error { return s.mutate(ctx) }
-func (s *outboxTestService) PostAndSave(ctx context.Context, _ *outboxTestDocument) error {
+func (s *outboxTestService) CreateAndPost(ctx context.Context, _ *outboxTestDocument) error {
 	return s.mutate(ctx)
 }
 func (s *outboxTestService) UpdateAndRepost(ctx context.Context, _ *outboxTestDocument) error {
@@ -104,7 +104,7 @@ func TestDocumentOutboxFailureRollsBackEveryMutation(t *testing.T) {
 			return s.Unpost(c, d.ID)
 		},
 		"post-save": func(s DocumentService[*outboxTestDocument], c context.Context, d *outboxTestDocument) error {
-			return s.PostAndSave(c, d)
+			return s.CreateAndPost(c, d)
 		},
 		"repost": func(s DocumentService[*outboxTestDocument], c context.Context, d *outboxTestDocument) error {
 			return s.UpdateAndRepost(c, d)

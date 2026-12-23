@@ -32,8 +32,8 @@ func (s *CheckoutInvoiceService) Create(ctx context.Context, inv *crypto_invoice
 	return s.createWithCheckoutRef(ctx, inv, s.next.Create)
 }
 
-func (s *CheckoutInvoiceService) PostAndSave(ctx context.Context, inv *crypto_invoice.CryptoInvoice) error {
-	return s.createWithCheckoutRef(ctx, inv, s.next.PostAndSave)
+func (s *CheckoutInvoiceService) CreateAndPost(ctx context.Context, inv *crypto_invoice.CryptoInvoice) error {
+	return s.createWithCheckoutRef(ctx, inv, s.next.CreateAndPost)
 }
 
 func (s *CheckoutInvoiceService) createWithCheckoutRef(

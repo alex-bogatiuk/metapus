@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 // NewCatalogRepoForDefinition uses the same hierarchy and logical key as the
@@ -213,8 +215,8 @@ func (r *BaseCatalogRepo[T]) create(ctx context.Context, entity T) error {
 			return apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").
 				WithDetail("field", field)
 		}
-		if postgres.UniqueViolationOn(err, "code") {
-			return duplicateCode(err)
+		if duplicate := r.duplicateError(err); duplicate != nil {
+			return duplicate
 		}
 		return fmt.Errorf("insert %s: %w", r.tableName, err)
 	}
@@ -222,9 +224,35 @@ func (r *BaseCatalogRepo[T]) create(ctx context.Context, entity T) error {
 	return nil
 }
 
-// duplicateCode is the error of a write whose code another item holds.
-func duplicateCode(err error) error {
-	return apperror.NewConflict("Код уже занят другим элементом").WithDetail("field", "code").WithCause(err)
+// duplicateError is the error of a write whose values another item holds under
+// a unique index; nil for any other error. It points at the index's last
+// column: the ones before it say among which items the value is unique.
+func (r *BaseCatalogRepo[T]) duplicateError(err error) error {
+	columns := postgres.UniqueViolationColumns(err, r.selectCols)
+	if slices.Contains(columns, "code") {
+		return apperror.NewConflict("Код уже занят другим элементом").WithDetail("field", "code").WithCause(err)
+	}
+	var field string
+	var labels []string
+	for _, column := range columns {
+		switch column {
+		case "id", "owner_id", "parent_id":
+			continue
+		}
+		name, label, ok := metadata.ColumnField(reflect.TypeFor[T](), column)
+		if !ok {
+			continue
+		}
+		field, labels = name, append(labels, "«"+label+"»")
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	message := "Значение уже занято другим элементом"
+	if len(labels) > 1 {
+		message = "Такое сочетание уже есть у другого элемента: " + strings.Join(labels, ", ")
+	}
+	return apperror.NewConflict(message).WithDetail("field", field).WithCause(err)
 }
 
 // Update modifies an existing entity with optimistic locking.
@@ -288,8 +316,8 @@ func (r *BaseCatalogRepo[T]) update(ctx context.Context, entity T) error {
 			return apperror.NewBusinessRule("INVALID_REFERENCE", "Связанный элемент удален. Выберите другой.").
 				WithDetail("field", field)
 		}
-		if postgres.UniqueViolationOn(err, "code") {
-			return duplicateCode(err)
+		if duplicate := r.duplicateError(err); duplicate != nil {
+			return duplicate
 		}
 		return fmt.Errorf("update %s: %w", r.tableName, err)
 	}
@@ -758,8 +786,8 @@ func (r *BaseCatalogRepo[T]) setDeletionMark(ctx context.Context, entityID id.ID
 
 	result, err := r.GetTxManager(ctx).GetQuerier(ctx).Exec(ctx, sql, args...)
 	if err != nil {
-		if !marked && postgres.UniqueViolationOn(err, "code") {
-			return duplicateCode(err)
+		if duplicate := r.duplicateError(err); duplicate != nil {
+			return duplicate
 		}
 		return fmt.Errorf("execute set deletion mark: %w", err)
 	}

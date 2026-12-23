@@ -52,7 +52,7 @@ func (r *orderRepository) Create(ctx context.Context, doc *lifecycleDocument) er
 // are recorded, right before it is inserted: the series counter stays locked
 // from that write to commit, not for the whole posting, and the document is
 // inserted with its number.
-func TestPostAndSaveTakesTheNumberAfterTheMovements(t *testing.T) {
+func TestCreateAndPostTakesTheNumberAfterTheMovements(t *testing.T) {
 	for _, lines := range []bool{false, true} {
 		var order []string
 		numbers := &numerator.MockGenerator{GetNextNumberFunc: func(_ context.Context, cfg numerator.Config, _ time.Time) (string, error) {
@@ -62,7 +62,7 @@ func TestPostAndSaveTakesTheNumberAfterTheMovements(t *testing.T) {
 		}}
 		doc := &lifecycleDocument{Document: entity.NewDocument(), Lines: []int{1}}
 		doc.Date = time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-		repo := &orderRepository{lifecycleRepository: lifecycleRepository{doc: doc}, order: &order}
+		repo := &orderRepository{lifecycleRepository: lifecycleRepository{doc: doc, missing: true}, order: &order}
 		engine := posting.NewEngine(nil, orderRecorder{order: &order})
 		manager := &outboxTestTx{}
 		cfg := BaseDocumentServiceConfig[*lifecycleDocument]{Repo: repo, TxManager: manager, Numerator: numbers, PostingEngine: engine, Definition: &lifecycleDefinition}
@@ -71,7 +71,7 @@ func TestPostAndSaveTakesTheNumberAfterTheMovements(t *testing.T) {
 		}
 		svc := NewBaseDocumentService(cfg)
 
-		require.NoError(t, svc.PostAndSave(tenant.WithTxManager(security.WithSystemScope(context.Background()), manager), doc))
+		require.NoError(t, svc.CreateAndPost(tenant.WithTxManager(security.WithSystemScope(context.Background()), manager), doc))
 		require.Equal(t, []string{"movements", "number", "insert L-2026-00001"}, order)
 		require.Equal(t, "L-2026-00001", doc.Number)
 	}

@@ -35,7 +35,7 @@ func TestRegisterIsNotAReferenceSource(t *testing.T) {
 	// document's own.
 	doc := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: f.target, Target: f.target}
 	doc.Number = "P-REF"
-	require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
+	require.NoError(t, f.svc.CreateAndPost(f.ctx, doc))
 	var stored int
 	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT count(*) FROM reg_pair_movements WHERE target_id=$1", f.target.ID).Scan(&stored))
 	require.Equal(t, 1, stored, "the register refers to the catalog item")
@@ -63,7 +63,7 @@ func TestRegisterIsNotAReferenceSource(t *testing.T) {
 	link := entity.NewTypedRef("PairDoc", basis.ID)
 	mover := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: link, Target: link}
 	mover.Number = "P-MOVER"
-	require.NoError(t, f.svc.PostAndSave(f.ctx, mover))
+	require.NoError(t, f.svc.CreateAndPost(f.ctx, mover))
 	related, err := postgres.NewRelatedDocRepo(f.meta).FindRelatedDocuments(f.ctx, domain.RelatedDocumentsRequest{EntityName: "PairDoc", EntityID: basis.ID})
 	require.NoError(t, err)
 	require.Len(t, related.FlatGroups, 1, "the document relates by its field, the movement adds nothing")
@@ -79,7 +79,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 	f := newPairFixture(t)
 	doc := &pairDoc{Document: entity.NewDocument(), register: f.reg, move: f.target, Target: f.target}
 	doc.Number = "P-MOV"
-	require.NoError(t, f.svc.PostAndSave(f.ctx, doc))
+	require.NoError(t, f.svc.CreateAndPost(f.ctx, doc))
 	orgA, orgB := id.New(), id.New()
 	for _, row := range []struct {
 		org  id.ID
