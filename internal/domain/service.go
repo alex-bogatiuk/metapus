@@ -14,7 +14,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
-	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
 // CatalogService provides business logic for catalog entities.
@@ -191,7 +190,7 @@ func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 		if err := s.repo.Create(ctx, ent); err != nil {
 			return fmt.Errorf("create %s: %w", s.entityName, err)
 		}
-		return s.completeMutation(ctx, ent, TransactionCreate, AfterCreate)
+		return s.hooks.Run(ctx, TransactionCreate, ent)
 	})
 }
 
@@ -294,7 +293,7 @@ func (s *CatalogService[T]) Update(ctx context.Context, ent T) error {
 		if err := s.repo.Update(ctx, ent); err != nil {
 			return fmt.Errorf("update %s: %w", s.entityName, err)
 		}
-		return s.completeMutation(ctx, ent, TransactionUpdate, AfterUpdate)
+		return s.hooks.Run(ctx, TransactionUpdate, ent)
 	})
 }
 
@@ -316,7 +315,7 @@ func (s *CatalogService[T]) Delete(ctx context.Context, uid id.ID) error {
 		if err := s.repo.Delete(ctx, uid); err != nil {
 			return fmt.Errorf("delete %s: %w", s.entityName, err)
 		}
-		return s.completeMutation(ctx, ent, TransactionDelete, AfterDelete)
+		return s.hooks.Run(ctx, TransactionDelete, ent)
 	})
 }
 
@@ -349,7 +348,7 @@ func (s *CatalogService[T]) writeDeletionMark(ctx context.Context, uid id.ID, ma
 	if marked {
 		phase = TransactionSetDeletionMark
 	}
-	return s.completeMutation(ctx, ent, phase, "")
+	return s.hooks.Run(ctx, phase, ent)
 }
 
 func (s *CatalogService[T]) authorizeDeletion(ctx context.Context, uid id.ID) (T, error) {
@@ -392,27 +391,6 @@ func (s *CatalogService[T]) lockHierarchy(ctx context.Context) error {
 		return apperror.NewInternal(fmt.Errorf("hierarchical repository has no locking port"))
 	}
 	return locker.LockHierarchy(ctx)
-}
-
-func (s *CatalogService[T]) completeMutation(ctx context.Context, ent T, phase, after HookEvent) error {
-	if err := s.hooks.Run(ctx, phase, ent); err != nil {
-		return err
-	}
-	if !s.hooks.Has(after) {
-		return nil
-	}
-	// Later mutations/presentation must not change a queued callback's snapshot.
-	snapshot := security.ProjectForRead(ent, nil)
-	return tx.OnCommit(ctx, func(ctx context.Context) {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				logger.Error(ctx, "catalog after-commit hook panicked", "entity", s.entityName, "hook", after)
-			}
-		}()
-		if err := s.hooks.Run(ctx, after, snapshot); err != nil {
-			logger.Warn(ctx, "catalog after-commit hook failed", "entity", s.entityName, "hook", after, "error", err)
-		}
-	})
 }
 
 // List retrieves entities with cursor-based pagination.

@@ -74,16 +74,16 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 					}
 					repo := &lifecycleRepository{doc: doc}
 					svc, hooks := lifecycleService(lines, repo, manager)
-					before, mandatory, after := BeforeUpdate, TransactionUpdate, AfterUpdate
+					before, mandatory := BeforeUpdate, TransactionUpdate
 					switch operation {
 					case "create", "postAndSave":
-						before, mandatory, after = BeforeCreate, TransactionCreate, AfterCreate
+						before, mandatory = BeforeCreate, TransactionCreate
 					case "delete":
-						before, mandatory, after = BeforeDelete, TransactionDelete, AfterDelete
+						before, mandatory = BeforeDelete, TransactionDelete
 					case "mark":
-						before, mandatory, after = "", TransactionSetDeletionMark, ""
+						before, mandatory = "", TransactionSetDeletionMark
 					case "unmark":
-						before, mandatory, after = "", TransactionClearDeletionMark, ""
+						before, mandatory = "", TransactionClearDeletionMark
 					}
 					var order []string
 					if before != "" {
@@ -106,14 +106,6 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 						}
 						return nil
 					})
-					if after != "" {
-						hooks.On(after, func(ctx context.Context, _ *lifecycleDocument) error {
-							require.Nil(t, ctx.Value(outboxTxKey{}))
-							require.Equal(t, 1, manager.committed)
-							order = append(order, "after")
-							return nil
-						})
-					}
 					ctx := tenant.WithTxManager(context.Background(), manager)
 					var err error
 					switch operation {
@@ -143,43 +135,11 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 						require.Zero(t, manager.committed)
 					} else {
 						require.NoError(t, err)
-						if after != "" {
-							want = append(want, "after")
-						}
+						require.Equal(t, 1, manager.committed)
 					}
 					require.Equal(t, want, order)
 				}
 			})
 		}
-	}
-}
-
-func TestDocumentAfterHooksWaitForOuterCommitAndUseSnapshot(t *testing.T) {
-	for _, lines := range []bool{false, true} {
-		manager := &outboxTestTx{}
-		doc := &lifecycleDocument{Document: entity.NewDocument()}
-		doc.Number = "L-2"
-		doc.Description = "saved"
-		svc, hooks := lifecycleService(lines, &lifecycleRepository{doc: doc}, manager)
-		var observations []string
-		hooks.OnAfterCreate(func(_ context.Context, snapshot *lifecycleDocument) error {
-			observations = append(observations, snapshot.Description)
-			return nil
-		})
-		ctx := tenant.WithTxManager(context.Background(), manager)
-		rollback := errors.New("outer rollback")
-		require.ErrorIs(t, manager.RunInTransaction(ctx, func(ctx context.Context) error {
-			require.NoError(t, svc.Create(ctx, doc))
-			require.Empty(t, observations)
-			return rollback
-		}), rollback)
-		require.Empty(t, observations)
-		require.NoError(t, manager.RunInTransaction(ctx, func(ctx context.Context) error {
-			require.NoError(t, svc.Create(ctx, doc))
-			doc.Description = "mutated after save"
-			require.Empty(t, observations)
-			return nil
-		}))
-		require.Equal(t, []string{"saved"}, observations)
 	}
 }

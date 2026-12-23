@@ -116,11 +116,8 @@ type HookEvent string
 
 const (
 	BeforeCreate HookEvent = "before_create"
-	AfterCreate  HookEvent = "after_create"
 	BeforeUpdate HookEvent = "before_update"
-	AfterUpdate  HookEvent = "after_update"
 	BeforeDelete HookEvent = "before_delete"
-	AfterDelete  HookEvent = "after_delete"
 	// Mandatory hooks execute after the write and before the outer commit.
 	// Failures roll back the mutation. External work is enqueued to an outbox here.
 	TransactionCreate            HookEvent = "transaction_create"
@@ -155,8 +152,6 @@ func NewHookRegistry[T any]() *HookRegistry[T] {
 		hooks: make(map[HookEvent][]hookEntry[T]),
 	}
 }
-
-func (r *HookRegistry[T]) Has(event HookEvent) bool { return len(r.hooks[event]) > 0 }
 
 // On registers a hook for the specified event with default priority (0).
 func (r *HookRegistry[T]) On(event HookEvent, hook Hook[T]) {
@@ -214,29 +209,14 @@ func (r *HookRegistry[T]) OnBeforeCreate(hook Hook[T]) {
 	r.On(BeforeCreate, hook)
 }
 
-// OnAfterCreate registers a hook to run after create.
-func (r *HookRegistry[T]) OnAfterCreate(hook Hook[T]) {
-	r.On(AfterCreate, hook)
-}
-
 // OnBeforeUpdate registers a hook to run before update.
 func (r *HookRegistry[T]) OnBeforeUpdate(hook Hook[T]) {
 	r.On(BeforeUpdate, hook)
 }
 
-// OnAfterUpdate registers a hook to run after update.
-func (r *HookRegistry[T]) OnAfterUpdate(hook Hook[T]) {
-	r.On(AfterUpdate, hook)
-}
-
 // OnBeforeDelete registers a hook to run before delete.
 func (r *HookRegistry[T]) OnBeforeDelete(hook Hook[T]) {
 	r.On(BeforeDelete, hook)
-}
-
-// OnAfterDelete registers a hook to run after delete.
-func (r *HookRegistry[T]) OnAfterDelete(hook Hook[T]) {
-	r.On(AfterDelete, hook)
 }
 
 // RunBeforeCreate executes all before-create hooks.

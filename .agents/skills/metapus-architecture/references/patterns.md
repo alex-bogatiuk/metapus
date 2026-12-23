@@ -149,19 +149,18 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 **Когда.** У записи есть последствие: проверка уникальности, нумерация, аудит, событие во внешнюю систему, уведомление.
 
-**Как.** `CatalogService` и `BaseDocumentService` дают три фазы:
+**Как.** `CatalogService` и `BaseDocumentService` дают две фазы:
 
 | Фаза | Где выполняется | Ошибка | Для чего |
 |---|---|---|---|
 | `Before*` | в транзакции, до записи | откатывает | проверки с БД (уникальность), подготовка |
 | `Transaction*` | в транзакции, после записи | откатывает | **обязательные** последствия: аудит, outbox, связанная запись |
-| `After*` | `tx.OnCommit`, после внешнего коммита | логируется | необязательное: кэш, уведомление «хорошо бы» |
 
-Внешнюю доставку (webhook, письмо, RPC) делает не хук, а relay outbox воркера: хук `Transaction*` ставит событие в outbox платформы (`OutboxPublisher.Publish` или `postgres.EnqueueOutbox`) атомарно с записью, воркер доставляет с повторами. Маршрут outbox конфигурация отдаёт в `configuration.Worker`.
+Хуков после коммита нет: при падении процесса между коммитом и вызовом последствие потерялось бы. Сбросить кэш в памяти процесса можно через `tx.OnCommit`. Внешнюю доставку (webhook, письмо, RPC) делает не хук, а relay outbox воркера: хук `Transaction*` ставит событие в outbox платформы (`OutboxPublisher.Publish` или `postgres.EnqueueOutbox`) атомарно с записью, воркер доставляет с повторами. Маршрут outbox конфигурация отдаёт в `configuration.Worker`.
 
 **Где.** `internal/domain/repository.go` (`HookRegistry`, события `Transaction*`), `internal/domain/service.go`, `docs/systems/crud-pipeline.md`, `docs/systems/automation-engine.md`.
 
-**Ловушка.** Сетевой вызов в `Before*`/`Transaction*` (держит транзакцию и не откатывается) или обязательный аудит в `After*` (теряется при падении процесса между коммитом и хуком).
+**Ловушка.** Сетевой вызов в `Before*`/`Transaction*` (держит транзакцию и не откатывается) или последствие, которое нельзя потерять, в `tx.OnCommit` (теряется при падении процесса после коммита).
 
 ## 7. Unit of Work через context
 

@@ -48,7 +48,7 @@ go run ./cmd/scaffold --name vehicle --type catalog --table cat_vehicles
 ## 3. Repository, service и DTO
 
 - Встройте `catalog_repo.BaseCatalogRepo[*YourEntity]`. Создавайте его через `NewCatalogRepoForDefinition`: Definition задаёт table, logical key и полную hierarchy policy; отдельно передаются select columns и фабрика объекта. RLS dimensions и reference fields подключаются по аналогу.
-- Встройте `domain.CatalogService[*YourEntity]`; настройте `CatalogServiceConfig`. `BeforeCreate/Update` выполняются в транзакции. Обязательные audit/outbox эффекты регистрируются на `Transaction*`, необязательные — на `After*` после внешнего коммита.
+- Встройте `domain.CatalogService[*YourEntity]`; настройте `CatalogServiceConfig`. `BeforeCreate/Update` выполняются в транзакции. Аудит и сообщения outbox регистрируются на `Transaction*`; хуков после коммита нет.
 - DTO не пишутся: запросы и ответ выводятся из модели ([правило](../systems/extension-api.md#2-регистрация-новых-сущностей)). Поле, которое заполняет только сервер, пометьте `meta:"readOnly:true"`; обязательное — `binding:"required"`; ссылку — `meta:"ref:<ключ>"`, тогда ответ содержит её представление. Значения по умолчанию и нормализация — в хуках сервиса, а не в DTO.
 - Свои DTO с `handlers.NewCatalogHandler` нужны, только если справочник не укладывается в правило: секреты только для записи, вычисляемые поля ответа, коллекции, поля, которые можно менять лишь при изменении. Так устроены кошельки, мерчанты, сети, интеграции и источники курсов.
 

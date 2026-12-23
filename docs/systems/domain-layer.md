@@ -47,9 +47,10 @@ func (i *Invoice) GenerateMovements(version int) []StockMovement {
 
 Все побочные эффекты (сайд-эффекты) выполняются через систему событий `HookRegistry`. 
 Базовые точки расширения:
-- `BeforeCreate` / `AfterCreate`
-- `BeforeUpdate` / `AfterUpdate`
-- `BeforeDelete` / `AfterDelete`
+- `BeforeCreate` / `TransactionCreate`
+- `BeforeUpdate` / `TransactionUpdate`
+- `BeforeDelete` / `TransactionDelete`
+- `TransactionSetDeletionMark` / `TransactionClearDeletionMark`
 
 > [!NOTE]
-> В `CatalogService` **Before-хуки выполняются внутри транзакции**. После записи обязательные `TransactionCreate/Update/Delete/SetDeletionMark/ClearDeletionMark`-хуки сохраняют аудит или outbox; их ошибка откатывает изменение. **After-хуки** через `tx.OnCommit` запускаются после внешнего коммита, их ошибки логируются. Lifecycle документов дополнительно задают `BaseDocumentService`, middleware и strict guards.
+> В `CatalogService` **Before-хуки выполняются внутри транзакции**. После записи обязательные `TransactionCreate/Update/Delete/SetDeletionMark/ClearDeletionMark`-хуки сохраняют аудит или outbox; их ошибка откатывает изменение. Хуков после коммита нет: необязательное последствие тоже ставится в outbox. Lifecycle документов дополнительно задают `BaseDocumentService`, middleware и strict guards.

@@ -7,8 +7,12 @@
 Из публичного API убрано то, чем никто не пользовался или что ни на что не влияло.
 
 - **Несовместимо:** у репозитория и сервиса справочника больше нет `GetPath` и `Exists`. Ветку читает `GetTree`, запись — `GetByID`.
-- **Несовместимо:** удалены методы `HookRegistry.RunAfterCreate`, `RunAfterUpdate` и `RunAfterDelete`, `PolicyEngine.InvalidateAllCache`, `Catalog.IsRoot`, `Contract.IsActive`, `Counterparty.IsCustomer` и `IsSupplier`, `Currency.Format`, `ToMinorUnits` и `FromMinorUnits`.
+- **Несовместимо:** у `HookRegistry` нет хуков после коммита: `OnAfterCreate`, `OnAfterUpdate`, `OnAfterDelete`, `Has` и констант `After*`. Последствие вне базы ставится в outbox из хука `OnTransaction*` ([порядок](../systems/crud-pipeline.md)).
+- **Несовместимо:** удалены методы `PolicyEngine.InvalidateAllCache`, `Catalog.IsRoot`, `Contract.IsActive`, `Counterparty.IsCustomer` и `IsSupplier`, `Currency.Format`, `ToMinorUnits` и `FromMinorUnits`.
 - **Несовместимо:** у `printing.PrintData` нет поля `Doc`: все форматы печати строятся по `Table`.
+- **Несовместимо:** у организации нет полей `LogoURL`, `TaxSystem` и `FiscalYearStart`, у валюты и `demoseed.Currency` — `MinorMultiplier`: точность задаёт `DecimalPlaces`.
+- **Несовместимо:** правила и аккаунты автоматизации не хранят организацию, у расписания нет `catch_up_policy`: после простоя правило запускается один раз.
+- Колонки убраны из миграций `00003` и `00004`, поэтому базы разработчиков нужно пересоздать.
 - Все конфигурации объявляют SDK 14.0.0.
 
 ## 13.2.0 — 2026-12-23

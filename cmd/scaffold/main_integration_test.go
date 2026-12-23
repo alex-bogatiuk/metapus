@@ -90,15 +90,6 @@ func TestGeneratedMigrationsRoundTripAndDocumentHooksRollback(t *testing.T) {
 		}
 		return nil
 	})
-	callbacks := 0
-	svc.GetHooks().OnAfterCreate(func(ctx context.Context, doc *migrationDocument) error {
-		require.Nil(t, tenant.Tx.GetTx(ctx))
-		var committed bool
-		require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM doc_probe_documents WHERE id=$1)", doc.ID).Scan(&committed))
-		require.True(t, committed)
-		callbacks++
-		return nil
-	})
 	mutationCtx := tenant.Context(appctx.UserContext{})
 	doc := &migrationDocument{Document: entity.NewDocument()}
 	doc.Number = "PROBE-ROLLBACK"
@@ -113,14 +104,14 @@ func TestGeneratedMigrationsRoundTripAndDocumentHooksRollback(t *testing.T) {
 		require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE id=$1", doc.ID).Scan(&count))
 		require.Zero(t, count)
 	}
-	require.Zero(t, callbacks)
 	fail = false
 	require.NoError(t, tenant.Tx.RunInTransaction(mutationCtx, func(ctx context.Context) error {
 		require.NoError(t, svc.Create(ctx, doc))
-		require.Zero(t, callbacks)
 		return nil
 	}))
-	require.Equal(t, 1, callbacks)
+	var committed bool
+	require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM doc_probe_documents WHERE id=$1)", doc.ID).Scan(&committed))
+	require.True(t, committed)
 }
 
 // Models a scaffolded module grows into: the generated table plus business

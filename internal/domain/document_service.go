@@ -216,7 +216,7 @@ func (s *BaseDocumentService[T]) Create(ctx context.Context, doc T) error {
 		if err := s.saveParts(ctx, doc); err != nil {
 			return err
 		}
-		return completeDocumentMutation(ctx, s.hooks, doc, TransactionCreate, AfterCreate)
+		return s.hooks.Run(ctx, TransactionCreate, doc)
 	})
 }
 
@@ -323,7 +323,7 @@ func (s *BaseDocumentService[T]) Update(ctx context.Context, doc T) error {
 		if err := s.saveParts(ctx, doc); err != nil {
 			return err
 		}
-		return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+		return s.hooks.Run(ctx, TransactionUpdate, doc)
 	})
 }
 
@@ -352,7 +352,7 @@ func (s *BaseDocumentService[T]) Delete(ctx context.Context, docID id.ID) error 
 		if err := s.Repo.Delete(ctx, docID); err != nil {
 			return err
 		}
-		return completeDocumentMutation(ctx, s.hooks, doc, TransactionDelete, AfterDelete)
+		return s.hooks.Run(ctx, TransactionDelete, doc)
 	})
 }
 
@@ -386,7 +386,7 @@ func (s *BaseDocumentService[T]) SetDeletionMark(ctx context.Context, docID id.I
 			if err := s.Repo.Update(ctx, doc); err != nil {
 				return err
 			}
-			return completeDocumentMutation(ctx, s.hooks, doc, phase, "")
+			return s.hooks.Run(ctx, phase, doc)
 		}
 		if marked && doc.IsPosted() {
 			if err := s.checkCELPolicy(ctx, "unpost", doc); err != nil {
@@ -499,7 +499,7 @@ func (s *BaseDocumentService[T]) PostAndSave(ctx context.Context, doc T) error {
 				if err := s.saveParts(ctx, doc); err != nil {
 					return err
 				}
-				return completeDocumentMutation(ctx, s.hooks, doc, TransactionCreate, AfterCreate)
+				return s.hooks.Run(ctx, TransactionCreate, doc)
 			}
 			if err := s.Repo.Update(ctx, doc); err != nil {
 				return err
@@ -507,7 +507,7 @@ func (s *BaseDocumentService[T]) PostAndSave(ctx context.Context, doc T) error {
 			if err := s.saveParts(ctx, doc); err != nil {
 				return err
 			}
-			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+			return s.hooks.Run(ctx, TransactionUpdate, doc)
 		}
 		return s.postStored(ctx, doc, updateDoc)
 	})
@@ -568,7 +568,7 @@ func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) err
 			if err := s.saveParts(ctx, doc); err != nil {
 				return err
 			}
-			return completeDocumentMutation(ctx, s.hooks, doc, TransactionUpdate, AfterUpdate)
+			return s.hooks.Run(ctx, TransactionUpdate, doc)
 		}
 		return s.postStored(ctx, doc, updateDoc)
 	})

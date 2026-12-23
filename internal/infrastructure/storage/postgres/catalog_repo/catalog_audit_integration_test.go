@@ -46,14 +46,6 @@ func TestCatalogAuditAndOutboxCommitAtomically(t *testing.T) {
 	svc.Hooks().On(domain.TransactionCreate, func(ctx context.Context, row *counterparty.Counterparty) error {
 		return outbox.Publish(ctx, domain.DomainEvent{AggregateType: "counterparty", AggregateID: row.ID, EventType: "CatalogCreated", Payload: map[string]any{"id": row.ID, "version": row.Version}})
 	})
-	var callbacks []string
-	svc.Hooks().OnAfterCreate(func(ctx context.Context, row *counterparty.Counterparty) error {
-		require.Nil(t, tenant.Tx.GetTx(ctx), "committed callbacks must not reuse a closed tx")
-		var committedName string
-		require.NoError(t, tenant.Pool.QueryRow(ctx, "SELECT name FROM cat_counterparties WHERE id=$1", row.ID).Scan(&committedName))
-		callbacks = append(callbacks, row.Name)
-		return nil
-	})
 	newRow := func(code string) *counterparty.Counterparty {
 		row := counterparty.NewCounterparty(code, code, counterparty.TypeCustomer, counterparty.LegalCompany)
 		row.Attributes["credential"] = "never-audit-this-secret"
@@ -75,7 +67,6 @@ func TestCatalogAuditAndOutboxCommitAtomically(t *testing.T) {
 	rolledBack := newRow("ROLLBACK")
 	err = tenant.Tx.RunInTransaction(ctx, func(txCtx context.Context) error {
 		require.NoError(t, svc.Create(txCtx, rolledBack))
-		require.Empty(t, callbacks)
 		for _, table := range []string{"cat_counterparties", "sys_event_log", "sys_outbox"} {
 			require.Zero(t, count(table, rolledBack.ID))
 		}
@@ -85,15 +76,11 @@ func TestCatalogAuditAndOutboxCommitAtomically(t *testing.T) {
 	for _, table := range []string{"cat_counterparties", "sys_event_log", "sys_outbox"} {
 		require.Zero(t, count(table, rolledBack.ID))
 	}
-	require.Empty(t, callbacks)
 	committed := newRow("COMMITTED")
 	require.NoError(t, tenant.Tx.RunInTransaction(ctx, func(txCtx context.Context) error {
 		require.NoError(t, svc.Create(txCtx, committed))
-		committed.Name = "caller changed the object"
-		require.Empty(t, callbacks)
 		return nil
 	}))
-	require.Equal(t, []string{"COMMITTED"}, callbacks)
 	for _, table := range []string{"cat_counterparties", "sys_event_log", "sys_outbox"} {
 		require.Equal(t, 1, count(table, committed.ID))
 	}

@@ -26,7 +26,6 @@
 │    ├── RLS/CEL, Validate, BeforeCreate, hierarchy      │
 │    ├── repo.Create()                                  │
 │    └── TransactionCreate (mandatory audit/outbox)     │
-│ 3. tx.OnCommit(AfterCreate)   // Пост-обработка        │
 └───────────────────────────────────────────────────────┘
                      │
                      ▼
@@ -55,7 +54,8 @@
 1. Нормализация и чистая **`Validate(ctx)`** до обращения к БД.
 2. **Транзакция/savepoint**: RLS/CEL, повторная валидация, `BeforeCreate` и проверка иерархии. Ошибка откатывает операцию.
 3. **`repo.Create`**, затем обязательный **`TransactionCreate`**: аудит и durable side effects сохраняются атомарно с записью.
-4. **`AfterCreate`** регистрируется через `tx.OnCommit` и выполняется после коммита внешней транзакции. Ошибки и panic здесь логируются.
+
+Хука после коммита нет: процесс может упасть между коммитом и вызовом, и последствие потеряется. Уведомление, письмо или вызов внешней системы `TransactionCreate` ставит в outbox, воркер выполняет их с повторами. Сбросить кэш в памяти процесса после коммита можно через `tx.OnCommit`.
 
 ## 4. Generic Repository
 
@@ -106,7 +106,7 @@
 
 ## 5. Единый lifecycle документов
 
-`BaseDocumentService[T]` выполняет `Before*` и обязательные `Transaction*` в одной транзакции/savepoint с записью. Нумерация также входит в эту границу. `After*` получают снимок после успешного внешнего коммита; rollback отменяет callback. Ошибки `Transaction*` откатывают операцию. Внешние RPC внутри этих хуков запрещены: публикуйте durable outbox.
+`BaseDocumentService[T]` выполняет `Before*` и обязательные `Transaction*` в одной транзакции/savepoint с записью. Нумерация также входит в эту границу. Ошибки `Transaction*` откатывают операцию. Внешние RPC внутри этих хуков запрещены: публикуйте durable outbox.
 
 Граница действует для Create, Update, Delete, PostAndSave, UpdateAndRepost и пометки удаления. Проведение/отмена проведения используют lifecycle Posting Engine; пометка имеет `TransactionSetDeletionMark`/`TransactionClearDeletionMark`.
 
