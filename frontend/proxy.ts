@@ -4,15 +4,16 @@ import { NextResponse, type NextRequest } from "next/server"
  * Content-Security-Policy with a fresh nonce for every page. Next.js reads the
  * nonce from the request's CSP header and stamps it on its own scripts; the
  * root layout gives it to the inline theme script. 'strict-dynamic' lets those
- * scripts load the chunks (and Monaco's loader) they need, while an injected
- * <script> without the nonce never runs.
+ * scripts load the chunks they need, while an injected <script> without the
+ * nonce never runs. All our scripts come from our own origin.
  */
 function contentSecurityPolicy(nonce: string): string {
   const dev = process.env.NODE_ENV === "development"
   return [
     // React's development build evaluates strings to rebuild call stacks.
     `script-src 'nonce-${nonce}' 'strict-dynamic' 'report-sample'${dev ? " 'unsafe-eval'" : ""}`,
-    // Monaco runs its language services in blob: workers.
+    // Turbopack starts a bundled worker (the code editor has them) from a blob:
+    // URL that imports the worker's chunks from our origin.
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",

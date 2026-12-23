@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useRef, useEffect } from "react"
+import { useCallback, useRef, useEffect, useState } from "react"
 import type { OnMount, Monaco } from "@monaco-editor/react"
 import type { editor, languages, IRange } from "monaco-editor"
 import { CodeEditor } from "@/components/shared/code-editor"
@@ -48,7 +48,8 @@ export function CelEditor({
   className,
 }: CelEditorProps) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
-  const monacoRef = useRef<Monaco | null>(null)
+  // State, not a ref: completions are registered once Monaco has loaded.
+  const [monaco, setMonaco] = useState<Monaco | null>(null)
   const disposablesRef = useRef<{ dispose(): void }[]>([])
 
   const registerCelLanguage = useCallback((monaco: Monaco) => {
@@ -111,9 +112,8 @@ export function CelEditor({
     })
   }, [])
 
-  // Register/update autocomplete when fields change
+  // Register autocomplete when Monaco loads, update it when fields change
   useEffect(() => {
-    const monaco = monacoRef.current
     if (!monaco) return
 
     // Dispose previous completions
@@ -123,6 +123,9 @@ export function CelEditor({
     const provider = monaco.languages.registerCompletionItemProvider("cel", {
       triggerCharacters: [".", " "],
       provideCompletionItems: (model: editor.ITextModel, position: { lineNumber: number; column: number }) => {
+        // Providers are global to the language: answer only for this editor.
+        if (model !== editorRef.current?.getModel()) return { suggestions: [] }
+
         const word = model.getWordUntilPosition(position)
         const range = {
           startLineNumber: position.lineNumber,
@@ -200,13 +203,13 @@ export function CelEditor({
       disposablesRef.current.forEach((d) => d.dispose())
       disposablesRef.current = []
     }
-  }, [fields])
+  }, [fields, monaco])
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor
-    monacoRef.current = monaco
 
     registerCelLanguage(monaco)
+    setMonaco(monaco)
 
     // Configure editor-level options
     editor.updateOptions({
