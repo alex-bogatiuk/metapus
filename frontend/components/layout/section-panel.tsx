@@ -17,6 +17,8 @@ export type { NavSection, NavSectionGroup, NavSectionItem } from "@/lib/navigati
 export interface ResolvedSectionItem {
   title: string
   url: string
+  /** URL prefixes of pages opened from this one */
+  covers?: string[]
   description?: string
   icon?: LucideIcon
 }
@@ -30,6 +32,11 @@ export interface ResolvedNavSection {
   title: string
   icon: LucideIcon
   groups: ResolvedSectionGroup[]
+}
+
+/** Whether the page on screen is the item's own or one opened from it. */
+export function isItemCurrent(item: Pick<ResolvedSectionItem, "url" | "covers">, path: string): boolean {
+  return [item.url, ...(item.covers ?? [])].some((url) => path.startsWith(url))
 }
 
 // ── Shared list ──────────────────────────────────────────────────────────
@@ -58,7 +65,7 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
           <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</h3>
           <ul className="flex flex-col gap-px">
             {group.items.map((item) => {
-              const isActive = currentPath.startsWith(item.url)
+              const isActive = isItemCurrent(item, currentPath)
               return (
                 <li key={item.url}>
                   <ClippedTextTooltip>
@@ -125,8 +132,10 @@ export function SectionPanel({
 }: SectionPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const { state: sidebarState } = useSidebar()
+  // The panel starts where the page's sheet does. A collapsed inset sidebar is wider than its
+  // icons: 1rem of padding around them, then the sheet's own 0.5rem margin (see SidebarInset).
   const panelLeft = sidebarState === "collapsed"
-    ? "var(--sidebar-width-icon, 3rem)"
+    ? "calc(var(--sidebar-width-icon, 3rem) + 1.5rem)"
     : "var(--sidebar-width, 14rem)"
 
   // Close on Escape

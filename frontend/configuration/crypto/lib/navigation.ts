@@ -1,7 +1,7 @@
 /**
- * The crypto-processing configuration's navigation: sidebar groups, system
- * links, command palette entries, and the route icons, labels and entity keys
- * the tabs need before metadata loads.
+ * The crypto-processing configuration's navigation: sidebar groups, command
+ * palette entries, and the route icons, labels and entity keys the tabs need
+ * before metadata loads.
  */
 import {
   ArrowDownToLine,
@@ -214,9 +214,13 @@ export function registerCryptoNavigation(): void {
           },
         ],
       },
-    ],
-    systemLinks: [
-      { title: "Криптосети", url: "/admin/crypto-networks", icon: Network, permission: "crypto_network:read" },
+      {
+        section: "Администрирование",
+        groups: [
+          { label: "Доступ", items: [{ entityKey: "admin-merchants", fallback: "Доступ к мерчантам", url: "/admin/merchants", permission: "merchant_users:read" }] },
+          { label: "Настройка", items: [{ entityKey: "admin-crypto-networks", fallback: "Криптосети", url: "/admin/crypto-networks", permission: "crypto_network:read" }] },
+        ],
+      },
     ],
     commands: [
       // Navigate
@@ -252,6 +256,7 @@ export function registerCryptoNavigation(): void {
       { id: "report:doc-journal", label: "Журнал документов", url: "/reports/document-journal", keywords: "журнал документов document journal", section: "report", permission: "report:document-journal:read" },
 
       // System
+      { id: "sys:merchants", label: "Доступ к мерчантам", url: "/admin/merchants", keywords: "мерчанты доступ пользователи роли владелец менеджер наблюдатель merchants", section: "system", permission: "merchant_users:read" },
       { id: "sys:crypto-networks", label: "Криптосети", url: "/admin/crypto-networks", keywords: "криптовалютные крипто сети настройки runtime rpc signer itrx circuits policy", section: "system", permission: "crypto_network:read" },
     ],
   })

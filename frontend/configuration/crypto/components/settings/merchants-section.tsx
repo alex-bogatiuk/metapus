@@ -10,43 +10,21 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
-import { Store, Search, ChevronRight, Users, ExternalLink } from "lucide-react"
+import { Store, Search, ChevronRight, Users } from "lucide-react"
 
-export function MerchantsSection() {
-  const router = useRouter()
-  return (
-    <div className="space-y-4">
-      <div className="rounded-lg border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-        Здесь вы можете управлять пользователями мерчантов — назначать доступ к платформе
-        и устанавливать роли (Владелец, Менеджер, Наблюдатель). Пользователи не имеют
-        доступа к данным других клиентов.
-      </div>
-      <MerchantAccessList action={
-        <Button variant="outline" size="sm" onClick={() => router.push("/admin/merchants")}>
-          <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
-          Открыть
-        </Button>
-      } />
-    </div>
-  )
-}
-
-export function MerchantAccessList({ action }: { action?: React.ReactNode }) {
+export function MerchantAccessList() {
   const [search, setSearch] = useState("")
   const query = useDebouncedValue(search.trim(), 250)
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="pl-9 h-8 text-sm"
-            placeholder="Поиск по названию или коду…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        {action}
+      <div className="relative">
+        <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          className="pl-9 h-8 text-sm"
+          placeholder="Поиск по названию или коду…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
       <MerchantPage key={query} search={query} />
     </div>

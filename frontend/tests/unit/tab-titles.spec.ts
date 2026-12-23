@@ -1,17 +1,16 @@
 import { test, expect } from "@playwright/test"
-import { Star } from "lucide-react"
 import { registerNavigation } from "../../lib/navigation"
 import { navigationTitleForUrl, newRecordMark, newRecordTitle, resolveTitleFromUrl } from "../../lib/tab-utils"
 import { useTabsStore } from "../../stores/useTabsStore"
 
-registerNavigation({ systemLinks: [{ title: "Пробная сеть", url: "/admin/probe-networks", icon: Star }] })
+registerNavigation({ sections: [{ section: "Администрирование", groups: [{ label: "Настройка", items: [{ entityKey: "admin-probe-networks", fallback: "Пробная сеть", url: "/admin/probe-networks" }] }] }] })
 
 test("a page the navigation names takes its label before metadata loads, not its section's", () => {
   expect(navigationTitleForUrl("/catalogs/integration-pools")).toBe("Пулы аккаунтов")
   expect(resolveTitleFromUrl("/catalogs/integration-pools")).toBe("Пулы аккаунтов")
   expect(resolveTitleFromUrl("/admin/probe-networks")).toBe("Пробная сеть")
   expect(resolveTitleFromUrl("/finance/exchange-rates")).toBe("Курсы валют")
-  expect(resolveTitleFromUrl("/admin")).toBe("Управление")
+  expect(resolveTitleFromUrl("/admin/users")).toBe("Пользователи и роли")
 })
 
 test("an entity item matches only its list route, and an unknown page keeps the section guess", () => {

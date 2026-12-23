@@ -4,7 +4,6 @@
  */
 import { registerPortalWorkspace } from "./lib/access"
 import { registerCryptoContracts } from "./lib/api/contracts"
-import { registerCryptoAdmin } from "./lib/admin"
 import { registerCryptoEntities } from "./lib/entity-overlays"
 import { registerCryptoLabels } from "./lib/labels"
 import { registerCryptoNavigation } from "./lib/navigation"
@@ -20,6 +19,5 @@ export function registerCryptoConfiguration(): void {
     registerCryptoSecurity()
     registerCryptoLabels()
     registerCryptoSettings()
-    registerCryptoAdmin()
     registerCryptoWidgets()
 }

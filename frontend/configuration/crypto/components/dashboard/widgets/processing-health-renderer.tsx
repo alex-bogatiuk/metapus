@@ -37,15 +37,15 @@ export default function Health({ config, isEditMode }: WidgetRenderProps<HealthC
   useCompactRows(networks.data && !networks.error && items.length === 0 ? (config.showWorkerStats ? 2 : 1) : null)
   const errorShare = stats?.total ? Math.min(100, (stats.error / stats.total) * 100) : 0
 
-  return <WidgetBody title="Состояние обработки" description="Сети и задачи воркера"
+  return <WidgetBody title="Состояние обработки" description="Сети и фоновые задания"
     loading={networks.loading} error={networks.error} retry={networks.refetch}
     action={!isEditMode && items.length ? <WidgetLink href="/admin/crypto-networks">Сети</WidgetLink> : undefined}
     flush={!!items.length}
     footer={config.showWorkerStats && <div className="flex w-full flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Link href="/admin/worker-jobs" className="font-medium text-foreground/80 hover:text-foreground hover:underline">Задачи за 24 часа</Link>
+        <Link href="/admin/worker-jobs" className="font-medium text-foreground/80 hover:text-foreground hover:underline">Задания за 24 часа</Link>
         {workers.error
-          ? <span>Нет данных о задачах · <button className="font-medium text-info hover:underline" onClick={workers.refetch}>Повторить</button></span>
+          ? <span>Нет данных о заданиях · <button className="font-medium text-info hover:underline" onClick={workers.refetch}>Повторить</button></span>
           : workers.loading ? <span>Загрузка…</span>
           : <span>Запуски: <b className="font-semibold text-foreground tabular-nums">{stats?.total ?? 0}</b> · Ошибки: <b className={cn("font-semibold tabular-nums", stats?.error ? "text-destructive" : "text-foreground")}>{stats?.error ?? 0}</b></span>}
       </div>

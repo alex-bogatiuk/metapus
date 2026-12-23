@@ -12,13 +12,15 @@ import {
   Bell,
   BookOpen,
   Building2,
+  Cloud,
   FileSignature,
   FileText,
   Gauge,
+  Info,
   KeyRound,
   Layers,
   LayoutDashboard,
-  ListChecks,
+  LayoutGrid,
   Plug,
   Printer,
   Rss,
@@ -60,6 +62,12 @@ export function getEntityIcon(entityType: string): LucideIcon {
   return entityIcons[entityType] ?? Star
 }
 
+/** Icon of a menu item with a URL: the one set for its key, otherwise that of the page it opens. */
+export function getNavItemIcon(key: string, url: string): LucideIcon {
+  const icon = getEntityIcon(key)
+  return icon === Star ? getRouteIcon(url) : icon
+}
+
 /** Pages that are not metadata entities; the longest matching prefix wins. */
 let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/finance/exchange-rates", TrendingUp],
@@ -70,10 +78,14 @@ let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/admin/maintenance", Gauge],
   ["/admin/print-templates", Printer],
   ["/admin/automation-rules", Workflow],
-  ["/admin/batch-modify", ListChecks],
   ["/admin/find-references", Search],
   ["/admin/marked-objects", Trash2],
+  ["/admin/users", Users],
   ["/admin/security-profiles", KeyRound],
+  ["/admin/access-matrix", LayoutGrid],
+  ["/admin/integrations", Plug],
+  ["/admin/tenants", Cloud],
+  ["/admin/about", Info],
   ["/admin", ShieldCheck],
   ["/settings", Settings],
   ["/notifications", Bell],

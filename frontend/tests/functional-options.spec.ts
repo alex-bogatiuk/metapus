@@ -267,7 +267,7 @@ for (const held of ["/meta/entities", "/options"]) {
     await expect(sectionPanel.getByRole("link", { name: "Контрагенты" })).toHaveCount(0)
     await sectionPanel.getByRole("button", { name: "Закрыть" }).click()
     const dialog = await palette(page)
-    await expect(dialog.getByRole("option", { name: "Настройки", exact: true })).toBeVisible()
+    await expect(dialog.getByRole("option", { name: "Настройки системы", exact: true })).toBeVisible()
     await expect(dialog.getByRole("option", { name: "Валюты", exact: true })).toHaveCount(0)
     await expect(dialog.getByRole("option", { name: "Создать контрагента" })).toHaveCount(0)
     server.release()

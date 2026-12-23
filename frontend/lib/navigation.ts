@@ -1,21 +1,22 @@
 // frontend/lib/navigation.ts
 /**
- * Navigation registry: the sidebar sections, the system links and the command
- * palette's static entries. The platform declares its own navigation here; a
- * configuration adds its parts with registerNavigation at start-up.
+ * Navigation registry: the sidebar sections and the command palette's static
+ * entries. The platform declares its own navigation here; a configuration adds
+ * its parts with registerNavigation at start-up.
+ *
+ * A page has one place in the menu:
+ *  - what concerns only the signed-in user is in the user menu;
+ *  - an action over data is a processing, listed in «Обработки»;
+ *  - who works in the system, how it works and what happens in it is in
+ *    «Администрирование».
  */
 
 import type { LucideIcon } from "lucide-react"
 import {
-  Activity,
   BarChart3,
   BookOpen,
   FileText,
-  Gauge,
   Plus,
-  Printer,
-  ScrollText,
-  Settings,
   ShieldCheck,
 } from "lucide-react"
 import { EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
@@ -29,6 +30,8 @@ export interface NavSectionItem {
   description?: string
   /** Explicit URL overrides entityKey resolution */
   url?: string
+  /** URL prefixes of pages opened from this one: they keep it marked as current */
+  covers?: string[]
   /** Permission the user needs to see the item */
   permission?: string
 }
@@ -42,14 +45,8 @@ export interface NavSection {
   title: string
   icon: LucideIcon
   groups: NavSectionGroup[]
-}
-
-/** A flat sidebar link (Настройки, Журнал событий, …). */
-export interface NavLink {
-  title: string
-  url: string
-  icon: LucideIcon
-  permission?: string
+  /** Stays below the sections configurations add */
+  last?: boolean
 }
 
 export interface CommandNavItem {
@@ -86,14 +83,11 @@ export interface NavSectionContribution {
 
 export interface NavigationContribution {
   sections?: NavSectionContribution[]
-  /** System links; one with `before` goes in front of the link with that URL. */
-  systemLinks?: (NavLink & { before?: string })[]
   commands?: CommandNavEntry[]
 }
 
 export interface Navigation {
   sections: NavSection[]
-  systemLinks: NavLink[]
   commands: CommandNavEntry[]
 }
 
@@ -136,14 +130,39 @@ const platformNavigation: Navigation = {
       icon: BarChart3,
       groups: [],
     },
-  ],
-  systemLinks: [
-    { title: "Настройки", url: "/settings", icon: Settings, permission: SYSTEM_ADMIN },
-    { title: "Управление", url: "/admin", icon: ShieldCheck, permission: SYSTEM_ADMIN },
-    { title: "Журнал событий", url: "/admin/event-log", icon: ScrollText, permission: EVENT_LOG_READ },
-    { title: "Задачи воркера", url: "/admin/worker-jobs", icon: Activity, permission: WORKER_JOB_READ },
-    { title: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, permission: SYSTEM_ADMIN },
-    { title: "Шаблоны печатных форм", url: "/admin/print-templates", icon: Printer, permission: SYSTEM_ADMIN },
+    {
+      title: "Администрирование",
+      icon: ShieldCheck,
+      last: true,
+      groups: [
+        {
+          label: "Доступ",
+          items: [
+            { entityKey: "admin-users", fallback: "Пользователи и роли", url: "/admin/users", permission: SYSTEM_ADMIN },
+            { entityKey: "admin-security-profiles", fallback: "Профили безопасности", url: "/admin/security-profiles", permission: SYSTEM_ADMIN },
+            { entityKey: "admin-access-matrix", fallback: "Матрица доступа", url: "/admin/access-matrix", permission: SYSTEM_ADMIN },
+          ],
+        },
+        {
+          label: "Настройка",
+          items: [
+            { entityKey: "admin-settings", fallback: "Настройки системы", url: "/settings", permission: SYSTEM_ADMIN },
+            { entityKey: "admin-integrations", fallback: "Интеграции и автоматизации", url: "/admin/integrations", covers: ["/admin/automation-rules"], permission: SYSTEM_ADMIN },
+            { entityKey: "admin-print-templates", fallback: "Шаблоны печатных форм", url: "/admin/print-templates", permission: SYSTEM_ADMIN },
+          ],
+        },
+        {
+          label: "Контроль",
+          items: [
+            { entityKey: "admin-event-log", fallback: "Журнал событий", url: "/admin/event-log", permission: EVENT_LOG_READ },
+            { entityKey: "admin-worker-jobs", fallback: "Фоновые задания", url: "/admin/worker-jobs", permission: WORKER_JOB_READ },
+            { entityKey: "admin-maintenance", fallback: "Диагностика и обслуживание", url: "/admin/maintenance", permission: SYSTEM_ADMIN },
+            { entityKey: "admin-tenants", fallback: "Тенанты", url: "/admin/tenants", permission: SYSTEM_ADMIN },
+            { entityKey: "admin-about", fallback: "О системе", url: "/admin/about", permission: SYSTEM_ADMIN },
+          ],
+        },
+      ],
+    },
   ],
   commands: [
     // Navigate
@@ -159,13 +178,18 @@ const platformNavigation: Navigation = {
     { id: "create:counterparty", label: "Создать контрагента", url: "/catalogs/counterparties/new", icon: Plus, keywords: "создать новый контрагент", section: "create" },
 
     // System
-    { id: "sys:settings", label: "Настройки", url: "/settings", keywords: "настройки системные settings system", section: "system", permission: SYSTEM_ADMIN },
-    { id: "sys:admin", label: "Управление", url: "/admin", keywords: "управление администрирование admin", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:users", label: "Пользователи и роли", url: "/admin/users", keywords: "пользователи роли права доступ управление администрирование users roles", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:security-profiles", label: "Профили безопасности", url: "/admin/security-profiles", keywords: "профили безопасности доступ rls fls cel ограничения security profiles", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:access-matrix", label: "Матрица доступа", url: "/admin/access-matrix", keywords: "матрица доступа права разрешения роли rbac access matrix", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:settings", label: "Настройки системы", url: "/settings", keywords: "настройки системные settings system", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:integrations", label: "Интеграции и автоматизации", url: "/admin/integrations", keywords: "интеграции автоматизация каналы доставки аккаунты integrations", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:automation-rules", label: "Правила автоматизации", url: "/admin/automation-rules", keywords: "автоматизация правила события уведомления расписание automation rules", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:event-log", label: "Журнал событий", url: "/admin/event-log", keywords: "журнал событий лог event log", section: "system", permission: EVENT_LOG_READ },
-    { id: "sys:worker-jobs", label: "Задачи воркера", url: "/admin/worker-jobs", keywords: "задачи воркер worker jobs фоновые background", section: "system", permission: WORKER_JOB_READ },
-    { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
-    { id: "sys:print-templates", label: "Шаблоны печатных форм", url: "/admin/print-templates", icon: Printer, keywords: "печать печатные формы шаблоны накладная счёт html pdf print templates", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:worker-jobs", label: "Фоновые задания", url: "/admin/worker-jobs", keywords: "фоновые задания задачи воркер worker jobs background", section: "system", permission: WORKER_JOB_READ },
+    { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:print-templates", label: "Шаблоны печатных форм", url: "/admin/print-templates", keywords: "печать печатные формы шаблоны накладная счёт html pdf print templates", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:tenants", label: "Тенанты", url: "/admin/tenants", keywords: "тенанты базы версии схем tenants", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:about", label: "О системе", url: "/admin/about", keywords: "о системе версия сборка about version", section: "system", permission: SYSTEM_ADMIN },
   ],
 }
 
@@ -203,17 +227,11 @@ function mergeSection(sections: NavSection[], contribution: NavSectionContributi
 export function getNavigation(): Navigation {
   if (cached) return cached
   const sections = platformNavigation.sections.map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, items: [...g.items] })) }))
-  const systemLinks = [...platformNavigation.systemLinks]
   const commands = [...platformNavigation.commands]
   for (const contribution of contributions) {
     for (const section of contribution.sections ?? []) mergeSection(sections, section)
-    for (const { before, ...link } of contribution.systemLinks ?? []) {
-      const anchor = before === undefined ? -1 : systemLinks.findIndex((l) => l.url === before)
-      if (anchor < 0) systemLinks.push(link)
-      else systemLinks.splice(anchor, 0, link)
-    }
     commands.push(...(contribution.commands ?? []))
   }
-  cached = { sections, systemLinks, commands }
+  cached = { sections, commands }
   return cached
 }

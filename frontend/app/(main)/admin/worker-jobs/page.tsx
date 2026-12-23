@@ -343,9 +343,9 @@ function WorkerJobsPageContent() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Задачи воркера</h1>
+          <h1 className="text-2xl font-bold">Фоновые задания</h1>
           <p className="text-sm text-muted-foreground">
-            Журнал выполнения фоновых задач (хранится 7 дней)
+            Журнал выполнения (хранится 7 дней)
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={handleRefresh} disabled={loading}>
@@ -361,10 +361,10 @@ function WorkerJobsPageContent() {
       <div className="flex flex-wrap items-center gap-2">
         <Select value={jobName || "all"} onValueChange={(v) => setJobName(v === "all" ? "" : v)}>
           <SelectTrigger className="w-[220px] h-9">
-            <SelectValue placeholder="Все задачи" />
+            <SelectValue placeholder="Все задания" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Все задачи</SelectItem>
+            <SelectItem value="all">Все задания</SelectItem>
             {KNOWN_JOB_NAMES.map((j) => (
               <SelectItem key={j.value} value={j.value}>
                 {j.label}
@@ -440,7 +440,7 @@ function WorkerJobsPageContent() {
             <TableRow>
               <TableHead className="w-[160px]">Начало</TableHead>
               <TableHead className="w-[90px]">Статус</TableHead>
-              <TableHead className="w-[180px]">Задача</TableHead>
+              <TableHead className="w-[180px]">Задание</TableHead>
               <TableHead className="w-[120px]">Категория</TableHead>
               <TableHead className="w-[90px]">Длит.</TableHead>
               <TableHead className="w-[80px]">Обраб.</TableHead>
@@ -461,8 +461,8 @@ function WorkerJobsPageContent() {
                     <FileSearch className="h-10 w-10 opacity-40" />
                     <p className="text-sm">
                       {hasAnyFilter
-                        ? "Нет задач по заданным фильтрам"
-                        : "Журнал задач пуст"}
+                        ? "Нет заданий по заданным фильтрам"
+                        : "Журнал заданий пуст"}
                     </p>
                     {hasAnyFilter && (
                       <Button variant="outline" size="sm" onClick={resetFilters}>
@@ -524,7 +524,7 @@ function WorkerJobsPageContent() {
 
 export default function WorkerJobsPage() {
   return (
-    <PermissionGate permission={WORKER_JOB_READ} subject="задачам воркера">
+    <PermissionGate permission={WORKER_JOB_READ} subject="фоновым заданиям">
       <WorkerJobsPageContent />
     </PermissionGate>
   )

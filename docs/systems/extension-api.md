@@ -256,16 +256,28 @@ Enter, Tab, ↑/↓ применяют число и переходят к со�
 | `registerWidget` (`lib/widget-registry`) | виджет дашборда со своей схемой настроек (`configSchema`) и редактором (`configEditor`) | `configuration/crypto/lib/widgets.tsx` |
 | `registerDefaultDashboard` (`lib/dashboard-layout`) | дашборд пользователя по умолчанию | там же |
 | `detailContent`, `renderField` в overlay сущности | панели под формой существующей записи и свои редакторы полей на generic-страницах `[routePrefix]/[id]` | `configuration/crypto/components/detail-panels.tsx` |
-| `registerNavigation` (`lib/navigation`) | группы разделов меню (в существующую группу или после указанной), системные ссылки, пункты палитры команд; у пункта может быть `permission` | `configuration/crypto/lib/navigation.ts` |
+| `registerNavigation` (`lib/navigation`) | группы разделов меню (в существующую группу или после указанной), пункты палитры команд; у пункта может быть `permission` ([куда его поместить](#место-пункта-в-меню)) | `configuration/crypto/lib/navigation.ts` |
 | `registerRouteEntities`, `registerIcons`, `registerRouteLabels` | ключ сущности, иконка и заголовок вкладки по URL до загрузки metadata | там же |
 | `registerWorkspace` (`lib/access`) | отдельный интерфейс для пользователей без доступа к ERP; `landingPath(user)` выбирает его после входа | `configuration/crypto/lib/access.ts` (портал) |
 | `createScopedClient(scope)` (`lib/api`) | клиент своей HTTP-области `/<scope>/v1` с общей сессией, проверкой контрактов и идемпотентностью | `configuration/crypto/lib/api/portal.ts` |
 | `registerSecurityDimension`, `registerProfilePreset`, `registerAffinityRule`, `registerResourceLabels` (`lib/security-registry`) | RLS-измерение с поиском значений, шаблоны профилей безопасности, подсказки ролей, названия ресурсов прав | `configuration/crypto/lib/security.ts` |
-| `registerSettingsPage` (`lib/settings-registry`), `registerAdminSection` (`lib/admin-registry`) | свои страницы в «Настройках» и разделы в «Управлении» | `configuration/crypto/lib/settings.tsx`, `lib/admin.ts` |
-| `registerStatusColors`, `registerWorkerJobs` | цвет статусов и фильтры журнала задач воркера | `configuration/crypto/lib/labels.ts` |
+| `registerSettingsPage` (`lib/settings-registry`) | свои страницы в «Настройках системы» | `configuration/crypto/lib/settings.tsx` |
+| `registerStatusColors`, `registerWorkerJobs` | цвет статусов и фильтры «Фоновых заданий» | `configuration/crypto/lib/labels.ts` |
 | собственный API-клиент | её эндпоинты; платформенный `@/lib/api` содержит только платформенные | `configuration/crypto/lib/api` (`cryptoApi`) |
 
 Регистрации выполняются при загрузке модуля `app/configuration.ts`, поэтому платформа читает реестры при рендере, а не при загрузке своих модулей. Хранилища конфигурации, сохраняемые в `localStorage`, называются с префиксом `SCOPED_STORAGE_PREFIX` (`metapus-scoped-`): платформа очищает их при смене пользователя, даже если модуль ещё не загружен.
+
+### Место пункта в меню
+
+У страницы одно место в меню:
+
+- **Меню пользователя** — то, что касается только его самого: уведомления, настройки профиля.
+- **«Обработки»** — действия над данными. Пункт появляется сам, когда [обработка](../METADATA.md#обработки) зарегистрирована.
+- **«Администрирование»** — кто работает в системе («Доступ»), как она работает («Настройка») и что в ней происходит («Контроль»).
+
+Страница администрирования — отдельный маршрут `/admin/...` в обёртке `components/shared/admin-page`, которая проверяет право и рисует заголовок. Конфигурация добавляет её через `registerNavigation` в раздел «Администрирование». Раздел виден, если пользователю доступен хотя бы один его пункт. Если с этой страницы открываются страницы с другим адресом, перечислите их префиксы в `covers`: пункт останется отмеченным. Палитра команд показывает любые страницы. Повтор страницы в меню находит тест `navigation-registry.spec.ts`.
+
+Горячие клавиши остаются внизу бокового меню, чтобы сочетание было на виду.
 
 Печатные формы декларативный документ объявляет вызовом `registry.Document[...](...).Print(builder, form...)`, документ со своим handler — через `v1.PrintFormsProvider` ([печатные формы](printing-system.md#2-подключение-к-документу)); администратор тенанта может заменить страницу формы своим шаблоном; типы областей команд (`command.Metadata.ScopeType`) и маршрутов контрактов — открытые идентификаторы, конфигурация добавляет свои (`merchant`, `portal`) без правок ядра. Состояние раскрытых секций интерфейса хранится в `interface.expandedSections` под ключом, который выбирает UI.
 

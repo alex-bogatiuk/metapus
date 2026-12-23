@@ -4,7 +4,7 @@ import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
 test.use({ viewport: { width: 390, height: 760 } })
 
 for (const { path, button } of [
-  { path: "/admin", button: "Создать пользователя" },
+  { path: "/admin/users", button: "Создать пользователя" },
   { path: "/admin/event-log", button: "Обновить" },
   { path: "/admin/worker-jobs", button: "Обновить" },
   { path: "/admin/marked-objects", button: "Удалить (0)" },

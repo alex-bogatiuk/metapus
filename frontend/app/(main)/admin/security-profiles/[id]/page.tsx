@@ -48,7 +48,7 @@ function SecurityProfilePageContent() {
               variant="ghost"
               size="icon"
               className="h-8 w-8"
-              onClick={() => router.push("/settings")}
+              onClick={() => router.push("/admin/security-profiles")}
             >
               <ArrowLeft className="h-4 w-4" />
             </Button>

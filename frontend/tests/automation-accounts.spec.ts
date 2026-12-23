@@ -44,8 +44,7 @@ async function setup(page: Page) {
     const common = commonAPIResponse(path, admin)
     return json(route, common ?? { items: [] })
   })
-  await page.goto("/admin", { waitUntil: "domcontentloaded" })
-  await page.getByRole("button", { name: /Интеграции и автоматизации/ }).click()
+  await page.goto("/admin/integrations", { waitUntil: "domcontentloaded" })
   return writes
 }
 

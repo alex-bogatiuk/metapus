@@ -25,8 +25,7 @@ test("offers to repeat only a channel delivery and explains why the others canno
     if (/\/system\/automation-(accounts|channels|rules)$/.test(path)) return json(route, [])
     return json(route, commonAPIResponse(path, admin) ?? { items: [] })
   })
-  await page.goto("/admin", { waitUntil: "domcontentloaded" })
-  await page.getByRole("button", { name: /Интеграции и автоматизации/ }).click()
+  await page.goto("/admin/integrations", { waitUntil: "domcontentloaded" })
   await page.getByRole("tab", { name: /Журнал/ }).click()
 
   const dialog = page.getByRole("dialog")

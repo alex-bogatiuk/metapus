@@ -54,6 +54,6 @@ test("a phone's menu has no shortcut list", async ({ page }) => {
   await page.getByRole("button", { name: /Меню/ }).first().click()
   await expect(page.getByRole("link", { name: "Главное" })).toBeVisible()
   await expect(page.getByRole("button", { name: /Горячие клавиши/ })).toHaveCount(0)
-  // This user sees no system pages: the group does not stay as a bare heading.
-  await expect(page.getByText("Система", { exact: true })).toHaveCount(0)
+  // This user may open no administration page: the section is not shown.
+  await expect(page.getByRole("button", { name: "Администрирование" })).toHaveCount(0)
 })

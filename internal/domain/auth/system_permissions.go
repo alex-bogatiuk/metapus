@@ -28,7 +28,7 @@ func SystemPermissions() []Permission {
 	return []Permission{
 		{Code: PermissionSystemAdmin, Name: "Администрирование системы", Resource: "system", Action: "admin"},
 		{Code: PermissionEventLogRead, Name: "Журнал событий: чтение", Resource: "event_log", Action: "read"},
-		{Code: PermissionWorkerJobRead, Name: "Задачи воркера: чтение", Resource: "worker_job", Action: "read"},
+		{Code: PermissionWorkerJobRead, Name: "Фоновые задания: чтение", Resource: "worker_job", Action: "read"},
 		{Code: PermissionClosedPeriodEdit, Name: "Изменение документов в закрытом периоде", Resource: "closed_period", Action: "edit"},
 	}
 }

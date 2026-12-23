@@ -62,7 +62,7 @@ const operationalErrorMessages: Record<string, string> = {
   VAULT_UNAVAILABLE:
     "Vault временно недоступен. Создание адресов продолжится автоматически.",
   VAULT_INVALID_RESPONSE:
-    "Vault вернул некорректные данные. Проверьте журнал задач воркера.",
+    "Vault вернул некорректные данные. Проверьте «Фоновые задания».",
   CHAIN_UNAVAILABLE:
     "RPC сети временно недоступен. Проверка кошельков повторится автоматически.",
   NETWORK_DRIVER_UNAVAILABLE:
@@ -72,7 +72,7 @@ const operationalErrorMessages: Record<string, string> = {
   WALLET_POOL_POLICY_INVALID:
     "Политика пула не соответствует возможностям установленного адаптера сети.",
   ACTIVATION_HELD:
-    "Активация кошельков приостановлена. Проверьте лимиты и журнал задач воркера.",
+    "Активация кошельков приостановлена. Проверьте лимиты и «Фоновые задания».",
 }
 
 function poolAlertTitle(state: WalletPoolState): string {
@@ -95,7 +95,7 @@ function poolAlertDescription(state: WalletPoolState): string {
   }
   const operationalMessage = policy.lastErrorCode
     ? operationalErrorMessages[policy.lastErrorCode] ??
-      "Проверьте журнал задач воркера и повторите создание адресов."
+      "Проверьте «Фоновые задания» и повторите создание адресов."
     : ""
   if (policy.leaseBlockedReason === "watcher_lag") {
     return "Наблюдатель сети отстаёт. Новые адреса не выдаются, пока checkpoint не догонит цепь. Sweep и выводы продолжаются."

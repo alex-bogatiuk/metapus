@@ -21,10 +21,11 @@ import { usePathname, useRouter } from "next/navigation"
 import { useMemo, useState } from "react"
 
 import { LogoIcon } from "@/components/icons/logo"
-import { getEntityIcon } from "@/lib/entity-icon"
+import { getEntityIcon, getNavItemIcon } from "@/lib/entity-icon"
 import {
   MobileSectionDrill,
   SectionPanel,
+  isItemCurrent,
   type ResolvedNavSection,
 } from "@/components/layout/section-panel"
 import { UnreadBadge, unreadLabel } from "@/components/layout/unread-badge"
@@ -80,7 +81,7 @@ const UserPreferencesDialog = dynamic(
 
 // ── Navigation structure ────────────────────────────────────────────────
 
-/** A flat navigation item (Главное, Журнал событий, etc.) */
+/** A flat navigation item (Главное) */
 interface NavItem {
   title: string
   url: string
@@ -99,7 +100,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const permissions = usePermissions()
   const navigation = getNavigation()
   const { sections: processingSections } = useProcessingNavigation()
-  const navBottom = navigation.systemLinks.filter((item) => !item.permission || permissions.has(item.permission))
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
   const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
@@ -116,6 +116,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   // permission; groups and sections left without items are not shown.
   const resolvedSections = useMemo(() => {
     return navigation.sections.concat(processingSections)
+      .sort((a, b) => Number(a.last ?? false) - Number(b.last ?? false))
       .map((section): ResolvedNavSection => ({
         title: section.title,
         icon: section.icon,
@@ -129,7 +130,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               ))) return []
               if (!allowed(item.permission ?? entityReadPermission(entity), permissions.has)) return []
               if (item.url) {
-                return [{ title: item.fallback, url: item.url, description: item.description, icon: getEntityIcon(item.entityKey) }]
+                return [{ title: item.fallback, url: item.url, covers: item.covers, description: item.description, icon: getNavItemIcon(item.entityKey, item.url) }]
               }
               if (!entity || entity.type === "register") return []
               const title = entity.presentation.plural
@@ -173,9 +174,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const isActive = (url: string) =>
     url === "/" ? pathname === "/" : pathname.startsWith(url)
 
-  /** Checks if any item URL in a resolved section matches the current path. */
+  /** Checks if any item of a resolved section leads to the current page. */
   const isSectionActive = (section: ResolvedNavSection) =>
-    section.groups.some((g) => g.items.some((item) => pathname.startsWith(item.url)))
+    section.groups.some((g) => g.items.some((item) => isItemCurrent(item, pathname)))
 
   /** Opens a tab (singleton) and navigates. */
   const handleNavClick = (
@@ -331,30 +332,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarGroup>
           )}
 
-          {/* ── System section (Журнал событий, Настройки, Горячие клавиши) ── */}
-          {(navBottom.length > 0 || !isMobile) && <SidebarGroup>
-            <SidebarGroupLabel>Система</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {navBottom.map((item) => (
-                  <SidebarMenuItem key={item.url}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isActive(item.url)}
-                      tooltip={item.title}
-                    >
-                      <a
-                        href={item.url}
-                        onClick={(e) => handleNavClick(e, item)}
-                      >
-                        <item.icon />
-                        <FadeText active={isActive(item.url)}>{item.title}</FadeText>
-                      </a>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-                {/* Keeps the keys that open the list of shortcuts in sight. A phone has no keyboard. */}
-                {!isMobile && (
+          {/* Keeps the keys that open the list of shortcuts in sight. A phone has no keyboard. */}
+          {!isMobile && (
+            <SidebarGroup className="mt-auto">
+              <SidebarGroupContent>
+                <SidebarMenu>
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       type="button"
@@ -369,10 +351,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       </kbd>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                )}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          )}
         </SidebarContent>
         )}</MobileSectionDrill>
 

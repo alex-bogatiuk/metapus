@@ -25,14 +25,10 @@ const sectionLabels: Record<string, string> = {
   company: "Компания",
   settings: "Настройки",
   notifications: "Уведомления",
-  admin: "Управление",
+  admin: "Администрирование",
   "security-profiles": "Профили безопасности",
-  "find-references": "Найти ссылки",
-  "marked-objects": "Удаление помеченных",
-  "batch-modify": "Групповое изменение",
-  "event-log": "Журнал событий",
-  maintenance: "Диагностика и обслуживание",
-  "print-templates": "Шаблоны печатных форм",
+  "find-references": "Поиск ссылок на объект",
+  "marked-objects": "Удаление помеченных объектов",
   "automation-rules": "Правила автоматизации",
   crm: "CRM",
   help: "Помощь",
@@ -93,15 +89,13 @@ function entityLabelForSegment(segment: string): string | undefined {
 }
 
 /**
- * The label the navigation gives a page: a system link, a palette entry or a
- * sidebar item with a URL, matched exactly. A sidebar entity item matches the
+ * The label the navigation gives a page: a palette entry or a sidebar item
+ * with a URL, matched exactly. A sidebar entity item matches the
  * list route its key spells (integration_pool → /catalogs/integration-pools),
  * so the label is known before metadata loads.
  */
 export function navigationTitleForUrl(pathname: string): string | undefined {
-  const { sections, systemLinks, commands } = getNavigation()
-  const link = systemLinks.find((l) => l.url === pathname)
-  if (link) return link.title
+  const { sections, commands } = getNavigation()
   const command = commands.find((c) => c.url === pathname && c.section !== "create")
   if (command) return command.label
   const [, area, segment, ...rest] = pathname.split("/")

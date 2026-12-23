@@ -96,9 +96,9 @@ function SettingsPageContent() {
       {/* Left sidebar — section navigation */}
       <div className="hidden w-64 shrink-0 border-r bg-muted/30 pb-4 md:block overflow-y-auto scrollbar-hide">
         <div className="px-4 py-4">
-          <h1 className="text-sm font-semibold text-foreground">Настройки</h1>
+          <h1 className="text-sm font-semibold text-foreground">Настройки системы</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Параметры системы
+            Общие для всех пользователей
           </p>
         </div>
 

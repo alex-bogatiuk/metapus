@@ -191,7 +191,7 @@ function MarkedObjectsPageContent() {
         (item: MarkedObject) => {
             const params = new URLSearchParams({ entityName: item.entityName, entityId: item.entityId })
             const url = `/admin/find-references?${params.toString()}`
-            openTab({ id: url, title: "Найти ссылки", url })
+            openTab({ id: url, title: "Поиск ссылок на объект", url })
             router.push(url)
         },
         [openTab, router],
