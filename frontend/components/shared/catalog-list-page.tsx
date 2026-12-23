@@ -5,13 +5,14 @@ import { useListCount } from "@/hooks/useListCount"
 import { ListCount } from "./list-count"
 import React, { useMemo, useCallback, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays } from "lucide-react"
+import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { usePermissions } from "@/hooks/use-permissions"
-import { allowed, entityCreatePermission, entityEntryRoute } from "@/lib/navigation-access"
+import { MASS_EDIT_LIMIT, MASS_EDIT_PERMISSION, MASS_EDIT_URL, selectForMassEdit } from "@/lib/mass-edit"
+import { allowed, entityCreatePermission, entityEntryRoute, entityUpdatePermission } from "@/lib/navigation-access"
 import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { DataToolbar } from "@/components/shared/data-toolbar"
@@ -127,6 +128,8 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   supportsFieldProjection?: boolean
   /** Extra public list-row keys always required by table renderers/commands/selection panel. */
   extraTableFields?: readonly string[]
+  /** True when the catalog opens fields for the bulk change of selected items. */
+  massEdit?: boolean
 }
 
 // ── Component ───────────────────────────────────────────────────────────
@@ -311,6 +314,23 @@ export function CatalogListPage<T extends { id: string }>({
   // Declared catalogs load items from a file (their import route exists).
   const canImport = !isDocumentMode && !!config.basePath && !!findHTTPContract("api", "POST", `${config.basePath}/import`)
   const [importOpen, setImportOpen] = useState(false)
+  const updatePermission = entityUpdatePermission(entity)
+  const canMassEdit = !!config.massEdit && optionAllowed && !!entity && !!updatePermission
+    && permissions.has(MASS_EDIT_PERMISSION) && permissions.has(updatePermission)
+  const massEditKey = canMassEdit ? entity.key : undefined
+  const openMassEdit = useCallback((ids: readonly string[], rows: (id: string) => T | undefined) => {
+    if (!massEditKey) return
+    if (ids.length === 0) {
+      toast.info("Отметьте в списке объекты, которые нужно изменить.")
+      return
+    }
+    if (ids.length > MASS_EDIT_LIMIT) {
+      toast.error(`За один раз можно изменить не более ${MASS_EDIT_LIMIT} объектов.`)
+      return
+    }
+    selectForMassEdit(massEditKey, ids.map((id) => ({ id, name: (rows(id) as { name?: string } | undefined)?.name ?? "" })))
+    router.push(MASS_EDIT_URL)
+  }, [massEditKey, router])
 
   // Build a batch-capable API adapter from basePath (generic — works for any document entity)
   const fetchList = config.fetcher
@@ -607,6 +627,12 @@ export function CatalogListPage<T extends { id: string }>({
             <ContextMenuShortcut>F2</ContextMenuShortcut>
           </ContextMenuItem>
         )}
+        {massEditKey && (
+          <ContextMenuItem onClick={() => openMassEdit(targets.map((t) => t.id), (id) => targets.find((t) => t.id === id))}>
+            <ListChecks className="mr-2 h-4 w-4" />
+            Изменить реквизиты…{isBatch ? ` (${targets.length})` : ""}
+          </ContextMenuItem>
+        )}
         {canDelete && (markableTargets.length > 0 || unmarkableTargets.length > 0) && <ContextMenuSeparator />}
         {markableTargets.length > 0 && (
           <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(targets, true)}>
@@ -624,7 +650,7 @@ export function CatalogListPage<T extends { id: string }>({
         )}
       </>
     )
-  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, handleToggleCatalogDeletionMark])
+  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, handleToggleCatalogDeletionMark, massEditKey, openMassEdit])
 
   // ── Resolve effective handlers (document mode auto-generated vs catalog mode vs custom override) ──
   const hasDocContextMenu = !!createHref || canDocCopy || canDocUpdate || canDocSetDeletionMark || canDocPost || canDocUnpost
@@ -835,6 +861,10 @@ export function CatalogListPage<T extends { id: string }>({
             onClick: toggleShowDeleted,
           },
           ...(canImport ? [{ label: "Загрузить из файла…", onClick: () => setImportOpen(true) }] : []),
+          ...(massEditKey ? [{
+            label: selectedIds.length > 0 ? `Изменить реквизиты… (${selectedIds.length})` : "Изменить реквизиты…",
+            onClick: () => openMassEdit(selectedIds, (id) => items.find((item) => item.id === id) ?? selectedRecords.get(id)),
+          }] : []),
         ]}
         onColumnChooserClick={hasColumnChooser ? () => setColumnChooserOpen(true) : undefined}
         onExportClick={config.basePath && canExportList ? handleExport : undefined}

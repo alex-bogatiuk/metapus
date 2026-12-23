@@ -4,8 +4,8 @@ import "testing"
 
 func TestCompatible(t *testing.T) {
 	t.Parallel()
-	if APIVersion != "13.0.0" {
-		t.Fatalf("APIVersion = %q, want 13.0.0", APIVersion)
+	if APIVersion != "13.1.0" {
+		t.Fatalf("APIVersion = %q, want 13.1.0", APIVersion)
 	}
 	tests := []struct {
 		give string
@@ -14,7 +14,8 @@ func TestCompatible(t *testing.T) {
 		{"13.0.0", true},
 		{"v13.0.0", true},
 		{"13.0.1", true},
-		{"13.1.0", false},
+		{"13.1.0", true},
+		{"13.2.0", false},
 		{"12.0.0", false},
 		{"12.3.0", false},
 		{"14.0.0", false},

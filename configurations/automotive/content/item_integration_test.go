@@ -55,6 +55,13 @@ func TestAnAutomotiveItemIsFoundByItsNormalizedArticle(t *testing.T) {
 	require.Equal(t, 200, status, updated)
 	require.Equal(t, "0986494525", updated["normalizedArticle"], "the write hook keeps it on update")
 
+	status, preview := call("POST", "/processings/change_catalog/commands/run/preview",
+		`{"catalog":"item","items":[{"id":"`+filter["id"].(string)+`"}],"fields":[{"field":"brand","value":"Filtron"}]}`)
+	require.Equal(t, 200, status, preview)
+	row := preview["data"].(map[string]any)["rows"].([]any)[0].(map[string]any)
+	require.Equal(t, "change", row["state"], "the add-on's brand is open for bulk change")
+	require.Equal(t, "MANN-FILTER", row["old"].([]any)[0].(map[string]any)["value"])
+
 	found := func(search string) []string {
 		status, list := call("GET", "/catalog/items?limit=10&search="+url.QueryEscape(search), "")
 		require.Equal(t, 200, status, list)
@@ -123,6 +130,7 @@ func serveItems(t *testing.T, db *sdktest.Tenant) func(method, path, body string
 				catalog.Build(v1.CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop()}), catalog.Permission())
 		}
 	}
+	v1.RegisterProcessingRoutes(router.Group(""), reg, nil, nil)
 	return func(method, path, body string) (int, map[string]any) {
 		t.Helper()
 		rec := httptest.NewRecorder()

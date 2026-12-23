@@ -254,7 +254,7 @@ interface ParentPicker {
     exclude?: string
 }
 
-const FOLDERS_ONLY: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
+export const FOLDERS_ONLY: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
 
 export function fieldToInput(
     field: FieldDef,

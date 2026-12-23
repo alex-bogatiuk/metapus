@@ -66,6 +66,7 @@ func counterpartyRegistration() v1.CatalogRegistration {
 		Singular: "Контрагент", Plural: "Контрагенты", NewLabel: "Новый контрагент", Genitive: "контрагента",
 	}).
 		References("supplier", "customer").
+		MassEdit("parentId", "type").
 		Search(platform.SearchFields{SearchCols: []string{"name", "code", "inn", "phone", "email"}, TitleCol: "name", SubtitleCol: "code"}).
 		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*counterparty.Counterparty] {
 			return counterparty.NewService(catalog_repo.NewCounterpartyRepo(), deps.Numerator).CatalogService
@@ -93,5 +94,5 @@ func organizationRegistration() v1.CatalogRegistration {
 func contractRegistration() v1.CatalogRegistration {
 	return v1.Catalog[contract.Contract](metadata.Presentation{
 		Singular: "Договор", Plural: "Договоры", NewLabel: "Новый договор", Genitive: "договора",
-	})
+	}).MassEdit("validTo", "paymentTermDays")
 }

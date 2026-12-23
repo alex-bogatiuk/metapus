@@ -24,6 +24,12 @@ export function entityCreatePermission(entity: EntityMeta | undefined): string |
   return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":create" : read
 }
 
+/** The permission that changes the entity's records; undefined while its read permission is unknown. */
+export function entityUpdatePermission(entity: EntityMeta | undefined): string | undefined {
+  const read = entityReadPermission(entity)
+  return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":update" : undefined
+}
+
 /** The permission that posts the document; undefined while its read permission is unknown. */
 export function entityPostPermission(entity: EntityMeta | undefined): string | undefined {
   const read = entityReadPermission(entity)

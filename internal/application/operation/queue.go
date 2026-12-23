@@ -172,6 +172,16 @@ func (q *Queue[P, R]) Get(ctx context.Context, uid id.ID) (State[R], error) {
 	return job.State(), nil
 }
 
+// Options returns what the operation was submitted with.
+func (q *Queue[P, R]) Options(ctx context.Context, uid id.ID) (P, error) {
+	job, err := q.accessible(ctx, uid, Inspect)
+	if err != nil {
+		var zero P
+		return zero, err
+	}
+	return job.Options, nil
+}
+
 // Errors pages through the safe error sample for a failed operation.
 func (q *Queue[P, R]) Errors(ctx context.Context, uid id.ID, after, limit int) ([]RowError, error) {
 	if after < 0 || limit < 1 || limit > 1000 {

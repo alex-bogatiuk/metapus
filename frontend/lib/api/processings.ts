@@ -24,6 +24,8 @@ export const processingsApi = {
     jobs: (key: string, offset: number, limit: number) =>
         apiFetch<Wire.ProcessingJobsResponse>(`${item(key)}/jobs?offset=${offset}&limit=${limit}`),
     status: (key: string, name: string, id: string) => apiFetch<Wire.ProcessingJobResponse>(job(key, name, id)),
+    parameters: (key: string, name: string, id: string) =>
+        apiFetch<Wire.ProcessingJobParametersResponse>(`${job(key, name, id)}/parameters`),
     errors: (key: string, name: string, id: string, after: number) =>
         apiFetch<Wire.ProcessingErrorsResponse>(`${job(key, name, id)}/errors?after=${after}&limit=100`),
     cancel: (key: string, name: string, id: string) =>

@@ -6,11 +6,13 @@ import Link from "next/link"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { fieldToInput } from "@/components/shared/auto-form"
+import { MassEditForm } from "@/components/shared/mass-edit-form"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { useTabState } from "@/hooks/useTabState"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
-import { processingForm, type ProcessingFormProps } from "@/lib/processing-forms"
+import { processingForm, processingValuesKey, type ProcessingFormProps } from "@/lib/processing-forms"
+import { MASS_EDIT_KEY } from "@/lib/mass-edit"
 import { withFieldDefaults } from "@/lib/field-defaults"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
@@ -23,7 +25,6 @@ import { ResultPage } from "./result-page"
 
 type Outcome = { error: string } | { preview: boolean; result: ProcessingResultResponse }
 
-const valuesKey = createTabStateKey<JsonObject>("processing.values")
 const outcomeKey = createTabStateKey<Outcome | null>("processing.outcome")
 /** Identifies the request in progress: a tab closed meanwhile takes no answer. */
 const requestKey = createTabStateKey<symbol | null>("processing.request")
@@ -95,20 +96,20 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
     const job = search.get("job")
     const command = meta.commands.find(c => c.key === search.get("command") && isBackground(c))
     const tabId = usePathname()
-    const [values, setValues] = useTabState(valuesKey, withFieldDefaults({}, meta.fields))
+    const [values, setValues] = useTabState(processingValuesKey, withFieldDefaults({}, meta.fields))
     const [outcome, setOutcome] = useTabState(outcomeKey, null)
     const [request, setRequest] = useTabState(requestKey, null)
     const pending = request !== null
     const output = outcome && "result" in outcome ? outcome : undefined
-    const Form = processingForm(meta.key) ?? StandardForm
-    const execute = async (name: string, preview = false) => {
+    const Form = processingForm(meta.key) ?? (meta.key === MASS_EDIT_KEY ? MassEditForm : StandardForm)
+    const execute = async (name: string, preview = false, input = values) => {
         if (pending || !meta.commands.some(c => c.key === name && (!preview || c.preview))) return
         const own = Symbol(name)
         const current = () => useTabStateStore.getState().get(tabId, requestKey) === own
         setRequest(own)
         setOutcome(null)
         try {
-            const params = parameters(meta, values)
+            const params = parameters(meta, input)
             if (preview) {
                 const result = await processingsApi.preview(meta.key, name, params)
                 if (current()) setOutcome({ preview, result })

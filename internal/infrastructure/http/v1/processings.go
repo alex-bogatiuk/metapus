@@ -92,6 +92,7 @@ func RegisterProcessingRoutes(group *gin.RouterGroup, r *FactoryRegistry, checke
 	jobs := actions.Group("/jobs/:id")
 	jobs.GET("", h.job("get"))
 	jobs.GET("/errors", h.job("errors"))
+	jobs.GET("/parameters", h.job("parameters"))
 	jobs.POST("/cancel", h.job("cancel"))
 }
 
@@ -241,6 +242,13 @@ func (h processingHTTP) job(action string) gin.HandlerFunc {
 				return
 			}
 			c.JSON(http.StatusOK, rows)
+		case "parameters":
+			params, err := q.Options(ctx, uid)
+			if err != nil {
+				processingError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, params)
 		case "cancel":
 			if err := q.Cancel(ctx, uid); err != nil {
 				processingError(c, err)

@@ -165,6 +165,7 @@ export const httpRoutes = [
   { scope: "api", method: "POST", path: "/processings/:key/commands/:command/run", request: Wire.ProcessingParametersRequestSchema, requestFields: null, response: Wire.ProcessingRunResponseSchema },
   { scope: "api", method: "GET", path: "/processings/:key/commands/:command/jobs/:id", request: null, requestFields: null, response: Wire.ProcessingJobResponseSchema },
   { scope: "api", method: "GET", path: "/processings/:key/commands/:command/jobs/:id/errors", request: null, requestFields: null, response: Wire.ProcessingErrorsResponseSchema },
+  { scope: "api", method: "GET", path: "/processings/:key/commands/:command/jobs/:id/parameters", request: null, requestFields: null, response: Wire.ProcessingJobParametersResponseSchema },
   { scope: "api", method: "POST", path: "/processings/:key/commands/:command/jobs/:id/cancel", request: null, requestFields: null, response: null },
   { scope: "api", method: "GET", path: "/catalog/counterparties/tree", request: null, requestFields: null, response: Wire.CounterpartyTreeResponseSchema },
   { scope: "api", method: "GET", path: "/catalog/counterparties", request: null, requestFields: null, response: Wire.CounterpartyCursorResponseSchema },

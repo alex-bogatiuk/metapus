@@ -64,6 +64,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, cash...), allow(_read, bank...),
 		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register),
 		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
+		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
 		allow(_read, goods...), allow(_edit, vat_rate.Definition), allow(_edit, money...),
@@ -78,6 +79,7 @@ func registerRoles(reg *registry.Registry) {
 		Grants: slices.Concat(
 			allow(_read, goods...), parties, allow(_read, customer_order.Definition), allow(_process, invoices...),
 			readRegisters(stock.Register, customer_orders.Register), readReports(StockBalancesReport, CustomerOrdersReport),
+			[]string{"processing:print_labels:run"},
 		),
 	})
 	registry.DeclareRole(reg, registry.Role{

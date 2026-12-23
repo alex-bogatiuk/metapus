@@ -75,6 +75,8 @@ export interface MetadataField {
     referenceType?: string
     /** When true, the field stays on the form but is omitted from list choosers. */
     listHidden?: boolean
+    /** The field may be changed for many selected items at once. */
+    massEdit?: boolean
 }
 
 // ── Auto-generated column definition ────────────────────────────────────

@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -88,6 +90,14 @@ func TestPrintLabels(t *testing.T) {
 		"template":       {show(clerk, 400, "poster", nil, line(f.oil, 1)), "Шаблон"},
 	} {
 		t.Run(name, func(t *testing.T) { require.Contains(t, tt.answer["message"], tt.want) })
+	}
+
+	// The manager and the storekeeper print tags with what their roles give.
+	for role, status := range map[string]int{
+		registry.RoleManager: http.StatusOK, content.RoleStorekeeper: http.StatusOK,
+		registry.RoleAccountant: http.StatusForbidden, content.RoleCashier: http.StatusForbidden, registry.RoleUser: http.StatusForbidden,
+	} {
+		show(f.roleUser(t, role), status, "price_tag", &retail, line(f.oil, 1))
 	}
 
 	// The right to print opens neither the items nor the prices.

@@ -1637,6 +1637,7 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "listHidden": z.boolean().optional(),
   "widget": z.string().optional(),
   "group": z.string().optional(),
+  "massEdit": z.boolean().optional(),
   "policyKey": z.string().optional(),
 }))
 
@@ -1917,6 +1918,8 @@ export const ProcessingCommandInfoSchema: z.ZodType<Wire.ProcessingCommandInfo> 
 }))
 
 export const ProcessingErrorsResponseSchema: z.ZodType<Wire.ProcessingErrorsResponse> = z.lazy(() => z.array(OperationRowErrorSchema))
+
+export const ProcessingJobParametersResponseSchema: z.ZodType<Wire.ProcessingJobParametersResponse> = z.lazy(() => jsonValueSchema)
 
 export const ProcessingJobResponseSchema: z.ZodType<Wire.ProcessingJobResponse> = z.lazy(() => z.object({
   "id": z.string(),

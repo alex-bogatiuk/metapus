@@ -301,6 +301,10 @@ type FieldDef struct {
 	// its automatic layout. Set via meta:"group:<title>".
 	Group string `json:"group,omitempty"`
 
+	// MassEdit marks a catalog field the registration opened for the bulk
+	// change of selected items.
+	MassEdit bool `json:"massEdit,omitzero"`
+
 	// Extension is set for fields stored outside the entity's own table.
 	Extension *ExtensionColumn `json:"-"`
 

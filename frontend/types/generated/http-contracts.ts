@@ -1633,6 +1633,7 @@ export type MetadataFieldDef = {
   "listHidden"?: boolean
   "widget"?: string
   "group"?: string
+  "massEdit"?: boolean
   "policyKey"?: string
 }
 
@@ -1913,6 +1914,8 @@ export type ProcessingCommandInfo = {
 }
 
 export type ProcessingErrorsResponse = Array<OperationRowError>
+
+export type ProcessingJobParametersResponse = JsonValue
 
 export type ProcessingJobResponse = {
   "id": string

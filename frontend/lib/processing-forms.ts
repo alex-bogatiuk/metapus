@@ -2,13 +2,18 @@ import type { ComponentType } from "react"
 import type { ProcessingMetadata } from "@/lib/api/processings"
 import type { JsonObject } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
+import { createTabStateKey } from "@/stores/useTabStateStore"
+
+/** The parameters a processing's tab holds. */
+export const processingValuesKey = createTabStateKey<JsonObject>("processing.values")
 
 export interface ProcessingFormProps {
     meta: ProcessingMetadata
     values: JsonObject
     onChange: (values: JsonObject) => void
     disabled: boolean
-    execute: (command: string, preview?: boolean) => Promise<void>
+    /** Runs the command with the form's values, or with `params` where the form sends other ones. */
+    execute: (command: string, preview?: boolean, params?: JsonObject) => Promise<void>
     result?: ProcessingResultResponse
 }
 

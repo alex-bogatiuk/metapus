@@ -115,6 +115,7 @@ func ResolvePoints(reg *FactoryRegistry) {
 	if reg.declarationsClosed {
 		panic("points: resolution did not complete")
 	}
+	reg.registerMassEdit()
 	reg.declarationsClosed = true
 	reg.checkCatalogOwnership()
 	keys := slices.Sorted(maps.Keys(reg.points))

@@ -45,7 +45,8 @@ import (
 
 // ContractExtension adds sales pricing to the platform's contracts.
 var ContractExtension = registry.Extend[contract.Contract, contract_trade.ContractTrade](Name, "Продажи").
-	OnWrite(contract_trade.BeforeWrite(price_type_repo.Reader{}, contract_trade_repo.Reader{}))
+	OnWrite(contract_trade.BeforeWrite(price_type_repo.Reader{}, contract_trade_repo.Reader{})).
+	MassEdit("priceTypeId")
 
 func register(reg *registry.Registry) {
 	registerMoney(reg)
@@ -68,7 +69,7 @@ func register(reg *registry.Registry) {
 	}))
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
-	}))
+	}).MassEdit("parentId", "manufacturer", "vatRateId"))
 	reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 		Singular: "Склад", Plural: "Склады", NewLabel: "Новый склад", Genitive: "склад",
 	}))

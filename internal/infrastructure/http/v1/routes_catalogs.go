@@ -86,6 +86,7 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		metadata.MustBindParts(&def, identity)
 		metadata.BindCode(&def, identity)
 		metadata.BindHierarchy(&def, identity)
+		markMassEdit(&def, factory)
 		def.Key = identity.Key
 		def.Option = entityOptionKey(factory)
 		def.ReadPermission = identity.Permission() + ":read"

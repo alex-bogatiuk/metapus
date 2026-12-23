@@ -17,6 +17,7 @@ func processingContracts() []Contract {
 		Response[[]operation.RowError]("ProcessingErrorsResponse"),
 		Response[processing.Job]("ProcessingJobResponse"),
 		Response[[]processing.JobSummary]("ProcessingJobsResponse"),
+		Response[json.RawMessage]("ProcessingJobParametersResponse"),
 	}
 }
 
@@ -31,6 +32,7 @@ func processingRoutes() []RouteContract {
 		{Scope: "api", Method: "POST", Path: cmd + "/run", Request: "ProcessingParametersRequest", Response: "ProcessingRunResponse"},
 		{Scope: "api", Method: "GET", Path: cmd + "/jobs/:id", Response: "ProcessingJobResponse"},
 		{Scope: "api", Method: "GET", Path: cmd + "/jobs/:id/errors", Response: "ProcessingErrorsResponse"},
+		{Scope: "api", Method: "GET", Path: cmd + "/jobs/:id/parameters", Response: "ProcessingJobParametersResponse"},
 		{Scope: "api", Method: "POST", Path: cmd + "/jobs/:id/cancel"},
 	}
 }

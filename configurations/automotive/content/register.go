@@ -19,7 +19,8 @@ const Group = "Автобизнес"
 // the normalized article, kept by the write hook and searched by the list.
 var ItemExtension = registry.Extend[item.Item, item_automotive.ItemAutomotive](Name, Group).
 	OnWrite(item_automotive.BeforeWrite).
-	Search("normalized_article", item_automotive.NormalizeArticle)
+	Search("normalized_article", item_automotive.NormalizeArticle).
+	MassEdit("brand")
 
 // CustomerOrderExtension is the add-on's extension of the base's customer
 // orders: the VIN and the mileage of the car the parts are for; the order

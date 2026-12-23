@@ -57,6 +57,7 @@ type AutoCatalog[T entity.DefinitionProvider, PT catalogModel[T]] struct {
 	references   []string
 	search       *platform.SearchFields
 	responseName string
+	massEdit     []string // json names of the fields open for bulk change
 }
 
 // Catalog declares a catalog from its model T, which embeds entity.Catalog
@@ -183,7 +184,8 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 			}
 		}
 	}
-	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run}
+	editor := catalogMassEditor[T, PT]{importer: im, open: r.massEditFields(), resolve: resolveRefs, project: mapWithRefs}
+	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run, editor: editor}
 }
 
 // autoDocumentCapabilities is the generic surface of a declared document.

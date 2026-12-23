@@ -50,10 +50,13 @@ type CatalogImportHandler interface {
 type importCatalogHandler[PT entity.CatalogEntity, C, U any] struct {
 	*handlers.CatalogHandler[PT, C, U]
 	preview, run gin.HandlerFunc
+	editor       massEditor
 }
 
 func (h importCatalogHandler[PT, C, U]) ImportPreview(c *gin.Context) { h.preview(c) }
 func (h importCatalogHandler[PT, C, U]) Import(c *gin.Context)        { h.run(c) }
+
+func (h importCatalogHandler[PT, C, U]) massEditor() massEditor { return h.editor }
 
 func (h importCatalogHandler[PT, C, U]) BindCatalogOwnership(port domain.OwnedCatalogs, hasChildren, _ bool) {
 	// The derived request shapes already check the required owner field.
@@ -63,6 +66,7 @@ func (h importCatalogHandler[PT, C, U]) BindCatalogOwnership(port domain.OwnedCa
 // importField is a field of the create request a column may fill.
 type importField struct {
 	name, label string
+	column      string // the column field policies check
 	field       reflect.StructField
 	required    bool
 	refKey      string // entity key of the referenced catalog, "" for none
@@ -102,6 +106,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 		}
 		field := importField{name: name, label: name, field: f, required: strings.Contains(f.Tag.Get("binding"), "required")}
 		if original, ok := model.FieldByName(f.Name); ok {
+			field.column, _, _ = strings.Cut(original.Tag.Get("db"), ",")
 			if label := autoMetaValue(original, "label"); label != "" {
 				field.label = label
 			}
@@ -109,6 +114,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 				field.refKey, field.refTable = key, known[key].Table
 			}
 		} else if ext, ok := extensionFields[f.Name]; ok {
+			field.column = ext.column
 			if label := autoMetaValue(ext.field, "label"); label != "" {
 				field.label = label
 			}
@@ -415,14 +421,7 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 			return false, apperror.NewConcurrentModification(im.def.Key, *existingID).WithDetail("field", "code")
 		}
 	}
-	stored := reflect.ValueOf(existing).Elem()
-	req := reflect.New(im.shape.update).Elem()
-	for i := range req.NumField() {
-		f := req.Type().Field(i)
-		if from := stored.FieldByName(f.Name); from.IsValid() && from.Type().AssignableTo(f.Type) {
-			req.Field(i).Set(from)
-		}
-	}
+	req := im.updateRequest(existing)
 	for name, value := range values {
 		req.FieldByName(name).Set(value)
 	}
@@ -434,6 +433,19 @@ func (im *importer[T, PT]) importRow(ctx context.Context, row importing.Row, col
 		return false, err
 	}
 	return false, nil
+}
+
+// updateRequest is an update request that keeps every field of the item.
+func (im *importer[T, PT]) updateRequest(existing PT) reflect.Value {
+	stored := reflect.ValueOf(existing).Elem()
+	req := reflect.New(im.shape.update).Elem()
+	for i := range req.NumField() {
+		f := req.Type().Field(i)
+		if from := stored.FieldByName(f.Name); from.IsValid() && from.Type().AssignableTo(f.Type) {
+			req.Field(i).Set(from)
+		}
+	}
+	return req
 }
 
 // importValueError carries a message produced locally while interpreting a
@@ -757,17 +769,25 @@ func lookupByCode(ctx context.Context, def entity.Definition, owner id.ID, code 
 // rowMessage is what the user reads of a row's failure: the business
 // message, or a field rule broken.
 func rowMessage(err error) string {
+	if message, ok := publicRowMessage(err); ok {
+		return message
+	}
+	return "строка не записана"
+}
+
+// publicRowMessage is the part of a failure the user may read, if any.
+func publicRowMessage(err error) (string, bool) {
 	var invalid validator.ValidationErrors
 	if errors.As(err, &invalid) && len(invalid) > 0 {
 		if invalid[0].Tag() == "required" {
-			return "обязательное поле не заполнено"
+			return "обязательное поле не заполнено", true
 		}
-		return fmt.Sprintf("значение не проходит правило «%s»", invalid[0].Tag())
+		return fmt.Sprintf("значение не проходит правило «%s»", invalid[0].Tag()), true
 	}
 	if appErr, ok := apperror.PublicRowError(err); ok {
-		return appErr.Message
+		return appErr.Message, true
 	}
-	return "строка не записана"
+	return "", false
 }
 
 // columnOf is the column of the field a validation failure names.

@@ -441,6 +441,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 views,
                 supportsFieldProjection,
                 extraTableFields,
+                massEdit: !isDocument && !!metaFields?.some(field => field.massEdit && !disabledFields?.includes(field.name)),
             }}
         />
     )

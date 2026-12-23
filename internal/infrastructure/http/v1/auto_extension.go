@@ -66,6 +66,7 @@ type extensionSpec struct {
 	added       *entity.Part // add-on-owned part
 	line        autoPart
 	targetModel reflect.Type
+	massEdit    []string // json names of the fields open for bulk change
 }
 
 // extensionField is one field of an extension.

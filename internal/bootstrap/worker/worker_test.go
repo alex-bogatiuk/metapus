@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,13 +40,13 @@ func TestWorkerJobsSplitTheComponents(t *testing.T) {
 		}
 		return out
 	}
-	if got := names(JobsConfiguration); len(got) != 1 || got[0] != "crypto_processing" {
+	if got := names(JobsConfiguration); !slices.Equal(got, []string{"processing.change_catalog.run", "crypto_processing"}) {
 		t.Fatalf("configuration only: %v", got)
 	}
 	if got := names(JobsPlatform); len(got) != 1 || got[0] != "register-import" {
 		t.Fatalf("platform only: %v", got)
 	}
-	if got := names(JobsAll); len(got) != 2 {
+	if got := names(JobsAll); len(got) != 3 {
 		t.Fatalf("everything: %v", got)
 	}
 }

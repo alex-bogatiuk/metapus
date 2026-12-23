@@ -28,6 +28,7 @@ func TestAddsNothingToThePlatform(t *testing.T) {
 	t.Parallel()
 	platform := v1.NewFactoryRegistry()
 	platformcontent.Register(platform, platformcontent.Integrations{})
+	v1.ResolvePoints(platform)
 	require.NotEmpty(t, platform.Catalogs())
 
 	reg := configuration.Compose(none.New())

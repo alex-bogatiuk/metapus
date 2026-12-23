@@ -4,6 +4,8 @@ import { useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
+import { MassEditOutcomes } from "@/components/shared/mass-edit-form"
+import { MASS_EDIT_KEY } from "@/lib/mass-edit"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
 import { isActiveJob, jobStatusLabel } from "@/lib/processing-jobs"
 import type { ProcessingCommandInfo } from "@/types/generated/http-contracts"
@@ -54,12 +56,15 @@ export function JobPanel(props: JobProps) {
     return (
         <section className="space-y-4 rounded-lg border p-4">
             <h2 className="font-medium" role="status">{command.label} — {jobStatusLabel(status)}</h2>
-            {progress.phase && progress.phase !== status && <p>{progress.phase}</p>}
+            {/* A phase the processing names itself; the queue's own ones are the status above. */}
+            {progress.phase && jobStatusLabel(progress.phase) === progress.phase && <p>{progress.phase}</p>}
             {progress.bytesRead > 0 && <p className="text-sm">Прочитано байт {progress.bytesRead}</p>}
             <p className="text-sm">Строк обработано {progress.rows} · Применено {progress.applied} · Ошибок {progress.errorCount}</p>
-            {command.mode === "batched" && <p>При отмене уже применённые изменения сохранятся.</p>}
+            {command.mode === "batched" && isActiveJob(status) && <p>При отмене уже применённые изменения сохранятся.</p>}
             {data.errorMessage && <p role="alert" className="text-destructive">{data.errorMessage}</p>}
-            {progress.errorCount > 0 && <JobErrors {...props} count={progress.errorCount} />}
+            {meta.key === MASS_EDIT_KEY
+                ? <MassEditOutcomes meta={meta} command={command} job={data} />
+                : progress.errorCount > 0 && <JobErrors {...props} count={progress.errorCount} />}
             {result.message && <p>{result.message}</p>}
             {result.page && <ResultPage html={result.page} />}
             {result.data !== undefined && <pre className="overflow-auto text-xs">{JSON.stringify(result.data, null, 2)}</pre>}
