@@ -57,6 +57,43 @@ func TestSDKConfigurationsUseOnlyThePublicAPI(t *testing.T) {
 	}
 }
 
+// TestExtensionsUseOnlyThePublicAPI: client modules are built on pkg/sdk alone,
+// and so are the modules the scaffold starts them from. A client's module then
+// survives a change of the platform that keeps its public API, and may move to
+// a repository of its own.
+func TestExtensionsUseOnlyThePublicAPI(t *testing.T) {
+	t.Parallel()
+	repoRoot := repositoryRoot(t)
+	const own = "github.com/alex-bogatiuk/metapus/"
+	imported := regexp.MustCompile(`"` + regexp.QuoteMeta(own) + `([^"]+)"`)
+	var files []string
+	for root, ext := range map[string]string{"extensions": ".go", filepath.Join("cmd", "scaffold", "templates"): ".go.tmpl"} {
+		before := len(files)
+		require.NoError(t, filepath.WalkDir(filepath.Join(repoRoot, root), func(path string, entry fs.DirEntry, err error) error {
+			// The scaffold's test builds modules in a hidden directory here.
+			if err == nil && entry.IsDir() && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+			if err == nil && strings.HasSuffix(path, ext) {
+				files = append(files, path)
+			}
+			return err
+		}))
+		require.Greater(t, len(files), before, "%s contains no Go files", root)
+	}
+	for _, path := range files {
+		source, err := os.ReadFile(path)
+		require.NoError(t, err)
+		for _, m := range imported.FindAllStringSubmatch(string(source), -1) {
+			if m[1] == "pkg/sdk" || strings.HasPrefix(m[1], "pkg/sdk/") || strings.HasPrefix(m[1], "extensions/") {
+				continue
+			}
+			rel, _ := filepath.Rel(repoRoot, path)
+			t.Errorf("%s imports %s; an extension uses pkg/sdk only (add what it needs there)", filepath.ToSlash(rel), own+m[1])
+		}
+	}
+}
+
 // sdkOwnTypes are the types pkg/sdk declares itself: test helpers that wrap
 // the platform's test support.
 var sdkOwnTypes = map[string]bool{"pkg/sdk/sdktest.Tenant": true}

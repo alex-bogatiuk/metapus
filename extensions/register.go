@@ -1,11 +1,11 @@
 // Package extensions is the composition root for client entity modules.
 // Register each module here once; server and HTTP generation use the same list.
+// Modules take the platform only from pkg/sdk, as configurations do.
 package extensions
 
-import (
-	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
-)
+import "github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 
-func Register(reg *v1.FactoryRegistry) {
+// Register adds the client modules to the application.
+func Register(reg *registry.Registry) {
 	// Example: vehicle.Register(reg)
 }

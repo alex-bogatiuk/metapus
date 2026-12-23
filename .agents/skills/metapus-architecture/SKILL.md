@@ -101,6 +101,7 @@ frontend/{components,lib,hooks,stores,types}   платформа; frontend/conf
 | Каждая команда `cmd/` отнесена к платформе или конфигурации; платформенные не знают конфигураций | `configuration_commands_test.go` |
 | `encoding/json` — только в фасаде `internal/core/json` | `TestEncodingJSONV1IsIsolatedToCompatibilityFacades` |
 | Рантайм крипто-воркера не выполняет SQL | `crypto_storage_test.go` |
+| Расширения (`extensions/`) и шаблоны `cmd/scaffold` импортируют из платформы только `pkg/sdk` | `TestExtensionsUseOnlyThePublicAPI` |
 | SQL расширений — в `db/extensions/`, не в `extensions/*/migrations` | `TestExtensionMigrationsAreEmbedded` |
 | Платформенный фронтенд не импортирует `configuration/` и не использует её словарь | `frontend/tests/unit/configuration-boundary.spec.ts` |
 

@@ -31,12 +31,12 @@ type Vehicle struct {
 
 func (Vehicle) EntityDefinition() entity.Definition { return Definition }
 
-func Register(reg *v1.FactoryRegistry) {
-	reg.RegisterCatalog(v1.Catalog[Vehicle](metadata.Presentation{Singular: "ТС", Plural: "Транспорт"}))
+func Register(reg *registry.Registry) {
+	reg.RegisterCatalog(registry.Catalog[Vehicle](registry.Presentation{Singular: "ТС", Plural: "Транспорт"}))
 }
 ```
 
-`v1.Catalog` и `v1.Document` (`internal/infrastructure/http/v1/auto_registration.go`) выводят из модели и Definition всё остальное: репозиторий, сервис (генерация кода или номера, журнал событий, CEL-политики), стандартные маршруты, HTTP-контракты, metadata и права. Хуки и настройки сервиса добавляет `.Configure(func(s *domain.CatalogService[*Vehicle]) { ... })`. Правило кода справочника объявляет `Definition.Code`, префикс номеров документа — `Definition.Number` ([numerator.md](numerator.md)); его исполняет `CatalogService`, поэтому оно действует и для справочника с собственным сервисом. Справочник со своим доменным сервисом и репозиторием подключает их через `.Service(func(deps v1.CatalogDeps) *domain.CatalogService[*Vehicle] { ... })`: регистрация по-прежнему выводит DTO, маршруты, контракты, журнал событий и политики. `.References(...)` задаёт ключи, по которым на справочник ссылаются другие модели, `.Search(...)` — колонки глобального поиска, `.ResponseName(...)` — имя ответа, если стандартное занято. Так объявлены встроенные контрагенты, валюты, договоры, организации, источники курсов и токены. Свои маршруты к автоматической регистрации добавляет обёртка: она встраивает `*v1.AutoCatalog`, дополняет `HTTPContracts` и реализует `RegisterSubresourceRoutes` (`RateSourceRegistration`).
+Пакеты `entity` и `registry` — из `pkg/sdk`. `registry.Catalog` и `registry.Document` (реализация — `internal/infrastructure/http/v1/auto_registration.go`) выводят из модели и Definition всё остальное: репозиторий, сервис (генерация кода или номера, журнал событий, CEL-политики), стандартные маршруты, HTTP-контракты, metadata и права. Хуки и настройки сервиса добавляет `.Configure(func(s *domain.CatalogService[*Vehicle]) { ... })`. Правило кода справочника объявляет `Definition.Code`, префикс номеров документа — `Definition.Number` ([numerator.md](numerator.md)); его исполняет `CatalogService`, поэтому оно действует и для справочника с собственным сервисом. Справочник со своим доменным сервисом и репозиторием подключает их через `.Service(func(deps v1.CatalogDeps) *domain.CatalogService[*Vehicle] { ... })`: регистрация по-прежнему выводит DTO, маршруты, контракты, журнал событий и политики. `.References(...)` задаёт ключи, по которым на справочник ссылаются другие модели, `.Search(...)` — колонки глобального поиска, `.ResponseName(...)` — имя ответа, если стандартное занято. Так объявлены встроенные контрагенты, валюты, договоры, организации, источники курсов и токены. Свои маршруты к автоматической регистрации добавляет обёртка: она встраивает `*v1.AutoCatalog`, дополняет `HTTPContracts` и реализует `RegisterSubresourceRoutes` (`RateSourceRegistration`).
 
 Запросы и ответ строятся по одному правилу (`autoShape`):
 
@@ -62,7 +62,7 @@ func Register(reg *v1.FactoryRegistry) {
 
 Модуль подключается в общем Composition Root `extensions/register.go`; сервер, генератор контрактов и команды тенантов используют этот список:
 ```go
-myExtension.Register(factoryReg)
+myExtension.Register(reg)
 ```
 
 **Компоновка AutoForm.** Форму раскладывает `frontend/lib/form-layout.ts` (`planFormLayout`) по метаданным и контракту записи формы, без ручной разметки:
@@ -276,11 +276,11 @@ Enter, Tab, ↑/↓ применяют число и переходят к со�
 ```bash
 go run cmd/scaffold/main.go --name waybill --type document
 ```
-Генератор создаёт модуль из двух Go-файлов — `model.go` (Definition и модель) и `register.go` (одна строка `v1.Catalog`/`v1.Document`) — и миграцию с триггером `updated_at`. DTO, репозиторий, сервис и регистрация выводятся из модели (раздел 2). Права модуля миграция не объявляет: `tenant migrate` выводит их из регистрации и выдаёт роли admin. Миграция пишется в `db/extensions/<name>/` с версией 10000+: оттуда она встраивается в бинарники и применяется к тенанту любой конфигурации после платформенных и конфигурационных, с историей `goose_db_version_extensions`. Документ создаётся без табличных частей; `--parts goods,services` добавляет их: `entity.Part` в Definition, поле и тип строки в модели, таблицы `<Table>__<key>` в миграции. `--hierarchical` включает папки и проверки иерархии справочника; без флага справочник плоский.
+Генератор создаёт модуль из двух Go-файлов — `model.go` (Definition и модель) и `register.go` (одна строка `registry.Catalog`/`registry.Document`) — и миграцию с триггером `updated_at`. DTO, репозиторий, сервис и регистрация выводятся из модели (раздел 2). Права модуля миграция не объявляет: `tenant migrate` выводит их из регистрации и выдаёт роли admin. Миграция пишется в `db/extensions/<name>/` с версией 10000+: оттуда она встраивается в бинарники и применяется к тенанту любой конфигурации после платформенных и конфигурационных, с историей `goose_db_version_extensions`. Документ создаётся без табличных частей; `--parts goods,services` добавляет их: `entity.Part` в Definition, поле и тип строки в модели, таблицы `<Table>__<key>` в миграции. `--hierarchical` включает папки и проверки иерархии справочника; без флага справочник плоский.
 
 Общее `entity.Definition` связывает identity, таблицу, маршрут и hierarchy. `contracts/spec.Entity` выводит стандартные HTTP-контракты из Definition и конкретных DTO, `spec.EntityOf` — из типов, построенных во время выполнения (декларативная регистрация). После добавления модуля в `extensions/register.go` выполните `go run ./cmd/http-contracts`; отдельные правки registry/routes для расширения не нужны. Права других ролей, бизнес-поля, локализация, движения и новый worker workflow требуют явной настройки.
 
-Модули `extensions/` компилируются внутри Metapus. Публичный API платформы — `pkg/sdk` ([описание и правила версий](../sdk/README.md)): на нём целиком построены «Торговля и сервис» и надстройка «Автобизнес», а метод `Configuration.APIVersion` проверяется при старте каждой платформенной команды.
+Модули `extensions/` компилируются внутри Metapus, но платформу берут только из `pkg/sdk`: это проверяет `TestExtensionsUseOnlyThePublicAPI`, и генератор создаёт их такими. Публичный API платформы — `pkg/sdk` ([описание и правила версий](../sdk/README.md)): на нём целиком построены «Торговля и сервис» и надстройка «Автобизнес», а метод `Configuration.APIVersion` проверяется при старте каждой платформенной команды.
 
 ## 6. Единый контракт встроенных сущностей и расширений
 

@@ -8,6 +8,7 @@
 
 - **Несовместимо:** у таблиц нет столбца `_txid`, у `entity.CDCFields` — поля `TxID`, у миграций — функции `update_txid_column()`. Уберите столбец и его триггер из своих миграций. Базы разработчиков нужно пересоздать.
 - **Несовместимо:** у таблиц нет столбца `_deleted_at`, у `entity.BaseEntity` — встроенных `entity.CDCFields`, у миграций — функции `soft_delete_with_timestamp()`. Живой объект — `NOT deletion_mark`: замените условия `_deleted_at IS NULL`, в том числе в частичных индексах и `ON CONFLICT`. У `readaccess.Definition` нет поля `SoftDelete`: помеченные строки скрывает `HasDeletionMark`.
+- Клиентские расширения (`extensions/`) и шаблоны `cmd/scaffold` импортируют платформу только из `pkg/sdk`. `extensions.Register` принимает `*registry.Registry`: это прежний тип под публичным именем.
 
 ## 15.0.0 — 2026-12-23
 

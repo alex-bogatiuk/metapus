@@ -7,9 +7,11 @@
 4. Add business fields to the model in `model.go` and their columns to the migration together; localize the presentation labels in `register.go`. Wire contracts are derived from the model: a field with `db` and `json` tags is writable, `meta:"readOnly:true"` makes it read-only, `json:"-"` keeps it off the wire. Rerun step 2 after changing fields.
 5. Check `go build ./extensions/...`, tests and the generic list/form in the frontend.
 
+The module imports the platform only from `pkg/sdk` (checked by `internal/architecture`); if something is missing there, add it to the SDK.
+
 Identity, table, route and hierarchy come from Definition. Do not add a second hierarchy flag.
 Update requires version. Server fields (id, version, posting state) are never writable.
-A reference field (`id.ID` tagged `meta:"ref:<entity key>"`, json name ending in `Id`) gets its display in responses. An entity that needs its own DTOs or custom routes switches to an explicit registration (`v1.CatalogRegistrationFor`, see `configurations/crypto/content`).
+A reference field (`id.ID` tagged `meta:"ref:<entity key>"`, json name ending in `Id`) gets its display in responses. An entity that needs its own DTOs or custom routes switches to an explicit registration (`CatalogRegistrationFor` of `pkg/sdk/http/v1`, see `configurations/crypto/content`).
 Before and Transaction hooks run in the mutation transaction. After hooks run only after the outer commit.
 {{if .Document}}{{if .Parts}}Table parts: {{range $i, $p := .Parts}}{{if $i}}, {{end}}`{{$p.Field}}` (`{{$p.Table}}`){{end}}. Add line fields to the line structs in `model.go` and their columns to the part tables in the migration. Lines are stored with the header in one transaction: an update replaces them, keeping the `lineId` of lines it sends back; an update that omits a part keeps its lines, an empty array clears it. Line numbers are the server's.
 {{else}}This document has no table parts; scaffold it with `--parts goods,services` to start with some, or add an `entity.Part` to Definition, a `[]Line` field and its table.
