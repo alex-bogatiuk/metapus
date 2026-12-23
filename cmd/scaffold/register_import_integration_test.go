@@ -29,6 +29,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -373,12 +374,12 @@ func TestRegisterImportUpload(t *testing.T) {
 		require.NoError(t, json.Unmarshal(result.Body.Bytes(), &fields))
 		require.Equal(t, information.NonPeriodic, fields.Periodicity)
 		require.Equal(t, []registerimport.Field{
-			{Column: "supplier_id", Label: "Поставщик", Type: information.FieldRef, Dimension: true, Required: true, RefKey: "sub_supplier", RefTable: "cat_sub_suppliers"},
-			{Column: "article", Label: "Артикул", Type: information.FieldText, Dimension: true, Required: true},
-			{Column: "price", Label: "Цена", Type: information.FieldAmount, Currency: "currency_id"},
-			{Column: "currency_id", Label: "Валюта", Type: information.FieldRef, Required: true, RefKey: "sub_supplier", RefTable: "cat_sub_suppliers"},
-			{Column: "quantity", Label: "Количество", Type: information.FieldQuantity},
-			{Column: "flag", Label: "Признак", Type: information.FieldFlag},
+			{Column: "supplier_id", Label: "Поставщик", Type: registers.FieldRef, Dimension: true, Required: true, RefKey: "sub_supplier", RefTable: "cat_sub_suppliers"},
+			{Column: "article", Label: "Артикул", Type: registers.FieldText, Dimension: true, Required: true},
+			{Column: "price", Label: "Цена", Type: registers.FieldAmount, Currency: "currency_id"},
+			{Column: "currency_id", Label: "Валюта", Type: registers.FieldRef, Required: true, RefKey: "sub_supplier", RefTable: "cat_sub_suppliers"},
+			{Column: "quantity", Label: "Количество", Type: registers.FieldQuantity},
+			{Column: "flag", Label: "Признак", Type: registers.FieldFlag},
 		}, fields.Columns)
 		require.Contains(t, f.call(f.ctx, "GET", registerPath("sub_rate")+"/import/fields", nil, 200).Body.String(), `"periodicity":"day"`)
 		f.call(appctx.WithUser(f.ctx, &appctx.UserContext{UserID: f.author.String()}), "GET", registerPath("sub_offer")+"/import/fields", nil, 403)

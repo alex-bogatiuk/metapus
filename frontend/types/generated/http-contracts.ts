@@ -1600,13 +1600,6 @@ export type MetadataDocumentCapabilities = {
   "movements": boolean
 }
 
-export type MetadataEntityActionConfirmation = {
-  "title": string
-  "description": string
-  "confirmLabel": string
-  "cancelLabel": string
-}
-
 export type MetadataEntityActionDef = {
   "key": string
   "label": string
@@ -1617,8 +1610,6 @@ export type MetadataEntityActionDef = {
   "idempotent"?: boolean
   "destructive"?: boolean
   "allowedStates"?: Array<string>
-  "requiresSystemAdmin"?: boolean
-  "confirmation"?: MetadataEntityActionConfirmation
   "ui"?: MetadataEntityActionUI
   "input"?: MetadataEntityActionInput
 }
@@ -1631,7 +1622,6 @@ export type MetadataEntityActionInput = {
 
 export type MetadataEntityActionUI = {
   "formToolbar"?: boolean
-  "toolbarMenu"?: boolean
 }
 
 export type MetadataEnumValue = {
@@ -2474,8 +2464,8 @@ export type UpdateAutomationRuleRequest = {
   "maxRetries"?: number
   "cooldownSeconds"?: number
   "isActive"?: boolean
-  "version"?: number
   "subscribers"?: Array<AutomationsSubscriberInputInput>
+  "version"?: number
 }
 
 export type UpdateContractRequest = {

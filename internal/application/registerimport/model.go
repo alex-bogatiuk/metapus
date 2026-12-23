@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -70,14 +71,14 @@ type Job = operation.Job[Options, Result]
 type RowError = operation.RowError
 
 type Field struct {
-	Column    string                `json:"column"`
-	Label     string                `json:"label"`
-	Type      information.FieldType `json:"type"`
-	Dimension bool                  `json:"dimension"`
-	Required  bool                  `json:"required"`
-	RefKey    string                `json:"refKey,omitempty"`
-	RefTable  string                `json:"refTable,omitempty"`
-	Currency  string                `json:"currency,omitempty"`
+	Column    string              `json:"column"`
+	Label     string              `json:"label"`
+	Type      registers.FieldType `json:"type"`
+	Dimension bool                `json:"dimension"`
+	Required  bool                `json:"required"`
+	RefKey    string              `json:"refKey,omitempty"`
+	RefTable  string              `json:"refTable,omitempty"`
+	Currency  string              `json:"currency,omitempty"`
 }
 
 // Register is an importable register as the user sees it.

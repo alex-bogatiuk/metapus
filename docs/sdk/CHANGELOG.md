@@ -15,6 +15,8 @@
 - **Несовместимо:** поле `id.ID` или `*id.ID` модели, строки или параметров требует `meta:"ref:<ключ>"`, а технический идентификатор, в том числе `LineID` строки, — `meta:"type:id"`. Имя поля больше не определяет, куда ведёт ссылка: без тега сборка приложения остановится и назовёт поле ([правило](../howto/new-entity.md#ссылочные-поля-meta-ref-теги)).
 - **Несовместимо:** контекст без `security.DataScope` не открывает записей: `CatalogService`, `BaseDocumentService` и сервис чтения возвращают `FORBIDDEN`, раньше были видны все. `security.NewDataScopeFromContext` удалён. HTTP, воркер и `postgres.ConnectTenant` задают права сами, [остальной код](../systems/auth-security.md#rls-row-level-security) — через `security.WithDataScope` или новый `security.WithSystemScope`.
 - `security.DataScope` открыт как тип: конфигурация ограничивает записи маршрутов со своей политикой.
+- **Несовместимо:** у `metadata.EntityActionDef` нет `RequiresSystemAdmin` и `Confirmation`, у `EntityActionUI` — `ToolbarMenu`: ни одно действие их не задавало. Кто может выполнить действие, решает `Permission`.
+- Типы полей регистров накопления и сведений стали общими: `accumulation.FieldType` и `information.FieldType` — один тип. Вместо `FieldType.SQLType` — `Field.PhysicalColumns`.
 - Колонки убраны из миграций `00003` и `00004`, поэтому базы разработчиков нужно пересоздать.
 - Все конфигурации объявляют SDK 14.0.0.
 

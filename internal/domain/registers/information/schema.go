@@ -27,7 +27,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -102,41 +101,6 @@ type Record interface {
 	Header() *RecordBase
 }
 
-// FieldType is how a dimension or resource is stored and shown.
-type FieldType string
-
-const (
-	// FieldRef is a reference (id.ID, uuid).
-	FieldRef      FieldType = "ref"
-	FieldTypedRef FieldType = "typed_ref"
-	// FieldText is a string (text).
-	FieldText FieldType = "text"
-	// FieldQuantity is a types.Quantity (bigint).
-	FieldQuantity FieldType = "quantity"
-	// FieldAmount is a types.MinorUnits in the currency another field names.
-	FieldAmount FieldType = "amount"
-	// FieldFlag is a bool (boolean).
-	FieldFlag FieldType = "flag"
-	// FieldDate is a calendar day (types.Date, date).
-	FieldDate FieldType = "date"
-)
-
-// SQLType is the PostgreSQL type of the field's column.
-func (t FieldType) SQLType() string {
-	switch t {
-	case FieldRef:
-		return "uuid"
-	case FieldText:
-		return "text"
-	case FieldFlag:
-		return "boolean"
-	case FieldDate:
-		return "date"
-	default:
-		return "bigint"
-	}
-}
-
 // Field is a dimension or resource of a register.
 type Field struct {
 	Option string // functional option of a dimension
@@ -145,7 +109,7 @@ type Field struct {
 	Optional        bool
 	Column          string
 	Label           string
-	Type            FieldType
+	Type            registers.FieldType
 	Ref             string
 	Currency        string
 	AllowedRefTypes []string
@@ -167,8 +131,7 @@ type Schema struct {
 	declaration registers.Declaration
 	Dimensions  []Field
 	Resources   []Field
-	lockRank    map[string]int
-	refNames    map[string]string
+	registers.RefTargets
 }
 
 // Periodic reports whether the register keeps its records in time.
@@ -287,14 +250,8 @@ func (s *Schema) PeriodOf(t time.Time, loc *time.Location) time.Time {
 }
 
 var (
-	keyPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	tablePattern   = regexp.MustCompile(`^reg_[a-z0-9_]+$`)
-	columnPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	idType         = reflect.TypeFor[id.ID]()
-	quantityType   = reflect.TypeFor[types.Quantity]()
-	minorUnitsType = reflect.TypeFor[types.MinorUnits]()
-	baseType       = reflect.TypeFor[RecordBase]()
-	headerNames    = []string{"period", "recorder_id", "recorder_type"}
+	baseType    = reflect.TypeFor[RecordBase]()
+	headerNames = []string{"period", "recorder_id", "recorder_type"}
 )
 
 // NewSchema describes the register def whose records have type record. It
@@ -302,15 +259,7 @@ var (
 func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
-	if !keyPattern.MatchString(def.Key) {
-		add("key %q is not snake case", def.Key)
-	}
-	if strings.TrimSpace(def.Label) == "" {
-		add("the label is empty")
-	}
-	if !tablePattern.MatchString(def.Table) {
-		add("table %q does not start with reg_ or is not snake case", def.Table)
-	}
+	registers.CheckNames(def.Key, def.Label, def.Table, add)
 	if def.Periodicity != NonPeriodic && def.Periodicity != Second && def.Periodicity != Day {
 		add("periodicity %q is none of %q, %q, %q", def.Periodicity, NonPeriodic, Second, Day)
 	}
@@ -344,7 +293,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			}
 			continue
 		}
-		if !field.IsExported() || !columnPattern.MatchString(column) {
+		if !field.IsExported() || !registers.ValidColumn(column) {
 			add("field %s is not exported or has no db column", field.Name)
 			continue
 		}
@@ -362,9 +311,12 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 		if f.Label == "" {
 			f.Label = field.Name
 		}
-		switch {
-		case field.Type == reflect.TypeFor[entity.TypedRef]():
-			f.Type = FieldTypedRef
+		var known bool
+		if f.Type, known = registers.TypeOf(field.Type); !known {
+			add("field %s has type %s; a field is an id.ID, entity.TypedRef, types.Date, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
+		}
+		switch f.Type {
+		case registers.FieldTypedRef:
 			f.refKeys = strings.Split(registers.Meta(field, "refs"), "|")
 			f.AllowedRefTypes = slices.Clone(f.refKeys)
 			if slices.Contains(f.refKeys, "") || f.Ref != "" {
@@ -379,31 +331,18 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 				}
 				seen[c] = true
 			}
-		case field.Type == idType:
-			f.Type = FieldRef
+		case registers.FieldRef:
 			if f.Ref == "" {
 				add("field %s refers to nothing: add meta:\"ref:<entity key>\"", field.Name)
 			}
-		case field.Type == quantityType:
-			f.Type = FieldQuantity
-		case field.Type == minorUnitsType:
-			f.Type = FieldAmount
-		case field.Type == reflect.TypeFor[types.Date]():
-			f.Type = FieldDate
-		case field.Type.Kind() == reflect.String:
-			f.Type = FieldText
-		case field.Type.Kind() == reflect.Bool:
-			f.Type = FieldFlag
-		default:
-			add("field %s has type %s; a field is an id.ID, entity.TypedRef, types.Date, string, bool, types.Quantity or types.MinorUnits", field.Name, field.Type)
 		}
 		for name, value := range options {
 			switch {
-			case name == "currency" && f.Type == FieldAmount:
+			case name == "currency" && f.Type == registers.FieldAmount:
 				f.Currency = value
 			case name == "index" && value == "":
 				f.Indexed = true
-			case name == "optional" && value == "" && (role == "dimension" || f.Type == FieldTypedRef):
+			case name == "optional" && value == "" && (role == "dimension" || f.Type == registers.FieldTypedRef):
 				f.Optional = true
 				if def.Import {
 					add("field %s: file import needs every dimension", field.Name)
@@ -412,12 +351,12 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 				add("field %s: option %s is not known", field.Name, name)
 			}
 		}
-		if f.Indexed && f.Type != FieldRef && f.Type != FieldTypedRef && f.Type != FieldText && f.Type != FieldDate {
+		if f.Indexed && f.Type != registers.FieldRef && f.Type != registers.FieldTypedRef && f.Type != registers.FieldText && f.Type != registers.FieldDate {
 			add("field %s has type %s; only reference, text and date fields are indexed", field.Name, f.Type)
 		}
 		switch role {
 		case "dimension":
-			if f.Type == FieldAmount || f.Type == FieldQuantity || f.Type == FieldFlag {
+			if f.Type == registers.FieldAmount || f.Type == registers.FieldQuantity || f.Type == registers.FieldFlag {
 				add("dimension %s has type %s; a dimension is an id.ID, entity.TypedRef, types.Date or a string", field.Name, field.Type)
 			}
 			schema.Dimensions = append(schema.Dimensions, f)
@@ -440,7 +379,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 		add("dimension %s leads the primary key, which already indexes it", schema.Dimensions[0].Column)
 	}
 	for _, r := range schema.Resources {
-		if r.Type != FieldAmount {
+		if r.Type != registers.FieldAmount {
 			continue
 		}
 		currency := slices.IndexFunc(append(slices.Clone(schema.Dimensions), schema.Resources...), func(f Field) bool { return f.Column == r.Currency })

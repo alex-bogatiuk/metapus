@@ -25,8 +25,8 @@ func TestWebhookRule(t *testing.T) {
 		{name: "doc field", reaction: ReactionNotify, subs: []SubscriberInput{{SubscriberType: SubDocField, DocFieldPath: &path}}, field: "subscribers"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			create := CreateRuleRequest{Name: "Webhook", TriggerType: TriggerWebhook, EventType: "posted", TargetEntities: []string{"document"}, ReactionType: tt.reaction, Subscribers: tt.subs}
-			update := UpdateRuleRequest{Name: create.Name, TriggerType: create.TriggerType, EventType: create.EventType, TargetEntities: create.TargetEntities, ReactionType: create.ReactionType, Subscribers: create.Subscribers, Version: 1}
+			create := CreateRuleRequest{RuleSettings: RuleSettings{Name: "Webhook", TriggerType: TriggerWebhook, EventType: "posted", TargetEntities: []string{"document"}, ReactionType: tt.reaction, Subscribers: tt.subs}}
+			update := UpdateRuleRequest{RuleSettings: RuleSettings{Name: create.Name, TriggerType: create.TriggerType, EventType: create.EventType, TargetEntities: create.TargetEntities, ReactionType: create.ReactionType, Subscribers: create.Subscribers}, Version: 1}
 			create.Normalize()
 			update.Normalize()
 			require.Equal(t, "incoming_webhook", create.EventType)
@@ -60,8 +60,8 @@ func TestDocumentFieldSubscriberNeedsADocument(t *testing.T) {
 		{TriggerWebhook, "", false},
 	} {
 		t.Run(string(tt.trigger), func(t *testing.T) {
-			create := CreateRuleRequest{Name: "Rule", TriggerType: tt.trigger, EventType: tt.event, ReactionType: ReactionNotify, Subscribers: subs}
-			update := UpdateRuleRequest{Name: "Rule", TriggerType: tt.trigger, EventType: tt.event, ReactionType: ReactionNotify, Subscribers: subs, Version: 1}
+			create := CreateRuleRequest{RuleSettings: RuleSettings{Name: "Rule", TriggerType: tt.trigger, EventType: tt.event, ReactionType: ReactionNotify, Subscribers: subs}}
+			update := UpdateRuleRequest{RuleSettings: RuleSettings{Name: "Rule", TriggerType: tt.trigger, EventType: tt.event, ReactionType: ReactionNotify, Subscribers: subs}, Version: 1}
 			for _, err := range []error{create.Validate(t.Context()), update.Validate(t.Context())} {
 				if tt.allowed {
 					require.NoError(t, err)

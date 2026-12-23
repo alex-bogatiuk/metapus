@@ -58,10 +58,8 @@ func informationColumns(schema *information.Schema) []column {
 		columns = append(columns, column{"recorder_id", "uuid"}, column{"recorder_type", "text"})
 	}
 	for _, f := range append(append([]information.Field(nil), schema.Dimensions...), schema.Resources...) {
-		if f.Type == information.FieldTypedRef {
-			columns = append(columns, column{f.Column + "_type", "text"}, column{f.Column + "_id", "uuid"})
-		} else {
-			columns = append(columns, column{f.Column, f.Type.SQLType()})
+		for _, c := range f.PhysicalColumns() {
+			columns = append(columns, column{c.Column, c.SQLType})
 		}
 	}
 	return columns

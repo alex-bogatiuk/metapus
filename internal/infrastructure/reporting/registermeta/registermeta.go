@@ -9,6 +9,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -49,14 +50,14 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Ref: f.Ref, Optional: f.Optional}
 		fd := metadata.FieldDef{Option: f.Option, Name: f.JSON, DBColumn: f.Column, Label: f.Label}
 		switch f.Type {
-		case accumulation.FieldRef:
+		case registers.FieldRef:
 			field.Type = metadata.RegisterRef
 			fd.Type, fd.ReferenceType = metadata.TypeReference, f.Ref
-		case accumulation.FieldTypedRef:
+		case registers.FieldTypedRef:
 			field.Type = metadata.RegisterTypedRef
 			field.RefTypes = slices.Clone(f.AllowedRefTypes)
 			fd.Type, fd.AllowedRefTypes = metadata.TypeTypedRef, slices.Clone(f.AllowedRefTypes)
-		case accumulation.FieldDate:
+		case registers.FieldDate:
 			field.Type = metadata.RegisterDate
 			fd.Type = metadata.TypeDate
 		default:
@@ -76,7 +77,7 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 	for _, f := range s.Resources {
 		field := metadata.RegisterField{Column: f.Column, Label: f.Label, Currency: f.Currency}
 		fd := metadata.FieldDef{Name: f.JSON, DBColumn: f.Column, Label: f.Label}
-		if f.Type == accumulation.FieldAmount {
+		if f.Type == registers.FieldAmount {
 			field.Type = metadata.RegisterAmount
 			fd.Type = metadata.TypeMoney
 		} else {

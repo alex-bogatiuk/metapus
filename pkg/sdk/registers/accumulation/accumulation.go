@@ -28,6 +28,7 @@
 package accumulation
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	core "github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 )
 
@@ -43,7 +44,7 @@ type (
 	// Field is a dimension or resource of a register.
 	Field = core.Field
 	// FieldType is how a field is stored and shown.
-	FieldType = core.FieldType
+	FieldType = registers.FieldType
 	// Filter selects combinations of dimensions: column → value or values.
 	Filter = core.Filter
 	// Source is a document that moves declarative registers.

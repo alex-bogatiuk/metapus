@@ -14,6 +14,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -520,11 +521,11 @@ func toSnakeCase(s string) string {
 
 func registerReferenceColumn(reg *metadata.Registry, f information.Field, target metadata.EntityDef) (string, bool) {
 	switch f.Type {
-	case information.FieldTypedRef:
+	case registers.FieldTypedRef:
 		if slices.Contains(f.AllowedRefTypes, target.Name) {
 			return f.Column + "_id", true
 		}
-	case information.FieldRef:
+	case registers.FieldRef:
 		if ref, ok := referenceMetadata(reg, f.Ref); ok && deriveTableName(ref) == deriveTableName(target) {
 			return f.Column, false
 		}

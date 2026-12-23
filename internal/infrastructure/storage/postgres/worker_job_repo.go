@@ -14,20 +14,19 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
 )
 
-// WorkerJobRepo implements workerjob.Repository using a direct pgxpool.Pool.
-// Unlike EventLogRepo, the worker has no TxManager — it writes directly via pool.
+// WorkerJobRepo implements workerjob.Writer over the tenant pool: a run is
+// recorded outside the transaction of the work it describes.
 type WorkerJobRepo struct {
 	pool *pgxpool.Pool
 }
 
-// NewWorkerJobRepo creates a worker job repository backed by the tenant pool.
-// Use in background workers where TxManager is not available.
+// NewWorkerJobRepo creates the worker's repository over the tenant pool.
 func NewWorkerJobRepo(pool *pgxpool.Pool) *WorkerJobRepo {
 	return &WorkerJobRepo{pool: pool}
 }
 
-// WorkerJobReadRepo is a read-only repository variant for use in HTTP handlers.
-// It extracts the querier from the TxManager injected by TenantDB middleware.
+// WorkerJobReadRepo implements workerjob.Reader for HTTP handlers with the
+// TxManager of the request.
 type WorkerJobReadRepo struct{}
 
 // NewWorkerJobReadRepo creates a read-only worker job repository for HTTP handlers.
@@ -40,8 +39,6 @@ func NewWorkerJobReadRepo() *WorkerJobReadRepo {
 func (r *WorkerJobReadRepo) psql() squirrel.StatementBuilderType {
 	return squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 }
-
-func (r *WorkerJobReadRepo) Insert(_ context.Context, _ *workerjob.Job) error { return nil }
 
 func (r *WorkerJobReadRepo) List(ctx context.Context, f workerjob.Filter) (workerjob.ListResult, error) {
 	var result workerjob.ListResult
@@ -140,10 +137,6 @@ func (r *WorkerJobReadRepo) GetStats(ctx context.Context, dateFrom, dateTo time.
 
 // ── WorkerJobRepo — worker variant (uses pool directly) ────────────────────
 
-func (r *WorkerJobRepo) psql() squirrel.StatementBuilderType {
-	return squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
-}
-
 // Insert creates a new job record with its final state.
 // All fields are written in a single statement — the recorder always prepares
 // the complete Job before calling Insert.
@@ -173,107 +166,6 @@ func (r *WorkerJobRepo) Insert(ctx context.Context, job *workerjob.Job) error {
 	return nil
 }
 
-// List returns cursor-paginated job runs.
-// Simple offset-based pagination is acceptable here — ops teams rarely go past page 1.
-func (r *WorkerJobRepo) List(ctx context.Context, f workerjob.Filter) (workerjob.ListResult, error) {
-	var result workerjob.ListResult
-
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 50
-	}
-
-	conds := buildWorkerJobConditions(f)
-
-	// Count
-	countQ := r.psql().Select("COUNT(*)").From("sys_worker_jobs")
-	for _, c := range conds {
-		countQ = countQ.Where(c)
-	}
-	countSQL, countArgs, err := countQ.ToSql()
-	if err != nil {
-		return result, fmt.Errorf("workerjob: build count: %w", err)
-	}
-	if err := r.pool.QueryRow(ctx, countSQL, countArgs...).Scan(&result.TotalCount); err != nil {
-		return result, fmt.Errorf("workerjob: count: %w", err)
-	}
-
-	// Items (keyset cursor: after = WHERE started_at < $cursor ORDER BY started_at DESC)
-	q := r.psql().
-		Select("id", "job_name", "job_category", "status",
-			"started_at", "finished_at", "duration_ms", "items_processed",
-			"error_message", "metadata").
-		From("sys_worker_jobs")
-	for _, c := range conds {
-		q = q.Where(c)
-	}
-	if f.After != "" {
-		// Cursor is a base64-encoded started_at timestamp
-		ts, err := decodeCursorTS(f.After)
-		if err == nil {
-			q = q.Where(squirrel.Lt{"started_at": ts})
-		}
-	}
-	q = q.OrderBy("started_at DESC").Limit(uint64(limit + 1))
-
-	sqlStr, args, err := q.ToSql()
-	if err != nil {
-		return result, fmt.Errorf("workerjob: build list: %w", err)
-	}
-
-	rows, err := r.pool.Query(ctx, sqlStr, args...)
-	if err != nil {
-		return result, fmt.Errorf("workerjob: query: %w", err)
-	}
-	defer rows.Close()
-
-	items := make([]workerjob.Job, 0, limit+1)
-	for rows.Next() {
-		var job workerjob.Job
-		var metaJSON []byte
-		if err := rows.Scan(
-			&job.ID, &job.JobName, &job.JobCategory, &job.Status,
-			&job.StartedAt, &job.FinishedAt, &job.DurationMs, &job.ItemsProcessed,
-			&job.ErrorMessage, &metaJSON,
-		); err != nil {
-			return result, fmt.Errorf("workerjob: scan: %w", err)
-		}
-		if metaJSON != nil {
-			_ = json.Unmarshal(metaJSON, &job.Metadata)
-		}
-		items = append(items, job)
-	}
-	if err := rows.Err(); err != nil {
-		return result, fmt.Errorf("workerjob: rows: %w", err)
-	}
-
-	if len(items) > limit {
-		items = items[:limit]
-		result.HasMore = true
-		result.NextCursor = encodeCursorTS(items[len(items)-1].StartedAt)
-	}
-	result.Items = items
-	return result, nil
-}
-
-// GetStats returns 24h KPI counts.
-func (r *WorkerJobRepo) GetStats(ctx context.Context, dateFrom, dateTo time.Time) (workerjob.Stats, error) {
-	var stats workerjob.Stats
-	err := r.pool.QueryRow(ctx, `
-		SELECT
-			COUNT(*),
-			COUNT(*) FILTER (WHERE status = 'success'),
-			COUNT(*) FILTER (WHERE status = 'error'),
-			COALESCE(AVG(duration_ms) FILTER (WHERE status IN ('success', 'error')), 0)::BIGINT
-		FROM sys_worker_jobs
-		WHERE started_at >= $1 AND started_at < $2
-	`, dateFrom, dateTo).Scan(&stats.Total, &stats.Success, &stats.Error, &stats.AvgDuration)
-	if err != nil {
-		return stats, fmt.Errorf("workerjob: stats: %w", err)
-	}
-	return stats, nil
-}
-
 // CleanupOld deletes records older than maxAge. Called by the hourly cleanup task.
 func (r *WorkerJobRepo) CleanupOld(ctx context.Context, maxAge time.Duration) (int64, error) {
 	cutoff := time.Now().UTC().Add(-maxAge)
@@ -288,7 +180,7 @@ func (r *WorkerJobRepo) CleanupOld(ctx context.Context, maxAge time.Duration) (i
 // Helpers
 // ---------------------------------------------------------------------------
 
-// buildWorkerJobConditions creates WHERE clauses from a filter (shared by both repo variants).
+// buildWorkerJobConditions creates WHERE clauses from a filter.
 func buildWorkerJobConditions(f workerjob.Filter) []squirrel.Sqlizer {
 	conds := make([]squirrel.Sqlizer, 0, 4)
 	if f.JobName != "" {

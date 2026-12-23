@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/settings"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -101,18 +102,18 @@ type typedGuard struct {
 }
 
 // NewTypedGuard guards the entity name against references no foreign key
-// protects: composite ones, and those of the settings groups and registers.
-func NewTypedGuard(reg *metadata.Registry, name string, groups []settings.DeclaredGroup, registers ...information.Declared) domain.TypedReferenceGuard {
+// protects: composite ones, and those of the settings groups and declared.
+func NewTypedGuard(reg *metadata.Registry, name string, groups []settings.DeclaredGroup, declared ...information.Declared) domain.TypedReferenceGuard {
 	d, ok := reg.Get(name)
 	if !ok {
 		panic("unknown entity " + name)
 	}
 	repo := NewMarkedObjectsRepo(reg, nil)
 	g := &typedGuard{repo: repo, def: d, order: repo.globalOrder(), settingRefs: settingReferences(reg, groups, d)}
-	for _, register := range registers {
+	for _, register := range declared {
 		schema := register.Schema()
 		for _, field := range slices.Concat(schema.Dimensions, schema.Resources) {
-			if field.Type == information.FieldTypedRef && slices.Contains(field.AllowedRefTypes, d.Name) {
+			if field.Type == registers.FieldTypedRef && slices.Contains(field.AllowedRefTypes, d.Name) {
 				g.registerRefs = append(g.registerRefs, registerTypedRefSpec{table: schema.Table, column: field.Column})
 			}
 		}

@@ -12,7 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
@@ -64,13 +64,13 @@ func newStage(ctx context.Context, plan registerimport.Plan, reads *readaccess.S
 	definitions := []string{"_line integer PRIMARY KEY"}
 	for i, field := range plan.Fields {
 		s.index[field.Column] = i
-		if field.Type == information.FieldRef && !resolved {
+		if field.Type == registers.FieldRef && !resolved {
 			s.columns = append(s.columns, rawName(i))
 			definitions = append(definitions, rawName(i)+" text", quote(field.Column)+" uuid")
 			continue
 		}
 		s.columns = append(s.columns, field.Column)
-		dataType := field.Type.SQLType()
+		dataType := field.Type.Columns(field.Column)[0].SQLType
 		if field.Column == "period" {
 			dataType = "timestamptz"
 		}
@@ -93,7 +93,7 @@ func (s *importStage) Copy(ctx context.Context, rows []registerimport.Row, issue
 		values := make([]any, 1, len(s.columns))
 		values[0] = row.Line
 		for j, value := range row.Values {
-			if !s.resolved && s.plan.Fields[j].Type == information.FieldRef && value != nil {
+			if !s.resolved && s.plan.Fields[j].Type == registers.FieldRef && value != nil {
 				text := value.(string)
 				if uid, err := id.Parse(text); err == nil {
 					value = "u:" + uid.String()

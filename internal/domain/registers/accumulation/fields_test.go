@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -42,7 +43,7 @@ func TestAttributesStayOutOfTheBalances(t *testing.T) {
 	require.Equal(t, []string{"customer_id", "settlement_type", "settlement_id", "due", "quantity"}, schema.FieldColumns())
 	require.Equal(t, append(accumulation.HeaderColumns(), "customer_id", "settlement_type", "settlement_id", "due", "quantity",
 		"operation", "source_type", "source_id", "shipped"), schema.MovementColumns())
-	require.Equal(t, accumulation.FieldDate, schema.Dimensions[2].Type)
+	require.Equal(t, registers.FieldDate, schema.Dimensions[2].Type)
 	require.Equal(t, "date", schema.PhysicalDimensions()[3].SQLType)
 	require.False(t, schema.IsDimension("operation"))
 	require.False(t, schema.Dimensions[0].Optional)

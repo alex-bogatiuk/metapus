@@ -17,12 +17,12 @@ type Fn func(ctx context.Context) (itemsProcessed int, err error)
 // Recorder wraps background task functions and persists execution records.
 // It is best-effort: repository errors are logged, never propagated.
 type Recorder struct {
-	repo Repository
+	repo Writer
 	log  *logger.Logger
 }
 
 // NewRecorder creates a Recorder. If repo is nil, recording is a no-op.
-func NewRecorder(repo Repository, log *logger.Logger) *Recorder {
+func NewRecorder(repo Writer, log *logger.Logger) *Recorder {
 	return &Recorder{repo: repo, log: log.WithComponent("job_recorder")}
 }
 

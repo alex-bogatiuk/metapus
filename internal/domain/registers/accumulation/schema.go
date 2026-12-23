@@ -30,18 +30,14 @@
 package accumulation
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -92,39 +88,6 @@ type Definition struct {
 	RLSDimensions map[string]string
 }
 
-// FieldType is how a dimension, resource or attribute is stored and shown.
-type FieldType string
-
-const (
-	// FieldRef is a reference to a catalog or document (id.ID, uuid).
-	FieldRef      FieldType = "ref"
-	FieldTypedRef FieldType = "typed_ref"
-	// FieldText is a string dimension or attribute (text). One of a type
-	// registered with metadata.RegisterEnum is shown by its label.
-	FieldText FieldType = "text"
-	// FieldDate is a calendar day (types.Date, date).
-	FieldDate FieldType = "date"
-	// FieldQuantity is a types.Quantity resource (bigint, 4 decimal places).
-	FieldQuantity FieldType = "quantity"
-	// FieldAmount is a types.MinorUnits resource (bigint in minor units of
-	// the currency its Currency dimension names).
-	FieldAmount FieldType = "amount"
-)
-
-// SQLType is the PostgreSQL type of the field's column.
-func (t FieldType) SQLType() string {
-	switch t {
-	case FieldRef:
-		return "uuid"
-	case FieldText:
-		return "text"
-	case FieldDate:
-		return "date"
-	default:
-		return "bigint"
-	}
-}
-
 // Field is a dimension, resource or attribute of a register.
 type Field struct {
 	Option string // functional option of a dimension
@@ -139,7 +102,7 @@ type Field struct {
 	// Label is the field's name for people, from meta:"label:…".
 	Label string
 	// Type is how the field is stored and shown.
-	Type FieldType
+	Type registers.FieldType
 	// Ref is the entity a FieldRef field refers to, from meta:"ref:…".
 	Ref             string
 	AllowedRefTypes []string
@@ -170,9 +133,8 @@ type Schema struct {
 	// Attributes are stored with the movements only, never in the balances.
 	Attributes []Field
 	movement   reflect.Type
-	lockRank   map[string]int
-	refTables  map[string]string
-	refNames   map[string]string
+	registers.RefTargets
+	refTables map[string]string
 }
 
 // MovementsTable is the table of the register's movements.
@@ -248,7 +210,9 @@ func columnsOf(fields []Field) []string {
 
 // IsDimension reports whether column is a dimension of the register.
 func (s *Schema) IsDimension(column string) bool {
-	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Column == column || f.Type == FieldTypedRef && column == f.Column+"_type" })
+	return slices.ContainsFunc(s.Dimensions, func(f Field) bool {
+		return f.Column == column || f.Type == registers.FieldTypedRef && column == f.Column+"_type"
+	})
 }
 
 // Values flattens movement, a pointer to the register's movement type, into
@@ -331,17 +295,7 @@ type Movement interface {
 	Header() *entity.MovementBase
 }
 
-var (
-	keyPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	tablePattern   = regexp.MustCompile(`^reg_[a-z0-9_]+$`)
-	columnPattern  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	idType         = reflect.TypeFor[id.ID]()
-	quantityType   = reflect.TypeFor[types.Quantity]()
-	minorUnitsType = reflect.TypeFor[types.MinorUnits]()
-	dateType       = reflect.TypeFor[types.Date]()
-	typedRefType   = reflect.TypeFor[entity.TypedRef]()
-	baseType       = reflect.TypeFor[entity.MovementBase]()
-)
+var baseType = reflect.TypeFor[entity.MovementBase]()
 
 // NewSchema describes the register def whose movements have type movement.
 // It reports every mistake of the description at once.
@@ -349,15 +303,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	if !keyPattern.MatchString(def.Key) {
-		add("key %q is not snake case", def.Key)
-	}
-	if strings.TrimSpace(def.Label) == "" {
-		add("the label is empty")
-	}
-	if !tablePattern.MatchString(def.Table) {
-		add("table %q does not start with reg_ or is not snake case", def.Table)
-	}
+	registers.CheckNames(def.Key, def.Label, def.Table, add)
 	if def.Kind != Balances && def.Kind != Turnovers {
 		add("kind %q is neither %q nor %q", def.Kind, Balances, Turnovers)
 	}
@@ -415,7 +361,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		default:
 			names[name] = true
 		}
-		if !columnPattern.MatchString(column) {
+		if !registers.ValidColumn(column) {
 			add("field %s has no db column", field.Name)
 			continue
 		}
@@ -433,31 +379,27 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		if f.Label == "" {
 			f.Label = field.Name
 		}
+		f.Type, _ = registers.TypeOf(field.Type)
 		switch role {
 		case "dimension", "attribute":
-			switch {
-			case field.Type == typedRefType:
-				f.Type = FieldTypedRef
+			switch f.Type {
+			case registers.FieldTypedRef:
 				f.refKeys = strings.Split(registers.Meta(field, "refs"), "|")
 				f.AllowedRefTypes = slices.Clone(f.refKeys)
 				if f.AllowedRefTypes[0] == "" {
 					add("%s %s needs refs", role, field.Name)
 				}
-				for _, physical := range []string{column + "_type", column + "_id"} {
-					if seen[physical] || len(physical) > 63 {
-						add("field %s: invalid or duplicate column %s", field.Name, physical)
+				for _, physical := range f.PhysicalColumns() {
+					if seen[physical.Column] || len(physical.Column) > entity.MaxIdentifierBytes {
+						add("field %s: invalid or duplicate column %s", field.Name, physical.Column)
 					}
-					seen[physical] = true
+					seen[physical.Column] = true
 				}
-			case field.Type == idType:
-				f.Type = FieldRef
+			case registers.FieldRef:
 				if f.Ref == "" {
 					add("%s %s refers to nothing: add meta:\"ref:<entity key>\"", role, field.Name)
 				}
-			case field.Type == dateType:
-				f.Type = FieldDate
-			case field.Type.Kind() == reflect.String:
-				f.Type = FieldText
+			case registers.FieldDate, registers.FieldText:
 			default:
 				add("%s %s has type %s; it is an id.ID, entity.TypedRef, types.Date or a string", role, field.Name, field.Type)
 			}
@@ -478,16 +420,11 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			}
 			schema.Dimensions = append(schema.Dimensions, f)
 		case "resource":
-			switch field.Type {
-			case quantityType:
-				f.Type = FieldQuantity
-			case minorUnitsType:
-				f.Type = FieldAmount
-			default:
+			if f.Type != registers.FieldQuantity && f.Type != registers.FieldAmount {
 				add("resource %s has type %s; a resource is a types.Quantity or types.MinorUnits", field.Name, field.Type)
 			}
 			for name, value := range options {
-				if name != "currency" || f.Type != FieldAmount {
+				if name != "currency" || f.Type != registers.FieldAmount {
 					add("resource %s: option %s is not known", field.Name, name)
 					continue
 				}
@@ -509,7 +446,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		add("the register has no resource")
 	}
 	for _, r := range schema.Resources {
-		if r.Type != FieldAmount {
+		if r.Type != registers.FieldAmount {
 			continue
 		}
 		if r.Currency == "" {
@@ -525,7 +462,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 		if strings.TrimSpace(dimension) == "" {
 			add("an RLS dimension has no name")
 		}
-		if !slices.ContainsFunc(schema.Dimensions, func(f Field) bool { return f.Column == column && f.Type == FieldRef }) {
+		if !slices.ContainsFunc(schema.Dimensions, func(f Field) bool { return f.Column == column && f.Type == registers.FieldRef }) {
 			add("RLS dimension %q names %q, which is not a reference dimension", dimension, column)
 		}
 	}
@@ -550,21 +487,21 @@ func describe(def Definition, problems []string) error {
 // (meta:"refs:goods_issue|cash_receipt"), before they are resolved to names.
 func (f Field) RefKeys() []string { return slices.Clone(f.refKeys) }
 
-type PhysicalColumn struct{ Column, SQLType string }
+// PhysicalColumns are the columns that keep the field.
+func (f Field) PhysicalColumns() []registers.PhysicalColumn { return f.Type.Columns(f.Column) }
 
-func (f Field) PhysicalColumns() []PhysicalColumn {
-	if f.Type == FieldTypedRef {
-		return []PhysicalColumn{{f.Column + "_type", "text"}, {f.Column + "_id", "uuid"}}
-	}
-	return []PhysicalColumn{{f.Column, f.Type.SQLType()}}
+// PhysicalDimensions are the dimensions' columns.
+func (s *Schema) PhysicalDimensions() []registers.PhysicalColumn {
+	return physicalColumns(s.Dimensions)
 }
-func (s *Schema) PhysicalDimensions() []PhysicalColumn { return physicalColumns(s.Dimensions) }
 
 // PhysicalAttributes are the attributes' columns of the movements table.
-func (s *Schema) PhysicalAttributes() []PhysicalColumn { return physicalColumns(s.Attributes) }
+func (s *Schema) PhysicalAttributes() []registers.PhysicalColumn {
+	return physicalColumns(s.Attributes)
+}
 
-func physicalColumns(fields []Field) []PhysicalColumn {
-	cols := make([]PhysicalColumn, 0, len(fields))
+func physicalColumns(fields []Field) []registers.PhysicalColumn {
+	cols := make([]registers.PhysicalColumn, 0, len(fields))
 	for _, f := range fields {
 		cols = append(cols, f.PhysicalColumns()...)
 	}
@@ -580,7 +517,7 @@ func (s *Schema) BindTypedRefs(resolve func(path string, keys []string) []string
 		} else {
 			f = &s.Attributes[i-len(s.Dimensions)]
 		}
-		if f.Type != FieldTypedRef {
+		if f.Type != registers.FieldTypedRef {
 			continue
 		}
 		names := resolve(s.Key+"."+f.Column, slices.Clone(f.refKeys))
@@ -605,57 +542,21 @@ func (s *Schema) HasTypedRefs() bool { return len(s.typedRefs()) > 0 }
 // HasTypedRefDimensions reports whether a balance names a composite
 // reference: a zero balance is then removed, so that it holds no object.
 func (s *Schema) HasTypedRefDimensions() bool {
-	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Type == FieldTypedRef })
+	return slices.ContainsFunc(s.Dimensions, func(f Field) bool { return f.Type == registers.FieldTypedRef })
 }
 
 func (s *Schema) typedRefs() []Field {
 	var fields []Field
 	for _, f := range slices.Concat(s.Dimensions, s.Attributes) {
-		if f.Type == FieldTypedRef {
+		if f.Type == registers.FieldTypedRef {
 			fields = append(fields, f)
 		}
 	}
 	return fields
 }
 
-// SetLockOrder records the platform's global table lock order (targets before
-// sources) and entity-to-table mapping for polymorphic reference locking.
-func (s *Schema) SetLockOrder(tables []string, entityTables map[string]string) {
-	rank := make(map[string]int, len(tables))
-	for i, table := range tables {
-		if _, ok := rank[table]; !ok {
-			rank[table] = i
-		}
-	}
-	s.lockRank = rank
-	s.refTables = maps.Clone(entityTables)
-}
-
-// SetRefNames records the entity key/alias to entity name mapping used when
-// validating recorder references against regular meta:"ref:<key>" fields.
-func (s *Schema) SetRefNames(names map[string]string) {
-	s.refNames = maps.Clone(names)
-}
-
-// OrderedTables returns the target tables sorted in global reference lock order.
-func (s *Schema) OrderedTables(targets map[string]map[id.ID]string) []string {
-	tables := slices.Collect(maps.Keys(targets))
-	slices.SortFunc(tables, func(a, b string) int {
-		ra, oka := s.lockRank[a]
-		rb, okb := s.lockRank[b]
-		switch {
-		case oka && okb:
-			return cmp.Compare(ra, rb)
-		case oka:
-			return -1
-		case okb:
-			return 1
-		default:
-			return strings.Compare(a, b)
-		}
-	})
-	return tables
-}
+// SetRefTables records the tables of the entities composite references name.
+func (s *Schema) SetRefTables(tables map[string]string) { s.refTables = maps.Clone(tables) }
 
 // ExpandDimensions are the stored values of a combination's dimensions, in
 // the order of PhysicalDimensions.

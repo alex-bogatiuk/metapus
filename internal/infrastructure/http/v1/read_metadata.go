@@ -251,7 +251,8 @@ func (r *FactoryRegistry) ResolveMetadata() {
 			}
 			for _, reg := range r.accumulation {
 				if reg.Schema().HasTypedRefs() {
-					reg.Schema().SetLockOrder(lockOrder, tables)
+					reg.Schema().SetLockOrder(lockOrder)
+					reg.Schema().SetRefTables(tables)
 					reg.Schema().SetRefNames(allRefNames)
 				}
 			}

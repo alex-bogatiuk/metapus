@@ -315,7 +315,7 @@ func (r *Register[M]) ReadableDocumentMovements(ctx context.Context, recorderID 
 		if keep != nil {
 			references := map[string]string{}
 			for _, f := range r.schema.Dimensions {
-				if f.Type == FieldRef {
+				if f.Type == registers.FieldRef {
 					references[f.Column] = v.FieldByIndex(f.index).Interface().(id.ID).String()
 				}
 			}
@@ -352,16 +352,6 @@ var (
 )
 
 func (r *Register[M]) HasTypedRefs() bool { return r.schema.HasTypedRefs() }
-
-type typedRefStoreLocker interface {
-	LockTypedRefs(
-		ctx context.Context,
-		order func(map[string]map[id.ID]string) []string,
-		source entity.TypedRef,
-		exists bool,
-		refs []posting.PlannedTypedRef,
-	) (context.Context, error)
-}
 
 // PlannedTypedRefs collects polymorphic reference targets from the planned
 // movements of an accumulation register.
@@ -409,16 +399,12 @@ func (r *Register[M]) LockPlannedTypedRefs(ctx context.Context, source entity.Ty
 	if err != nil {
 		return ctx, err
 	}
-	locker, ok := store.(typedRefStoreLocker)
-	if !ok {
-		return ctx, nil
-	}
-	return locker.LockTypedRefs(ctx, r.schema.OrderedTables, source, exists, refs)
+	return r.schema.LockPlanned(ctx, store, source, exists, refs)
 }
 
 // CheckRecorder reads the final rows, after both the movements and the document were saved.
 func (r *Register[M]) CheckRecorder(ctx context.Context, stored posting.Postable) error {
-	allowed := posting.StoredReferences(stored, r.schema.refNames)
+	allowed := r.schema.StoredReferences(stored)
 	rows, err := r.Movements(ctx, stored.GetID())
 	if err != nil {
 		return err

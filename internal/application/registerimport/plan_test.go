@@ -12,6 +12,7 @@ import (
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -105,7 +106,7 @@ func TestDateCells(t *testing.T) {
 		{text: "31.06.2026", message: "Некорректная дата"},
 		{text: "2026-06-01T00:00:00Z", message: "Некорректная дата"},
 	} {
-		got, message := Plan{}.parseCell(Field{Type: information.FieldDate, Required: tt.required}, tt.text)
+		got, message := Plan{}.parseCell(Field{Type: registers.FieldDate, Required: tt.required}, tt.text)
 		require.Equal(t, tt.message, message, tt.text)
 		if message == "" {
 			require.True(t, tt.want.(time.Time).Equal(got.(time.Time)), "%q: %v", tt.text, got)

@@ -1604,13 +1604,6 @@ export const MetadataDocumentCapabilitiesSchema: z.ZodType<Wire.MetadataDocument
   "movements": z.boolean(),
 }))
 
-export const MetadataEntityActionConfirmationSchema: z.ZodType<Wire.MetadataEntityActionConfirmation> = z.lazy(() => z.object({
-  "title": z.string(),
-  "description": z.string(),
-  "confirmLabel": z.string(),
-  "cancelLabel": z.string(),
-}))
-
 export const MetadataEntityActionDefSchema: z.ZodType<Wire.MetadataEntityActionDef> = z.lazy(() => z.object({
   "key": z.string(),
   "label": z.string(),
@@ -1621,8 +1614,6 @@ export const MetadataEntityActionDefSchema: z.ZodType<Wire.MetadataEntityActionD
   "idempotent": z.boolean().optional(),
   "destructive": z.boolean().optional(),
   "allowedStates": z.array(z.string()).optional(),
-  "requiresSystemAdmin": z.boolean().optional(),
-  "confirmation": MetadataEntityActionConfirmationSchema.optional(),
   "ui": MetadataEntityActionUISchema.optional(),
   "input": MetadataEntityActionInputSchema.optional(),
 }))
@@ -1635,7 +1626,6 @@ export const MetadataEntityActionInputSchema: z.ZodType<Wire.MetadataEntityActio
 
 export const MetadataEntityActionUISchema: z.ZodType<Wire.MetadataEntityActionUI> = z.lazy(() => z.object({
   "formToolbar": z.boolean().optional(),
-  "toolbarMenu": z.boolean().optional(),
 }))
 
 export const MetadataEnumValueSchema: z.ZodType<Wire.MetadataEnumValue> = z.lazy(() => z.object({
@@ -2478,8 +2468,8 @@ export const UpdateAutomationRuleRequestSchema: z.ZodType<Wire.UpdateAutomationR
   "maxRetries": z.number().int().optional(),
   "cooldownSeconds": z.number().int().optional(),
   "isActive": z.boolean().optional(),
-  "version": z.number().int().optional(),
   "subscribers": z.array(AutomationsSubscriberInputInputSchema).optional(),
+  "version": z.number().int().optional(),
 }))
 
 export const UpdateContractRequestSchema: z.ZodType<Wire.UpdateContractRequest> = z.lazy(() => z.strictObject({

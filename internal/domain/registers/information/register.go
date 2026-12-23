@@ -374,7 +374,7 @@ func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 		for _, f := range fields {
 			value := v.FieldByIndex(f.index).Interface()
 			switch f.Type {
-			case FieldRef, FieldTypedRef, FieldText, FieldDate:
+			case registers.FieldRef, registers.FieldTypedRef, registers.FieldText, registers.FieldDate:
 				if registers.Empty(value) {
 					continue
 				}

@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 )
 
@@ -34,12 +35,12 @@ func TestSchemaFollowsTheMovementType(t *testing.T) {
 	require.Equal(t, "reg_stock_balances", schema.BalancesTable())
 	require.Equal(t, []string{"warehouse_id", "lot", "currency_id"}, schema.DimensionColumns())
 	require.Equal(t, []string{"quantity", "cost"}, schema.ResourceColumns())
-	require.Equal(t, accumulation.FieldRef, schema.Dimensions[0].Type)
+	require.Equal(t, registers.FieldRef, schema.Dimensions[0].Type)
 	require.Equal(t, "warehouse", schema.Dimensions[0].Ref)
 	require.Equal(t, "Склад", schema.Dimensions[0].Label)
-	require.Equal(t, accumulation.FieldText, schema.Dimensions[1].Type)
+	require.Equal(t, registers.FieldText, schema.Dimensions[1].Type)
 	require.Equal(t, "Lot", schema.Dimensions[1].Label, "a field without a label is named after itself")
-	require.Equal(t, accumulation.FieldAmount, schema.Resources[1].Type)
+	require.Equal(t, registers.FieldAmount, schema.Resources[1].Type)
 	require.Equal(t, "currency_id", schema.Resources[1].Currency)
 	require.Equal(t, append(accumulation.HeaderColumns(), "warehouse_id", "lot", "currency_id", "quantity", "cost"), schema.MovementColumns())
 

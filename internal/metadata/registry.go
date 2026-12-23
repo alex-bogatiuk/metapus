@@ -91,14 +91,6 @@ const (
 // mean the action is discoverable in metadata but not rendered automatically.
 type EntityActionUI struct {
 	FormToolbar bool `json:"formToolbar,omitzero"`
-	ToolbarMenu bool `json:"toolbarMenu,omitzero"`
-}
-
-type EntityActionConfirmation struct {
-	Title        string `json:"title"`
-	Description  string `json:"description"`
-	ConfirmLabel string `json:"confirmLabel"`
-	CancelLabel  string `json:"cancelLabel"`
 }
 
 // EntityActionInput describes supported typed command inputs, not arbitrary
@@ -112,19 +104,17 @@ type EntityActionInput struct {
 // EntityActionDef describes an explicit custom operation in the same contract
 // as standard document capabilities.
 type EntityActionDef struct {
-	Key                 string                    `json:"key"`
-	Label               string                    `json:"label"`
-	Method              string                    `json:"method"`
-	Path                string                    `json:"path"`
-	Scope               EntityActionScope         `json:"scope"`
-	Permission          string                    `json:"permission,omitempty"`
-	Idempotent          bool                      `json:"idempotent,omitzero"`
-	Destructive         bool                      `json:"destructive,omitzero"`
-	AllowedStates       []string                  `json:"allowedStates,omitempty"`
-	RequiresSystemAdmin bool                      `json:"requiresSystemAdmin,omitzero"`
-	Confirmation        *EntityActionConfirmation `json:"confirmation,omitempty"`
-	UI                  *EntityActionUI           `json:"ui,omitempty"`
-	Input               *EntityActionInput        `json:"input,omitempty"`
+	Key           string             `json:"key"`
+	Label         string             `json:"label"`
+	Method        string             `json:"method"`
+	Path          string             `json:"path"`
+	Scope         EntityActionScope  `json:"scope"`
+	Permission    string             `json:"permission,omitempty"`
+	Idempotent    bool               `json:"idempotent,omitzero"`
+	Destructive   bool               `json:"destructive,omitzero"`
+	AllowedStates []string           `json:"allowedStates,omitempty"`
+	UI            *EntityActionUI    `json:"ui,omitempty"`
+	Input         *EntityActionInput `json:"input,omitempty"`
 }
 
 // CreateBasedOnDef is a document that can be filled from this one: its key,

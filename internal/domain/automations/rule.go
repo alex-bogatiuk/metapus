@@ -58,8 +58,8 @@ type Rule struct {
 	Subscribers []Subscriber `json:"subscribers"`
 }
 
-// CreateRuleRequest encapsulates data for creating a new rule.
-type CreateRuleRequest struct {
+// RuleSettings is what a user sets in a rule, new or existing.
+type RuleSettings struct {
 	Name           string              `json:"name"`
 	Description    *string             `json:"description,omitempty"`
 	TriggerType    TriggerType         `json:"triggerType"`
@@ -79,8 +79,19 @@ type CreateRuleRequest struct {
 	Subscribers    []SubscriberInput   `json:"subscribers"`
 }
 
-// Validate checks if the CreateRuleRequest is valid.
-func (r *CreateRuleRequest) Validate(ctx context.Context) error {
+// CreateRuleRequest creates a rule.
+type CreateRuleRequest struct {
+	RuleSettings
+}
+
+// UpdateRuleRequest replaces the settings of a rule.
+type UpdateRuleRequest struct {
+	RuleSettings
+	Version int `json:"version"` // Optimistic Locking
+}
+
+// Validate checks the settings as Normalize completes them.
+func (r *RuleSettings) Validate(ctx context.Context) error {
 	normalized := *r
 	normalized.Normalize()
 	r = &normalized
@@ -146,93 +157,12 @@ func (r *CreateRuleRequest) Validate(ctx context.Context) error {
 	return nil
 }
 
-// UpdateRuleRequest encapsulates data for updating an existing rule.
-type UpdateRuleRequest struct {
-	Name           string              `json:"name"`
-	Description    *string             `json:"description,omitempty"`
-	TriggerType    TriggerType         `json:"triggerType"`
-	EventType      string              `json:"eventType"`
-	TargetEntities []string            `json:"targetEntities"`
-	ConditionCEL   *string             `json:"conditionCel,omitempty"`
-	ReactionType   ReactionType        `json:"reactionType"`
-	NotifSeverity  string              `json:"notifSeverity,omitempty"`
-	MessageFormat  string              `json:"messageFormat"`
-	ActionTemplate string              `json:"actionTemplate"`
-	ReportConfig   *ReportActionConfig `json:"reportConfig,omitempty"`
-	SchedulePeriod *SchedulePeriod     `json:"schedulePeriod,omitempty"`
-	Priority       int                 `json:"priority"`
-	MaxRetries     int                 `json:"maxRetries"`
-	CooldownSecs   int                 `json:"cooldownSeconds"`
-	IsActive       bool                `json:"isActive"`
-	Version        int                 `json:"version"` // Optimistic Locking
-	Subscribers    []SubscriberInput   `json:"subscribers"`
-}
-
-// Validate checks if the UpdateRuleRequest is valid.
+// Validate also requires the version the user edited.
 func (r *UpdateRuleRequest) Validate(ctx context.Context) error {
-	normalized := *r
-	normalized.Normalize()
-	r = &normalized
-	if r.Name == "" {
-		return apperror.NewValidation("name is required").WithDetail("field", "name")
-	}
-	if r.EventType == "" {
-		return apperror.NewValidation("event type is required").WithDetail("field", "eventType")
-	}
 	if r.Version < 1 {
 		return apperror.NewValidation("version is required for optimistic locking").WithDetail("field", "version")
 	}
-
-	switch r.TriggerType {
-	case TriggerEntityEvent, TriggerScheduled, TriggerWebhook:
-	default:
-		return apperror.NewValidation("invalid trigger type").WithDetail("triggerType", string(r.TriggerType))
-	}
-
-	if err := r.ReactionType.Validate(); err != nil {
-		return err
-	}
-	if err := validateTriggerSettings(r.TriggerType, r.ReactionType, r.Subscribers); err != nil {
-		return err
-	}
-
-	// Validate event_type is a known action for entity_event triggers
-	if r.TriggerType == TriggerEntityEvent {
-		switch r.EventType {
-		case "posted", "unposted", "created", "updated", "deleted", "deletion_marked", "deletion_cleared":
-		default:
-			return apperror.NewValidation("unknown entity event action: "+r.EventType).
-				WithDetail("field", "eventType")
-		}
-	}
-
-	if r.TriggerType == TriggerScheduled {
-		if err := validateSchedule(ctx, r.EventType, r.SchedulePeriod); err != nil {
-			return err
-		}
-	}
-
-	if err := validateMessageSettings(&r.MessageFormat, &r.NotifSeverity); err != nil {
-		return err
-	}
-
-	for i := range r.Subscribers {
-		if err := r.Subscribers[i].Validate(); err != nil {
-			return err
-		}
-	}
-
-	if r.ReactionType == ReactionGenerateReport {
-		if r.ReportConfig == nil {
-			return apperror.NewValidation("generate_report reaction requires report_config").
-				WithDetail("field", "reportConfig")
-		}
-		if err := r.ReportConfig.Validate(); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return r.RuleSettings.Validate(ctx)
 }
 
 // TestRuleRequest encapsulates data for testing a rule (dry-run).
@@ -282,7 +212,7 @@ func validateMessageSettings(format, severity *string) error {
 	return nil
 }
 
-func (r *CreateRuleRequest) Normalize() {
+func (r *RuleSettings) Normalize() {
 	r.SchedulePeriod = normalizeSchedulePeriod(r.TriggerType, r.SchedulePeriod)
 	if r.TriggerType == TriggerWebhook {
 		r.EventType = string(TriggerWebhook)
@@ -293,23 +223,14 @@ func (r *CreateRuleRequest) Normalize() {
 	}
 	if r.NotifSeverity == "" {
 		r.NotifSeverity = "info"
-	}
-	if r.MaxRetries == 0 {
-		r.MaxRetries = 3
 	}
 }
 
-func (r *UpdateRuleRequest) Normalize() {
-	r.SchedulePeriod = normalizeSchedulePeriod(r.TriggerType, r.SchedulePeriod)
-	if r.TriggerType == TriggerWebhook {
-		r.EventType = string(TriggerWebhook)
-		r.TargetEntities = nil
-	}
-	if r.MessageFormat == "" {
-		r.MessageFormat = "text"
-	}
-	if r.NotifSeverity == "" {
-		r.NotifSeverity = "info"
+// Normalize also gives a new rule its retries; an edited one may have none.
+func (r *CreateRuleRequest) Normalize() {
+	r.RuleSettings.Normalize()
+	if r.MaxRetries == 0 {
+		r.MaxRetries = 3
 	}
 }
 

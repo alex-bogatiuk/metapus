@@ -80,8 +80,8 @@ func TestSchedulePeriodOfARequest(t *testing.T) {
 		"repeat on no day":       {"0 0 9 30 2 *", &SchedulePeriod{DayRepeat: &DayRepeat{EveryMinutes: 30, Until: "18:00:00"}}, "eventType"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			create := CreateRuleRequest{Name: "Rule", TriggerType: TriggerScheduled, EventType: "cron:" + tc.expression, ReactionType: ReactionNotify, SchedulePeriod: tc.period}
-			update := UpdateRuleRequest{Name: "Rule", TriggerType: TriggerScheduled, EventType: "cron:" + tc.expression, ReactionType: ReactionNotify, SchedulePeriod: tc.period, Version: 1}
+			create := CreateRuleRequest{RuleSettings: RuleSettings{Name: "Rule", TriggerType: TriggerScheduled, EventType: "cron:" + tc.expression, ReactionType: ReactionNotify, SchedulePeriod: tc.period}}
+			update := UpdateRuleRequest{RuleSettings: RuleSettings{Name: "Rule", TriggerType: TriggerScheduled, EventType: "cron:" + tc.expression, ReactionType: ReactionNotify, SchedulePeriod: tc.period}, Version: 1}
 			for _, err := range []error{create.Validate(t.Context()), update.Validate(t.Context())} {
 				if tc.field == "" {
 					require.NoError(t, err)
@@ -93,13 +93,13 @@ func TestSchedulePeriodOfARequest(t *testing.T) {
 			}
 		})
 	}
-	document := CreateRuleRequest{TriggerType: TriggerEntityEvent, SchedulePeriod: &SchedulePeriod{EndDate: day(12, 31)}}
+	document := CreateRuleRequest{RuleSettings: RuleSettings{TriggerType: TriggerEntityEvent, SchedulePeriod: &SchedulePeriod{EndDate: day(12, 31)}}}
 	document.Normalize()
 	require.Nil(t, document.SchedulePeriod, "only a schedule has a period")
-	unlimited := UpdateRuleRequest{TriggerType: TriggerScheduled, SchedulePeriod: &SchedulePeriod{}}
+	unlimited := UpdateRuleRequest{RuleSettings: RuleSettings{TriggerType: TriggerScheduled, SchedulePeriod: &SchedulePeriod{}}}
 	unlimited.Normalize()
 	require.Nil(t, unlimited.SchedulePeriod)
-	dated := UpdateRuleRequest{TriggerType: TriggerScheduled, SchedulePeriod: &SchedulePeriod{EndDate: day(12, 31)}}
+	dated := UpdateRuleRequest{RuleSettings: RuleSettings{TriggerType: TriggerScheduled, SchedulePeriod: &SchedulePeriod{EndDate: day(12, 31)}}}
 	dated.Normalize()
 	require.Equal(t, &SchedulePeriod{EndDate: day(12, 31), EveryDays: 1}, dated.SchedulePeriod)
 }

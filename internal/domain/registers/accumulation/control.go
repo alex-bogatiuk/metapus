@@ -408,7 +408,7 @@ func presentDimension(f Field, value any, names map[domain.RefResolveRequest]dom
 // formatResource shows a quantity with its decimals and an amount in its
 // currency's units when the currency is named, in minor units otherwise.
 func formatResource(f Field, value int64, comb *combination, schema *Schema, names map[domain.RefResolveRequest]domain.RefResolveResult) string {
-	if f.Type != FieldAmount {
+	if f.Type != registers.FieldAmount {
 		return types.Quantity(value).String()
 	}
 	for j, d := range schema.Dimensions {

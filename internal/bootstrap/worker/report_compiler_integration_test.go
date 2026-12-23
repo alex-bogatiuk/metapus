@@ -191,12 +191,12 @@ func (f *reportFixture) httpItems(t *testing.T, r reportReader) []string {
 
 func (f *reportFixture) schedule(t *testing.T, r reportReader) *automations.Rule {
 	t.Helper()
-	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{
+	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{RuleSettings: automations.RuleSettings{
 		Name: "Extension report", TriggerType: automations.TriggerScheduled, EventType: "cron:0 9 * * *",
 		ReactionType: automations.ReactionGenerateReport, NotifSeverity: "info", MessageFormat: "text", IsActive: true,
 		// An empty report is delivered too, so every run leaves an XLSX to read.
 		ReportConfig: &automations.ReportActionConfig{ExecutorUserID: r.userID, DatasetKey: probeDataset.Key, PeriodType: automations.PeriodAsOfNow, IncludeEmptyReport: true},
-	})
+	}})
 	require.NoError(t, err)
 	return rule
 }
@@ -273,12 +273,12 @@ func TestEventReportDeliveryAndReplayCarryTheFile(t *testing.T) {
 	accountID, channelID := id.New(), id.New()
 	f.exec(t, `INSERT INTO sys_automation_accounts (id,name,account_type) VALUES ($1,'Probe','slack')`, 1, accountID)
 	f.exec(t, `INSERT INTO sys_automation_channels (id,name,account_id) VALUES ($1,'Probe',$2)`, 1, channelID, accountID)
-	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{
+	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{RuleSettings: automations.RuleSettings{
 		Name: "Report on posting", TriggerType: automations.TriggerEntityEvent, EventType: "posted",
 		ReactionType: automations.ReactionGenerateReport, ActionTemplate: "{{ .doc.number }}", NotifSeverity: "info", MessageFormat: "text", IsActive: true,
 		Subscribers:  []automations.SubscriberInput{{SubscriberType: automations.SubChannel, ChannelID: &channelID, DeliveryMethod: "ui_notification"}},
 		ReportConfig: &automations.ReportActionConfig{ExecutorUserID: reader.userID, DatasetKey: probeDataset.Key, PeriodType: automations.PeriodToday},
-	})
+	}})
 	require.NoError(t, err)
 
 	adapter := &reportAdapter{err: errors.New("channel is down")}
@@ -364,11 +364,11 @@ func TestDocumentFieldSubscriberNotifiesTheDocumentUser(t *testing.T) {
 	f := newReportFixture(t)
 	author := f.reader(t, nil).userID
 	path := "createdBy"
-	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{
+	rule, err := postgres.NewAutomationRuleRepo().Create(f.ctx, automations.CreateRuleRequest{RuleSettings: automations.RuleSettings{
 		Name: "Tell the author", TriggerType: automations.TriggerEntityEvent, EventType: "posted",
 		ReactionType: automations.ReactionNotify, ActionTemplate: "Posted {{ .doc.number }}", NotifSeverity: "info", MessageFormat: "text", IsActive: true,
 		Subscribers: []automations.SubscriberInput{{SubscriberType: automations.SubDocField, DocFieldPath: &path, DeliveryMethod: "ui_notification"}},
-	})
+	}})
 	require.NoError(t, err)
 	policies, err := security.NewPolicyEngine()
 	require.NoError(t, err)

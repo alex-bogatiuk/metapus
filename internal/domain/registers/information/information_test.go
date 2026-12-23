@@ -11,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -31,7 +32,7 @@ func TestSchemaFollowsTheRecordType(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"period", "recorder_id", "recorder_type", "item_id", "kind", "price", "currency_id", "active"}, schema.Columns())
 	require.Equal(t, []string{"period", "item_id", "kind"}, schema.KeyColumns())
-	require.Equal(t, information.FieldFlag, schema.Resources[2].Type)
+	require.Equal(t, registers.FieldFlag, schema.Resources[2].Type)
 	moscow, err := time.LoadLocation("Europe/Moscow")
 	require.NoError(t, err)
 	evening := time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)
@@ -190,7 +191,7 @@ func TestDatesAndOptionalFields(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, schema.Dimensions[0].Optional)
 	require.True(t, schema.Dimensions[1].Optional)
-	require.Equal(t, "date", schema.Resources[0].Type.SQLType())
+	require.Equal(t, "date", schema.Resources[0].PhysicalColumns()[0].SQLType)
 	require.True(t, schema.Resources[1].Optional)
 
 	def.Import = true

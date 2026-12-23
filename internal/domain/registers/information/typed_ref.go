@@ -1,13 +1,10 @@
 package information
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -16,11 +13,17 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 )
 
+// PhysicalColumns are the columns that keep the field.
+func (f Field) PhysicalColumns() []registers.PhysicalColumn { return f.Type.Columns(f.Column) }
+
+// Columns are their names.
 func (f Field) Columns() []string {
-	if f.Type == FieldTypedRef {
-		return []string{f.Column + "_type", f.Column + "_id"}
+	physical := f.PhysicalColumns()
+	columns := make([]string, len(physical))
+	for i, c := range physical {
+		columns[i] = c.Column
 	}
-	return []string{f.Column}
+	return columns
 }
 
 func (f Field) appendValues(values []any, v reflect.Value) []any {
@@ -28,7 +31,7 @@ func (f Field) appendValues(values []any, v reflect.Value) []any {
 }
 
 func (s *Schema) HasTypedRefs() bool {
-	typed := func(f Field) bool { return f.Type == FieldTypedRef }
+	typed := func(f Field) bool { return f.Type == registers.FieldTypedRef }
 	return slices.ContainsFunc(s.Dimensions, typed) || slices.ContainsFunc(s.Resources, typed)
 }
 
@@ -37,7 +40,7 @@ func (s *Schema) BindTypedRefs(resolve func(string, []string) []string, tables m
 	for _, fields := range [][]Field{s.Dimensions, s.Resources} {
 		for i := range fields {
 			f := &fields[i]
-			if f.Type != FieldTypedRef {
+			if f.Type != registers.FieldTypedRef {
 				continue
 			}
 			names := resolve(s.Key+"."+f.Column, slices.Clone(f.refKeys))
@@ -91,7 +94,7 @@ func (s *Schema) validate(record Record, keyOnly bool) error {
 	}
 	for _, fields := range [][]Field{s.Dimensions, s.Resources} {
 		for _, f := range fields {
-			if f.Type == FieldTypedRef {
+			if f.Type == registers.FieldTypedRef {
 				ref, _ := f.Reference(record)
 				if err := f.validate(ref); err != nil {
 					return err
@@ -106,7 +109,7 @@ func (s *Schema) validate(record Record, keyOnly bool) error {
 }
 
 func (f Field) matches(column string) bool {
-	return column == f.Column || f.Type == FieldTypedRef && column == f.Column+"_type"
+	return column == f.Column || f.Type == registers.FieldTypedRef && column == f.Column+"_type"
 }
 
 func (s *Schema) checkFilter(column string, value any) error {
@@ -115,7 +118,7 @@ func (s *Schema) checkFilter(column string, value any) error {
 			if !f.matches(column) {
 				continue
 			}
-			if f.Type != FieldTypedRef {
+			if f.Type != registers.FieldTypedRef {
 				switch value.(type) {
 				case entity.TypedRef, []entity.TypedRef:
 					return apperror.NewValidation("Поле не является составной ссылкой").WithDetail("field", column)
@@ -150,50 +153,11 @@ func (s *Schema) checkFilter(column string, value any) error {
 	return nil
 }
 
-// SetLockOrder records the platform's global table lock order (targets before
-// sources) so register writes lock polymorphic references in the same order as
-// MarkedObjectsRepo and typedGuard.
-func (s *Schema) SetLockOrder(tables []string) {
-	rank := make(map[string]int, len(tables))
-	for i, table := range tables {
-		if _, ok := rank[table]; !ok {
-			rank[table] = i
-		}
-	}
-	s.lockRank = rank
-}
-
-// SetRefNames records the entity key/alias to entity name mapping used when
-// validating recorder references against regular meta:"ref:<key>" fields.
-func (s *Schema) SetRefNames(names map[string]string) {
-	s.refNames = maps.Clone(names)
-}
-
-// OrderedTables returns the target tables sorted in global reference lock order.
-func (s *Schema) OrderedTables(targets map[string]map[id.ID]string) []string {
-	tables := slices.Collect(maps.Keys(targets))
-	slices.SortFunc(tables, func(a, b string) int {
-		ra, oka := s.lockRank[a]
-		rb, okb := s.lockRank[b]
-		switch {
-		case oka && okb:
-			return cmp.Compare(ra, rb)
-		case oka:
-			return -1
-		case okb:
-			return 1
-		default:
-			return strings.Compare(a, b)
-		}
-	})
-	return tables
-}
-
 // CollectTypedRefTargets validates and collects every polymorphic reference in
 // records into targets[table][id] = fieldColumn, except a record's own recorder.
 func (s *Schema) CollectTypedRefTargets(records []Record, targets map[string]map[id.ID]string) error {
 	for _, f := range slices.Concat(s.Dimensions, s.Resources) {
-		if f.Type != FieldTypedRef {
+		if f.Type != registers.FieldTypedRef {
 			continue
 		}
 		for _, record := range records {
@@ -219,16 +183,6 @@ func (s *Schema) CollectTypedRefTargets(records []Record, targets map[string]map
 	return nil
 }
 
-type typedRefStoreLocker interface {
-	LockTypedRefs(
-		ctx context.Context,
-		order func(map[string]map[id.ID]string) []string,
-		source entity.TypedRef,
-		exists bool,
-		refs []posting.PlannedTypedRef,
-	) (context.Context, error)
-}
-
 // PlannedTypedRefs collects polymorphic reference targets from the planned
 // movements of a Recorder information register.
 func (r *Register[R]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.PlannedTypedRef, error) {
@@ -248,7 +202,7 @@ func (r *Register[R]) PlannedTypedRefs(set *posting.MovementSet) ([]posting.Plan
 	}
 	var refs []posting.PlannedTypedRef
 	for _, f := range slices.Concat(r.schema.Dimensions, r.schema.Resources) {
-		if f.Type != FieldTypedRef {
+		if f.Type != registers.FieldTypedRef {
 			continue
 		}
 		for i := range plan {
@@ -275,11 +229,7 @@ func (r *Register[R]) LockPlannedTypedRefs(ctx context.Context, source entity.Ty
 	if err != nil {
 		return ctx, err
 	}
-	locker, ok := store.(typedRefStoreLocker)
-	if !ok {
-		return ctx, nil
-	}
-	return locker.LockTypedRefs(ctx, r.schema.OrderedTables, source, exists, refs)
+	return r.schema.LockPlanned(ctx, store, source, exists, refs)
 }
 
 func (r *Register[R]) HasTypedRefs() bool {
@@ -292,9 +242,9 @@ func (r *Register[R]) CheckRecorder(ctx context.Context, stored posting.Postable
 	if err != nil {
 		return err
 	}
-	allowed := posting.StoredReferences(stored, r.schema.refNames)
+	allowed := r.schema.StoredReferences(stored)
 	for _, f := range slices.Concat(r.schema.Dimensions, r.schema.Resources) {
-		if f.Type != FieldTypedRef {
+		if f.Type != registers.FieldTypedRef {
 			continue
 		}
 		for i := range rows {

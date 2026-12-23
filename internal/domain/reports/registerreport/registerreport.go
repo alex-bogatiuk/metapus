@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	reportcontract "github.com/alex-bogatiuk/metapus/internal/domain/reports/contract"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
@@ -86,11 +87,11 @@ func Fields(s *accumulation.Schema, view schema.RegisterView) []schema.Field {
 	for _, d := range described {
 		field := schema.Field{Name: d.Column, Label: d.Label, Kind: schema.FieldDimension, Access: access(d.Column)}
 		switch d.Type {
-		case accumulation.FieldRef:
+		case registers.FieldRef:
 			field.Type, field.RefEntity = schema.TypeRef, d.Ref
-		case accumulation.FieldTypedRef:
+		case registers.FieldTypedRef:
 			field.Type, field.RefEntities = schema.TypeTypedRef, d.RefKeys()
-		case accumulation.FieldDate:
+		case registers.FieldDate:
 			field.Type, field.Sortable = schema.TypeDate, true
 		default:
 			field.Type, field.Sortable = schema.TypeString, true
@@ -114,7 +115,7 @@ func Fields(s *accumulation.Schema, view schema.RegisterView) []schema.Field {
 				// expenses means nothing. Its receipt and expense sum.
 				field.Kind, field.Agg = schema.FieldAttribute, ""
 			}
-			if r.Type == accumulation.FieldAmount {
+			if r.Type == registers.FieldAmount {
 				disclosed = append(disclosed, r.Currency)
 				code, decimals := schema.CurrencyUnitColumns(r.Currency)
 				field.Type = schema.TypeMoney
@@ -124,7 +125,7 @@ func Fields(s *accumulation.Schema, view schema.RegisterView) []schema.Field {
 				field.Type = schema.TypeQuantity
 			}
 			field.Access = access(disclosed...)
-			if r.Type == accumulation.FieldAmount {
+			if r.Type == registers.FieldAmount {
 				// An amount means nothing without its currency: any use of it
 				// reads the currency's units under the currency's own rights.
 				field.Access = append(field.Access, schema.FieldAccess{Entity: currencyRef(s, r.Currency), Fields: []string{"iso_code", "decimal_places"}})

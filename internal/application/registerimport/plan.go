@@ -23,14 +23,14 @@ func (s *Service) fields(schema *information.Schema) Fields {
 	for i, field := range slices.Concat(schema.Dimensions, schema.Resources) {
 		dimension := i < len(schema.Dimensions)
 		var table string
-		if field.Type == information.FieldRef {
+		if field.Type == registers.FieldRef {
 			if catalog, ok := s.catalog(field.Ref); ok {
 				table = catalog
 			}
 		}
 		fields.Columns = append(fields.Columns, Field{
 			Column: field.Column, Label: field.Label, Type: field.Type, Dimension: dimension,
-			Required: dimension || field.Type == information.FieldRef, RefKey: field.Ref, RefTable: table, Currency: field.Currency,
+			Required: dimension || field.Type == registers.FieldRef, RefKey: field.Ref, RefTable: table, Currency: field.Currency,
 		})
 	}
 	return fields
@@ -91,7 +91,7 @@ func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
 	}
 	for _, field := range schema.Dimensions {
 		text, ok := opt.Scope[field.Column]
-		if field.Type != information.FieldDate || !ok {
+		if field.Type != registers.FieldDate || !ok {
 			continue
 		}
 		day, err := parseDay(strings.TrimSpace(text))
@@ -120,7 +120,7 @@ func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
 	mapped := make(map[string]bool, len(opt.Mapping))
 	for _, field := range plan.Fields {
 		known[field.Column] = true
-		if field.Type == information.FieldRef && field.RefTable == "" {
+		if field.Type == registers.FieldRef && field.RefTable == "" {
 			return Plan{}, invalid("Ссылка регистра должна вести на справочник")
 		}
 	}
@@ -212,9 +212,9 @@ func (p Plan) parseCell(field Field, text string) (any, string) {
 		return nil, "Обязательное значение"
 	}
 	switch field.Type {
-	case information.FieldText, information.FieldRef:
+	case registers.FieldText, registers.FieldRef:
 		return text, ""
-	case information.FieldQuantity:
+	case registers.FieldQuantity:
 		if text == "" {
 			return int64(0), ""
 		}
@@ -223,7 +223,7 @@ func (p Plan) parseCell(field Field, text string) (any, string) {
 			return nil, "Некорректное количество"
 		}
 		return int64(num), ""
-	case information.FieldAmount:
+	case registers.FieldAmount:
 		if text == "" {
 			return int64(0), ""
 		}
@@ -232,7 +232,7 @@ func (p Plan) parseCell(field Field, text string) (any, string) {
 			return nil, "Сумма должна быть целым числом минимальных единиц"
 		}
 		return num, ""
-	case information.FieldDate:
+	case registers.FieldDate:
 		if text == "" {
 			return registers.StoredDate(types.Date{}), ""
 		}
@@ -241,7 +241,7 @@ func (p Plan) parseCell(field Field, text string) (any, string) {
 			return nil, "Некорректная дата"
 		}
 		return day, ""
-	case information.FieldFlag:
+	case registers.FieldFlag:
 		switch strings.ToLower(text) {
 		case "да", "1", "true", "истина", "yes", "+":
 			return true, ""

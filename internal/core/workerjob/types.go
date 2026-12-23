@@ -40,18 +40,15 @@ type Filter struct {
 	DateFrom    *time.Time
 	DateTo      *time.Time
 	// Cursor pagination
-	After  string
-	Before string
-	Limit  int
+	After string
+	Limit int
 }
 
 // ListResult contains cursor-paginated job results.
 type ListResult struct {
 	Items      []Job
 	NextCursor string
-	PrevCursor string
 	HasMore    bool
-	HasPrev    bool
 	TotalCount int64
 }
 
@@ -63,12 +60,15 @@ type Stats struct {
 	AvgDuration int64 // milliseconds
 }
 
-// Repository persists and retrieves worker job records.
-type Repository interface {
+// Writer records job runs.
+type Writer interface {
 	// Insert records a finished job run with its final status, duration,
 	// items and error. Best-effort: callers must not fail on error.
 	Insert(ctx context.Context, job *Job) error
+}
 
+// Reader retrieves recorded job runs.
+type Reader interface {
 	// List returns cursor-paginated job runs matching the filter.
 	List(ctx context.Context, f Filter) (ListResult, error)
 

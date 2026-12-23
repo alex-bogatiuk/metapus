@@ -22,6 +22,7 @@
 package information
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	core "github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
@@ -41,7 +42,7 @@ type (
 	// Field is a dimension or resource of a register.
 	Field = core.Field
 	// FieldType is how a field is stored and shown.
-	FieldType = core.FieldType
+	FieldType = registers.FieldType
 	// Filter selects combinations of dimensions: column → value or values.
 	Filter = core.Filter
 	// LoadResult counts what Register.Load and Register.Replace have done.

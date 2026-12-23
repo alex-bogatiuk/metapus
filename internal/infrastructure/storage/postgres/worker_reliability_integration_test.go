@@ -309,10 +309,10 @@ func TestWorkerReliabilitySchedulePeriod(t *testing.T) {
 	ctx, pool := reliabilityPool(t)
 	rules, runs := NewAutomationRuleRepo(), NewAutomationRunRepo()
 	start, end := types.NewDate(2026, 12, 23), types.NewDate(2026, 12, 26)
-	rule, err := rules.Create(ctx, automations.CreateRuleRequest{
+	rule, err := rules.Create(ctx, automations.CreateRuleRequest{RuleSettings: automations.RuleSettings{
 		Name: "Period", TriggerType: automations.TriggerScheduled, EventType: "cron:0 0 9 * * *", ReactionType: automations.ReactionNotify,
 		NotifSeverity: "info", MessageFormat: "text", IsActive: true, SchedulePeriod: &automations.SchedulePeriod{StartDate: &start, EndDate: &end, EveryDays: 2},
-	})
+	}})
 	require.NoError(t, err)
 	defer func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM sys_automation_rules WHERE id=$1`, rule.ID)
@@ -351,10 +351,10 @@ func TestWorkerReliabilitySchedulePeriod(t *testing.T) {
 	require.Equal(t, 1, count)
 
 	// A later end gives the rule runs again; no limits store no period.
-	update := automations.UpdateRuleRequest{
+	update := automations.UpdateRuleRequest{RuleSettings: automations.RuleSettings{
 		Name: saved.Name, TriggerType: saved.TriggerType, EventType: saved.EventType, ReactionType: saved.ReactionType,
-		NotifSeverity: "info", MessageFormat: "text", IsActive: true, Version: saved.Version,
-	}
+		NotifSeverity: "info", MessageFormat: "text", IsActive: true,
+	}, Version: saved.Version}
 	updated, err := rules.Update(ctx, rule.ID, update)
 	require.NoError(t, err)
 	require.Nil(t, updated.SchedulePeriod)

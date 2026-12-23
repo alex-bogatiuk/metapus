@@ -11,7 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 )
 
 const _referenceBatch = 1000
@@ -25,7 +25,7 @@ type importReference struct {
 func (s *importStage) references() []importReference {
 	groups := make([]importReference, 0)
 	for i, field := range s.plan.Fields {
-		if field.Type != information.FieldRef {
+		if field.Type != registers.FieldRef {
 			continue
 		}
 		index := slices.IndexFunc(groups, func(group importReference) bool { return group.key == field.RefKey })

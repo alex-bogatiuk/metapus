@@ -80,7 +80,6 @@ import { useHasTabCache, useTabState } from "@/hooks/useTabState"
 import type { DocumentCapabilities, EntityActionDef } from "@/types/metadata"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { buildCatalogFormPayload } from "@/lib/catalog-form-payload"
-import { isSystemAdmin, useAuthStore } from "@/stores/useAuthStore"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import { majorToMinor, minorUnitsSchema } from "@/lib/money"
 import type { EntityMetadata, MetadataField } from "@/lib/schemas/metadata"
@@ -181,8 +180,8 @@ const HIDDEN_FIELDS = new Set([
     "posted", "postedVersion", "txid", "deletedAt",
 ])
 
-function isRenderableItemAction(action: EntityActionDef, placement: "formToolbar" | "toolbarMenu"): boolean {
-    if (action.scope !== "item" || !action.ui?.[placement]) return false
+function isFormToolbarAction(action: EntityActionDef): boolean {
+    if (action.scope !== "item" || !action.ui?.formToolbar) return false
     return ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(action.method.toUpperCase())
 }
 
@@ -524,12 +523,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const creating = useTabState(tabStateKeys.creatingDocument, false)
     const localSaving = useState(false)
     const [saving, setSaving] = isDocument && isNew ? creating : localSaving
-    const [pendingAction, setPendingAction] = useState<EntityActionDef | null>(null)
     const [statusHistoryOpen, setStatusHistoryOpen] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const getLabel = useMetadataStore((s) => s.getLabel)
-    const user = useAuthStore((s) => s.user)
-    const systemAdmin = isSystemAdmin(user)
 
     const basePath = entityType === "catalog" ? `/catalog/${routePrefix}` : `/document/${routePrefix}`
     const listPath = buildEntityUrlByRoute(routePrefix, entityType)
@@ -1042,10 +1038,6 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 summary: (action.input.summaryFields ?? []).map((field) => ({ label: meta?.fields.find((item) => item.name === field)?.label ?? field, value: String(formData[field] ?? "—") })) })
             return
         }
-        if (action.confirmation) {
-            setPendingAction(action)
-            return
-        }
         void handleCustomAction(action)
     }, [handleCustomAction, decision, saving, actionAvailability, id, loading, refreshing, error, formData, meta, basePath])
 
@@ -1261,13 +1253,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             : undefined
 
     const customFormActions = (meta.actions ?? [])
-        .filter((action) => isRenderableItemAction(action, "formToolbar"))
+        .filter(isFormToolbarAction)
         .filter((action) => isActionAllowedInState(action, formData.status))
-        .filter((action) => !action.requiresSystemAdmin || systemAdmin)
-    const customMenuActions = (meta.actions ?? [])
-        .filter((action) => isRenderableItemAction(action, "toolbarMenu"))
-        .filter((action) => isActionAllowedInState(action, formData.status))
-        .filter((action) => !action.requiresSystemAdmin || systemAdmin)
 
     // ── Build toolbar props based on entity type and capabilities ───────
     const canSaveCurrent = !formReadOnly
@@ -1325,12 +1312,6 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             destructive: !formData.deletionMark,
             disabled: saving || !canSetDeletionMark,
         }] : []),
-        ...customMenuActions.map((action) => ({
-            label: action.label,
-            onClick: () => requestCustomAction(action),
-            destructive: action.destructive,
-            disabled: saving || decision.busy || decision.pending || (action.input?.kind === "reasonedDecision" && (loading || refreshing || !!error || !actionAvailability?.[action.key]?.allowed)),
-        })),
     ]
 
     const fieldGrid = partsFill ? DENSE_FIELD_GRID : "grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2"
@@ -1526,26 +1507,6 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     <AlertDialogFooter>
                         <AlertDialogCancel>Отмена</AlertDialogCancel>
                         <AlertDialogAction onClick={() => { setConfirmReload(false); void refetchDoc(true).catch(() => undefined) }}>Перезагрузить</AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-            <AlertDialog open={pendingAction !== null} onOpenChange={(open) => { if (!open) setPendingAction(null) }}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>{pendingAction?.confirmation?.title}</AlertDialogTitle>
-                        <AlertDialogDescription>{pendingAction?.confirmation?.description}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>{pendingAction?.confirmation?.cancelLabel ?? "Отмена"}</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={() => {
-                                const action = pendingAction
-                                setPendingAction(null)
-                                if (action) void handleCustomAction(action)
-                            }}
-                        >
-                            {pendingAction?.confirmation?.confirmLabel ?? pendingAction?.label}
-                        </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>

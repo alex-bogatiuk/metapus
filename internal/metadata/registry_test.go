@@ -11,9 +11,9 @@ import (
 func TestEntityActionUIPublishesOnlyRenderedPlacements(t *testing.T) {
 	t.Parallel()
 
-	encoded, err := json.Marshal(EntityActionUI{FormToolbar: true, ToolbarMenu: true})
+	encoded, err := json.Marshal(EntityActionUI{FormToolbar: true})
 	require.NoError(t, err)
-	require.Equal(t, `{"formToolbar":true,"toolbarMenu":true}`, string(encoded))
+	require.Equal(t, `{"formToolbar":true}`, string(encoded))
 
 	var decoded EntityActionUI
 	err = json.UnmarshalStrict([]byte(`{"listRow":true}`), &decoded)

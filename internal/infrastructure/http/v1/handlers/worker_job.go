@@ -14,7 +14,7 @@ import (
 
 // WorkerJobHandler serves the /system/worker-jobs API for background job observability.
 type WorkerJobHandler struct {
-	repo workerjob.Repository
+	repo workerjob.Reader
 
 	// stats cache — prevents high-frequency COUNT on every dashboard load
 	mu            sync.Mutex
@@ -24,7 +24,7 @@ type WorkerJobHandler struct {
 }
 
 // NewWorkerJobHandler creates a handler.
-func NewWorkerJobHandler(repo workerjob.Repository) *WorkerJobHandler {
+func NewWorkerJobHandler(repo workerjob.Reader) *WorkerJobHandler {
 	return &WorkerJobHandler{
 		repo:     repo,
 		statsTTL: 30 * time.Second,

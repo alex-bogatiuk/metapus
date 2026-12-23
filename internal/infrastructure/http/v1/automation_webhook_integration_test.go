@@ -476,7 +476,7 @@ func TestWebhookToken(t *testing.T) {
 	require.Equal(t, 401, send(first.Token))
 	require.Equal(t, 202, send(second.Token))
 	update := func(trigger automations.TriggerType, version int) {
-		body, err := json.Marshal(automations.UpdateRuleRequest{Name: "test", TriggerType: trigger, EventType: "posted", ReactionType: automations.ReactionNotify, IsActive: true, Version: version})
+		body, err := json.Marshal(automations.UpdateRuleRequest{RuleSettings: automations.RuleSettings{Name: "test", TriggerType: trigger, EventType: "posted", ReactionType: automations.ReactionNotify, IsActive: true}, Version: version})
 		require.NoError(t, err)
 		request(http.MethodPut, key, "", string(body), 200)
 	}

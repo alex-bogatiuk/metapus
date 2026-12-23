@@ -12,7 +12,7 @@ import (
 )
 
 func TestValidationDoesNotApplyDefaultsToCaller(t *testing.T) {
-	rule := CreateRuleRequest{Name: "Test", TriggerType: TriggerEntityEvent, EventType: "posted", ReactionType: ReactionNotify}
+	rule := CreateRuleRequest{RuleSettings: RuleSettings{Name: "Test", TriggerType: TriggerEntityEvent, EventType: "posted", ReactionType: ReactionNotify}}
 	before := rule
 	require.NoError(t, rule.Validate(t.Context()))
 	require.Equal(t, before, rule)
@@ -132,7 +132,7 @@ func TestUpdateChannelRequest_Validate_VersionRequired(t *testing.T) {
 
 func TestCreateRuleRequest_Validate_OK(t *testing.T) {
 	chID := id.New()
-	req := &CreateRuleRequest{
+	req := &CreateRuleRequest{RuleSettings: RuleSettings{
 		Name:           "Price Alert",
 		TriggerType:    TriggerEntityEvent,
 		EventType:      "posted",
@@ -142,7 +142,7 @@ func TestCreateRuleRequest_Validate_OK(t *testing.T) {
 			{SubscriberType: SubChannel, ChannelID: &chID, DeliveryMethod: "push"},
 		},
 		IsActive: true,
-	}
+	}}
 	req.Normalize()
 	if err := req.Validate(context.Background()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -161,13 +161,13 @@ func TestCreateRuleRequest_Validate_Errors(t *testing.T) {
 		name string
 		req  CreateRuleRequest
 	}{
-		{"empty name", CreateRuleRequest{EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: ReactionNotify}},
-		{"empty eventType", CreateRuleRequest{Name: "x", TriggerType: TriggerEntityEvent, ReactionType: ReactionNotify}},
-		{"invalid triggerType", CreateRuleRequest{Name: "x", EventType: "posted", TriggerType: "bad", ReactionType: ReactionNotify}},
-		{"invalid reactionType", CreateRuleRequest{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: "bad"}},
-		{"unknown entity event action", CreateRuleRequest{Name: "x", EventType: "unknown_action", TriggerType: TriggerEntityEvent, ReactionType: ReactionNotify}},
-		{"scheduled without cron prefix", CreateRuleRequest{Name: "x", EventType: "daily", TriggerType: TriggerScheduled, ReactionType: ReactionNotify}},
-		{"unsupported chain", CreateRuleRequest{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: "chain"}},
+		{"empty name", CreateRuleRequest{RuleSettings: RuleSettings{EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: ReactionNotify}}},
+		{"empty eventType", CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", TriggerType: TriggerEntityEvent, ReactionType: ReactionNotify}}},
+		{"invalid triggerType", CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "posted", TriggerType: "bad", ReactionType: ReactionNotify}}},
+		{"invalid reactionType", CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: "bad"}}},
+		{"unknown entity event action", CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "unknown_action", TriggerType: TriggerEntityEvent, ReactionType: ReactionNotify}}},
+		{"scheduled without cron prefix", CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "daily", TriggerType: TriggerScheduled, ReactionType: ReactionNotify}}},
+		{"unsupported chain", CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: "chain"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,13 +179,13 @@ func TestCreateRuleRequest_Validate_Errors(t *testing.T) {
 }
 
 func TestCreateRuleRequest_ScheduledWithCron(t *testing.T) {
-	req := &CreateRuleRequest{
+	req := &CreateRuleRequest{RuleSettings: RuleSettings{
 		Name:         "Hourly Report",
 		TriggerType:  TriggerScheduled,
 		EventType:    "cron:0 0 * * * *", // 6-field: sec min hr dom mon dow
 		ReactionType: ReactionNotify,
 		IsActive:     true,
-	}
+	}}
 	req.Normalize()
 	if err := req.Validate(context.Background()); err != nil {
 		t.Fatalf("scheduled rule with cron: prefix should be valid: %v", err)
@@ -194,8 +194,8 @@ func TestCreateRuleRequest_ScheduledWithCron(t *testing.T) {
 
 func TestRemovedReactionsAreRejectedOnCreateAndUpdate(t *testing.T) {
 	for _, reaction := range []ReactionType{"chain", "create_record"} {
-		create := CreateRuleRequest{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: reaction}
-		update := UpdateRuleRequest{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: reaction, Version: 1}
+		create := CreateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: reaction}}
+		update := UpdateRuleRequest{RuleSettings: RuleSettings{Name: "x", EventType: "posted", TriggerType: TriggerEntityEvent, ReactionType: reaction}, Version: 1}
 		if err := create.Validate(context.Background()); err == nil {
 			t.Fatal("unsupported create reaction was accepted")
 		}
@@ -206,13 +206,12 @@ func TestRemovedReactionsAreRejectedOnCreateAndUpdate(t *testing.T) {
 }
 
 func TestUpdateRuleRequest_Validate_VersionRequired(t *testing.T) {
-	req := &UpdateRuleRequest{
+	req := &UpdateRuleRequest{RuleSettings: RuleSettings{
 		Name:         "x",
 		EventType:    "posted",
 		TriggerType:  TriggerEntityEvent,
 		ReactionType: ReactionNotify,
-		Version:      0,
-	}
+	}, Version: 0}
 	if err := req.Validate(context.Background()); err == nil {
 		t.Fatal("expected validation error for version < 1")
 	}

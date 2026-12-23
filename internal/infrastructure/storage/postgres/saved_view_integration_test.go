@@ -130,12 +130,12 @@ func TestMarkerListViewDefaultsAndVersionConflictRollback(t *testing.T) {
 func TestMarkerAutomationStorageAndUnsupportedReactions(t *testing.T) {
 	pool, ctx := markerTestDB(t)
 	repo := NewAutomationRuleRepo()
-	request := automations.CreateRuleRequest{Name: "Marker rule", TriggerType: automations.TriggerEntityEvent, EventType: "posted", ReactionType: automations.ReactionNotify, MessageFormat: "text", ActionTemplate: "First", IsActive: true}
+	request := automations.CreateRuleRequest{RuleSettings: automations.RuleSettings{Name: "Marker rule", TriggerType: automations.TriggerEntityEvent, EventType: "posted", ReactionType: automations.ReactionNotify, MessageFormat: "text", ActionTemplate: "First", IsActive: true}}
 	request.Normalize()
 	require.NoError(t, request.Validate(ctx))
 	rule, err := repo.Create(ctx, request)
 	require.NoError(t, err)
-	updated, err := repo.Update(ctx, rule.ID, automations.UpdateRuleRequest{Name: "Updated marker rule", TriggerType: request.TriggerType, EventType: request.EventType, ReactionType: request.ReactionType, MessageFormat: "text", NotifSeverity: "info", ActionTemplate: "Updated", IsActive: true, Version: rule.Version})
+	updated, err := repo.Update(ctx, rule.ID, automations.UpdateRuleRequest{RuleSettings: automations.RuleSettings{Name: "Updated marker rule", TriggerType: request.TriggerType, EventType: request.EventType, ReactionType: request.ReactionType, MessageFormat: "text", NotifSeverity: "info", ActionTemplate: "Updated", IsActive: true}, Version: rule.Version})
 	require.NoError(t, err)
 	require.Equal(t, "Updated", updated.ActionTemplate)
 	require.Equal(t, rule.Version+1, updated.Version)
