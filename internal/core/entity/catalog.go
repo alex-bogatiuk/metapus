@@ -81,11 +81,6 @@ func (c *Catalog) ClearParent() {
 	c.ParentID = nil
 }
 
-// IsRoot returns true if catalog has no parent.
-func (c *Catalog) IsRoot() bool {
-	return c.ParentID == nil || id.IsNil(*c.ParentID)
-}
-
 // GetID returns the entity ID (implements ParentAccessor).
 func (c *Catalog) GetID() id.ID {
 	return c.ID

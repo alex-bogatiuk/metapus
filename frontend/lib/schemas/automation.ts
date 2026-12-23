@@ -11,7 +11,7 @@ export const automationChannelSchema = wire.AutomationChannelResponseSchema.tran
   ...value, accountType: value.accountType === undefined ? undefined : accountType.parse(value.accountType),
 }))
 export const automationHistorySchema = wire.AutomationHistoryResponseSchema.transform((value): AutomationHistoryEntry => ({
-  ...value, status: z.enum(["success", "error", "condition_false", "skipped", "pending"]).parse(value.status),
+  ...value, status: z.enum(["success", "error", "condition_false", "skipped"]).parse(value.status),
   aggregateId: value.aggregateId ?? null, aggregateName: value.aggregateName ?? null, channelId: value.channelId ?? null,
   channelName: value.channelName ?? null, accountName: value.accountName ?? null, renderedPayload: value.renderedPayload ?? null,
   errorText: value.errorText ?? null, durationMs: value.durationMs ?? null,

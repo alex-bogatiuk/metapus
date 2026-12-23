@@ -51,14 +51,6 @@ func NewRawAmountFromInt64(v int64) RawAmount {
 	return RawAmount{value: big.NewInt(v)}
 }
 
-// NewRawAmountFromUint64 creates a value from an unsigned integer.
-func NewRawAmountFromUint64(v uint64) RawAmount {
-	if v == 0 {
-		return ZeroRawAmount()
-	}
-	return RawAmount{value: new(big.Int).SetUint64(v)}
-}
-
 // NewRawAmountFromBigInt clones v and rejects negative values.
 func NewRawAmountFromBigInt(v *big.Int) (RawAmount, error) {
 	if v == nil || v.Sign() == 0 {

@@ -45,7 +45,6 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "session.logout", label: "Выход из системы", category: "session" },
   { value: "session.token_refresh", label: "Обновление токена", category: "session" },
   { value: "session.impersonate", label: "Вход от имени пользователя", category: "session" },
-  { value: "session.brute_force", label: "Подбор пароля", category: "session" },
   // Data events — documents
   { value: "document.create", label: "Создание документа", category: "data" },
   { value: "document.update", label: "Изменение документа", category: "data" },
@@ -60,8 +59,6 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "catalog.clear_deletion_mark", label: "Снятие пометки удаления", category: "data" },
   // Security events
   { value: "security.permission_denied", label: "Доступ запрещён", category: "security" },
-  { value: "security.rls_blocked", label: "Нет доступа к записи", category: "security" },
-  { value: "security.cel_denied", label: "Отказ по правилу доступа", category: "security" },
   { value: "security.profile_changed", label: "Профиль безопасности изменён", category: "security" },
   { value: "security.admin_ip_denied", label: "Вход администратора с чужого адреса запрещён", category: "security" },
   { value: "security.admin_ip_warn", label: "Вход администратора с чужого адреса", category: "security" },
@@ -74,13 +71,9 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "security.step_up_required", label: "Запрошено подтверждение действия", category: "security" },
   { value: "security.step_up_verified", label: "Действие подтверждено", category: "security" },
   { value: "security.step_up_denied", label: "Подтверждение действия отклонено", category: "security" },
-  // Business logic
-  { value: "balance.negative", label: "Отрицательный остаток", category: "system" },
-  { value: "numerator.generated", label: "Генерация номера", category: "system" },
   // API events
   { value: "api.slow_request", label: "Медленный запрос", category: "api" },
   { value: "api.error_500", label: "Ошибка 500", category: "api" },
-  { value: "api.rate_limited", label: "Превышена частота запросов", category: "api" },
   // System events
   { value: "system.option_changed", label: "Функциональная опция изменена", category: "system" },
   { value: "system.settings_changed", label: "Настройки конфигурации изменены", category: "system" },
@@ -88,10 +81,7 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "system.balances_rebuilt", label: "Остатки пересчитаны", category: "system" },
   { value: "system.tables_analyzed", label: "Статистика таблиц обновлена", category: "system" },
   { value: "system.print_template_changed", label: "Печатный шаблон изменён", category: "system" },
-  { value: "system.migration", label: "Миграция", category: "system" },
   { value: "system.panic", label: "Сбой сервера", category: "system" },
-  { value: "system.startup", label: "Запуск системы", category: "system" },
-  { value: "system.shutdown", label: "Остановка системы", category: "system" },
 ]
 
 /** What browsers do on their own every few minutes: the journal leaves it out unless asked. */

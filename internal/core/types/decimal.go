@@ -24,14 +24,6 @@ type Quantity int64
 
 const QuantityScale int64 = 10_000
 
-func NewQuantityFromFloat64(v float64) Quantity {
-	q, err := CheckedQuantityFromFloat64(v)
-	if err != nil {
-		panic(err)
-	}
-	return q
-}
-
 func NewQuantityFromInt64Scaled(v int64) Quantity { return Quantity(v) }
 
 func (q Quantity) Int64Scaled() int64 { return int64(q) }
@@ -186,16 +178,6 @@ func CheckedAddInt64(a, b int64) (int64, error) {
 // Storage: int64 - sufficient for ±922 trillion minor units.
 // Example: 123.45 RUB → 12345 (kopecks), 0.001 BTC → 100000 (satoshi)
 type MinorUnits int64
-
-// NewMinorUnitsFromDecimal creates MinorUnits from a decimal.Decimal major amount and decimal places.
-// This is the preferred constructor — no floating-point precision loss.
-func NewMinorUnitsFromDecimal(major decimal.Decimal, decimalPlaces int) MinorUnits {
-	result, err := CheckedMinorUnitsFromDecimal(major, decimalPlaces)
-	if err != nil {
-		panic(err)
-	}
-	return result
-}
 
 // CheckedMinorUnitsFromDecimal rounds calculated money half away from zero,
 // matching decimal.Round(0), and rejects invalid currency scale or overflow.

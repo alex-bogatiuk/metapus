@@ -154,14 +154,6 @@ func (r *ExtendedRepository[T]) GetTree(ctx context.Context, rootID *id.ID) ([]T
 	return items, r.attach(ctx, items...)
 }
 
-func (r *ExtendedRepository[T]) GetPath(ctx context.Context, entityID id.ID) ([]T, error) {
-	items, err := r.inner.GetPath(ctx, entityID)
-	if err != nil {
-		return nil, err
-	}
-	return items, r.attach(ctx, items...)
-}
-
 // Delete removes the item; its extension row goes with it (ON DELETE CASCADE).
 func (r *ExtendedRepository[T]) Delete(ctx context.Context, entityID id.ID) error {
 	return r.inner.Delete(ctx, entityID)
@@ -176,10 +168,6 @@ func (r *ExtendedRepository[T]) PreLockDeletionMark(ctx context.Context) error {
 		return repo.PreLockDeletionMark(ctx)
 	}
 	return nil
-}
-
-func (r *ExtendedRepository[T]) Exists(ctx context.Context, entityID id.ID) (bool, error) {
-	return r.inner.Exists(ctx, entityID)
 }
 
 func (r *ExtendedRepository[T]) ExistsByCode(ctx context.Context, code string) (bool, error) {

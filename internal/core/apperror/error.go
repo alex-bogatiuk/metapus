@@ -21,7 +21,6 @@ const (
 	CodeOptionDisabled           = "OPTION_DISABLED"
 	CodeOptionDependencyDisabled = "OPTION_DEPENDENCY_DISABLED"
 	CodeOptionDependentsEnabled  = "OPTION_DEPENDENTS_ENABLED"
-	CodeBusinessRule             = "BUSINESS_RULE_VIOLATION"
 	CodeDocumentPosted           = "DOCUMENT_ALREADY_POSTED"
 	CodeDocumentDeletionMarked   = "DOCUMENT_DELETION_MARKED"
 	CodePeriodClosed             = "PERIOD_CLOSED"
@@ -119,12 +118,6 @@ func NewInvalidRequest(cause error) *AppError {
 	return NewValidation("invalid request body").WithCause(cause)
 }
 
-// NewInvalidQuery creates a public validation error while retaining the
-// parser/validator cause exclusively for structured server-side logging.
-func NewInvalidQuery(cause error) *AppError {
-	return NewValidation("invalid query parameters").WithCause(cause)
-}
-
 // NewNotFound creates a not found error (404)
 func NewNotFound(entity string, id any) *AppError {
 	return &AppError{
@@ -217,15 +210,6 @@ func NewSessionRevoked() *AppError {
 		Code:       CodeSessionRevoked,
 		Message:    "session revoked",
 		HTTPStatus: http.StatusUnauthorized,
-	}
-}
-
-// NewMFARequired creates an authorization error for routes that require MFA.
-func NewMFARequired(message string) *AppError {
-	return &AppError{
-		Code:       CodeMFARequired,
-		Message:    message,
-		HTTPStatus: http.StatusForbidden,
 	}
 }
 
@@ -356,16 +340,6 @@ func NewConflict(message string) *AppError {
 		Code:       CodeConflict,
 		Message:    message,
 		HTTPStatus: http.StatusConflict,
-	}
-}
-
-// NewDuplicate creates a duplicate entry error (409)
-func NewDuplicate(entity, field, value string) *AppError {
-	return &AppError{
-		Code:       CodeDuplicate,
-		Message:    fmt.Sprintf("Запись с таким значением поля '%s' уже существует.", field),
-		HTTPStatus: http.StatusConflict,
-		Details:    map[string]any{"entity": entity, "field": field, "value": value},
 	}
 }
 

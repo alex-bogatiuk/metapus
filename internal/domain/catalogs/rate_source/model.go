@@ -34,16 +34,6 @@ type RateSource struct {
 	IsActive bool `db:"is_active" json:"isActive" meta:"label:Активен"`
 }
 
-// NewRateSource creates a new RateSource with required fields.
-func NewRateSource(code, name, sourceType string) *RateSource {
-	return &RateSource{
-		Catalog:      entity.NewCatalog(code, name),
-		SourceType:   SourceType(sourceType),
-		RateLimitRPM: _defaultRateLimitRPM,
-		IsActive:     true,
-	}
-}
-
 // Normalize gives a source saved without a request limit the default one.
 func (rs *RateSource) Normalize() {
 	if rs.RateLimitRPM == 0 {

@@ -50,7 +50,7 @@ func TestPDFOutageLeavesHTMLAndDOCXAvailable(t *testing.T) {
 			Service: printFixtureService{}, EntityName: "fixture_doc", DocType: "fixture_doc",
 			Registry: fixturePrintRegistry(), Renderer: renderer, PDFRenderer: pdf,
 			BuildPrintData: func(_ context.Context, doc *printFixtureDoc, _ *security.FieldPolicy) (*printing.PrintData, error) {
-				return &printing.PrintData{Doc: doc, Table: &printing.PrintTable{Title: "Документ", Columns: []string{"Сумма"}}}, nil
+				return &printing.PrintData{Table: &printing.PrintTable{Title: "Документ", Columns: []string{"Сумма"}}}, nil
 			},
 		})
 		router := gin.New()

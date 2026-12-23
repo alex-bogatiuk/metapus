@@ -18,16 +18,6 @@ const (
 	RecordTypeExpense RecordType = "expense"
 )
 
-// RegisterKind defines the type of register.
-type RegisterKind string
-
-const (
-	// RegisterKindAccumulation - tracks quantities and amounts (Accumulation Register)
-	RegisterKindAccumulation RegisterKind = "accumulation"
-	// RegisterKindInformation - stores dimensional data (Information Register)
-	RegisterKindInformation RegisterKind = "information"
-)
-
 // MovementBase contains common fields for all register movements.
 // Crypto movements are append-only facts; corrections append linked opposites.
 type MovementBase struct {

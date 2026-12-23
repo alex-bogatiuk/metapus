@@ -268,12 +268,8 @@ func (r *memWalletRepo) GetByCode(_ context.Context, _ string) (*wallet.Wallet, 
 }
 func (r *memWalletRepo) Delete(_ context.Context, _ id.ID) error                  { return nil }
 func (r *memWalletRepo) SetDeletionMark(_ context.Context, _ id.ID, _ bool) error { return nil }
-func (r *memWalletRepo) Exists(_ context.Context, _ id.ID) (bool, error)          { return false, nil }
 func (r *memWalletRepo) ExistsByCode(_ context.Context, _ string) (bool, error)   { return false, nil }
 func (r *memWalletRepo) GetTree(_ context.Context, _ *id.ID) ([]*wallet.Wallet, error) {
-	return nil, nil
-}
-func (r *memWalletRepo) GetPath(_ context.Context, _ id.ID) ([]*wallet.Wallet, error) {
 	return nil, nil
 }
 func (r *memWalletRepo) List(_ context.Context, _ domain.ListFilter) (domain.CursorListResult[*wallet.Wallet], error) {

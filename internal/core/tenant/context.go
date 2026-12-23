@@ -17,8 +17,7 @@ const (
 
 // Errors for context operations.
 var (
-	ErrNoTenantInContext = errors.New("tenant not found in context")
-	ErrNoTxManager       = errors.New("transaction manager not found in context")
+	ErrNoTxManager = errors.New("transaction manager not found in context")
 )
 
 // --- TxManager ---

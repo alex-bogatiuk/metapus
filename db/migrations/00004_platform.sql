@@ -388,7 +388,7 @@ CREATE TABLE sys_automation_history (
     aggregate_name    VARCHAR(255),
 
     status            VARCHAR(20)   NOT NULL,
-    -- success | error | condition_false | skipped | pending
+    -- success | error | condition_false | skipped
 
     channel_id        UUID,
     channel_name      VARCHAR(255),

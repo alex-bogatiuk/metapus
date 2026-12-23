@@ -18,8 +18,6 @@ type PrintFormCategory string
 const (
 	// CategoryStandard marks a built-in (platform) print form.
 	CategoryStandard PrintFormCategory = "standard"
-	// CategoryCustom marks a customer-added print form.
-	CategoryCustom PrintFormCategory = "custom"
 )
 
 // PrintFormDef defines a single print form for a document type.

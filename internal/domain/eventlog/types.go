@@ -53,7 +53,6 @@ const (
 	EventSessionLogout      EventType = "session.logout"
 	EventSessionRefresh     EventType = "session.token_refresh"
 	EventSessionImpersonate EventType = "session.impersonate"
-	EventSessionBruteForce  EventType = "session.brute_force"
 )
 
 // Data events — documents
@@ -77,8 +76,6 @@ const (
 // Security events
 const (
 	EventSecurityPermissionDenied EventType = "security.permission_denied"
-	EventSecurityRLSBlocked       EventType = "security.rls_blocked"
-	EventSecurityCELDenied        EventType = "security.cel_denied"
 	EventSecurityProfileChanged   EventType = "security.profile_changed"
 	EventSecurityAdminIPDenied    EventType = "security.admin_ip_denied"
 	EventSecurityAdminIPWarn      EventType = "security.admin_ip_warn"
@@ -93,27 +90,17 @@ const (
 	EventSecurityStepUpDenied     EventType = "security.step_up_denied"
 )
 
-// Business logic events
-const (
-	EventBalanceNegative    EventType = "balance.negative"
-	EventNumeratorGenerated EventType = "numerator.generated"
-)
-
 // API events
 const (
 	EventAPISlowRequest EventType = "api.slow_request"
 	EventAPIError500    EventType = "api.error_500"
-	EventAPIRateLimited EventType = "api.rate_limited"
 )
 
 // System events
 const (
 	EventSystemOptionChanged        EventType = "system.option_changed"
 	EventSystemSettingsChanged      EventType = "system.settings_changed"
-	EventSystemMigration            EventType = "system.migration"
 	EventSystemPanic                EventType = "system.panic"
-	EventSystemStartup              EventType = "system.startup"
-	EventSystemShutdown             EventType = "system.shutdown"
 	EventSystemQueryCancelled       EventType = "system.query_cancelled"
 	EventSystemBalancesRebuilt      EventType = "system.balances_rebuilt"
 	EventSystemTablesAnalyzed       EventType = "system.tables_analyzed"

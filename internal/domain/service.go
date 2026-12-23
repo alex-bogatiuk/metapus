@@ -455,11 +455,6 @@ func (s *CatalogService[T]) prepareList(ctx context.Context, filter *ListFilter)
 	return nil
 }
 
-// Exists checks if entity exists.
-func (s *CatalogService[T]) Exists(ctx context.Context, entityID id.ID) (bool, error) {
-	return s.repo.Exists(ctx, entityID)
-}
-
 // Hierarchical tells whether the catalog's Definition declares a hierarchy.
 func (s *CatalogService[T]) Hierarchical() bool { return s.meta.Hierarchical }
 
@@ -552,17 +547,6 @@ func (s *CatalogService[T]) GetTree(ctx context.Context, rootID *id.ID) ([]T, er
 	}
 
 	return items, nil
-}
-
-// GetPath retrieves the path from root to entity.
-// Returns error for flat (non-hierarchical) catalogs.
-func (s *CatalogService[T]) GetPath(ctx context.Context, entityID id.ID) ([]T, error) {
-	if !s.meta.Hierarchical {
-		return nil, apperror.NewValidation(
-			fmt.Sprintf("%s is a flat catalog and does not support hierarchy", s.entityName),
-		)
-	}
-	return s.repo.GetPath(ctx, entityID)
 }
 
 // Meta returns the catalog metadata configuration.

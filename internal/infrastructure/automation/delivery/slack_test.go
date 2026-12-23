@@ -23,7 +23,7 @@ const _testToken = "xoxb-test-secret"
 func readJSON(t *testing.T, r *http.Request) map[string]any {
 	t.Helper()
 	var body map[string]any
-	require.NoError(t, json.UnmarshalRead(r.Body, &body))
+	require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 	return body
 }
 

@@ -281,14 +281,6 @@ func (e *PolicyEngine) InvalidateCache(ruleID string) {
 	e.programCache.Delete(ruleID)
 }
 
-// InvalidateAllCache clears the entire program cache.
-func (e *PolicyEngine) InvalidateAllCache() {
-	e.programCache.Range(func(key, _ any) bool {
-		e.programCache.Delete(key)
-		return true
-	})
-}
-
 // --- helpers ---
 
 // filterAndSort returns enabled rules matching the action, sorted by priority DESC.

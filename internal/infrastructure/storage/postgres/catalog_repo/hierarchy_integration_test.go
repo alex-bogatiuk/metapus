@@ -86,7 +86,6 @@ func TestHierarchyWritersSerializeMovesAndRejectExistingCycles(t *testing.T) {
 		for _, read := range []func() error{
 			func() error { _, err := repo.GetTree(base, nil); return err },
 			func() error { _, err := repo.GetTree(base, &a.ID); return err },
-			func() error { _, err := repo.GetPath(base, a.ID); return err },
 		} {
 			err := read()
 			require.Error(t, err)

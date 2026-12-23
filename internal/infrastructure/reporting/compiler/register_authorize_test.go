@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -60,12 +61,14 @@ func TestRuntimeRefusesRegisterTables(t *testing.T) {
 	}
 
 	for name, read := range map[string]func() error{
-		"one":    func() error { _, err := reads.ReadOne(ctx, "debts", id.New()); return err },
-		"none":   func() error { _, err := reads.ReadIDs(ctx, "debts", nil); return err },
-		"search": func() error { _, err := reads.Search(ctx, "debts", "L1", []string{"unknown"}, 10); return err },
+		"one":  func() error { _, err := reads.ReadOne(ctx, "debts", id.New()); return err },
+		"none": func() error { _, err := reads.ReadIDs(ctx, "debts", nil); return err },
 	} {
 		err := read()
 		require.Error(t, err, name)
 		require.Equal(t, 403, apperror.GetHTTPStatus(err), name)
 	}
+	found, err := reads.SearchEntities(ctx, []readaccess.SearchTarget{{Key: "debts", SearchColumns: []string{"unknown"}}}, "L1", 10)
+	require.NoError(t, err)
+	require.Equal(t, [][]readaccess.Projection{nil}, found, "a register is not searched")
 }

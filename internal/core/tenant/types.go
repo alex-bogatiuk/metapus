@@ -27,9 +27,6 @@ const (
 
 	// StatusSuspended - tenant is temporarily disabled (e.g., payment issues)
 	StatusSuspended Status = "suspended"
-
-	// StatusDeleted - tenant is marked for deletion
-	StatusDeleted Status = "deleted"
 )
 
 // ProvisioningStage identifies the last provisioning step attempted for a tenant.

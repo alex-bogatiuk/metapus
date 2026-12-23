@@ -329,9 +329,9 @@ func (f *movementFixture) assertPosted(t *testing.T, doc movementBody, base, add
 		require.Equal(t, "MovementOrder", row.RecorderType)
 		require.EqualValues(t, doc["postedVersion"], row.RecorderVersion)
 	}
-	require.Equal(t, types.NewQuantityFromFloat64(float64(base)), rows.base[0].Quantity)
-	require.Equal(t, types.NewQuantityFromFloat64(float64(addOn)), rows.addOn[0].Quantity)
-	require.Equal(t, types.NewQuantityFromFloat64(float64(addOn)), rows.addOnNotes[0].Quantity)
+	require.Equal(t, types.NewQuantityFromInt64Scaled(int64(base)*types.QuantityScale), rows.base[0].Quantity)
+	require.Equal(t, types.NewQuantityFromInt64Scaled(int64(addOn)*types.QuantityScale), rows.addOn[0].Quantity)
+	require.Equal(t, types.NewQuantityFromInt64Scaled(int64(addOn)*types.QuantityScale), rows.addOnNotes[0].Quantity)
 	require.Equal(t, uid, rows.addOnNotes[0].RecorderID)
 	require.Equal(t, "MovementOrder", rows.addOnNotes[0].RecorderType)
 	require.Equal(t, doc["recommendations"].([]any)[0].(movementBody)["lineId"], rows.addOnNotes[0].LineID)

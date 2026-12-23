@@ -16,7 +16,6 @@ const (
 	HistoryError          HistoryStatus = "error"
 	HistoryConditionFalse HistoryStatus = "condition_false"
 	HistorySkipped        HistoryStatus = "skipped" // e.g. cooldown
-	HistoryPending        HistoryStatus = "pending"
 )
 
 // HistoryEntry records the result of an automation rule evaluation or delivery.

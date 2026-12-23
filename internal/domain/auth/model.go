@@ -2,8 +2,6 @@
 package auth
 
 import (
-	"context"
-	"slices"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -58,14 +56,6 @@ func NewUser(email, passwordHash string) *User {
 		PasswordHash: passwordHash,
 		IsActive:     true,
 	}
-}
-
-// Validate validates user data.
-func (u *User) Validate(ctx context.Context) error {
-	if u.Email == "" {
-		return apperror.NewValidation("email is required").WithDetail("field", "email")
-	}
-	return nil
 }
 
 // IsLocked returns true if account is locked.
@@ -132,14 +122,6 @@ func (u *User) IsAdminPrincipal() bool {
 	return u.IsAdmin || u.HasRole("admin") || u.HasRole("security_admin")
 }
 
-// HasPermission checks if user has a specific permission.
-func (u *User) HasPermission(permissionCode string) bool {
-	if u.IsAdmin {
-		return true
-	}
-	return slices.Contains(u.Permissions, permissionCode)
-}
-
 // FullName returns user's full name.
 func (u *User) FullName() string {
 	if u.FirstName == "" && u.LastName == "" {
@@ -162,9 +144,6 @@ type Role struct {
 	Name        string `db:"name" json:"name"`
 	Description string `db:"description" json:"description,omitempty"`
 	IsSystem    bool   `db:"is_system" json:"isSystem"`
-
-	// Loaded relations
-	Permissions []Permission `db:"-" json:"permissions,omitempty"`
 }
 
 // NewRole creates a new role.
@@ -382,10 +361,4 @@ type RegisterRequest struct {
 	Password  string `json:"password"`
 	FirstName string `json:"firstName,omitempty"`
 	LastName  string `json:"lastName,omitempty"`
-}
-
-// AssignRoleRequest for assigning role to user.
-type AssignRoleRequest struct {
-	UserID   id.ID  `json:"userId"`
-	RoleCode string `json:"roleCode"`
 }

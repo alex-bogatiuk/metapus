@@ -154,7 +154,7 @@ export interface TestRuleResponse {
 // ── Automation History ──────────────────────────────────────────────────
 // Synced with Go: internal/domain/automations/history.go
 
-export type HistoryStatus = "success" | "error" | "condition_false" | "skipped" | "pending"
+export type HistoryStatus = "success" | "error" | "condition_false" | "skipped"
 
 export interface AutomationHistoryEntry {
   id: string

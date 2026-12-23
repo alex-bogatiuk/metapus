@@ -176,22 +176,6 @@ func TestPolicyEngine_InvalidateCache(t *testing.T) {
 	}
 }
 
-func TestPolicyEngine_InvalidateAllCache(t *testing.T) {
-	engine := newTestEngine(t)
-	ctx := context.Background()
-
-	rule := makeRule("r1", "true", "deny", 10)
-	entity := &celTestEntity{}
-
-	_ = engine.Evaluate(ctx, []PolicyRule{rule}, "create", entity)
-	engine.InvalidateAllCache()
-
-	err := engine.Evaluate(ctx, []PolicyRule{rule}, "create", entity)
-	if err == nil {
-		t.Fatal("expected deny after full cache clear")
-	}
-}
-
 // --- celTestEntity for CEL evaluation ---
 
 type celTestEntity struct {

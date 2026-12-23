@@ -10,6 +10,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
@@ -26,9 +27,14 @@ func TestRateSourceRepoRejectsForeignPools(t *testing.T) {
 		require.NoError(t, err)
 		return uid
 	}
+	newSource := func(code, name, sourceType string) *rate_source.RateSource {
+		source := &rate_source.RateSource{Catalog: entity.NewCatalog(code, name), SourceType: rate_source.SourceType(sourceType), IsActive: true}
+		source.Normalize()
+		return source
+	}
 	good := pool("CG", "coingecko_demo", false)
 	repo := catalog_repo.NewRateSourceRepo()
-	existing := rate_source.NewRateSource("EXISTING", "Source", "coingecko")
+	existing := newSource("EXISTING", "Source", "coingecko")
 	existing.IntegrationPoolID = &good
 	require.NoError(t, tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error { return repo.Create(ctx, existing) }))
 
@@ -43,7 +49,7 @@ func TestRateSourceRepoRejectsForeignPools(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			invalid := rate_source.NewRateSource("INVALID", "Invalid", tt.giveType)
+			invalid := newSource("INVALID", "Invalid", tt.giveType)
 			invalid.IntegrationPoolID = &tt.givePool
 			err := tenant.Tx.RunInTransaction(ctx, func(ctx context.Context) error { return repo.Create(ctx, invalid) })
 			var appErr *apperror.AppError

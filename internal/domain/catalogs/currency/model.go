@@ -7,11 +7,8 @@ import (
 	"math"
 	"regexp"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
-	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
 // Currency represents a monetary unit.
@@ -87,27 +84,6 @@ func (c *Currency) Validate(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// Format formats an amount according to currency settings.
-func (c *Currency) Format(amount decimal.Decimal) string {
-	// Round to decimal places
-	rounded := amount.Round(int32(c.DecimalPlaces))
-
-	// Format with separators (simplified)
-	formatted := rounded.StringFixed(int32(c.DecimalPlaces))
-
-	return formatted + *c.Symbol
-}
-
-// ToMinorUnits converts major units (decimal) to minor units using currency's decimal places.
-func (c *Currency) ToMinorUnits(major decimal.Decimal) (types.MinorUnits, error) {
-	return types.CheckedMinorUnitsFromDecimal(major, c.DecimalPlaces)
-}
-
-// FromMinorUnits converts minor units to major units as decimal.Decimal.
-func (c *Currency) FromMinorUnits(minor types.MinorUnits) decimal.Decimal {
-	return minor.ToDecimal(c.DecimalPlaces)
 }
 
 // --- Validation Helpers ---

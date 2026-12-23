@@ -133,16 +133,6 @@ func (c *Counterparty) Validate(ctx context.Context) error {
 	return nil
 }
 
-// IsCustomer returns true if counterparty is a customer.
-func (c *Counterparty) IsCustomer() bool {
-	return c.Type == TypeCustomer || c.Type == TypeBoth
-}
-
-// IsSupplier returns true if counterparty is a supplier.
-func (c *Counterparty) IsSupplier() bool {
-	return c.Type == TypeSupplier || c.Type == TypeBoth
-}
-
 // --- Validation Helpers ---
 
 func isValidCounterpartyType(t CounterpartyType) bool {

@@ -122,26 +122,6 @@ func NewBaseDocument() BaseDocument {
 	}
 }
 
-// NewBaseDocumentAt creates a new BaseDocument with specific timestamps.
-// Use in tests for deterministic document creation.
-func NewBaseDocumentAt(now time.Time) BaseDocument {
-	return BaseDocument{
-		BaseEntity: NewBaseEntity(),
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	}
-}
-
-// NewBaseDocumentWithIDAt creates a new BaseDocument with specific ID and timestamps.
-// Use in tests for fully deterministic document creation.
-func NewBaseDocumentWithIDAt(entityID id.ID, now time.Time) BaseDocument {
-	return BaseDocument{
-		BaseEntity: NewBaseEntityWithID(entityID),
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	}
-}
-
 // Touch updates the UpdatedAt timestamp and increments version.
 func (b *BaseDocument) Touch() {
 	b.UpdatedAt = time.Now().UTC()

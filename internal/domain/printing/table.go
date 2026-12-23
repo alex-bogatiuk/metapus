@@ -1,7 +1,7 @@
 package printing
 
 // PrintTable is a format-agnostic representation of a document print form.
-// HTML renderer uses PrintData.Doc + Go templates; XLSX/DOCX renderers use this flat structure.
+// The HTML, XLSX and DOCX renderers all use this flat structure.
 // All layout decisions (signature orientation, header grid, etc.) are expressed here —
 // renderers must NOT hardcode layout, they interpret this struct.
 type PrintTable struct {
@@ -76,13 +76,4 @@ func HorizontalSignatures(roles ...string) *PrintSignatureBlock {
 		entries[i] = PrintSignatureEntry{Role: r, Hint: "signature / full name"}
 	}
 	return &PrintSignatureBlock{Layout: SignatureLayoutHorizontal, Entries: entries}
-}
-
-// VerticalSignatures builds a vertical signature block with the default hint "signature / full name".
-func VerticalSignatures(roles ...string) *PrintSignatureBlock {
-	entries := make([]PrintSignatureEntry, len(roles))
-	for i, r := range roles {
-		entries[i] = PrintSignatureEntry{Role: r, Hint: "signature / full name"}
-	}
-	return &PrintSignatureBlock{Layout: SignatureLayoutVertical, Entries: entries}
 }

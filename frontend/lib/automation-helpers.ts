@@ -39,7 +39,6 @@ export const HISTORY_STATUS_MAP: Record<HistoryStatus, StatusMeta> = {
   error:           { label: "Ошибка",   variant: "destructive" },
   condition_false: { label: "Условие",  variant: "secondary" },
   skipped:         { label: "Пропуск",  variant: "outline" },
-  pending:         { label: "Ожидание", variant: "outline" },
 }
 
 /** Why the entry cannot be sent again; null when it can. Same rule as HistoryEntry.CheckReplay on the server. */

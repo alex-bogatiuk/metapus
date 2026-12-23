@@ -46,15 +46,6 @@ type Contract struct {
 	Description *string `db:"description" json:"description,omitempty" meta:"label:Описание"`
 }
 
-// NewContract creates a new Contract with required fields.
-func NewContract(code, name string, counterpartyID id.ID, contractType ContractType) *Contract {
-	return &Contract{
-		Catalog:        entity.NewCatalog(code, name),
-		CounterpartyID: counterpartyID,
-		Type:           contractType,
-	}
-}
-
 // Validate implements entity.Validatable interface.
 func (c *Contract) Validate(ctx context.Context) error {
 	// Base catalog validation
@@ -88,17 +79,6 @@ func (c *Contract) Validate(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// IsActive reports whether the contract is in force on the day.
-func (c *Contract) IsActive(day types.Date) bool {
-	if c.ValidFrom != nil && day.Before(*c.ValidFrom) {
-		return false
-	}
-	if c.ValidTo != nil && day.After(*c.ValidTo) {
-		return false
-	}
-	return true
 }
 
 // --- Validation Helpers ---

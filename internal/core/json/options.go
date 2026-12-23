@@ -15,9 +15,6 @@ func MarshalToFunc[T any](fn func(*jsontext.Encoder, T) error) MarshalerFunc {
 func WithMarshalers(marshalers ...MarshalerFunc) Options {
 	return jsonv2.WithMarshalers(jsonv2.JoinMarshalers(marshalers...))
 }
-func MarshalToOption[T any](fn func(*jsontext.Encoder, T) error) Options {
-	return jsonv2.WithMarshalers(jsonv2.MarshalToFunc(fn))
-}
 func UnmarshalFromOption[T any](fn func(*jsontext.Decoder, T) error) Options {
 	return jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(fn))
 }
@@ -40,7 +37,7 @@ func UnmarshalDecode(dec *jsontext.Decoder, v any, options ...Options) error {
 }
 
 // MarshalEncode writes v into enc with the options of the enclosing call,
-// e.g. inside a MarshalToOption for a wrapper type built at run time.
+// e.g. inside a MarshalToFunc for a wrapper type built at run time.
 func MarshalEncode(enc *jsontext.Encoder, v any, options ...Options) error {
 	return jsonv2.MarshalEncode(enc, v, options...)
 }

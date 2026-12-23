@@ -655,32 +655,6 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, 
 	return conditions, nil
 }
 
-// Exists checks if entity exists.
-func (r *BaseCatalogRepo[T]) Exists(ctx context.Context, entityID id.ID) (bool, error) {
-	q := r.Builder().
-		Select("1").
-		From(r.tableName).
-		Where(squirrel.Eq{"id": entityID}).
-		Limit(1)
-
-	sql, args, err := q.ToSql()
-	if err != nil {
-		return false, fmt.Errorf("build query: %w", err)
-	}
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	var exists int
-	err = querier.QueryRow(ctx, sql, args...).Scan(&exists)
-	if err == pgx.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("exists: %w", err)
-	}
-
-	return true, nil
-}
-
 // ExistsByCode checks if entity with given code exists.
 func (r *BaseCatalogRepo[T]) ExistsByCode(ctx context.Context, code string) (bool, error) {
 	return r.existsByCode(ctx, id.Nil(), code)
@@ -861,56 +835,6 @@ func (r *BaseCatalogRepo[T]) readTree(ctx context.Context, rootID *id.ID, includ
 	return items, nil
 }
 
-// GetPath retrieves path from root to entity.
-// Returns error if the catalog is not hierarchical.
-func (r *BaseCatalogRepo[T]) GetPath(ctx context.Context, entityID id.ID) ([]T, error) {
-	if !r.hierarchical {
-		return nil, fmt.Errorf("GetPath is not supported for non-hierarchical catalogs")
-	}
-
-	var items []T
-
-	args := []any{entityID}
-
-	cteCols := strings.Join(r.pathSelectCols(), ", ")
-	childCols := "c." + strings.Join(r.pathSelectCols(), ", c.")
-	cteSQL := fmt.Sprintf(`
-		WITH RECURSIVE path AS (
-			SELECT %s, 0 as level, ARRAY[id] AS visited, false AS cycle
-			FROM %s
-			WHERE id = $1
-			
-			UNION ALL
-			
-			SELECT %s, p.level + 1, p.visited || c.id, c.id = ANY(p.visited)
-			FROM %s c
-			INNER JOIN path p ON c.id = p.parent_id
- WHERE NOT p.cycle
-		)
-		SELECT %s FROM path
-		ORDER BY level DESC
-	`, cteCols, r.tableName, childCols, r.tableName, strings.Join(r.selectCols, ", "))
-
-	querier := r.GetTxManager(ctx).GetQuerier(ctx)
-	if err := postgres.ReadModel(ctx, querier, r.tableName, &items, cteSQL, args...); err != nil {
-		return nil, fmt.Errorf("get path: %w", err)
-	}
-
-	seen := make(map[id.ID]struct{}, len(items))
-	for _, item := range items {
-		identified, ok := any(item).(interface{ GetID() id.ID })
-		if !ok {
-			return nil, fmt.Errorf("hierarchical model has no identity")
-		}
-		uid := identified.GetID()
-		if _, duplicate := seen[uid]; duplicate {
-			return nil, apperror.NewValidation("catalog hierarchy contains a cycle")
-		}
-		seen[uid] = struct{}{}
-	}
-	return items, nil
-}
-
 // FindOne executes a SELECT query and returns a single entity.
 func (r *BaseCatalogRepo[T]) FindOne(ctx context.Context, q squirrel.SelectBuilder) (T, error) {
 	entity := r.newFn()
@@ -943,13 +867,6 @@ func (r *BaseCatalogRepo[T]) rootCondition(rootID *id.ID) (string, []any) {
 func (r *BaseCatalogRepo[T]) treeSelectCols() []string {
 	cols := make([]string, 0, len(r.selectCols)+2)
 	cols = append(cols, "id", "parent_id", "deletion_mark")
-	cols = append(cols, r.selectCols...)
-	return uniqueCols(cols)
-}
-
-func (r *BaseCatalogRepo[T]) pathSelectCols() []string {
-	cols := make([]string, 0, len(r.selectCols)+2)
-	cols = append(cols, "id", "parent_id")
 	cols = append(cols, r.selectCols...)
 	return uniqueCols(cols)
 }

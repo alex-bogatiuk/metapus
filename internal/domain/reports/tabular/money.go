@@ -102,14 +102,6 @@ func Numeric(value any) (decimal.Decimal, error) {
 	}
 }
 
-func FormatMoney(value any, unit MoneyUnit) (string, error) {
-	amount, err := Amount(value)
-	if err != nil {
-		return "", err
-	}
-	return types.FormatMinorUnits(amount.IntPart(), unit.DecimalPlaces)
-}
-
 func FormatTotal(total MoneyTotal) string {
 	value, err := decimal.NewFromString(total.Amount)
 	if err != nil {

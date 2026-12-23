@@ -42,10 +42,6 @@ func ViewAllowed(view RegisterView, balances bool) bool {
 	return false
 }
 
-// ViewAggregates reports whether the view sums movements per combination of
-// dimensions, rather than listing them.
-func ViewAggregates(view RegisterView) bool { return view != ViewMovements }
-
 // ViewHeaderColumns are the columns of the view that are neither dimensions
 // nor resources.
 func ViewHeaderColumns(view RegisterView, balances bool) []string {

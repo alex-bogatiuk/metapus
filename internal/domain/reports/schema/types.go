@@ -195,7 +195,6 @@ type FilterType string
 
 const (
 	FilterDate    FilterType = "date"
-	FilterPeriod  FilterType = "period"
 	FilterRef     FilterType = "reference"
 	FilterBoolean FilterType = "boolean"
 	FilterEnum    FilterType = "enum"

@@ -53,7 +53,7 @@ CREATE TABLE tenants (
         addon = '' OR (addon ~ '^[a-z][a-z0-9_]{0,39}$' AND addon <> configuration)
     ),
     CONSTRAINT chk_tenants_status CHECK (status IN (
-        'provisioning', 'provision_failed', 'active', 'suspended', 'deleted'
+        'provisioning', 'provision_failed', 'active', 'suspended'
     ))
 );
 

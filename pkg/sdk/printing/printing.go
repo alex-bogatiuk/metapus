@@ -19,7 +19,7 @@ type (
 	// PrintHeaderField is a label-value pair in the document header area.
 	PrintHeaderField = core.PrintHeaderField
 	// PrintTable is a format-agnostic representation of a document print form.
-	// HTML renderer uses PrintData.Doc + Go templates; XLSX/DOCX renderers use this flat structure.
+	// The HTML, XLSX and DOCX renderers all use this flat structure.
 	// All layout decisions (signature orientation, header grid, etc.) are expressed here —
 	// renderers must NOT hardcode layout, they interpret this struct.
 	PrintTable = core.PrintTable

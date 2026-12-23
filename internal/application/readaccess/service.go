@@ -234,27 +234,6 @@ func (s *Service) prepareSearch(ctx context.Context, d Definition, target Search
 	return &searchPlan{query: PresentationQuery{Key: target.Key, Definition: d, Query: request}, output: output}, nil
 }
 
-// Search checks fields before building predicates. Candidate batches are
-// exhausted until enough allowed rows are found, without exposing raw totals.
-func (s *Service) Search(ctx context.Context, key, query string, columns []string, limit int) ([]Projection, error) {
-	d, err := s.requireRows(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	plan, err := s.prepareSearch(ctx, d, SearchTarget{Key: key, SearchColumns: columns}, query, limit)
-	if err != nil {
-		return nil, err
-	}
-	if plan == nil {
-		return []Projection{}, nil
-	}
-	rows, err := s.repo.Read(ctx, plan.query.Definition, plan.query.Query)
-	if err != nil {
-		return nil, err
-	}
-	return s.finishSearch(ctx, plan, rows, limit)
-}
-
 // SearchEntities batches the first bounded candidate page of each allowed
 // source. Result positions follow the registration order, including empty
 // sources; a partially denied source continues using its own last scanned ID.

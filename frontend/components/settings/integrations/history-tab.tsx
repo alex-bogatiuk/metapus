@@ -178,7 +178,6 @@ export function HistoryTab({ rules, channels }: HistoryTabProps) {
             <SelectItem value="error">Ошибка</SelectItem>
             <SelectItem value="condition_false">Условие не выполнено</SelectItem>
             <SelectItem value="skipped">Пропущено</SelectItem>
-            <SelectItem value="pending">Ожидание</SelectItem>
           </SelectContent>
         </Select>
 
@@ -265,7 +264,7 @@ export function HistoryTab({ rules, channels }: HistoryTabProps) {
               </TableRow>
             ) : (
               history.map((item) => {
-                const st = HISTORY_STATUS_MAP[item.status] ?? HISTORY_STATUS_MAP.pending
+                const st = HISTORY_STATUS_MAP[item.status]
                 const isError = item.status === "error"
                 return (
                   <TableRow

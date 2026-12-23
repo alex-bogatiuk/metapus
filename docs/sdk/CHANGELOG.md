@@ -2,6 +2,15 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 14.0.0 — 2026-12-23
+
+Из публичного API убрано то, чем никто не пользовался или что ни на что не влияло.
+
+- **Несовместимо:** у репозитория и сервиса справочника больше нет `GetPath` и `Exists`. Ветку читает `GetTree`, запись — `GetByID`.
+- **Несовместимо:** удалены методы `HookRegistry.RunAfterCreate`, `RunAfterUpdate` и `RunAfterDelete`, `PolicyEngine.InvalidateAllCache`, `Catalog.IsRoot`, `Contract.IsActive`, `Counterparty.IsCustomer` и `IsSupplier`, `Currency.Format`, `ToMinorUnits` и `FromMinorUnits`.
+- **Несовместимо:** у `printing.PrintData` нет поля `Doc`: все форматы печати строятся по `Table`.
+- Все конфигурации объявляют SDK 14.0.0.
+
 ## 13.2.0 — 2026-12-23
 
 - Обработка принимает [файл](../METADATA.md#файл-в-параметрах): поле `id.ID` с тегом `meta:"type:file"`. Файл передаётся частями через `POST /processings/:key/files`, фоновая команда получает его в `run.File`. После запуска файл остаётся у автора.

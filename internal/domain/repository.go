@@ -102,17 +102,11 @@ type CatalogRepository[T entity.CatalogEntity] interface {
 	// List retrieves entities with cursor-based pagination
 	List(ctx context.Context, filter ListFilter) (CursorListResult[T], error)
 
-	// Exists checks if entity with given ID exists
-	Exists(ctx context.Context, id id.ID) (bool, error)
-
 	// ExistsByCode checks if entity with given code exists
 	ExistsByCode(ctx context.Context, code string) (bool, error)
 
 	// GetTree retrieves hierarchical structure (for hierarchical catalogs)
 	GetTree(ctx context.Context, rootID *id.ID) ([]T, error)
-
-	// GetPath retrieves path from root to entity
-	GetPath(ctx context.Context, id id.ID) ([]T, error)
 }
 
 // --- Hooks ---
@@ -250,27 +244,12 @@ func (r *HookRegistry[T]) RunBeforeCreate(ctx context.Context, entity T) error {
 	return r.Run(ctx, BeforeCreate, entity)
 }
 
-// RunAfterCreate executes all after-create hooks.
-func (r *HookRegistry[T]) RunAfterCreate(ctx context.Context, entity T) error {
-	return r.Run(ctx, AfterCreate, entity)
-}
-
 // RunBeforeUpdate executes all before-update hooks.
 func (r *HookRegistry[T]) RunBeforeUpdate(ctx context.Context, entity T) error {
 	return r.Run(ctx, BeforeUpdate, entity)
 }
 
-// RunAfterUpdate executes all after-update hooks.
-func (r *HookRegistry[T]) RunAfterUpdate(ctx context.Context, entity T) error {
-	return r.Run(ctx, AfterUpdate, entity)
-}
-
 // RunBeforeDelete executes all before-delete hooks.
 func (r *HookRegistry[T]) RunBeforeDelete(ctx context.Context, entity T) error {
 	return r.Run(ctx, BeforeDelete, entity)
-}
-
-// RunAfterDelete executes all after-delete hooks.
-func (r *HookRegistry[T]) RunAfterDelete(ctx context.Context, entity T) error {
-	return r.Run(ctx, AfterDelete, entity)
 }

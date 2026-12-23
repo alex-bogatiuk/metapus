@@ -53,7 +53,6 @@ func TestCanMigrateTenant(t *testing.T) {
 	for _, status := range []tenant.Status{
 		tenant.StatusProvisioning,
 		tenant.StatusProvisionFailed,
-		tenant.StatusDeleted,
 	} {
 		require.False(t, canMigrateTenant(&tenant.Tenant{Status: status}), status)
 	}

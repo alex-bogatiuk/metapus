@@ -29,10 +29,9 @@ const (
 // Suggestions need no reference presentations. CEL fields are resolved by
 // the typed service against its model before reading candidates.
 type ReadPlan struct {
-	Purpose       Purpose
-	Response      domain.LookupFields
-	Presentations []string
-	Candidates    domain.ListFilter
+	Purpose    Purpose
+	Response   domain.LookupFields
+	Candidates domain.ListFilter
 }
 
 func (s *Service) PlanLookup(ctx context.Context, key string, filter domain.ListFilter) (ReadPlan, error) {

@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 
 	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
@@ -40,7 +39,6 @@ type (
 	UnmarshalerFrom = jsonv2.UnmarshalerFrom
 	Options         = jsonv2.Options
 	SemanticError   = jsonv2.SemanticError
-	SyntacticError  = jsontext.SyntacticError
 )
 
 var defaultOpts = jsonv2.JoinOptions()
@@ -100,17 +98,6 @@ func MarshalIndent(v any, prefix, indent string) ([]byte, error) {
 		jsontext.WithIndentPrefix(prefix),
 		jsontext.WithIndent(indent),
 	))
-}
-
-// MarshalWrite serializes v into w without a trailing newline.
-func MarshalWrite(w io.Writer, v any) error {
-	return jsonv2.MarshalWrite(w, v, defaultOpts)
-}
-
-// UnmarshalRead decodes one JSON value from r and consumes the rest of r
-// (trailing non-whitespace is an error).
-func UnmarshalRead(r io.Reader, v any) error {
-	return jsonv2.UnmarshalRead(r, v, defaultOpts)
 }
 
 // UnmarshalPreserveNumbers is Unmarshal that decodes JSON numbers into Number

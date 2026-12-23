@@ -194,21 +194,3 @@ func ToString(v any) string {
 	}
 	return fmt.Sprintf("%v", v)
 }
-
-// ToFloat64 converts numeric interface values to float64.
-func ToFloat64(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case int32:
-		return float64(n), true
-	default:
-		return 0, false
-	}
-}
