@@ -2,13 +2,13 @@
 
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Plus, Trash2, Send, Clock, FileText, Activity, List, Webhook } from "lucide-react"
+import { Plus, Trash2, Send, Clock, FileText, List, Webhook } from "lucide-react"
 import { toast } from "sonner"
 
 import { api } from "@/lib/api"
 import type { AutomationRule } from "@/types/automation"
 import { getActionLabel } from "@/lib/automation-rule-form"
-import { cronToConfig, getScheduleDescription } from "@/lib/cron-config"
+import { describeSchedule } from "@/lib/cron-config"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 
 import { Button } from "@/components/ui/button"
@@ -18,14 +18,12 @@ import {
   TableHead, TableHeader, TableRow,
 } from "@/components/ui/table"
 
-const TRIGGER_ICONS = { entity_event: FileText, business_event: Activity, scheduled: Clock, incoming_webhook: Webhook } as const
+const TRIGGER_ICONS = { entity_event: FileText, scheduled: Clock, incoming_webhook: Webhook } as const
 
 function formatTriggerLabel(rule: AutomationRule): string {
   if (rule.triggerType === "incoming_webhook") return "Входящий webhook"
   if (rule.triggerType === "scheduled" && rule.eventType.startsWith("cron:")) {
-    const expr = rule.eventType.slice(5)
-    const config = cronToConfig(expr)
-    return getScheduleDescription(config)
+    return describeSchedule(rule.eventType.slice(5), rule.schedulePeriod)
   }
 
   const actionLabel = getActionLabel(rule.eventType)

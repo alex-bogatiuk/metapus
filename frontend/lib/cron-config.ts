@@ -2,6 +2,10 @@
 // Schedule configuration: UI-friendly ScheduleConfig ↔ 6-field CRON conversion.
 // Adapted from example/ for production use in automation rules.
 
+import { differenceInCalendarDays, format, startOfDay } from "date-fns"
+import { calendarDay, parseWireDate } from "@/lib/calendar-date"
+import type { SchedulePeriod } from "@/types/automation"
+
 // Дни недели
 export const WEEKDAYS = [
   { value: 1, label: "Пн", fullLabel: "Понедельник" },
@@ -37,7 +41,7 @@ export interface ScheduleConfig {
   // Общие настройки
   startDate: Date | null
   endDate: Date | null
-  repeatEveryDays: number // Повторять каждые N дней (0 = каждый день)
+  repeatEveryDays: number // Повторять каждые N дней (1 = каждый день)
   
   // Дневное расписание
   dailyMode: DailyMode
@@ -79,76 +83,126 @@ export function getDefaultScheduleConfig(): ScheduleConfig {
   }
 }
 
+type ClockTime = ScheduleConfig["dailyTime"]
+
+function clockText({ hour, minute, second }: ClockTime): string {
+  return [hour, minute, second].map(part => part.toString().padStart(2, "0")).join(":")
+}
+
+function parseClock(text: string): ClockTime {
+  const [hour = 0, minute = 0, second = 0] = text.split(":").map(Number)
+  return { hour, minute, second }
+}
+
+function clockSeconds({ hour, minute, second }: ClockTime): number {
+  return hour * 3600 + minute * 60 + second
+}
+
+/** Переводит сохранённое расписание правила в поля окна: время cron — первый запуск дня. */
+export function scheduleToConfig(cron: string, period: SchedulePeriod | null): ScheduleConfig {
+  const config = cronToConfig(cron)
+  if (period?.dayRepeat) {
+    config.dailyMode = "interval"
+    config.intervalStartTime = config.dailyTime
+    config.intervalEndTime = parseClock(period.dayRepeat.until)
+    config.intervalMinutes = period.dayRepeat.everyMinutes
+  }
+  return {
+    ...config,
+    startDate: (period?.startDate && parseWireDate(period.startDate)) || null,
+    endDate: (period?.endDate && parseWireDate(period.endDate)) || null,
+    repeatEveryDays: period?.everyDays ?? 1,
+  }
+}
+
+/** Cron, заданный не окном: его часов и дней в полях окна нет. */
+export function isCustomCron(cron: string): boolean {
+  return configToCron(cronToConfig(cron)) !== cron
+}
+
+/** Описание сохранённого расписания; cron, заданный не окном, показывается как есть. */
+export function describeSchedule(cron: string, period: SchedulePeriod | null): string {
+  return isCustomCron(cron) ? `cron: ${cron}` : getScheduleDescription(scheduleToConfig(cron, period))
+}
+
+/** Даты и повтор, которых нет в cron; null, если хватает одного cron. */
+export function configToPeriod(config: ScheduleConfig): SchedulePeriod | null {
+  const repeats = config.dailyMode === "interval"
+  if (!config.startDate && !config.endDate && config.repeatEveryDays <= 1 && !repeats) return null
+  return {
+    startDate: config.startDate ? calendarDay(config.startDate) : undefined,
+    endDate: config.endDate ? calendarDay(config.endDate) : undefined,
+    everyDays: config.repeatEveryDays,
+    dayRepeat: repeats ? { everyMinutes: config.intervalMinutes, until: clockText(config.intervalEndTime) } : undefined,
+  }
+}
+
+/** Окно повтора в течение дня заканчивается не позже, чем начинается. */
+export function isInvalidDayWindow(config: ScheduleConfig): boolean {
+  return config.dailyMode === "interval" && clockSeconds(config.intervalStartTime) >= clockSeconds(config.intervalEndTime)
+}
+
+/** Почему даты и повтор нельзя сохранить; те же правила проверяет сервер. */
+export function getPeriodError(config: ScheduleConfig): string | null {
+  if (config.repeatEveryDays > 1 && !config.startDate) return "Укажите дату начала: от неё отсчитываются дни повтора"
+  if (config.startDate && config.endDate && calendarDay(config.endDate) < calendarDay(config.startDate)) return "Дата окончания раньше даты начала"
+  return null
+}
+
 // Генерация человекочитаемого описания расписания
 export function getScheduleDescription(config: ScheduleConfig): string {
   const parts: string[] = []
-  
-  // Базовое описание повторения
-  if (config.repeatEveryDays === 1) {
-    parts.push("каждый день")
-  } else if (config.repeatEveryDays > 1) {
-    parts.push(`каждые ${config.repeatEveryDays} дн.`)
-  }
-  
-  // Недельное расписание
+
   if (config.weeklyEnabled && config.weekdays.length > 0) {
     const dayNames = config.weekdays
       .map(d => WEEKDAYS.find(w => w.value === d)?.label)
       .filter(Boolean)
       .join(", ")
-    parts.length = 0 // Очищаем, т.к. недельное расписание приоритетнее
     parts.push(`по ${dayNames}`)
   }
-  
-  // Месячное расписание
   if (config.monthlyEnabled && config.monthDays.length > 0) {
-    const days = config.monthDays.join(", ")
-    parts.length = 0
-    parts.push(`${days}-го числа`)
-    
-    if (config.months.length > 0 && config.months.length < 12) {
-      const monthNames = config.months
-        .map(m => MONTHS.find(mo => mo.value === m)?.label.toLowerCase())
-        .filter(Boolean)
-        .join(", ")
-      parts.push(`(${monthNames})`)
-    } else {
-      parts.push("каждого месяца")
-    }
+    parts.push(`${config.monthDays.join(", ")}-го числа`)
   }
-  
+  if (config.repeatEveryDays > 1) {
+    parts.push(`каждые ${config.repeatEveryDays} дн.`)
+  } else if (parts.length === 0) {
+    parts.push("каждый день")
+  }
+  if (config.monthlyEnabled && config.months.length > 0 && config.months.length < 12) {
+    const monthNames = config.months
+      .map(m => MONTHS.find(mo => mo.value === m)?.label.toLowerCase())
+      .filter(Boolean)
+      .join(", ")
+    parts.push(`(${monthNames})`)
+  } else if (config.monthlyEnabled && config.monthDays.length > 0) {
+    parts.push("каждого месяца")
+  }
+
   // Время запуска
   if (config.dailyMode === "once") {
-    const { hour, minute, second } = config.dailyTime
-    const timeStr = `${hour.toString().padStart(2, "0")}:${minute.toString().padStart(2, "0")}:${second.toString().padStart(2, "0")}`
-    parts.push(`в ${timeStr}`)
+    parts.push(`в ${clockText(config.dailyTime)}`)
   } else {
-    const startStr = `${config.intervalStartTime.hour.toString().padStart(2, "0")}:${config.intervalStartTime.minute.toString().padStart(2, "0")}`
-    const endStr = `${config.intervalEndTime.hour.toString().padStart(2, "0")}:${config.intervalEndTime.minute.toString().padStart(2, "0")}`
-    parts.push(`с ${startStr} по ${endStr}`)
-    
-    if (config.intervalMinutes >= 60) {
-      const hours = Math.floor(config.intervalMinutes / 60)
-      parts.push(`каждые ${hours} ч.`)
-    } else {
-      parts.push(`каждые ${config.intervalMinutes} мин.`)
-    }
+    parts.push(`с ${clockText(config.intervalStartTime)} по ${clockText(config.intervalEndTime)}`)
+    parts.push(config.intervalMinutes % 60 === 0 ? `каждые ${config.intervalMinutes / 60} ч.` : `каждые ${config.intervalMinutes} мин.`)
   }
-  
+
+  if (config.startDate) parts.push(`начиная с ${format(config.startDate, "dd.MM.yyyy")}`)
+  if (config.endDate) parts.push(`до ${format(config.endDate, "dd.MM.yyyy")} включительно`)
+
   return parts.join("; ")
 }
 
 // Конвертация конфигурации в CRON выражение (6-field: sec min hr dom mon dow)
 export function configToCron(config: ScheduleConfig): string {
-  let minute = config.dailyTime.minute.toString()
-  let hour = config.dailyTime.hour.toString()
+  // У повтора в течение дня cron называет первый запуск
+  const { hour, minute, second } = config.dailyMode === "once" ? config.dailyTime : config.intervalStartTime
   let dayOfMonth = "*"
   let month = "*"
   let dayOfWeek = "*"
   
   // Месячное расписание
-  if (config.monthlyEnabled && config.monthDays.length > 0) {
-    dayOfMonth = config.monthDays.join(",")
+  if (config.monthlyEnabled) {
+    if (config.monthDays.length > 0) dayOfMonth = config.monthDays.join(",")
     if (config.months.length > 0 && config.months.length < 12) {
       month = config.months.join(",")
     }
@@ -159,19 +213,7 @@ export function configToCron(config: ScheduleConfig): string {
     dayOfWeek = config.weekdays.join(",")
   }
   
-  // Интервальный режим - используем */N для минут/часов
-  if (config.dailyMode === "interval") {
-    if (config.intervalMinutes >= 60) {
-      minute = "0"
-      const hours = Math.floor(config.intervalMinutes / 60)
-      hour = `${config.intervalStartTime.hour}-${config.intervalEndTime.hour}/${hours}`
-    } else {
-      minute = `*/${config.intervalMinutes}`
-      hour = `${config.intervalStartTime.hour}-${config.intervalEndTime.hour}`
-    }
-  }
-  
-  return `0 ${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`
+  return `${second} ${minute} ${hour} ${dayOfMonth} ${month} ${dayOfWeek}`
 }
 
 // Парсинг CRON в конфигурацию
@@ -181,53 +223,10 @@ export function cronToConfig(cron: string): ScheduleConfig {
   
   if (parts.length !== 6) return config
   
-  const [, minute, hour, dayOfMonth, month, dayOfWeek] = parts
+  const [second, minute, hour, dayOfMonth, month, dayOfWeek] = parts
   
-  // Парсим интервальный режим для часов (например: "9-18/2")
-  if (hour.includes("/")) {
-    config.dailyMode = "interval"
-    const [range, step] = hour.split("/")
-    if (range.includes("-")) {
-      const [start, end] = range.split("-").map(n => parseInt(n))
-      config.intervalStartTime.hour = isNaN(start) ? 9 : start
-      config.intervalEndTime.hour = isNaN(end) ? 18 : end
-    }
-    const stepNum = parseInt(step)
-    if (!isNaN(stepNum)) {
-      config.intervalMinutes = stepNum * 60
-    }
-  } else if (hour.includes("-")) {
-    // Диапазон без шага (например: "9-18")
-    config.dailyMode = "interval"
-    const [start, end] = hour.split("-").map(n => parseInt(n))
-    config.intervalStartTime.hour = isNaN(start) ? 9 : start
-    config.intervalEndTime.hour = isNaN(end) ? 18 : end
-  } else {
-    // Простое значение часа
-    const hourNum = parseInt(hour)
-    if (!isNaN(hourNum)) {
-      config.dailyTime.hour = hourNum
-    }
-  }
-  
-  // Парсим интервальный режим для минут (например: "*/30")
-  if (minute.startsWith("*/")) {
-    config.dailyMode = "interval"
-    const intervalNum = parseInt(minute.slice(2))
-    if (!isNaN(intervalNum)) {
-      config.intervalMinutes = intervalNum
-    }
-  } else {
-    const minuteNum = parseInt(minute)
-    if (!isNaN(minuteNum)) {
-      config.dailyTime.minute = minuteNum
-      // Также устанавливаем для интервального режима, если он активен
-      if (config.dailyMode === "interval") {
-        config.intervalStartTime.minute = minuteNum
-      }
-    }
-  }
-  
+  config.dailyTime = { hour: parseInt(hour) || 0, minute: parseInt(minute) || 0, second: parseInt(second) || 0 }
+
   // Парсим дни месяца
   if (dayOfMonth !== "*" && dayOfMonth !== "?") {
     config.monthlyEnabled = true
@@ -236,6 +235,7 @@ export function cronToConfig(cron: string): ScheduleConfig {
   
   // Парсим месяцы
   if (month !== "*" && month !== "?") {
+    config.monthlyEnabled = true
     config.months = month.split(",").map(m => parseInt(m)).filter(n => !isNaN(n))
   }
   
@@ -249,14 +249,13 @@ export function cronToConfig(cron: string): ScheduleConfig {
 }
 
 // Расчёт следующих дат запуска
-export function getNextRunDates(config: ScheduleConfig, count: number = 5): Date[] {
+export function getNextRunDates(config: ScheduleConfig, count: number = 5, now: Date = new Date()): Date[] {
   const dates: Date[] = []
-  const now = new Date()
   let currentDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
   
   // Проверяем дату начала
   if (config.startDate && config.startDate > currentDay) {
-    currentDay = new Date(config.startDate)
+    currentDay = startOfDay(config.startDate)
   }
   
   for (let dayOffset = 0; dayOffset < 365 && dates.length < count; dayOffset++) {
@@ -270,8 +269,7 @@ export function getNextRunDates(config: ScheduleConfig, count: number = 5): Date
     
     // Проверяем повтор каждые N дней
     if (config.repeatEveryDays > 1 && config.startDate) {
-      const daysDiff = Math.floor((candidate.getTime() - config.startDate.getTime()) / (24 * 60 * 60 * 1000))
-      if (daysDiff % config.repeatEveryDays !== 0) continue
+      if (differenceInCalendarDays(candidate, config.startDate) % config.repeatEveryDays !== 0) continue
     }
     
     // Проверяем недельное расписание
@@ -286,20 +284,11 @@ export function getNextRunDates(config: ScheduleConfig, count: number = 5): Date
     }
     
     if (config.dailyMode === "interval") {
-      // Interval mode: generate multiple runs within the time window
-      const startH = config.intervalStartTime.hour
-      const startM = config.intervalStartTime.minute
-      const endH = config.intervalEndTime.hour
-      const endM = config.intervalEndTime.minute
-      const interval = config.intervalMinutes
-      
-      const startTotalMin = startH * 60 + startM
-      const endTotalMin = endH * 60 + endM
-      
-      for (let min = startTotalMin; min <= endTotalMin && dates.length < count; min += interval) {
+      const until = clockSeconds(config.intervalEndTime)
+      for (let at = clockSeconds(config.intervalStartTime); at <= until && dates.length < count; at += config.intervalMinutes * 60) {
         const runDate = new Date(candidate)
-        runDate.setHours(Math.floor(min / 60), min % 60, 0)
-        
+        runDate.setHours(0, 0, at)
+
         if (runDate > now) {
           dates.push(runDate)
         }

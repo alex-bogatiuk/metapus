@@ -460,7 +460,7 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	if w.Jobs.platform() {
 		// CRON scheduler for scheduled rules.
 		loop("scheduler", func(ctx context.Context) error {
-			return automation.NewScheduler(engine, postgres.NewAutomationRuleRepo(), postgres.NewAutomationRunRepo()).Start(ctx)
+			return automation.NewScheduler(engine, postgres.NewAutomationRuleRepo(), postgres.NewAutomationRunRepo(), postgres.TenantLocation).Start(ctx)
 		})
 		if w.factories != nil {
 			if schemas := monthlyTotalsSchemas(w.factories.AccumulationRegisters()); len(schemas) > 0 {

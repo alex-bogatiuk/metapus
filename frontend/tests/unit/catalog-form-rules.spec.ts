@@ -25,8 +25,6 @@ test("automation validation preserves trigger, action, report and subscriber mes
     .toEqual({ cronExpression: "Настройте расписание" })
   expect(errorsFor(automationRuleFieldRules, { ...valid, triggerType: "entity_event", eventType: "" }))
     .toEqual({ eventType: "Укажите событие" })
-  expect(errorsFor(automationRuleFieldRules, { ...valid, triggerType: "business_event", eventType: "" }))
-    .toEqual({ eventType: "Укажите тип события" })
   expect(automationRuleFieldRules.find(rule => rule.field === "reactionType")?.validate({
     ...valid, reactionType: "" as typeof valid.reactionType,
   })).toBe("Укажите тип действия")

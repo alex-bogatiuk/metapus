@@ -170,6 +170,7 @@ export const AutomationRuleResponseSchema: z.ZodType<Wire.AutomationRuleResponse
   "messageFormat": z.string(),
   "actionTemplate": z.string(),
   "reportConfig": AutomationsReportActionConfigSchema.optional(),
+  "schedulePeriod": AutomationsSchedulePeriodSchema.optional(),
   "priority": z.number().int(),
   "maxRetries": z.number().int(),
   "cooldownSeconds": z.number().int(),
@@ -195,6 +196,16 @@ export const AutomationWebhookTokenResponseSchema: z.ZodType<Wire.AutomationWebh
   "issuedAt": z.string(),
 }))
 
+export const AutomationsDayRepeatSchema: z.ZodType<Wire.AutomationsDayRepeat> = z.lazy(() => z.object({
+  "everyMinutes": z.number().int(),
+  "until": z.string(),
+}))
+
+export const AutomationsDayRepeatInputSchema: z.ZodType<Wire.AutomationsDayRepeatInput> = z.lazy(() => z.strictObject({
+  "everyMinutes": z.number().int().optional(),
+  "until": z.string().optional(),
+}))
+
 export const AutomationsReportActionConfigSchema: z.ZodType<Wire.AutomationsReportActionConfig> = z.lazy(() => z.object({
   "executorUserId": z.string(),
   "datasetKey": z.string(),
@@ -215,6 +226,20 @@ export const AutomationsReportActionConfigInputSchema: z.ZodType<Wire.Automation
   "extraFilters": z.record(z.string(), jsonValueSchema).optional(),
   "includeEmptyReport": z.boolean().optional(),
   "timezone": z.string().nullable().optional(),
+}))
+
+export const AutomationsSchedulePeriodSchema: z.ZodType<Wire.AutomationsSchedulePeriod> = z.lazy(() => z.object({
+  "startDate": z.string().optional(),
+  "endDate": z.string().optional(),
+  "everyDays": z.number().int(),
+  "dayRepeat": AutomationsDayRepeatSchema.optional(),
+}))
+
+export const AutomationsSchedulePeriodInputSchema: z.ZodType<Wire.AutomationsSchedulePeriodInput> = z.lazy(() => z.strictObject({
+  "startDate": z.string().nullable().optional(),
+  "endDate": z.string().nullable().optional(),
+  "everyDays": z.number().int().optional(),
+  "dayRepeat": AutomationsDayRepeatInputSchema.nullable().optional(),
 }))
 
 export const AutomationsSubscriberSchema: z.ZodType<Wire.AutomationsSubscriber> = z.lazy(() => z.object({
@@ -495,6 +520,7 @@ export const CreateAutomationRuleRequestSchema: z.ZodType<Wire.CreateAutomationR
   "messageFormat": z.string().optional(),
   "actionTemplate": z.string().optional(),
   "reportConfig": AutomationsReportActionConfigInputSchema.nullable().optional(),
+  "schedulePeriod": AutomationsSchedulePeriodInputSchema.nullable().optional(),
   "priority": z.number().int().optional(),
   "maxRetries": z.number().int().optional(),
   "cooldownSeconds": z.number().int().optional(),
@@ -2461,6 +2487,7 @@ export const UpdateAutomationRuleRequestSchema: z.ZodType<Wire.UpdateAutomationR
   "messageFormat": z.string().optional(),
   "actionTemplate": z.string().optional(),
   "reportConfig": AutomationsReportActionConfigInputSchema.nullable().optional(),
+  "schedulePeriod": AutomationsSchedulePeriodInputSchema.nullable().optional(),
   "priority": z.number().int().optional(),
   "maxRetries": z.number().int().optional(),
   "cooldownSeconds": z.number().int().optional(),

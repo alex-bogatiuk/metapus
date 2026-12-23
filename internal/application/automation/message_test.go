@@ -139,7 +139,7 @@ func TestReportMessage(t *testing.T) {
 		{SubscriberType: automations.SubUser, UserID: &userID},
 		{SubscriberType: automations.SubRole, RoleName: &role},
 	}}
-	require.NoError(t, engine.HandleScheduledReportRule(t.Context(), rule, time.Now()))
+	require.NoError(t, engine.HandleScheduledReportRule(t.Context(), rule, time.Now(), nil))
 	require.Len(t, email.messages, 1)
 	message := email.messages[0]
 	require.Equal(t, "Sales", message.Subject)

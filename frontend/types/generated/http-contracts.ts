@@ -166,6 +166,7 @@ export type AutomationRuleResponse = {
   "messageFormat": string
   "actionTemplate": string
   "reportConfig"?: AutomationsReportActionConfig
+  "schedulePeriod"?: AutomationsSchedulePeriod
   "priority": number
   "maxRetries": number
   "cooldownSeconds": number
@@ -191,6 +192,16 @@ export type AutomationWebhookTokenResponse = {
   "issuedAt": string
 }
 
+export type AutomationsDayRepeat = {
+  "everyMinutes": number
+  "until": string
+}
+
+export type AutomationsDayRepeatInput = {
+  "everyMinutes"?: number
+  "until"?: string
+}
+
 export type AutomationsReportActionConfig = {
   "executorUserId": string
   "datasetKey": string
@@ -211,6 +222,20 @@ export type AutomationsReportActionConfigInput = {
   "extraFilters"?: Record<string, JsonValue>
   "includeEmptyReport"?: boolean
   "timezone"?: string | null
+}
+
+export type AutomationsSchedulePeriod = {
+  "startDate"?: string
+  "endDate"?: string
+  "everyDays": number
+  "dayRepeat"?: AutomationsDayRepeat
+}
+
+export type AutomationsSchedulePeriodInput = {
+  "startDate"?: string | null
+  "endDate"?: string | null
+  "everyDays"?: number
+  "dayRepeat"?: AutomationsDayRepeatInput | null
 }
 
 export type AutomationsSubscriber = {
@@ -491,6 +516,7 @@ export type CreateAutomationRuleRequest = {
   "messageFormat"?: string
   "actionTemplate"?: string
   "reportConfig"?: AutomationsReportActionConfigInput | null
+  "schedulePeriod"?: AutomationsSchedulePeriodInput | null
   "priority"?: number
   "maxRetries"?: number
   "cooldownSeconds"?: number
@@ -2457,6 +2483,7 @@ export type UpdateAutomationRuleRequest = {
   "messageFormat"?: string
   "actionTemplate"?: string
   "reportConfig"?: AutomationsReportActionConfigInput | null
+  "schedulePeriod"?: AutomationsSchedulePeriodInput | null
   "priority"?: number
   "maxRetries"?: number
   "cooldownSeconds"?: number

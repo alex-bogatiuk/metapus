@@ -56,7 +56,6 @@ func TestDocumentFieldSubscriberNeedsADocument(t *testing.T) {
 		allowed bool
 	}{
 		{TriggerEntityEvent, "posted", true},
-		{TriggerBusinessEvent, "order.paid", true},
 		{TriggerScheduled, "cron:0 0 9 * * *", false},
 		{TriggerWebhook, "", false},
 	} {

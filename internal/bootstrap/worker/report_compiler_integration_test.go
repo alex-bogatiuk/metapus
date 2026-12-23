@@ -204,7 +204,7 @@ func (f *reportFixture) schedule(t *testing.T, r reportReader) *automations.Rule
 // scheduledItems runs the rule once and returns the item codes in its XLSX.
 func (f *reportFixture) scheduledItems(t *testing.T, rule *automations.Rule) []string {
 	t.Helper()
-	require.NoError(t, f.engine.HandleScheduledReportRule(f.ctx, *rule, time.Now()))
+	require.NoError(t, f.engine.HandleScheduledReportRule(f.ctx, *rule, time.Now(), nil))
 	var data []byte
 	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT file_data FROM sys_automation_files WHERE rule_id=$1 ORDER BY created_at DESC LIMIT 1`, rule.ID).Scan(&data))
 	book, err := excelize.OpenReader(bytes.NewReader(data))
@@ -235,7 +235,7 @@ func TestExtensionReportHTTPAndScheduledAccess(t *testing.T) {
 	var denied apperror.AppError
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &denied))
 	require.Equal(t, sourcePermission, denied.Details["required_permission"])
-	err := f.engine.HandleScheduledReportRule(f.ctx, *rule, time.Now())
+	err := f.engine.HandleScheduledReportRule(f.ctx, *rule, time.Now(), nil)
 	require.True(t, apperror.IsForbidden(err), "expected a source permission error, got %v", err)
 	jobError, _ := apperror.AsAppError(err)
 	require.Equal(t, sourcePermission, jobError.Details["required_permission"])

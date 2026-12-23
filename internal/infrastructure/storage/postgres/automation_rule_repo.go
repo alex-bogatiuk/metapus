@@ -23,7 +23,7 @@ func NewAutomationRuleRepo() *AutomationRuleRepo {
 }
 
 const ruleSelectCols = `id, name, description, trigger_type, event_type, target_entities, 
-	condition_cel, reaction_type, notif_severity, message_format, action_template, report_config,
+	condition_cel, reaction_type, notif_severity, message_format, action_template, report_config, schedule_period,
 	priority, max_retries, cooldown_seconds, organization_id, is_active,
 	execution_count, error_count, last_executed_at,
 	deletion_mark, version, created_at, updated_at, webhook_token_issued_at`
@@ -36,7 +36,7 @@ func scanRule(row pgx.Row) (*automations.Rule, error) {
 
 	err := row.Scan(
 		&r.ID, &r.Name, &r.Description, &r.TriggerType, &r.EventType, &targetEntities,
-		&r.ConditionCEL, &r.ReactionType, &r.NotifSeverity, &r.MessageFormat, &r.ActionTemplate, &reportConfigJSON,
+		&r.ConditionCEL, &r.ReactionType, &r.NotifSeverity, &r.MessageFormat, &r.ActionTemplate, &reportConfigJSON, &r.SchedulePeriod,
 		&r.Priority, &r.MaxRetries, &r.CooldownSecs, &r.OrganizationID, &r.IsActive,
 		&r.ExecutionCount, &r.ErrorCount, &r.LastExecutedAt,
 		&r.DeletionMark, &r.Version, &r.CreatedAt, &r.UpdatedAt, &r.WebhookTokenIssuedAt,
@@ -120,7 +120,7 @@ func (r *AutomationRuleRepo) ListActiveByEvent(ctx context.Context, eventType st
 		SELECT %s
 		FROM sys_automation_rules
 		WHERE event_type = $1
-		  AND trigger_type IN ('entity_event', 'business_event')
+		  AND trigger_type = 'entity_event'
 		  AND (target_entities IS NULL OR $2 = ANY(target_entities))
 		  AND is_active = TRUE AND deletion_mark = FALSE
 		ORDER BY priority DESC, created_at ASC
@@ -260,11 +260,11 @@ func (r *AutomationRuleRepo) Create(ctx context.Context, req automations.CreateR
 		INSERT INTO sys_automation_rules (
 			name, description, trigger_type, event_type, target_entities,
 			condition_cel, reaction_type, notif_severity, message_format, action_template, report_config,
-			priority, max_retries, cooldown_seconds, organization_id, is_active
+			priority, max_retries, cooldown_seconds, organization_id, is_active, schedule_period
 		) VALUES (
 			$1, $2, $3, $4, $5,
 			$6, $7, $8, $9, $10, $11,
-			$12, $13, $14, $15, $16
+			$12, $13, $14, $15, $16, $17
 		)
 		RETURNING %s
 	`, ruleSelectCols)
@@ -278,7 +278,7 @@ func (r *AutomationRuleRepo) Create(ctx context.Context, req automations.CreateR
 	rule, err := scanRule(q.QueryRow(ctx, query,
 		req.Name, req.Description, req.TriggerType, req.EventType, targetEntities,
 		req.ConditionCEL, req.ReactionType, req.NotifSeverity, req.MessageFormat, req.ActionTemplate, reportConfigJSON,
-		req.Priority, req.MaxRetries, req.CooldownSecs, req.OrganizationID, req.IsActive,
+		req.Priority, req.MaxRetries, req.CooldownSecs, req.OrganizationID, req.IsActive, req.SchedulePeriod,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create rule: %w", err)
@@ -312,7 +312,7 @@ func (r *AutomationRuleRepo) Update(ctx context.Context, ruleID id.ID, req autom
 		UPDATE sys_automation_rules
 		SET name = $1, description = $2, trigger_type = $3, event_type = $4, target_entities = $5,
 			condition_cel = $6, reaction_type = $7, notif_severity = $8, message_format = $9, action_template = $10, report_config = $11,
-			priority = $12, max_retries = $13, cooldown_seconds = $14, organization_id = $15, is_active = $16,
+			priority = $12, max_retries = $13, cooldown_seconds = $14, organization_id = $15, is_active = $16, schedule_period = $19,
 			webhook_token_hash = CASE WHEN $3::varchar = 'incoming_webhook' THEN webhook_token_hash END,
 			webhook_token_issued_at = CASE WHEN $3::varchar = 'incoming_webhook' THEN webhook_token_issued_at END,
 			version = version + 1
@@ -330,7 +330,7 @@ func (r *AutomationRuleRepo) Update(ctx context.Context, ruleID id.ID, req autom
 		req.Name, req.Description, req.TriggerType, req.EventType, targetEntities,
 		req.ConditionCEL, req.ReactionType, req.NotifSeverity, req.MessageFormat, req.ActionTemplate, reportConfigJSON,
 		req.Priority, req.MaxRetries, req.CooldownSecs, req.OrganizationID, req.IsActive,
-		ruleID, req.Version,
+		ruleID, req.Version, req.SchedulePeriod,
 	))
 	if err != nil {
 		if err == pgx.ErrNoRows {

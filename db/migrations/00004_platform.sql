@@ -175,7 +175,7 @@ CREATE TABLE sys_automation_rules (
 
     -- TRIGGER
     trigger_type       VARCHAR(30)   NOT NULL DEFAULT 'entity_event',
-    -- entity_event | business_event | scheduled | incoming_webhook
+    -- entity_event | scheduled | incoming_webhook
     event_type         VARCHAR(100)  NOT NULL,
     -- Action: posted, unposted, created, updated, deleted; for scheduled: cron:0 9 * * 1-5
     target_entities    TEXT[],
@@ -196,6 +196,10 @@ CREATE TABLE sys_automation_rules (
     report_config      JSONB,
     -- { "datasetKey", "variantId", "periodType", "customDays", "extraFilters", "includeEmptyReport", "timezone" }
 
+    -- SCHEDULE (only for trigger_type = 'scheduled')
+    schedule_period    JSONB CHECK (schedule_period IS NULL OR trigger_type = 'scheduled'),
+    -- { "startDate", "endDate", "everyDays", "dayRepeat": { "everyMinutes", "until" } }:
+    -- what cron cannot name. NULL = cron alone.
 
     -- SETTINGS
     priority           INT           NOT NULL DEFAULT 0,
@@ -244,7 +248,8 @@ COMMENT ON COLUMN sys_automation_rules.condition_cel IS 'CEL expression returnin
 CREATE TABLE sys_automation_schedules (
  rule_id UUID PRIMARY KEY REFERENCES sys_automation_rules(id) ON DELETE CASCADE,
  expression TEXT NOT NULL,
- next_run_at TIMESTAMPTZ NOT NULL,
+ -- NULL: the period of the rule is over.
+ next_run_at TIMESTAMPTZ,
  catch_up_policy TEXT NOT NULL DEFAULT 'latest' CHECK(catch_up_policy IN ('latest','all','skip')),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
  _txid BIGINT NOT NULL DEFAULT txid_current(),

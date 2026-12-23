@@ -21,7 +21,7 @@ export const subscriberTypeSchema = z.enum(["channel", "user", "role", "doc_fiel
 // Keep every wire field, narrowing only the closed enums and identifiers used by the form.
 const ruleFields = z.object({
   id: z.uuid(),
-  triggerType: z.enum(["entity_event", "business_event", "scheduled", "incoming_webhook"]),
+  triggerType: z.enum(["entity_event", "scheduled", "incoming_webhook"]),
   reactionType: z.enum(["notify", "webhook_call", "generate_report"]),
   messageFormat: z.enum(["text", "markdown", "html"]),
   organizationId: z.uuid().optional(),
@@ -55,5 +55,6 @@ export const automationRuleSchema = ruleResponse.transform(value => ({
   lastExecutedAt: value.lastExecutedAt ?? null,
   webhookTokenIssuedAt: value.webhookTokenIssuedAt ?? null,
   reportConfig: value.reportConfig ?? null,
+  schedulePeriod: value.schedulePeriod ?? null,
   subscribers: normalizeSubscribers(value.subscribers),
 }))

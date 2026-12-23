@@ -80,6 +80,7 @@ async function setup(page: Page, savedWebhook = false) {
         rule = { ...rule, ...body, subscribers, version: Number(rule.version) + 1 }
         if (body.triggerType !== "incoming_webhook") delete rule.webhookTokenIssuedAt
         if (body.reactionType !== "generate_report") delete rule.reportConfig
+        else rule.reportConfig = { ...jsonObjectSchema.parse(body.reportConfig), executorUserId: ids.user }
         if (!body.conditionCel) delete rule.conditionCel
         return json(route, rule)
       }
@@ -206,4 +207,65 @@ test("unsaved new rule shows the save hint", async ({ page }) => {
   await expect(page.getByText("Сохраните правило, чтобы получить адрес и токен")).toBeVisible()
   await expect(page.getByLabel("Адрес webhook")).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Выпустить токен" })).toHaveCount(0)
+})
+
+test("the schedule dialog saves its dates and day step", async ({ page }) => {
+  await setup(page)
+  await page.goto(rulePath)
+  await trigger(page, "По расписанию")
+  const schedule = page.getByRole("button", { name: /каждый день; в 09:00:00/ })
+  await schedule.click()
+  const dialog = page.getByRole("dialog", { name: "Расписание" })
+  await dialog.getByLabel("Повторять каждые:").fill("3")
+  await expect(dialog.getByLabel("Дата начала:")).not.toHaveValue("")
+  await dialog.getByLabel("Дата начала:").fill("20.12.2026")
+  await dialog.getByLabel("Дата окончания:").fill("19.12.2026")
+  await dialog.getByLabel("Дата окончания:").press("Tab")
+  await expect(dialog.getByRole("alert")).toHaveText("Дата окончания раньше даты начала")
+  await expect(dialog.getByRole("button", { name: "OK" })).toBeDisabled()
+  await dialog.getByLabel("Дата окончания:").fill("31.12.2099")
+  await dialog.getByLabel("Дата окончания:").press("Tab")
+  await dialog.getByRole("button", { name: "OK" }).click()
+  await expect(dialog).toBeHidden()
+
+  const saved = page.waitForResponse(r => r.url().endsWith(`/system/automation-rules/${ids.wallet}`) && r.request().method() === "PUT")
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  expect((await saved).request().postDataJSON()).toMatchObject({
+    eventType: "cron:0 0 9 * * *", schedulePeriod: { startDate: "2026-12-20", endDate: "2099-12-31", everyDays: 3 },
+    actionTemplate: "{{ .doc.ruleName }}: {{ .doc.date }} {{ .doc.time }}",
+  })
+  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeEnabled()
+  await page.reload()
+  await page.getByRole("button", { name: /каждые 3 дн.; в 09:00:00; начиная с 20.12.2026; до 31.12.2099 включительно/ }).click()
+  await expect(dialog.getByLabel("Дата окончания:")).toHaveValue("31.12.2099")
+  await expect(dialog.getByLabel("Повторять каждые:")).toHaveValue("3")
+})
+
+test("the schedule dialog saves a repeat within the day", async ({ page }) => {
+  await setup(page)
+  await page.goto(rulePath)
+  await trigger(page, "По расписанию")
+  await page.getByRole("button", { name: /каждый день; в 09:00:00/ }).click()
+  const dialog = page.getByRole("dialog", { name: "Расписание" })
+  await dialog.getByRole("tab", { name: "Дневное" }).click()
+  await dialog.getByLabel("Повторять в течение дня").click()
+  await dialog.getByLabel("Начало повтора: минуты").fill("30")
+  await dialog.getByLabel("Интервал повтора, минут").fill("90")
+  await dialog.getByLabel("Конец повтора: часы").fill("9")
+  await expect(dialog.getByText("Время окончания должно быть позже времени начала")).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "OK" })).toBeDisabled()
+  await dialog.getByLabel("Конец повтора: часы").fill("18")
+  await dialog.getByRole("button", { name: "OK" }).click()
+
+  const saved = page.waitForResponse(r => r.url().endsWith(`/system/automation-rules/${ids.wallet}`) && r.request().method() === "PUT")
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  expect((await saved).request().postDataJSON()).toMatchObject({
+    eventType: "cron:0 30 9 * * *", schedulePeriod: { everyDays: 1, dayRepeat: { everyMinutes: 90, until: "18:00:00" } },
+  })
+  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeEnabled()
+  await page.reload()
+  await page.getByRole("button", { name: /каждый день; с 09:30:00 по 18:00:00; каждые 90 мин./ }).click()
+  await dialog.getByRole("tab", { name: "Дневное" }).click()
+  await expect(dialog.getByLabel("Интервал повтора, минут")).toHaveValue("90")
+  await expect(dialog.getByLabel("Начало повтора: минуты")).toHaveValue("30")
 })

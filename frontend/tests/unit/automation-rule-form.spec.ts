@@ -28,19 +28,17 @@ test("trigger changes preserve custom expressions and reset incompatible setting
   expect(webhook).toMatchObject({ triggerType: "incoming_webhook", eventType: "incoming_webhook", conditionCel: "", actionTemplate: "{{ json .doc }}", reactionType: "notify", reportDatasetKey: "" })
   expect(webhook.subscribers).toEqual([initial.subscribers[1]])
   expect(mapTriggerChange(initial, "scheduled").subscribers).toEqual([initial.subscribers[1]])
-  expect({ ...initial, ...mapTriggerChange(initial, "business_event") }.subscribers).toEqual(initial.subscribers)
   expect({ ...webhook, ...mapTriggerChange(webhook, "entity_event") }).toMatchObject({ conditionCel: "", actionTemplate: INITIAL_RULE_STATE.actionTemplate, eventType: "posted" })
   const custom = { ...INITIAL_RULE_STATE, conditionCel: "doc.status == 'firing'", actionTemplate: "{{ .doc.status }}" }
   const customWebhook = { ...custom, ...mapTriggerChange(custom, "incoming_webhook") }
   expect(customWebhook.conditionCel).toBe(custom.conditionCel)
   expect(customWebhook.actionTemplate).toBe(custom.actionTemplate)
-  expect({ ...customWebhook, ...mapTriggerChange(customWebhook, "business_event") }).toMatchObject({ eventType: "", conditionCel: custom.conditionCel, actionTemplate: custom.actionTemplate })
+  expect({ ...customWebhook, ...mapTriggerChange(customWebhook, "entity_event") }).toMatchObject({ eventType: "posted", conditionCel: custom.conditionCel, actionTemplate: custom.actionTemplate })
 })
 
 test("switching to incoming webhook gives the same form state as reading the saved rule", () => {
   for (const [triggerType, eventType, reactionType] of [
     ["entity_event", "posted", "generate_report"],
-    ["business_event", "business.currency_rates_loaded", "generate_report"],
     ["scheduled", "cron:0 30 12 * * *", "generate_report"],
     ["entity_event", "posted", "notify"], // retained settings from a previously selected report
   ] as const) {
@@ -75,6 +73,24 @@ test("switching to incoming webhook gives the same form state as reading the sav
   }
 })
 
+
+test("the untouched default text follows the trigger", () => {
+  const scheduled = { ...INITIAL_RULE_STATE, ...mapTriggerChange(INITIAL_RULE_STATE, "scheduled") }
+  expect(scheduled.actionTemplate).toBe("{{ .doc.ruleName }}: {{ .doc.date }} {{ .doc.time }}")
+  const webhook = { ...scheduled, ...mapTriggerChange(scheduled, "incoming_webhook") }
+  expect(webhook.actionTemplate).toBe("{{ json .doc }}")
+  expect(mapTriggerChange(webhook, "scheduled").actionTemplate).toBe(scheduled.actionTemplate)
+  expect(mapTriggerChange(scheduled, "entity_event").actionTemplate).toBe(INITIAL_RULE_STATE.actionTemplate)
+  expect(mapTriggerChange({ ...scheduled, actionTemplate: "Own text" }, "entity_event")).not.toHaveProperty("actionTemplate")
+})
+
+test("only a scheduled rule saves the days of its schedule", () => {
+  const schedulePeriod = { startDate: "2026-12-20", everyDays: 2 }
+  const scheduled = { ...INITIAL_RULE_STATE, name: "Schedule", triggerType: "scheduled" as const, schedulePeriod }
+  expect(mapRuleToCreate(scheduled).schedulePeriod).toEqual(schedulePeriod)
+  expect(mapRuleToCreate({ ...scheduled, triggerType: "entity_event" }).schedulePeriod).toBeUndefined()
+  expect(mapTriggerChange(scheduled, "entity_event").schedulePeriod).toBeNull()
+})
 
 test("webhook addresses use the API origin and the current tenant", () => {
   const origin = "https://erp.example.com"

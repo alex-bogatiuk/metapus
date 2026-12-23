@@ -98,6 +98,8 @@ export interface SubscriberInput {
 export type AutomationRule = z.infer<typeof automationRuleSchema>
 export type TriggerType = AutomationRule["triggerType"]
 export type ReactionType = AutomationRule["reactionType"]
+/** The days a schedule is limited to; synced with internal/domain/automations/schedule.go. */
+export type SchedulePeriod = NonNullable<AutomationRule["schedulePeriod"]>
 export type MessageFormat = AutomationRule["messageFormat"]
 
 export interface CreateRuleRequest {
@@ -118,6 +120,7 @@ export interface CreateRuleRequest {
   isActive: boolean
   subscribers: SubscriberInput[]
   reportConfig?: ReportActionInput | null
+  schedulePeriod?: SchedulePeriod | null
 }
 
 export interface UpdateRuleRequest extends CreateRuleRequest {

@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/core/workerjob"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 )
@@ -274,4 +275,100 @@ func TestWorkerReliabilityScheduledRunPersistence(t *testing.T) {
 			require.NoError(t, repo.Finish(ctx, reclaimed[0], "succeeded", nil))
 		})
 	}
+}
+
+func TestWorkerReliabilityScheduleFollowsTheTimeZone(t *testing.T) {
+	ctx, pool := reliabilityPool(t)
+	parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
+	inUTC, err := parser.Parse("CRON_TZ=UTC 0 0 9 * * *")
+	require.NoError(t, err)
+	inMoscow, err := parser.Parse("CRON_TZ=Europe/Moscow 0 0 9 * * *")
+	require.NoError(t, err)
+	rule := automations.Rule{ID: id.New(), Name: "Zone", EventType: "cron:0 0 9 * * *"}
+	_, err = pool.Exec(ctx, `INSERT INTO sys_automation_rules(id,name,trigger_type,event_type) VALUES($1,$2,'scheduled',$3)`, rule.ID, rule.Name, rule.EventType)
+	require.NoError(t, err)
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sys_automation_rules WHERE id=$1`, rule.ID)
+	}()
+	repo := NewAutomationRunRepo()
+	now := time.Date(2026, 12, 23, 5, 0, 0, 0, time.UTC)
+	state := func() (next time.Time, runs int) {
+		require.NoError(t, pool.QueryRow(ctx, `SELECT next_run_at,(SELECT COUNT(*) FROM sys_automation_runs WHERE rule_id=$1)
+ FROM sys_automation_schedules WHERE rule_id=$1`, rule.ID).Scan(&next, &runs))
+		return next.UTC(), runs
+	}
+	for _, step := range []struct {
+		schedule cron.Schedule
+		now      time.Time
+		next     time.Time
+		runs     int
+	}{
+		{inUTC, now, time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC), 0},
+		{inMoscow, now, time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC), 0},
+		{inMoscow, now.Add(time.Hour), time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC), 1},
+		{inMoscow, now.Add(time.Hour), time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC), 1},
+	} {
+		require.NoError(t, repo.EnqueueDue(ctx, rule, step.schedule, step.now))
+		next, runs := state()
+		require.Equal(t, step.next, next)
+		require.Equal(t, step.runs, runs)
+	}
+}
+
+func TestWorkerReliabilitySchedulePeriod(t *testing.T) {
+	ctx, pool := reliabilityPool(t)
+	rules, runs := NewAutomationRuleRepo(), NewAutomationRunRepo()
+	start, end := types.NewDate(2026, 12, 23), types.NewDate(2026, 12, 26)
+	rule, err := rules.Create(ctx, automations.CreateRuleRequest{
+		Name: "Period", TriggerType: automations.TriggerScheduled, EventType: "cron:0 0 9 * * *", ReactionType: automations.ReactionNotify,
+		NotifSeverity: "info", MessageFormat: "text", IsActive: true, SchedulePeriod: &automations.SchedulePeriod{StartDate: &start, EndDate: &end, EveryDays: 2},
+	})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sys_automation_rules WHERE id=$1`, rule.ID)
+	}()
+	saved, err := rules.GetByID(ctx, rule.ID)
+	require.NoError(t, err)
+	require.Equal(t, &automations.SchedulePeriod{StartDate: &start, EndDate: &end, EveryDays: 2}, saved.SchedulePeriod)
+
+	enqueue := func(rule *automations.Rule, now time.Time) (*time.Time, int) {
+		calendar, err := rule.Calendar(time.UTC)
+		require.NoError(t, err)
+		require.NoError(t, runs.EnqueueDue(ctx, *rule, calendar, now))
+		var next *time.Time
+		var count int
+		require.NoError(t, pool.QueryRow(ctx, `SELECT next_run_at,(SELECT COUNT(*) FROM sys_automation_runs WHERE rule_id=$1)
+ FROM sys_automation_schedules WHERE rule_id=$1`, rule.ID).Scan(&next, &count))
+		return next, count
+	}
+	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC) }
+	next, count := enqueue(saved, at(23, 10))
+	require.True(t, next.Equal(at(25, 9)), "%v", next)
+	require.Zero(t, count)
+	// The last run is planned, and nothing after it.
+	next, count = enqueue(saved, at(25, 9))
+	require.Nil(t, next)
+	require.Equal(t, 1, count)
+	next, count = enqueue(saved, at(27, 9))
+	require.Nil(t, next)
+	require.Equal(t, 1, count)
+
+	// A repeat within the day moves the stored occurrence of the same expression.
+	repeated := *saved
+	repeated.SchedulePeriod = &automations.SchedulePeriod{StartDate: &start, EveryDays: 1, DayRepeat: &automations.DayRepeat{EveryMinutes: 90, Until: "18:00:00"}}
+	next, count = enqueue(&repeated, at(27, 9))
+	require.True(t, next.Equal(at(27, 10).Add(30*time.Minute)), "%v", next)
+	require.Equal(t, 1, count)
+
+	// A later end gives the rule runs again; no limits store no period.
+	update := automations.UpdateRuleRequest{
+		Name: saved.Name, TriggerType: saved.TriggerType, EventType: saved.EventType, ReactionType: saved.ReactionType,
+		NotifSeverity: "info", MessageFormat: "text", IsActive: true, Version: saved.Version,
+	}
+	updated, err := rules.Update(ctx, rule.ID, update)
+	require.NoError(t, err)
+	require.Nil(t, updated.SchedulePeriod)
+	next, count = enqueue(updated, at(27, 10))
+	require.True(t, next.Equal(at(28, 9)), "%v", next)
+	require.Equal(t, 1, count)
 }

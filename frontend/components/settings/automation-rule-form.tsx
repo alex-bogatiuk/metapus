@@ -21,9 +21,9 @@ import { api } from "@/lib/api"
 import { getSessionGeneration, onScopeReset, isCurrentSession } from "@/lib/auth-scope"
 import type { AutomationChannel, PeriodType } from "@/types/automation"
 import { mapTriggerChange, ENTITY_EVENT_ACTIONS, TRIGGER_TYPE_OPTIONS, SEVERITY_OPTIONS, PERIOD_TYPE_OPTIONS, type RuleFormState, type SubscriberFormEntry } from "@/lib/automation-rule-form"
-import { ChevronDown, Clock, FileText, Activity, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3, Webhook } from "lucide-react"
+import { ChevronDown, Clock, FileText, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3, Webhook } from "lucide-react"
 
-const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, business_event: Activity, scheduled: Clock, incoming_webhook: Webhook }
+const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, scheduled: Clock, incoming_webhook: Webhook }
 const Editor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
   loading: () => <div className="p-3 text-xs text-muted-foreground">Загрузка редактора…</div>,
@@ -73,7 +73,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
   const handleToggleEntity = (key: string, checked: boolean) => {
     update({ targetEntities: checked ? [...f.targetEntities, key] : f.targetEntities.filter(value => value !== key) })
   }
-  const handleCronChange = (cronExpression: string) => update({ cronExpression })
+  const handleScheduleChange = (cronExpression: string, schedulePeriod: RuleFormState["schedulePeriod"]) => update({ cronExpression, schedulePeriod })
   const handleSubscribersChange = (subscribers: SubscriberFormEntry[]) => update({ subscribers })
 
   const validationProps = (field: string) => ({
@@ -153,27 +153,14 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
                 </Field>
               )}
 
-              {/* Free-text event — for business_event */}
-              {f.triggerType === "business_event" && (
-                <Field data-invalid={!!fieldErrors.eventType}>
-                  <FieldLabel htmlFor={`${fieldId}-field-4`} className="text-xs text-muted-foreground">Тип события *</FieldLabel>
-                  <Input id={`${fieldId}-field-4`} {...validationProps("eventType")}
-                    className="mt-1"
-                    placeholder="business.currency_rates_loaded"
-                    value={f.eventType}
-                    onChange={(e) => { update({ eventType: e.target.value }) }}
-                  />
-                  {fieldError("eventType")}
-                </Field>
-              )}
-
               {/* Schedule configurator — for scheduled trigger */}
               {f.triggerType === "scheduled" && (
                 <Field aria-labelledby={`${fieldId}-field-5`} {...validationProps("cronExpression")} data-invalid={!!fieldErrors.cronExpression}>
                   <FieldLabel id={`${fieldId}-field-5`} className="text-xs text-muted-foreground">Расписание *</FieldLabel>
                   <ScheduleButton
                     value={f.cronExpression}
-                    onChange={handleCronChange}
+                    period={f.schedulePeriod}
+                    onChange={handleScheduleChange}
                     className="w-full mt-1"
                   />
                   {fieldError("cronExpression")}
@@ -268,7 +255,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
               <SubscriberList
                 subscribers={f.subscribers}
                 channels={channels}
-                allowDocField={f.triggerType === "entity_event" || f.triggerType === "business_event"}
+                allowDocField={f.triggerType === "entity_event"}
                 onChange={handleSubscribersChange}
               />
               {fieldError("subscribers")}
@@ -381,7 +368,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
             </div>
             <p className="text-[10px] text-muted-foreground">
               {f.triggerType === "scheduled"
-                ? <>Доступно: <code>{"{{ .doc.ruleName }}"}</code>, <code>{"{{ .doc.ruleId }}"}</code>. </>
+                ? <>Доступно: <code>{"{{ .doc.ruleName }}"}</code>, <code>{"{{ .doc.date }}"}</code>, <code>{"{{ .doc.time }}"}</code>, <code>{"{{ .doc.ruleId }}"}</code>.</>
                 : <>Доступно: <code>{"{{ .doc }}"}</code>, <code>{"{{ .action }}"}</code>. Функции: <code>{"{{ .doc | json }}"}</code>, <code>{"{{ money .doc.totalAmount 2 }}"}</code></>
               }
             </p>

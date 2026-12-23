@@ -1,5 +1,6 @@
 "use client"
 
+import { format } from "date-fns"
 import { PermissionGate } from "@/components/auth/permission-gate"
 import { SYSTEM_ADMIN } from "@/lib/system-permissions"
 import { FormToolbar } from "@/components/shared/form-toolbar"
@@ -98,13 +99,14 @@ function EditAutomationRulePageContent() {
   const handleTest = async () => {
     setIsTesting(true)
     try {
+      const now = new Date()
       const payload: JsonObject = f.triggerType === "incoming_webhook" ? {
         action: "incoming_webhook", entityType: "automation_webhook", doc: { alert: "example", status: "firing" },
       } : {
         action: f.triggerType === "scheduled" ? "scheduled" : "posted",
         entityType: f.triggerType === "scheduled" ? "automation" : "document",
         doc: f.triggerType === "scheduled"
-          ? { ruleName: f.name, ruleId: f.id || "test" }
+          ? { ruleName: f.name, ruleId: f.id || "test", date: format(now, "dd.MM.yyyy"), time: format(now, "HH:mm:ss") }
           : { id: "test-doc-123", number: "ПТ-000042", totalAmount: "150000", docTotal: "150000" },
       }
       const res = await api.automation.rules.test({

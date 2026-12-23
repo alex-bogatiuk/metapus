@@ -18,11 +18,11 @@ func TestListActiveByEventIgnoresWebhookRules(t *testing.T) {
 	db := testsupport.NewSecurityTenants(t)[0]
 	ctx := db.Context(appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
 	var expected []id.ID
-	for _, trigger := range []automations.TriggerType{automations.TriggerWebhook, automations.TriggerScheduled, automations.TriggerEntityEvent, automations.TriggerBusinessEvent} {
+	for _, trigger := range []automations.TriggerType{automations.TriggerWebhook, automations.TriggerScheduled, automations.TriggerEntityEvent} {
 		key := id.New()
 		_, err := db.Pool.Exec(ctx, `INSERT INTO sys_automation_rules (id, name, trigger_type, event_type) VALUES ($1, $2, $2, 'posted')`, key, trigger)
 		require.NoError(t, err)
-		if trigger == automations.TriggerEntityEvent || trigger == automations.TriggerBusinessEvent {
+		if trigger == automations.TriggerEntityEvent {
 			expected = append(expected, key)
 		}
 	}

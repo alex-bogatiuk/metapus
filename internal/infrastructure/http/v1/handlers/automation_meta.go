@@ -30,7 +30,6 @@ func (h *AutomationMetaHandler) GetMeta(c *gin.Context) {
 		},
 		TriggerTypes: []dto.AutomationEnumItem{
 			{Value: "entity_event", Label: "Entity Event (CRUD)"},
-			{Value: "business_event", Label: "Business Event"},
 			{Value: "scheduled", Label: "Scheduled (CRON)"},
 			{Value: "incoming_webhook", Label: "Incoming Webhook"},
 		},

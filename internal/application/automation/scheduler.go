@@ -22,15 +22,17 @@ type ScheduledRuleExecutor interface {
 	// Location is the tenant's time zone, in which a rule's text writes when it ran.
 	Location(context.Context) *time.Location
 	HandleScheduledRule(context.Context, automations.Rule, map[string]any) error
-	HandleScheduledReportRule(context.Context, automations.Rule, time.Time) error
+	HandleScheduledReportRule(context.Context, automations.Rule, time.Time, map[string]any) error
 }
 
 type scheduledJob struct {
 	entry       cron.EntryID
 	generation  id.ID
 	expression  string
+	period      string
+	location    string
 	fingerprint [32]byte
-	schedule    cron.Schedule
+	schedule    automations.Schedule
 }
 
 // Scheduler reloads the rule at invocation and prevents overlap across job replacements.
@@ -39,6 +41,7 @@ type Scheduler struct {
 	engine    ScheduledRuleExecutor
 	ruleRepo  automations.RuleRepository
 	runRepo   automations.ScheduledRunRepository
+	location  func(context.Context) (*time.Location, error)
 	mu        sync.Mutex
 	jobs      map[string]scheduledJob
 	running   map[string]bool
@@ -46,8 +49,12 @@ type Scheduler struct {
 	parentCtx context.Context
 }
 
-func NewScheduler(engine ScheduledRuleExecutor, ruleRepo automations.RuleRepository, runRepo automations.ScheduledRunRepository) *Scheduler {
-	return &Scheduler{cron: cron.New(cron.WithSeconds(), cron.WithLocation(time.UTC)), engine: engine, ruleRepo: ruleRepo, runRepo: runRepo,
+// NewScheduler makes the scheduler of one tenant. location reads the tenant's
+// time zone, in which the rules' schedules are written. Unlike the engine's
+// Location it fails when the zone cannot be read: the calendar then keeps the
+// zone it has, rather than moving every run to UTC for a minute.
+func NewScheduler(engine ScheduledRuleExecutor, ruleRepo automations.RuleRepository, runRepo automations.ScheduledRunRepository, location func(context.Context) (*time.Location, error)) *Scheduler {
+	return &Scheduler{cron: cron.New(cron.WithLocation(time.UTC)), engine: engine, ruleRepo: ruleRepo, runRepo: runRepo, location: location,
 		jobs: make(map[string]scheduledJob), running: make(map[string]bool), parentCtx: context.Background()}
 }
 
@@ -138,6 +145,7 @@ func ruleExecutionFingerprint(rule automations.Rule) ([32]byte, error) {
 	return sha256.Sum256(encoded), nil
 }
 
+// Refresh keeps the cron entries in step with the rules and the tenant's time zone.
 func (s *Scheduler) Refresh(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,6 +155,11 @@ func (s *Scheduler) Refresh(ctx context.Context) {
 	rules, err := s.ruleRepo.ListActiveByTriggerType(ctx, automations.TriggerScheduled)
 	if err != nil {
 		logger.Error(ctx, "scheduler: load scheduled rules", "error", err)
+		return
+	}
+	location, err := s.location(ctx)
+	if err != nil {
+		logger.Error(ctx, "scheduler: read tenant time zone", "error", err)
 		return
 	}
 	active := make(map[string]bool, len(rules))
@@ -162,8 +175,12 @@ func (s *Scheduler) Refresh(ctx context.Context) {
 			logger.Error(ctx, "scheduler: fingerprint rule", "ruleId", key, "error", err)
 			continue
 		}
-		parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-		schedule, parseErr := parser.Parse(expression)
+		period, err := periodKey(rule)
+		if err != nil {
+			logger.Error(ctx, "scheduler: read schedule period", "ruleId", key, "error", err)
+			continue
+		}
+		schedule, parseErr := rule.Calendar(location)
 		if parseErr != nil {
 			logger.Error(ctx, "scheduler: invalid cron expression", "ruleId", key, "error", parseErr)
 			continue
@@ -172,7 +189,7 @@ func (s *Scheduler) Refresh(ctx context.Context) {
 			logger.Error(ctx, "scheduler: persist calendar occurrences", "ruleId", key, "error", err)
 		}
 		previous, exists := s.jobs[key]
-		if exists && previous.expression == expression {
+		if exists && previous.expression == expression && previous.period == period && previous.location == location.String() {
 			previous.fingerprint = fingerprint
 			s.jobs[key] = previous
 			continue
@@ -185,17 +202,13 @@ func (s *Scheduler) Refresh(ctx context.Context) {
 		ruleID := rule.ID
 		// cron runs each callback in its own goroutine. Refresh plans the same
 		// occurrences, so a callback that panicked loses none of them.
-		entry, err := s.cron.AddFunc(expression, func() {
+		entry := s.cron.Schedule(schedule, cron.FuncJob(func() {
 			_ = workerjob.Protect(ctx, func(context.Context) error {
 				s.invoke(ruleID, generation, expression)
 				return nil
 			})
-		})
-		if err != nil {
-			logger.Error(ctx, "scheduler: invalid cron expression", "ruleId", key, "error", err)
-			continue
-		}
-		s.jobs[key] = scheduledJob{entry: entry, generation: generation, expression: expression, fingerprint: fingerprint, schedule: schedule}
+		}))
+		s.jobs[key] = scheduledJob{entry: entry, generation: generation, expression: expression, period: period, location: location.String(), fingerprint: fingerprint, schedule: schedule}
 	}
 	for key, job := range s.jobs {
 		if !active[key] {
@@ -203,6 +216,12 @@ func (s *Scheduler) Refresh(ctx context.Context) {
 			delete(s.jobs, key)
 		}
 	}
+}
+
+// periodKey is the rule's SchedulePeriod as text to compare.
+func periodKey(rule automations.Rule) (string, error) {
+	encoded, err := json.Marshal(rule.SchedulePeriod)
+	return string(encoded), err
 }
 
 func (s *Scheduler) invoke(ruleID id.ID, generation id.ID, expression string) {
@@ -228,7 +247,8 @@ func (s *Scheduler) invoke(ruleID id.ID, generation id.ID, expression string) {
 	if rule == nil || !rule.IsActive || rule.DeletionMark || rule.TriggerType != automations.TriggerScheduled || strings.TrimPrefix(rule.EventType, "cron:") != expression {
 		return
 	}
-	if ctx.Err() != nil {
+	// A rule whose days changed waits for Refresh, which gives it a new schedule.
+	if period, err := periodKey(*rule); err != nil || period != job.period || ctx.Err() != nil {
 		return
 	}
 	if err := s.runRepo.EnqueueDue(ctx, *rule, job.schedule, time.Now().UTC()); err != nil {
@@ -256,14 +276,14 @@ func (s *Scheduler) processPending(ctx context.Context) (bool, error) {
 			status = "skipped"
 			return nil
 		}
-		if rule.ReactionType == automations.ReactionGenerateReport {
-			return s.engine.HandleScheduledReportRule(workCtx, *rule, run.ScheduledFor)
-		}
 		now := run.ScheduledFor.In(s.engine.Location(workCtx))
 		payload := map[string]any{"action": "scheduled", "entityType": "automation", "doc": map[string]any{
 			"ruleName": rule.Name, "ruleId": rule.ID.String(), "runId": run.ID.String(),
 			"timestamp": now.Format(time.RFC3339), "date": now.Format("02.01.2006"), "time": now.Format("15:04:05"),
 		}}
+		if rule.ReactionType == automations.ReactionGenerateReport {
+			return s.engine.HandleScheduledReportRule(workCtx, *rule, run.ScheduledFor, payload)
+		}
 		return s.engine.HandleScheduledRule(workCtx, *rule, payload)
 	})
 	if errors.Is(err, workerjob.ErrLeaseLost) || ctx.Err() != nil {

@@ -2,10 +2,7 @@ package automations
 
 import (
 	"context"
-	"strings"
 	"time"
-
-	"github.com/robfig/cron/v3"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -15,10 +12,9 @@ import (
 type TriggerType string
 
 const (
-	TriggerEntityEvent   TriggerType = "entity_event"
-	TriggerBusinessEvent TriggerType = "business_event"
-	TriggerScheduled     TriggerType = "scheduled"
-	TriggerWebhook       TriggerType = "incoming_webhook"
+	TriggerEntityEvent TriggerType = "entity_event"
+	TriggerScheduled   TriggerType = "scheduled"
+	TriggerWebhook     TriggerType = "incoming_webhook"
 )
 
 // ReactionType defines the reaction on a matched rule.
@@ -44,6 +40,7 @@ type Rule struct {
 	MessageFormat        string              `json:"messageFormat"`
 	ActionTemplate       string              `json:"actionTemplate"`
 	ReportConfig         *ReportActionConfig `json:"reportConfig,omitempty"`
+	SchedulePeriod       *SchedulePeriod     `json:"schedulePeriod,omitempty"`
 	Priority             int                 `json:"priority"`
 	MaxRetries           int                 `json:"maxRetries"`
 	CooldownSecs         int                 `json:"cooldownSeconds"`
@@ -75,6 +72,7 @@ type CreateRuleRequest struct {
 	MessageFormat  string              `json:"messageFormat"`
 	ActionTemplate string              `json:"actionTemplate"`
 	ReportConfig   *ReportActionConfig `json:"reportConfig,omitempty"`
+	SchedulePeriod *SchedulePeriod     `json:"schedulePeriod,omitempty"`
 	Priority       int                 `json:"priority"`
 	MaxRetries     int                 `json:"maxRetries"`
 	CooldownSecs   int                 `json:"cooldownSeconds"`
@@ -84,7 +82,7 @@ type CreateRuleRequest struct {
 }
 
 // Validate checks if the CreateRuleRequest is valid.
-func (r *CreateRuleRequest) Validate(_ context.Context) error {
+func (r *CreateRuleRequest) Validate(ctx context.Context) error {
 	normalized := *r
 	normalized.Normalize()
 	r = &normalized
@@ -96,7 +94,7 @@ func (r *CreateRuleRequest) Validate(_ context.Context) error {
 	}
 
 	switch r.TriggerType {
-	case TriggerEntityEvent, TriggerBusinessEvent, TriggerScheduled, TriggerWebhook:
+	case TriggerEntityEvent, TriggerScheduled, TriggerWebhook:
 		// OK
 	default:
 		return apperror.NewValidation("invalid trigger type").WithDetail("triggerType", string(r.TriggerType))
@@ -120,18 +118,10 @@ func (r *CreateRuleRequest) Validate(_ context.Context) error {
 		}
 	}
 
-	if r.TriggerType == TriggerScheduled && !strings.HasPrefix(r.EventType, "cron:") {
-		return apperror.NewValidation("scheduled trigger event_type must start with 'cron:'").
-			WithDetail("field", "eventType")
-	}
-
-	// Validate CRON expression syntax at save time (not just at runtime in Scheduler)
+	// The schedule is checked at save time, not just when the scheduler reads it.
 	if r.TriggerType == TriggerScheduled {
-		cronExpr := strings.TrimPrefix(r.EventType, "cron:")
-		parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-		if _, err := parser.Parse(cronExpr); err != nil {
-			return apperror.NewValidation("invalid cron expression").WithCause(err).
-				WithDetail("field", "eventType")
+		if err := validateSchedule(ctx, r.EventType, r.SchedulePeriod); err != nil {
+			return err
 		}
 	}
 
@@ -171,6 +161,7 @@ type UpdateRuleRequest struct {
 	MessageFormat  string              `json:"messageFormat"`
 	ActionTemplate string              `json:"actionTemplate"`
 	ReportConfig   *ReportActionConfig `json:"reportConfig,omitempty"`
+	SchedulePeriod *SchedulePeriod     `json:"schedulePeriod,omitempty"`
 	Priority       int                 `json:"priority"`
 	MaxRetries     int                 `json:"maxRetries"`
 	CooldownSecs   int                 `json:"cooldownSeconds"`
@@ -181,7 +172,7 @@ type UpdateRuleRequest struct {
 }
 
 // Validate checks if the UpdateRuleRequest is valid.
-func (r *UpdateRuleRequest) Validate(_ context.Context) error {
+func (r *UpdateRuleRequest) Validate(ctx context.Context) error {
 	normalized := *r
 	normalized.Normalize()
 	r = &normalized
@@ -196,7 +187,7 @@ func (r *UpdateRuleRequest) Validate(_ context.Context) error {
 	}
 
 	switch r.TriggerType {
-	case TriggerEntityEvent, TriggerBusinessEvent, TriggerScheduled, TriggerWebhook:
+	case TriggerEntityEvent, TriggerScheduled, TriggerWebhook:
 	default:
 		return apperror.NewValidation("invalid trigger type").WithDetail("triggerType", string(r.TriggerType))
 	}
@@ -218,17 +209,9 @@ func (r *UpdateRuleRequest) Validate(_ context.Context) error {
 		}
 	}
 
-	// Validate CRON expression syntax for scheduled triggers
 	if r.TriggerType == TriggerScheduled {
-		if !strings.HasPrefix(r.EventType, "cron:") {
-			return apperror.NewValidation("scheduled trigger event_type must start with 'cron:'").
-				WithDetail("field", "eventType")
-		}
-		cronExpr := strings.TrimPrefix(r.EventType, "cron:")
-		parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-		if _, err := parser.Parse(cronExpr); err != nil {
-			return apperror.NewValidation("invalid cron expression").WithCause(err).
-				WithDetail("field", "eventType")
+		if err := validateSchedule(ctx, r.EventType, r.SchedulePeriod); err != nil {
+			return err
 		}
 	}
 
@@ -303,6 +286,7 @@ func validateMessageSettings(format, severity *string) error {
 }
 
 func (r *CreateRuleRequest) Normalize() {
+	r.SchedulePeriod = normalizeSchedulePeriod(r.TriggerType, r.SchedulePeriod)
 	if r.TriggerType == TriggerWebhook {
 		r.EventType = string(TriggerWebhook)
 		r.TargetEntities = nil
@@ -319,6 +303,7 @@ func (r *CreateRuleRequest) Normalize() {
 }
 
 func (r *UpdateRuleRequest) Normalize() {
+	r.SchedulePeriod = normalizeSchedulePeriod(r.TriggerType, r.SchedulePeriod)
 	if r.TriggerType == TriggerWebhook {
 		r.EventType = string(TriggerWebhook)
 		r.TargetEntities = nil

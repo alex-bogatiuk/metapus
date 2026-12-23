@@ -318,8 +318,8 @@ func (e *Engine) HandleScheduledRule(ctx context.Context, rule automations.Rule,
 // HandleScheduledReportRule generates a report and delivers it to all subscribers
 // as an attachment (email MIME / Telegram document).
 // Called by the Scheduler when a cron-triggered rule has reaction_type = 'generate_report'.
-func (e *Engine) HandleScheduledReportRule(ctx context.Context, rule automations.Rule, triggerTime time.Time) error {
-	tasks, err := e.reportTasks(ctx, &rule, rule.Subscribers, fmt.Sprintf("scheduled.report.%s", rule.ID), nil, triggerTime, nil)
+func (e *Engine) HandleScheduledReportRule(ctx context.Context, rule automations.Rule, triggerTime time.Time, payload map[string]any) error {
+	tasks, err := e.reportTasks(ctx, &rule, rule.Subscribers, fmt.Sprintf("scheduled.report.%s", rule.ID), nil, triggerTime, payload)
 	if err != nil || len(tasks) == 0 {
 		return err
 	}

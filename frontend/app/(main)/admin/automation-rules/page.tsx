@@ -11,6 +11,13 @@ const windowState = createTabStateKey<ListPageWindow<import("@/types/automation"
 import type { Column } from "@/components/shared/data-table"
 import { api } from "@/lib/api"
 import type { AutomationRule } from "@/types/automation"
+import { describeSchedule } from "@/lib/cron-config"
+
+function eventLabel(rule: AutomationRule): string {
+  if (rule.triggerType === "incoming_webhook") return "Входящий webhook"
+  if (rule.triggerType === "scheduled") return describeSchedule(rule.eventType.replace(/^cron:/, ""), rule.schedulePeriod)
+  return rule.eventType
+}
 
 // ── Columns ─────────────────────────────────────────────────────────────
 
@@ -28,7 +35,7 @@ const ALL_COLUMNS: Column<AutomationRule>[] = [
     label: "Событие",
     sortable: true,
     render: (item) => (
-      <span className="text-xs text-muted-foreground">{item.triggerType === "incoming_webhook" ? "Входящий webhook" : item.eventType}</span>
+      <span className="text-xs text-muted-foreground">{eventLabel(item)}</span>
     ),
   },
   {

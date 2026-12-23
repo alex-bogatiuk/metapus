@@ -1,22 +1,30 @@
 "use client"
 
 import * as React from "react"
-import { useState, useCallback, useMemo, useEffect } from "react"
+import { useState, useCallback, useId, useMemo, useEffect } from "react"
 import { format } from "date-fns"
 import { ru } from "date-fns/locale"
 import { Calendar as CalendarIcon, X, Clock, CalendarDays } from "lucide-react"
 
+import { useTenantTimezone } from "@/hooks/useTenantTimezone"
+import { wallClock } from "@/lib/timezones"
 import { cn } from "@/lib/utils"
 import {
   WEEKDAYS,
   MONTHS,
   getScheduleDescription,
   configToCron,
-  cronToConfig,
+  configToPeriod,
   getNextRunDates,
+  getPeriodError,
+  describeSchedule,
+  isCustomCron,
+  isInvalidDayWindow,
+  scheduleToConfig,
   type ScheduleConfig,
   type DailyMode,
 } from "@/lib/cron-config"
+import type { SchedulePeriod } from "@/types/automation"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -40,7 +48,8 @@ import { DatePicker } from "@/components/ui/date-picker"
 
 interface ScheduleConfiguratorProps {
   value?: string
-  onChange?: (cronExpression: string) => void
+  period?: SchedulePeriod | null
+  onChange?: (cronExpression: string, period: SchedulePeriod | null) => void
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }
@@ -49,19 +58,20 @@ interface ScheduleConfiguratorProps {
 function TimeInput({
   value,
   onChange,
-  label,
+  name,
 }: {
   value: { hour: number; minute: number; second: number }
   onChange: (val: { hour: number; minute: number; second: number }) => void
-  label?: string
+  /** Называет поля для программ чтения с экрана */
+  name: string
 }) {
   return (
     <div className="flex items-center gap-1">
-      {label && <span className="text-sm text-muted-foreground mr-2">{label}</span>}
       <Input
         type="number"
         min={0}
         max={23}
+        aria-label={`${name}: часы`}
         value={value.hour.toString().padStart(2, "0")}
         onChange={(e) => onChange({ ...value, hour: Math.min(23, Math.max(0, parseInt(e.target.value) || 0)) })}
         className="w-14 text-center font-mono"
@@ -71,6 +81,7 @@ function TimeInput({
         type="number"
         min={0}
         max={59}
+        aria-label={`${name}: минуты`}
         value={value.minute.toString().padStart(2, "0")}
         onChange={(e) => onChange({ ...value, minute: Math.min(59, Math.max(0, parseInt(e.target.value) || 0)) })}
         className="w-14 text-center font-mono"
@@ -80,6 +91,7 @@ function TimeInput({
         type="number"
         min={0}
         max={59}
+        aria-label={`${name}: секунды`}
         value={value.second.toString().padStart(2, "0")}
         onChange={(e) => onChange({ ...value, second: Math.min(59, Math.max(0, parseInt(e.target.value) || 0)) })}
         className="w-14 text-center font-mono"
@@ -92,18 +104,20 @@ function TimeInput({
 
 export function ScheduleConfigurator({
   value = "0 0 9 * * *",
+  period = null,
   onChange,
   open,
   onOpenChange,
 }: ScheduleConfiguratorProps) {
   const [config, setConfig] = useState<ScheduleConfig>(() => {
-    return cronToConfig(value)
+    return scheduleToConfig(value, period)
   })
+  const fieldId = useId()
 
   // Синхронизация при изменении value извне
   useEffect(() => {
-    setConfig(cronToConfig(value))
-  }, [value])
+    setConfig(scheduleToConfig(value, period))
+  }, [value, period])
 
   const [activeTab, setActiveTab] = useState("general")
 
@@ -115,26 +129,24 @@ export function ScheduleConfigurator({
     return configToCron(config)
   }, [config])
 
+  const timezone = useTenantTimezone()
   const nextRuns = useMemo(() => {
-    return getNextRunDates(config, 5)
-  }, [config])
+    return getNextRunDates(config, 5, wallClock(timezone))
+  }, [config, timezone])
 
   // Валидация временного диапазона
-  const isInvalidTimeRange = useMemo(() => {
-    if (config.dailyMode !== "interval") return false
-    const startMinutes = config.intervalStartTime.hour * 60 + config.intervalStartTime.minute
-    const endMinutes = config.intervalEndTime.hour * 60 + config.intervalEndTime.minute
-    return startMinutes >= endMinutes
-  }, [config.dailyMode, config.intervalStartTime, config.intervalEndTime])
+  const isInvalidTimeRange = isInvalidDayWindow(config)
+
+  const periodError = getPeriodError(config)
 
   const updateConfig = useCallback((updates: Partial<ScheduleConfig>) => {
     setConfig((prev) => ({ ...prev, ...updates }))
   }, [])
 
   const handleSave = useCallback(() => {
-    onChange?.(cronExpression)
+    onChange?.(cronExpression, configToPeriod(config))
     onOpenChange?.(false)
-  }, [cronExpression, onChange, onOpenChange])
+  }, [config, cronExpression, onChange, onOpenChange])
 
   const toggleWeekday = useCallback((day: number) => {
     setConfig((prev) => {
@@ -179,8 +191,9 @@ export function ScheduleConfigurator({
           <div className="grid gap-4">
             {/* Дата начала */}
             <div className="grid grid-cols-[140px_1fr] items-center gap-4">
-              <Label className="text-sm">Дата начала:</Label>
+              <Label htmlFor={`${fieldId}-start`} className="text-sm">Дата начала:</Label>
               <DatePicker
+                id={`${fieldId}-start`}
                 value={config.startDate}
                 onChange={(date) => updateConfig({ startDate: date ?? null })}
                 placeholder=". ."
@@ -190,8 +203,9 @@ export function ScheduleConfigurator({
 
             {/* Дата окончания */}
             <div className="grid grid-cols-[140px_1fr] items-center gap-4">
-              <Label className="text-sm">Дата окончания:</Label>
+              <Label htmlFor={`${fieldId}-end`} className="text-sm">Дата окончания:</Label>
               <DatePicker
+                id={`${fieldId}-end`}
                 value={config.endDate}
                 onChange={(date) => updateConfig({ endDate: date ?? null })}
                 placeholder=". ."
@@ -201,19 +215,25 @@ export function ScheduleConfigurator({
 
             {/* Повторять каждые N дней */}
             <div className="grid grid-cols-[140px_1fr] items-center gap-4">
-              <Label className="text-sm">Повторять каждые:</Label>
+              <Label htmlFor={`${fieldId}-every`} className="text-sm">Повторять каждые:</Label>
               <div className="flex items-center gap-2">
                 <Input
+                  id={`${fieldId}-every`}
                   type="number"
                   min={1}
                   max={365}
                   value={config.repeatEveryDays}
-                  onChange={(e) => updateConfig({ repeatEveryDays: Math.max(1, parseInt(e.target.value) || 1) })}
+                  onChange={(e) => {
+                    const repeatEveryDays = Math.min(365, Math.max(1, parseInt(e.target.value) || 1))
+                    // Дни повтора отсчитываются от даты начала
+                    updateConfig(repeatEveryDays > 1 && !config.startDate ? { repeatEveryDays, startDate: wallClock(timezone) } : { repeatEveryDays })
+                  }}
                   className="w-20"
                 />
                 <span className="text-sm text-muted-foreground">(дн.)</span>
               </div>
             </div>
+            {periodError && <p role="alert" className="text-sm text-destructive">{periodError}</p>}
           </div>
         </TabsContent>
 
@@ -235,6 +255,7 @@ export function ScheduleConfigurator({
                   <div className="flex items-center gap-2">
                     <Clock className="h-4 w-4 text-muted-foreground" />
                     <TimeInput
+                      name="Время запуска"
                       value={config.dailyTime}
                       onChange={(val) => updateConfig({ dailyTime: val })}
                     />
@@ -255,6 +276,7 @@ export function ScheduleConfigurator({
                     <div className="flex items-center gap-2">
                       <span className="text-sm text-muted-foreground w-8">с</span>
                       <TimeInput
+                        name="Начало повтора"
                         value={config.intervalStartTime}
                         onChange={(val) => updateConfig({ intervalStartTime: val })}
                       />
@@ -262,6 +284,7 @@ export function ScheduleConfigurator({
                     <div className="flex items-center gap-2">
                       <span className="text-sm text-muted-foreground w-8">по</span>
                       <TimeInput
+                        name="Конец повтора"
                         value={config.intervalEndTime}
                         onChange={(val) => updateConfig({ intervalEndTime: val })}
                       />
@@ -277,8 +300,9 @@ export function ScheduleConfigurator({
                         type="number"
                         min={1}
                         max={1440}
+                        aria-label="Интервал повтора, минут"
                         value={config.intervalMinutes}
-                        onChange={(e) => updateConfig({ intervalMinutes: Math.max(1, parseInt(e.target.value) || 1) })}
+                        onChange={(e) => updateConfig({ intervalMinutes: Math.min(1440, Math.max(1, parseInt(e.target.value) || 1)) })}
                         className="w-20"
                       />
                       <span className="text-sm text-muted-foreground">мин.</span>
@@ -394,7 +418,18 @@ export function ScheduleConfigurator({
           <CalendarDays className="h-4 w-4 text-primary mt-0.5 shrink-0" />
           <span className="text-foreground">{scheduleDescription}</span>
         </div>
+        {isCustomCron(value) && (
+          <p className="text-xs text-muted-foreground">
+            Сейчас правило работает по выражению cron «{value}». Кнопка «OK» заменит его этим расписанием.
+          </p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Время запуска — в часовом поясе из настроек системы{timezone ? `: ${timezone}` : ""}.
+        </p>
         
+        {nextRuns.length === 0 && !periodError && !isInvalidTimeRange && (
+          <p className="text-xs text-muted-foreground">В ближайший год запусков не будет.</p>
+        )}
         {nextRuns.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             <span className="text-xs text-muted-foreground">Ближайшие:</span>
@@ -425,7 +460,7 @@ export function ScheduleConfigurator({
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Отменить
             </Button>
-            <Button onClick={handleSave} disabled={isInvalidTimeRange}>
+            <Button onClick={handleSave} disabled={isInvalidTimeRange || !!periodError}>
               OK
             </Button>
           </DialogFooter>
@@ -449,16 +484,17 @@ export function ScheduleConfigurator({
 // Компактная кнопка для вызова диалога конфигуратора расписания
 export function ScheduleButton({
   value = "0 0 9 * * *",
+  period = null,
   onChange,
   className,
 }: {
   value?: string
-  onChange?: (cron: string) => void
+  period?: SchedulePeriod | null
+  onChange?: (cron: string, period: SchedulePeriod | null) => void
   className?: string
 }) {
   const [open, setOpen] = useState(false)
-  const config = useMemo(() => cronToConfig(value), [value])
-  const description = useMemo(() => getScheduleDescription(config), [config])
+  const description = useMemo(() => describeSchedule(value, period), [value, period])
 
   return (
     <>
@@ -472,6 +508,7 @@ export function ScheduleButton({
       </Button>
       <ScheduleConfigurator
         value={value}
+        period={period}
         onChange={onChange}
         open={open}
         onOpenChange={setOpen}

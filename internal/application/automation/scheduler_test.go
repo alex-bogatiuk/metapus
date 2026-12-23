@@ -2,11 +2,13 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/automations"
 	"github.com/stretchr/testify/require"
 )
@@ -53,8 +55,8 @@ func (e *schedulerExecutor) HandleScheduledRule(ctx context.Context, rule automa
 }
 func (*schedulerExecutor) Location(context.Context) *time.Location { return time.UTC }
 
-func (e *schedulerExecutor) HandleScheduledReportRule(ctx context.Context, rule automations.Rule, _ time.Time) error {
-	return e.HandleScheduledRule(ctx, rule, nil)
+func (e *schedulerExecutor) HandleScheduledReportRule(ctx context.Context, rule automations.Rule, _ time.Time, payload map[string]any) error {
+	return e.HandleScheduledRule(ctx, rule, payload)
 }
 
 type memoryScheduledRuns struct {
@@ -109,7 +111,8 @@ func newSchedulerFixture() (*Scheduler, *schedulerRuleRepo, *schedulerExecutor, 
 	r := &schedulerRuleRepo{rule: automations.Rule{ID: id.New(), Name: "initial", IsActive: true, TriggerType: automations.TriggerScheduled, EventType: "cron:0 * * * * *"}}
 	e := &schedulerExecutor{calls: make(chan automations.Rule, 8)}
 	runs := newMemoryScheduledRuns()
-	return NewScheduler(e, r, runs), r, e, runs
+	utc := func(context.Context) (*time.Location, error) { return time.UTC, nil }
+	return NewScheduler(e, r, runs, utc), r, e, runs
 }
 
 func TestSchedulerReloadsConfigurationAndFencesObsoleteCallbacks(t *testing.T) {
@@ -249,4 +252,51 @@ func TestScheduledRulePanicFailsOnlyItsRun(t *testing.T) {
 	require.Len(t, runs.finished, 1, "the run is finished, so its retry policy applies")
 	require.ErrorContains(t, runs.finished[0], "panic: rule defect")
 	require.Empty(t, memory.running)
+}
+
+func TestSchedulerRunsInTheTenantsTimeZone(t *testing.T) {
+	s, r, _, _ := newSchedulerFixture()
+	r.rule.EventType = "cron:0 0 9 * * *"
+	moscow, err := time.LoadLocation("Europe/Moscow")
+	require.NoError(t, err)
+	zone, zoneErr := moscow, error(nil)
+	s.location = func(context.Context) (*time.Location, error) { return zone, zoneErr }
+	noon := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	nextUTC := func() time.Time {
+		job := s.jobs[r.rule.ID.String()]
+		require.Equal(t, job.schedule, s.cron.Entry(job.entry).Schedule)
+		return job.schedule.Next(noon).UTC()
+	}
+
+	s.Refresh(t.Context())
+	require.Equal(t, time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC), nextUTC())
+	moscowJob := s.jobs[r.rule.ID.String()]
+
+	// A failed read keeps the calendar where it is.
+	zone, zoneErr = nil, errors.New("no connection")
+	s.Refresh(t.Context())
+	require.Equal(t, moscowJob, s.jobs[r.rule.ID.String()])
+
+	zone, zoneErr = time.UTC, nil
+	s.Refresh(t.Context())
+	require.Equal(t, time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC), nextUTC())
+	require.Len(t, s.cron.Entries(), 1)
+
+	// A zone written in the rule itself stays.
+	r.update(func(rule *automations.Rule) { rule.EventType = "cron:CRON_TZ=Asia/Dubai 0 0 9 * * *" })
+	s.Refresh(t.Context())
+	require.Equal(t, time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC), nextUTC())
+}
+
+func TestSchedulerFollowsThePeriodOfARule(t *testing.T) {
+	s, r, _, runs := newSchedulerFixture()
+	s.Refresh(t.Context())
+	job := s.jobs[r.rule.ID.String()]
+	ended := types.NewDate(2020, time.January, 1)
+	r.update(func(rule *automations.Rule) { rule.SchedulePeriod = &automations.SchedulePeriod{EndDate: &ended} })
+	count := len(runs.enqueued)
+	s.invoke(r.rule.ID, job.generation, job.expression)
+	require.Len(t, runs.enqueued, count, "the callback of the old days plans nothing")
+	s.Refresh(t.Context())
+	require.True(t, s.jobs[r.rule.ID.String()].schedule.Next(time.Now()).IsZero())
 }

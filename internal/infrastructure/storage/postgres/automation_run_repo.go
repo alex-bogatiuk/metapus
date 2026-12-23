@@ -27,17 +27,14 @@ func (r *AutomationRunRepo) EnqueueDue(ctx context.Context, rule automations.Rul
 		if !enabled {
 			return nil
 		}
-		initial := schedule.Next(now)
-		if initial.IsZero() {
-			return fmt.Errorf("schedule has no next occurrence")
-		}
+		// A schedule whose period is over has no next occurrence.
+		initial := occurrence(schedule.Next(now))
 		if _, err := q.Exec(txCtx, `INSERT INTO sys_automation_schedules(rule_id,expression,next_run_at)
  VALUES($1,$2,$3) ON CONFLICT(rule_id) DO NOTHING`, rule.ID, expression, initial); err != nil {
 			return err
 		}
 		var previous, policy string
-		var next time.Time
-		var disabledAt *time.Time
+		var next, disabledAt *time.Time
 		if err := q.QueryRow(txCtx, `SELECT expression,next_run_at,catch_up_policy,_deleted_at
  FROM sys_automation_schedules WHERE rule_id=$1 FOR UPDATE`, rule.ID).Scan(&previous, &next, &policy, &disabledAt); err != nil {
 			return err
@@ -46,31 +43,38 @@ func (r *AutomationRunRepo) EnqueueDue(ctx context.Context, rule automations.Rul
 			_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET expression=$2,next_run_at=$3,_deleted_at=NULL,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, expression, initial)
 			return err
 		}
-		if next.After(now) {
-			return nil
+		if next == nil || next.After(now) {
+			// The stored occurrence is the first one after now, unless the
+			// schedule moved with the tenant's time zone or its own period.
+			if next == initial || (next != nil && initial != nil && next.Equal(*initial)) {
+				return nil
+			}
+			_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET next_run_at=$2,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, initial)
+			return err
 		}
 		var due []time.Time
-		switch policy {
-		case "skip":
-			// A live callback is on time within the scheduler's one-second tick.
-			if now.Sub(next) < 2*time.Second {
-				due = append(due, next)
-			}
-			next = initial
-		case "latest":
-			latest := automations.LatestDue(schedule, next, now)
-			due = append(due, latest)
-			next = schedule.Next(latest)
-		case "all":
-			for len(due) < 100 && !next.After(now) {
-				due = append(due, next)
-				next = schedule.Next(next)
-				if next.IsZero() {
-					return fmt.Errorf("schedule has no next occurrence")
+		// The stored occurrence may be of the schedule as it was before.
+		first := schedule.Next(next.Add(-time.Second))
+		next = initial
+		if !first.IsZero() && !first.After(now) {
+			switch policy {
+			case "skip":
+				// A live callback is on time within the scheduler's one-second tick.
+				if now.Sub(first) < 2*time.Second {
+					due = append(due, first)
 				}
+			case "latest":
+				due = append(due, automations.LatestDue(schedule, first, now))
+			case "all":
+				at := first
+				for len(due) < 100 && !at.IsZero() && !at.After(now) {
+					due = append(due, at)
+					at = schedule.Next(at)
+				}
+				next = occurrence(at)
+			default:
+				return fmt.Errorf("unknown schedule catch-up policy %q", policy)
 			}
-		default:
-			return fmt.Errorf("unknown schedule catch-up policy %q", policy)
 		}
 		for _, scheduledFor := range due {
 			if _, err := q.Exec(txCtx, `INSERT INTO sys_automation_runs(rule_id,expression,scheduled_for,max_attempts)
@@ -81,6 +85,14 @@ func (r *AutomationRunRepo) EnqueueDue(ctx context.Context, rule automations.Rul
 		_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET next_run_at=$2,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, next)
 		return err
 	})
+}
+
+// occurrence is t as the column stores it: NULL when there is none.
+func occurrence(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 func (r *AutomationRunRepo) Claim(ctx context.Context, limit int) ([]automations.ScheduledRun, error) {

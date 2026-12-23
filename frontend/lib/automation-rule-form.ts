@@ -4,7 +4,7 @@ import type { FieldRule } from "@/hooks/useFormValidation"
 // Eliminates duplication between new/page.tsx and [id]/page.tsx.
 
 import type {
-  TriggerType, ReactionType, MessageFormat, PeriodType,
+  TriggerType, ReactionType, MessageFormat, PeriodType, SchedulePeriod,
   CreateRuleRequest, UpdateRuleRequest,
   SubscriberInput, AutomationRule, SubscriberType,
 } from "@/types/automation"
@@ -21,6 +21,7 @@ export interface RuleFormState {
   eventType: string
   targetEntities: string[]
   cronExpression: string
+  schedulePeriod: SchedulePeriod | null
   reactionType: ReactionType
   notifSeverity: string
   conditionCel: string
@@ -53,6 +54,13 @@ export interface SubscriberFormEntry {
   displayName?: string
 }
 
+/** The text a new rule starts with: each trigger gives the template other data. */
+const DEFAULT_TEMPLATES: Record<TriggerType, string> = {
+  entity_event: "Проведён документ № {{ .doc.number }}",
+  scheduled: "{{ .doc.ruleName }}: {{ .doc.date }} {{ .doc.time }}",
+  incoming_webhook: "{{ json .doc }}",
+}
+
 export const INITIAL_RULE_STATE: RuleFormState = {
   name: "",
   description: "",
@@ -60,11 +68,12 @@ export const INITIAL_RULE_STATE: RuleFormState = {
   eventType: "posted",
   targetEntities: [],
   cronExpression: "0 0 9 * * *",
+  schedulePeriod: null,
   reactionType: "notify",
   notifSeverity: "info",
   // A new rule runs for every event: no field is common to all entities.
   conditionCel: "",
-  actionTemplate: "Проведён документ № {{ .doc.number }}",
+  actionTemplate: DEFAULT_TEMPLATES.entity_event,
   isActive: true,
   messageFormat: "text",
   priority: 50,
@@ -95,12 +104,6 @@ export const TRIGGER_TYPE_OPTIONS: TriggerTypeOption[] = [
     label: "По событию документа",
     description: "Проведение, создание, удаление",
     icon: "FileText",
-  },
-  {
-    value: "business_event",
-    label: "Бизнес-событие",
-    description: "Загрузка курсов, пересчёт остатков",
-    icon: "Activity",
   },
   {
     value: "scheduled",
@@ -202,6 +205,7 @@ export function mapRuleToCreate(s: RuleFormState): CreateRuleRequest {
     description: s.description || undefined,
     triggerType: s.triggerType,
     eventType: resolveEventType(s),
+    schedulePeriod: s.triggerType === "scheduled" ? s.schedulePeriod : undefined,
     targetEntities: s.triggerType === "incoming_webhook" ? [] : s.targetEntities,
     reactionType: s.reactionType,
     notifSeverity: s.notifSeverity || undefined,
@@ -270,6 +274,7 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
     eventType: triggerType === "scheduled" ? "" : triggerType === "incoming_webhook" ? "incoming_webhook" : eventType,
     targetEntities: triggerType === "incoming_webhook" ? [] : targetEntities,
     cronExpression,
+    schedulePeriod: r.schedulePeriod,
     reactionType: r.reactionType,
     notifSeverity: r.notifSeverity,
     conditionCel: r.conditionCel ?? "",
@@ -298,7 +303,7 @@ export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
   { field: "cronExpression", validate: s => s.triggerType === "scheduled" && !s.cronExpression ? "Настройте расписание" : null },
   { field: "eventType", validate: s => {
     if (s.triggerType === "scheduled" || s.triggerType === "incoming_webhook" || s.eventType) return null
-    return s.triggerType === "entity_event" ? "Укажите событие" : "Укажите тип события"
+    return "Укажите событие"
   } },
   { field: "reactionType", validate: s => s.reactionType ? null : "Укажите тип действия" },
   { field: "reportDatasetKey", validate: s => s.reactionType === "generate_report" && !s.reportDatasetKey ? "Выберите набор данных для отчёта" : null },
@@ -313,19 +318,19 @@ export const automationRuleFieldRules: FieldRule<RuleFormState>[] = [
 /** Apply trigger-specific defaults and remove incompatible rule settings. */
 export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Partial<RuleFormState> {
   const webhook = triggerType === "incoming_webhook"
-  const leavingWebhook = f.triggerType === "incoming_webhook"
   const patch: Partial<RuleFormState> = {
     triggerType,
     targetEntities: [],
     cronExpression: INITIAL_RULE_STATE.cronExpression,
+    schedulePeriod: INITIAL_RULE_STATE.schedulePeriod,
     eventType: webhook ? "incoming_webhook" : triggerType === "entity_event" ? "posted" : "",
   }
   // Neither a webhook nor a schedule has a document to read the user from.
   if (webhook || triggerType === "scheduled") {
     patch.subscribers = f.subscribers.filter(sub => sub.subscriberType !== "doc_field")
   }
+  if (f.actionTemplate === DEFAULT_TEMPLATES[f.triggerType]) patch.actionTemplate = DEFAULT_TEMPLATES[triggerType]
   if (webhook) {
-    if (f.actionTemplate === INITIAL_RULE_STATE.actionTemplate) patch.actionTemplate = "{{ json .doc }}"
     if (f.reactionType === "generate_report") patch.reactionType = "notify"
     patch.reportExtraFilters = undefined
     patch.reportDatasetKey = INITIAL_RULE_STATE.reportDatasetKey
@@ -334,8 +339,6 @@ export function mapTriggerChange(f: RuleFormState, triggerType: TriggerType): Pa
     patch.reportCustomDays = INITIAL_RULE_STATE.reportCustomDays
     patch.reportTimezone = INITIAL_RULE_STATE.reportTimezone
     patch.reportSkipEmpty = INITIAL_RULE_STATE.reportSkipEmpty
-  } else if (leavingWebhook) {
-    if (f.actionTemplate === "{{ json .doc }}") patch.actionTemplate = INITIAL_RULE_STATE.actionTemplate
   } else if (triggerType === "scheduled") {
     patch.conditionCel = ""
   }
