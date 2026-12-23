@@ -78,7 +78,6 @@ type TenantSummary struct {
 	DisplayName    string `json:"displayName"`
 	DBName         string `json:"dbName"`
 	Status         string `json:"status"`
-	Plan           string `json:"plan"`
 	SchemaVersion  int    `json:"schemaVersion"`
 	CreatedAt      string `json:"createdAt"`
 	UpdatedAt      string `json:"updatedAt"`

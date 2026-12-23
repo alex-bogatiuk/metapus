@@ -40,7 +40,7 @@ func TestAMerchantKeyIsInvalidOnlyWhenItsTenantIsNotServed(t *testing.T) {
 	files, err := dbassets.ConfigurationMetaMigrations("crypto")
 	require.NoError(t, err)
 	meta := sdktest.NewMetaDatabase(t, migration.MetaSource{Configuration: "crypto", Files: files})
-	registry := tenantdb.NewPostgresRegistry(meta)
+	registry := tenantdb.NewPostgresRegistry(meta).WithActor("test")
 	expected := tenant.Schema{Configuration: "crypto", Version: 11, ConfigurationVersion: 4}
 	manager := tenantdb.NewManager(tenantdb.ManagerConfig{MaxConnsPerTenant: 1, ConnectTimeout: 5 * time.Second}, registry, expected, logger.Default())
 	t.Cleanup(manager.Close)

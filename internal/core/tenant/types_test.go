@@ -17,7 +17,6 @@ func TestCreateTenantInputValidateCanonicalSlug(t *testing.T) {
 	require.NoError(t, input.Validate())
 	require.Equal(t, "acme-europe", input.Slug)
 	require.Equal(t, "ACME Europe", input.DisplayName)
-	require.Equal(t, PlanStandard, input.Plan)
 	require.Equal(t, "localhost", input.DBHost)
 	require.Equal(t, 5432, input.DBPort)
 }

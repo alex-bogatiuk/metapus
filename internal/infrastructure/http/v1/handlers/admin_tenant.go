@@ -53,7 +53,6 @@ func (h *AdminTenantHandler) toTenantSummary(t *tenant.Tenant) dto.TenantSummary
 		DisplayName:    t.DisplayName,
 		DBName:         t.DBName,
 		Status:         string(t.Status),
-		Plan:           string(t.Plan),
 		SchemaVersion:  t.SchemaVersion,
 		CreatedAt:      t.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		UpdatedAt:      t.UpdatedAt.Format("2006-01-02T15:04:05Z"),

@@ -31,11 +31,13 @@ type Registry interface {
 	// MarkProvisioned atomically publishes the tenant after migrations succeed.
 	MarkProvisioned(ctx context.Context, tenantID string, schema Schema) error
 
-	// UpdateStatusByID updates tenant status by UUID string.
+	// UpdateStatusByID suspends an active tenant or activates a suspended one
+	// and records it in the tenant's history.
 	UpdateStatusByID(ctx context.Context, tenantID string, status Status) error
 
 	// UpdateSchema records the tenant database's schema after a successful
 	// migration. It rejects a different configuration with ErrConfigurationMismatch
-	// and allows attaching the first add-on of the tenant's configuration.
+	// and allows attaching the first add-on of the tenant's configuration. A
+	// changed schema is recorded in the tenant's history.
 	UpdateSchema(ctx context.Context, tenantID string, schema Schema) error
 }

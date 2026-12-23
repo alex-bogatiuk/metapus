@@ -21,7 +21,7 @@ import (
 )
 
 func TestPrewarmAndLookupUseTheSameTenantSchema(t *testing.T) {
-	registry := tenantdb.NewPostgresRegistry(testsupport.NewMetaDatabase(t))
+	registry := tenantdb.NewPostgresRegistry(testsupport.NewMetaDatabase(t)).WithActor("test")
 	dbs := testsupport.NewSecurityTenants(t)
 	expected := tenant.Schema{Configuration: "store", Version: version.ExpectedSchemaVersion, ConfigurationVersion: 3, AddOn: "shop", AddOnVersion: 2}
 	cfg := tenantdb.DefaultManagerConfig()
@@ -83,7 +83,7 @@ func TestPrewarmAndLookupUseTheSameTenantSchema(t *testing.T) {
 }
 
 func TestOpenPoolRechecksVersionsAndNewAddOn(t *testing.T) {
-	registry := tenantdb.NewPostgresRegistry(testsupport.NewMetaDatabase(t))
+	registry := tenantdb.NewPostgresRegistry(testsupport.NewMetaDatabase(t)).WithActor("test")
 	db := testsupport.NewSecurityTenants(t)[0]
 	conn := db.Pool.Config().ConnConfig
 	entry := &tenant.Tenant{

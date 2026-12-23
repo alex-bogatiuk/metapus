@@ -84,11 +84,9 @@ func (p *Provisioner) Provision(ctx context.Context, input CreateTenantInput) (*
 				DBHost:            input.DBHost,
 				DBPort:            input.DBPort,
 				Status:            StatusProvisioning,
-				Plan:              input.Plan,
 				Configuration:     input.Configuration,
 				AddOn:             input.AddOn,
 				ProvisioningStage: ProvisioningStageReserved,
-				Settings:          map[string]any{},
 			}
 			if err := p.registry.Create(ctx, t); err != nil {
 				return fmt.Errorf("reserve tenant: %w", err)

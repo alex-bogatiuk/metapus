@@ -2318,7 +2318,6 @@ export type TenantSummary = {
   "displayName": string
   "dbName": string
   "status": string
-  "plan": string
   "schemaVersion": number
   "createdAt": string
   "updatedAt": string

@@ -452,11 +452,6 @@ func seedTenantRegistry(ctx context.Context, pool *postgres.Pool, dbURL string, 
 		tenantName = "Demo Tenant"
 	}
 
-	tenantPlan := os.Getenv("TENANT_PLAN")
-	if tenantPlan == "" {
-		tenantPlan = string(tenant.PlanStandard)
-	}
-
 	dbConfig, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
 		return fmt.Errorf("parse tenant database url: %w", err)
@@ -496,12 +491,13 @@ func seedTenantRegistry(ctx context.Context, pool *postgres.Pool, dbURL string, 
 		return fmt.Errorf("check tenant database exists: %w", err)
 	}
 
-	err = metaPool.QueryRow(ctx, `SELECT id FROM tenants WHERE slug = $1`, tenantSlug).Scan(&existingID)
+	registry := tenantdb.NewPostgresRegistry(metaPool).WithActor("seed")
+	existing, err := registry.GetBySlug(ctx, tenantSlug)
 	if err == nil {
-		log.Infow("tenant already exists in registry", "slug", tenantSlug, "tenant_id", existingID)
+		log.Infow("tenant already exists in registry", "slug", tenantSlug, "tenant_id", existing.ID)
 		return nil
 	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if !errors.Is(err, tenant.ErrTenantNotFound) {
 		return fmt.Errorf("check tenant exists: %w", err)
 	}
 
@@ -510,7 +506,6 @@ func seedTenantRegistry(ctx context.Context, pool *postgres.Pool, dbURL string, 
 		return fmt.Errorf("read the tenant database's schema: %w", err)
 	}
 
-	registry := tenantdb.NewPostgresRegistry(metaPool)
 	newTenant := &tenant.Tenant{
 		Configuration:              schema.Configuration,
 		ConfigurationSchemaVersion: schema.ConfigurationVersion,
@@ -523,8 +518,6 @@ func seedTenantRegistry(ctx context.Context, pool *postgres.Pool, dbURL string, 
 		DBHost:                     dbHost,
 		DBPort:                     dbPort,
 		Status:                     tenant.StatusActive,
-		Plan:                       tenant.Plan(tenantPlan),
-		Settings:                   map[string]any{},
 	}
 
 	if err := registry.Create(ctx, newTenant); err != nil {

@@ -2322,7 +2322,6 @@ export const TenantSummarySchema: z.ZodType<Wire.TenantSummary> = z.lazy(() => z
   "displayName": z.string(),
   "dbName": z.string(),
   "status": z.string(),
-  "plan": z.string(),
   "schemaVersion": z.number().int(),
   "createdAt": z.string(),
   "updatedAt": z.string(),

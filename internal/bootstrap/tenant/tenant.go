@@ -8,6 +8,7 @@
 //	tenant list
 //	tenant migrate --all
 //	tenant suspend <tenant-id>
+//	tenant history <tenant-id>
 package tenant
 
 import (
@@ -16,8 +17,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/user"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -71,6 +74,8 @@ func Main(cfg configuration.Configuration, opts ...launch.Option) {
 		suspendTenant(ctx)
 	case "activate":
 		activateTenant(ctx)
+	case "history":
+		showHistory(ctx)
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -93,6 +98,7 @@ Commands:
   migrate   Run migrations for tenant(s) of this binary's configuration
   suspend   Suspend a tenant
   activate  Activate a suspended tenant
+  history   Show what was done to a tenant and by whom
   help      Show this help
 
 Environment Variables:
@@ -100,6 +106,7 @@ Environment Variables:
   TENANT_DB_USER       Username for tenant databases (required)
   TENANT_DB_PASSWORD   Password for tenant databases (required)
   POSTGRES_ADMIN_URL   Admin connection for creating databases
+  TENANT_OPERATOR      Name recorded in the tenant history (default: the system user)
 
 Examples:
   tenant create --slug acme --name "ACME Corporation"
@@ -107,7 +114,8 @@ Examples:
   tenant migrate --all
   tenant migrate --id <tenant-uuid>
   tenant suspend <tenant-uuid>
-  tenant activate <tenant-uuid>`)
+  tenant activate <tenant-uuid>
+  tenant history <tenant-uuid>`)
 }
 
 func getMetaPool(ctx context.Context) *pgxpool.Pool {
@@ -191,7 +199,7 @@ func initMeta(ctx context.Context, app application) {
 }
 
 func createTenant(ctx context.Context, app application) {
-	var slug, name, plan string
+	var slug, name string
 
 	// Parse arguments
 	for i := 2; i < len(os.Args); i++ {
@@ -206,22 +214,13 @@ func createTenant(ctx context.Context, app application) {
 				name = os.Args[i+1]
 				i++
 			}
-		case "--plan":
-			if i+1 < len(os.Args) {
-				plan = os.Args[i+1]
-				i++
-			}
 		}
 	}
 
 	if slug == "" || name == "" {
 		fmt.Println("Error: --slug and --name are required")
-		fmt.Println("Usage: tenant create --slug <slug> --name <name> [--plan standard|premium|enterprise]")
+		fmt.Println("Usage: tenant create --slug <slug> --name <name>")
 		os.Exit(1)
-	}
-
-	if plan == "" {
-		plan = "standard"
 	}
 
 	dbUser := getEnvDefault("TENANT_DB_USER", "")
@@ -246,7 +245,7 @@ func createTenant(ctx context.Context, app application) {
 	}
 	defer adminPool.Close()
 
-	registry := tenantdb.NewPostgresRegistry(metaPool)
+	registry := tenantdb.NewPostgresRegistry(metaPool).WithActor(operatorName())
 	provisioner := tenant.NewProvisioner(
 		registry,
 		postgresstore.NewTenantDatabaseAdmin(adminPool),
@@ -261,7 +260,6 @@ func createTenant(ctx context.Context, app application) {
 		DisplayName:   name,
 		DBHost:        getEnvDefault("TENANT_DB_HOST", "localhost"),
 		DBPort:        getEnvIntDefault("TENANT_DB_PORT", 5432),
-		Plan:          tenant.Plan(plan),
 	})
 	if err != nil {
 		fmt.Printf("Error provisioning tenant: %v\n", err)
@@ -283,7 +281,6 @@ func createTenant(ctx context.Context, app application) {
 	fmt.Printf("  Database: %s\n", dbName)
 	fmt.Printf("  Configuration: %s\n", t.Schema().Stack())
 	fmt.Printf("  Status: active\n")
-	fmt.Printf("  Plan: %s\n", plan)
 }
 
 type cliTenantMigrator struct {
@@ -342,7 +339,7 @@ func migrateTenants(ctx context.Context, app application) error {
 	metaPool := getMetaPool(ctx)
 	defer metaPool.Close()
 
-	registry := tenantdb.NewPostgresRegistry(metaPool)
+	registry := tenantdb.NewPostgresRegistry(metaPool).WithActor(operatorName())
 
 	var tenants []*tenant.Tenant
 
@@ -458,7 +455,7 @@ func suspendTenant(ctx context.Context) {
 	metaPool := getMetaPool(ctx)
 	defer metaPool.Close()
 
-	registry := tenantdb.NewPostgresRegistry(metaPool)
+	registry := tenantdb.NewPostgresRegistry(metaPool).WithActor(operatorName())
 	t, err := registry.GetByID(ctx, tenantID)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
@@ -487,7 +484,7 @@ func activateTenant(ctx context.Context) {
 	metaPool := getMetaPool(ctx)
 	defer metaPool.Close()
 
-	registry := tenantdb.NewPostgresRegistry(metaPool)
+	registry := tenantdb.NewPostgresRegistry(metaPool).WithActor(operatorName())
 	t, err := registry.GetByID(ctx, tenantID)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
@@ -503,6 +500,44 @@ func activateTenant(ctx context.Context) {
 	}
 
 	fmt.Printf("✓ Tenant '%s' activated\n", tenantID)
+}
+
+func showHistory(ctx context.Context) {
+	if len(os.Args) < 3 {
+		fmt.Println("Usage: tenant history <tenant-uuid>")
+		os.Exit(1)
+	}
+
+	metaPool := getMetaPool(ctx)
+	defer metaPool.Close()
+
+	registry := tenantdb.NewPostgresRegistry(metaPool)
+	t, err := registry.GetByID(ctx, os.Args[2])
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
+	entries, err := registry.History(ctx, t.ID)
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("%-20s %-22s %-20s %s\n", "TIME (UTC)", "ACTION", "ACTOR", "DETAILS")
+	for _, e := range entries {
+		fmt.Printf("%-20s %-22s %-20s %s\n", e.CreatedAt.UTC().Format(time.DateTime), e.Action, e.Actor, e.Details)
+	}
+}
+
+// operatorName names the person running the command for the tenant history.
+func operatorName() string {
+	if name := strings.TrimSpace(os.Getenv("TENANT_OPERATOR")); name != "" {
+		return name
+	}
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return "uid " + strconv.Itoa(os.Getuid())
 }
 
 func truncate(s string, maxLen int) string {

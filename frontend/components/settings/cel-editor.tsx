@@ -1,20 +1,9 @@
 "use client"
 
 import { useCallback, useRef, useEffect } from "react"
-import dynamic from "next/dynamic"
 import type { OnMount, Monaco } from "@monaco-editor/react"
 import type { editor, languages, IRange } from "monaco-editor"
-import { Loader2 } from "lucide-react"
-
-const Editor = dynamic(() => import("@monaco-editor/react"), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-full items-center gap-2 py-3 text-xs text-muted-foreground">
-      <Loader2 className="h-3 w-3 animate-spin" />
-      Загрузка редактора...
-    </div>
-  ),
-})
+import { CodeEditor } from "@/components/shared/code-editor"
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -249,19 +238,13 @@ export function CelEditor({
 
   return (
     <div className={className}>
-      <Editor
+      <CodeEditor
         height={height}
         language="cel"
         value={value}
         onChange={(v) => onChange(v ?? "")}
         onMount={handleMount}
         theme="vs"
-        loading={
-          <div className="flex items-center gap-2 py-3 text-xs text-muted-foreground">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            Загрузка редактора...
-          </div>
-        }
         options={{
           minimap: { enabled: false },
           scrollBeyondLastLine: false,

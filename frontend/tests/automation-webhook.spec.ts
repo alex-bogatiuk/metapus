@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test"
-import { resolve } from "node:path"
 import { INITIAL_RULE_STATE } from "@/lib/automation-rule-form"
 import { jsonObjectSchema, type JsonObject } from "@/lib/json-value"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
@@ -16,12 +15,6 @@ const channel = {
 
 async function setup(page: Page, savedWebhook = false) {
   await installSession(page, admin)
-  // Exercise the real Monaco editors without depending on the external CDN.
-  const monaco = resolve(process.cwd(), "node_modules/monaco-editor/min/vs")
-  await page.route("https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/**", async route => {
-    const path = new URL(route.request().url()).pathname.split("/min/vs/")[1]
-    await route.fulfill({ path: resolve(monaco, path), headers: { "Access-Control-Allow-Origin": "*" } })
-  })
   let rule: JsonObject = {
     id: ids.wallet, name: "Webhook example", triggerType: "entity_event", eventType: "posted", targetEntities: [],
     reactionType: "generate_report", messageFormat: "text", notifSeverity: "info", actionTemplate: INITIAL_RULE_STATE.actionTemplate,

@@ -39,14 +39,26 @@ const (
 	ProvisioningStageComplete  ProvisioningStage = "complete"
 )
 
-// Plan represents tenant subscription plan.
-type Plan string
+// AuditAction names an operation on a tenant recorded in its history.
+type AuditAction string
 
 const (
-	PlanStandard   Plan = "standard"
-	PlanPremium    Plan = "premium"
-	PlanEnterprise Plan = "enterprise"
+	AuditRegistered          AuditAction = "tenant_registered"
+	AuditProvisioningStarted AuditAction = "provisioning_started"
+	AuditProvisioningFailed  AuditAction = "provisioning_failed"
+	AuditProvisioned         AuditAction = "provisioned"
+	AuditSuspended           AuditAction = "suspended"
+	AuditActivated           AuditAction = "activated"
+	AuditMigrated            AuditAction = "migrated"
 )
+
+// AuditEntry is one operation in a tenant's history.
+type AuditEntry struct {
+	Action    AuditAction `db:"action"`
+	Actor     string      `db:"actor"`   // Who ran the operation
+	Details   string      `db:"details"` // JSON object
+	CreatedAt time.Time   `db:"created_at"`
+}
 
 // Tenant represents a tenant record from meta-database.
 type Tenant struct {
@@ -57,7 +69,6 @@ type Tenant struct {
 	DBHost        string `db:"db_host"`      // Database host
 	DBPort        int    `db:"db_port"`      // Database port
 	Status        Status `db:"status"`
-	Plan          Plan   `db:"plan"`
 	SchemaVersion int    `db:"schema_version"` // Highest applied platform migration
 	// Configuration names the configuration whose migrations the tenant
 	// database holds for its lifetime.
@@ -72,7 +83,6 @@ type Tenant struct {
 	ProvisionedAt      *time.Time        `db:"provisioned_at"`
 	CreatedAt          time.Time         `db:"created_at"`
 	UpdatedAt          time.Time         `db:"updated_at"`
-	Settings           map[string]any    `db:"settings"` // Additional settings (JSONB)
 }
 
 // Schema returns the tenant database's recorded migration state.
@@ -142,7 +152,6 @@ type CreateTenantInput struct {
 	AddOn       string
 	Slug        string
 	DisplayName string
-	Plan        Plan
 	DBHost      string // Optional, defaults to localhost
 	DBPort      int    // Optional, defaults to 5432
 }
@@ -173,14 +182,6 @@ func (i *CreateTenantInput) Validate() error {
 	}
 	if utf8.RuneCountInString(i.DisplayName) > 255 {
 		return fmt.Errorf("display_name must be 255 characters or less")
-	}
-	if i.Plan == "" {
-		i.Plan = PlanStandard
-	}
-	switch i.Plan {
-	case PlanStandard, PlanPremium, PlanEnterprise:
-	default:
-		return fmt.Errorf("plan must be standard, premium, or enterprise")
 	}
 	if i.DBHost == "" {
 		i.DBHost = "localhost"

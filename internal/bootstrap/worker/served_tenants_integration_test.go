@@ -30,7 +30,7 @@ func TestTheWorkerRunsJobsOnlyForItsOwnTenants(t *testing.T) {
 	app := none.New()
 	expected, err := configuration.ExpectedSchema(app)
 	require.NoError(t, err)
-	registry := tenantdb.NewPostgresRegistry(testsupport.NewMetaDatabase(t))
+	registry := tenantdb.NewPostgresRegistry(testsupport.NewMetaDatabase(t)).WithActor("test")
 
 	first := testsupport.NewSecurityTenants(t, configuration.MigrationOptions(app)...)
 	second := testsupport.NewSecurityTenants(t, configuration.MigrationOptions(app)...)

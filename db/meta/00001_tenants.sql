@@ -36,7 +36,6 @@ CREATE TABLE tenants (
     db_host         VARCHAR(255) NOT NULL DEFAULT 'localhost',
     db_port         INT NOT NULL DEFAULT 5432,
     status          VARCHAR(20) NOT NULL DEFAULT 'provisioning',
-    plan            VARCHAR(50) NOT NULL DEFAULT 'standard', -- standard, premium, enterprise
     schema_version  INT NOT NULL DEFAULT 0,           -- Highest applied goose migration number
     configuration   VARCHAR(63) NOT NULL CONSTRAINT chk_tenants_configuration
                     CHECK (configuration ~ '^[a-z][a-z0-9_]{0,39}$'),
@@ -48,7 +47,6 @@ CREATE TABLE tenants (
     provisioned_at  TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    settings        JSONB NOT NULL DEFAULT '{}',      -- Additional tenant settings
     CONSTRAINT chk_tenants_addon CHECK (
         addon = '' OR (addon ~ '^[a-z][a-z0-9_]{0,39}$' AND addon <> configuration)
     ),
@@ -64,23 +62,25 @@ COMMENT ON COLUMN tenants.addon IS 'Add-on built on the configuration whose migr
 COMMENT ON COLUMN tenants.addon_schema_version IS 'Highest applied migration of the add-on';
 
 -- Indexes for common queries
-CREATE INDEX idx_tenants_slug ON tenants(slug);
 -- Enforce case-insensitive uniqueness: prevent duplicates like "Acme" vs "acme"
 CREATE UNIQUE INDEX uq_tenants_slug_lower ON tenants (lower(slug));
 CREATE INDEX idx_tenants_status ON tenants(status);
 CREATE INDEX idx_tenants_status_slug ON tenants(status, slug) WHERE status = 'active';
 
--- Audit log for tenant operations
+-- What was done to a tenant and by whom; written with the change itself
 CREATE TABLE tenant_audit (
     id          SERIAL PRIMARY KEY,
     tenant_id   UUID REFERENCES tenants(id) ON DELETE SET NULL,
-    action      VARCHAR(50) NOT NULL,  -- created, suspended, activated, deleted, migrated
-    details     JSONB DEFAULT '{}',
+    action      VARCHAR(50) NOT NULL CONSTRAINT chk_tenant_audit_action CHECK (action IN (
+        'tenant_registered', 'provisioning_started', 'provisioning_failed', 'provisioned',
+        'suspended', 'activated', 'migrated'
+    )),
+    actor       TEXT NOT NULL CONSTRAINT chk_tenant_audit_actor CHECK (actor <> ''),
+    details     JSONB NOT NULL DEFAULT '{}',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_tenant_audit_tenant ON tenant_audit(tenant_id);
-CREATE INDEX idx_tenant_audit_created ON tenant_audit(created_at DESC);
+CREATE INDEX idx_tenant_audit_tenant ON tenant_audit(tenant_id, id);
 
 -- Trigger to update updated_at on tenants
 CREATE FUNCTION update_tenant_timestamp()

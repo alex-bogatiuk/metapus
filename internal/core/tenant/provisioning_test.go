@@ -150,7 +150,6 @@ func TestProvisionerRepairsActiveTenantWithoutDatabase(t *testing.T) {
 		DBHost:        "localhost",
 		DBPort:        5432,
 		Status:        StatusActive,
-		Plan:          PlanStandard,
 		Configuration: "probe",
 	}
 	require.NoError(t, repo.Create(context.Background(), existing))

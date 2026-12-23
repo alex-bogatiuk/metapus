@@ -100,7 +100,7 @@ func TestTenantProvisioningPostgres(t *testing.T) {
 	port, err := strconv.Atoi(parsed.Port())
 	require.NoError(t, err)
 
-	repo := tenantdb.NewPostgresRegistry(metaPool)
+	repo := tenantdb.NewPostgresRegistry(metaPool).WithActor("test")
 	migrator := &integrationMigrator{user: parsed.User.Username(), password: password}
 	svc := tenant.NewProvisioner(repo, dbAdmin, migrator)
 	input := tenant.CreateTenantInput{

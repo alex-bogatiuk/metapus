@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
-import dynamic from "next/dynamic"
 import { Input } from "@/components/ui/input"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
@@ -13,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Checkbox } from "@/components/ui/checkbox"
 import { SubscriberList } from "@/components/settings/subscriber-list"
+import { CodeEditor } from "@/components/shared/code-editor"
 import { ScheduleButton } from "@/components/settings/schedule-configurator"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import type { UseCatalogFormReturn } from "@/hooks/useCatalogForm"
@@ -24,10 +24,6 @@ import { mapTriggerChange, ENTITY_EVENT_ACTIONS, TRIGGER_TYPE_OPTIONS, SEVERITY_
 import { ChevronDown, Clock, FileText, Info, AlertTriangle, AlertCircle, CheckCircle2, BarChart3, Webhook } from "lucide-react"
 
 const TRIGGER_ICONS: Record<string, typeof Clock> = { entity_event: FileText, scheduled: Clock, incoming_webhook: Webhook }
-const Editor = dynamic(() => import("@monaco-editor/react"), {
-  ssr: false,
-  loading: () => <div className="p-3 text-xs text-muted-foreground">Загрузка редактора…</div>,
-})
 
 interface Resources {
   attempt: number
@@ -341,7 +337,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
             <Field aria-labelledby={`${fieldId}-field-13`} className="flex flex-col gap-2">
               <FieldLabel id={`${fieldId}-field-13`} className="text-xs text-muted-foreground font-semibold">Условие выполнения (CEL)</FieldLabel>
               <div className="border rounded-md overflow-hidden h-[120px]">
-                <Editor
+                <CodeEditor
                   defaultLanguage="go"
                   value={f.conditionCel || ""}
                   onChange={(v) => { update({ conditionCel: v || "" }) }}
@@ -359,7 +355,7 @@ export function AutomationRuleForm({ value: f, onChange: update, fieldErrors, fi
           <Field aria-labelledby={`${fieldId}-field-14`} className="flex flex-col gap-2">
             <FieldLabel id={`${fieldId}-field-14`} className="text-xs text-muted-foreground font-semibold">Текст сообщения (Go Text Template)</FieldLabel>
             <div className="border rounded-md overflow-hidden h-[200px]">
-              <Editor
+              <CodeEditor
                 defaultLanguage="handlebars"
                 value={f.actionTemplate || ""}
                 onChange={(v) => { update({ actionTemplate: v || "" }) }}
