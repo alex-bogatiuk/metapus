@@ -29,8 +29,7 @@ var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, custo
 	Search("vin", customer_order_automotive.NormalizeVIN)
 
 // CustomerOrderGoodsExtension records the requested article and fitment on each goods line.
-var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrder, customer_order.GoodsLine, customer_order_automotive.GoodsLineAutomotive](Name, "goods").
-	OnWriteLine(customer_order_automotive.BeforeWriteLine)
+var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrder, customer_order.GoodsLine, customer_order_automotive.GoodsLineAutomotive](Name, "goods")
 
 // CustomerOrderRecommendations records suggested parts or work for the customer's vehicle.
 var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации")

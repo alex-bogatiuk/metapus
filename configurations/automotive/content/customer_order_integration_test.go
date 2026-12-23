@@ -141,7 +141,6 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 	require.Equal(t, "WVWZZZ1JZXW000001", read["vin"])
 	row := read["goods"].([]any)[0].(map[string]any)
 	require.Equal(t, "oc-90", row["requestedArticle"])
-	require.Equal(t, "OC90", row["requestedArticleNormalized"])
 	require.Equal(t, true, row["fitmentChecked"])
 	var rawArticle string
 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT requested_article FROM doc_customer_orders__goods__automotive WHERE line_id=$1`, row["lineId"]).Scan(&rawArticle))
@@ -290,7 +289,6 @@ func TestCustomerOrderRecommendationsAutomotive(t *testing.T) {
 	require.Equal(t, "WVWZZZ1JZXW000001", read["vin"])
 	goods := read["goods"].([]any)[0].(map[string]any)
 	require.Equal(t, "oc-90", goods["requestedArticle"])
-	require.Equal(t, "OC90", goods["requestedArticleNormalized"])
 	require.Equal(t, true, goods["fitmentChecked"])
 	require.Equal(t, with["recommendations"], read["recommendations"])
 	rows := read["recommendations"].([]any)

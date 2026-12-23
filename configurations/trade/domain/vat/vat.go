@@ -7,12 +7,10 @@ package vat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -203,9 +201,9 @@ func calculateLines(terms Terms, rates Rates) error {
 		if *terms.Mode == Included {
 			whole += percent
 		}
-		tax, err := scale(line.Amount, percent, whole)
+		tax, err := proportion.Of(line.Amount, percent, whole)
 		if err == nil && *terms.Mode == OnTop {
-			*line.Total, err = scale(line.Amount, vat_rate.Hundred+percent, vat_rate.Hundred)
+			*line.Total, err = proportion.Of(line.Amount, vat_rate.Hundred+percent, vat_rate.Hundred)
 		}
 		if err != nil {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d: сумма с НДС превышает допустимое значение", i+1))
@@ -221,20 +219,10 @@ func calculateLines(terms Terms, rates Rates) error {
 func ConvertPrice(price types.MinorUnits, withoutVAT bool, mode Mode, percent types.Quantity) (types.MinorUnits, error) {
 	switch {
 	case withoutVAT && mode == Included:
-		return scale(price, vat_rate.Hundred+percent, vat_rate.Hundred)
+		return proportion.Of(price, vat_rate.Hundred+percent, vat_rate.Hundred)
 	case !withoutVAT && mode == OnTop:
-		return scale(price, vat_rate.Hundred, vat_rate.Hundred+percent)
+		return proportion.Of(price, vat_rate.Hundred, vat_rate.Hundred+percent)
 	default:
 		return price, nil
 	}
-}
-
-// scale is amount × part / whole, rounded half away from zero.
-func scale(amount types.MinorUnits, part, whole types.Quantity) (types.MinorUnits, error) {
-	product := decimal.NewFromInt(int64(amount)).Mul(decimal.NewFromInt(part.Int64Scaled()))
-	result := product.DivRound(decimal.NewFromInt(whole.Int64Scaled()), 0).BigInt()
-	if !result.IsInt64() {
-		return 0, errors.New("amount outside int64 range")
-	}
-	return types.MinorUnits(result.Int64()), nil
 }

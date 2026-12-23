@@ -2,11 +2,15 @@ package goods_issue
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
@@ -69,10 +73,23 @@ func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer
 		}
 		fromReserve := max(min(quantity, reserve[line.ItemID]), 0)
 		reserve[line.ItemID] -= fromReserve
+		amount, err := pricing.RestAmount(line.Price, line.Amount, line.Quantity, quantity)
+		if err != nil {
+			return apperror.NewInternal(fmt.Errorf("amount left of order line %d: %w", line.Code, err))
+		}
+		// Saving the issue calculates the tax again from the amount.
+		tax, err := proportion.Of(line.VATAmount, quantity, line.Quantity)
+		if err != nil {
+			return apperror.NewInternal(fmt.Errorf("tax left of order line %d: %w", line.Code, err))
+		}
+		total := amount
+		if order.VATMode == vat.OnTop {
+			total += tax
+		}
 		issue.Goods = append(issue.Goods, GoodsLine{
 			LineID: id.New(), LineNo: len(issue.Goods) + 1, ItemID: line.ItemID,
-			Quantity: quantity, Reserve: fromReserve, Price: line.Price, Amount: share(line.Amount, quantity, line.Quantity),
-			VATRateID: copyReference(line.VATRateID), VATAmount: share(line.VATAmount, quantity, line.Quantity), Total: share(line.Total, quantity, line.Quantity),
+			Quantity: quantity, Reserve: fromReserve, Price: line.Price, Amount: amount,
+			VATRateID: copyReference(line.VATRateID), VATAmount: tax, Total: total,
 			OrderLine: new(line.Code),
 		})
 	}
@@ -87,12 +104,4 @@ func copyReference(reference *id.ID) *id.ID {
 		return nil
 	}
 	return new(*reference)
-}
-
-// share is the part of a line's amount for part of its quantity.
-func share(amount types.MinorUnits, part, whole types.Quantity) types.MinorUnits {
-	if part == whole || whole == 0 {
-		return amount
-	}
-	return types.MinorUnits(int64(amount) * int64(part) / int64(whole))
 }

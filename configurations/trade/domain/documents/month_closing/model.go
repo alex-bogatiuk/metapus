@@ -21,9 +21,9 @@ package month_closing
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
@@ -230,7 +230,10 @@ func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.
 				"Продано больше, чем учтено в себестоимости запасов: закройте предыдущие месяцы по порядку").
 				WithDetail("warehouseId", key.warehouse).WithDetail("itemId", key.item)
 		}
-		cost := share(c.openCost+c.receivedCost, soldTotal, available)
+		cost, err := proportion.Of(c.openCost+c.receivedCost, soldTotal, available)
+		if err != nil {
+			return fmt.Errorf("cost of the month's sales: %w", err)
+		}
 		inventory_cost.Register.Expense(out, inventory_cost.Movement{
 			MovementBase:   entity.MovementBase{Period: at},
 			OrganizationID: *e.OrganizationID, WarehouseID: key.warehouse, ItemID: key.item, CurrencyID: e.CurrencyID,
@@ -240,7 +243,10 @@ func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.
 		// takes what is left, so the shares add up to it.
 		left, leftQuantity := cost, soldTotal
 		for _, customer := range c.customers {
-			part := share(left, c.sold[customer], leftQuantity)
+			part, err := proportion.Of(left, c.sold[customer], leftQuantity)
+			if err != nil {
+				return fmt.Errorf("cost of a customer's sales: %w", err)
+			}
 			left, leftQuantity = left-part, leftQuantity-c.sold[customer]
 			if part == 0 {
 				continue
@@ -310,24 +316,6 @@ func (e *MonthClosing) refuseClosedMonth(ctx context.Context, from, to time.Time
 		return closed
 	}
 	return nil
-}
-
-// share is amount × part / whole, rounded half away from zero; the whole
-// amount when part is the whole.
-func share(amount types.MinorUnits, part, whole types.Quantity) types.MinorUnits {
-	if part == whole {
-		return amount
-	}
-	product := new(big.Int).Mul(big.NewInt(int64(amount)), big.NewInt(int64(part)))
-	quotient, remainder := new(big.Int).QuoRem(product, big.NewInt(int64(whole)), new(big.Int))
-	if new(big.Int).Abs(new(big.Int).Mul(remainder, big.NewInt(2))).Cmp(big.NewInt(int64(whole))) >= 0 {
-		if product.Sign() < 0 {
-			quotient.Sub(quotient, big.NewInt(1))
-		} else {
-			quotient.Add(quotient, big.NewInt(1))
-		}
-	}
-	return types.MinorUnits(quotient.Int64())
 }
 
 var (

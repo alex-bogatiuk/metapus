@@ -84,6 +84,33 @@ func TestGoodsIssueShipsTheOrdersOpenLines(t *testing.T) {
 	require.Equal(t, types.MinorUnits(450000), rest.Goods[0].Amount)
 }
 
+// Three pieces for 100.00 shipped singly are charged 100.00: each issue is
+// filled from the order, and the user leaves one piece of it at the price.
+func TestPartialShipmentsAddUpToTheOrderLine(t *testing.T) {
+	f := newStockFixture(t)
+	require.NoError(t, f.post(f.receipt(goods_receipt.GoodsLine{ItemID: f.oil, Quantity: pieces(3)})))
+	order := f.order(customer_order.GoodsLine{ItemID: f.oil, Quantity: pieces(3), Price: 3333, Amount: 10000})
+	require.NoError(t, f.post(order))
+
+	var charged types.MinorUnits
+	for i, want := range []types.MinorUnits{10000, 6667, 3334} {
+		draft := &goods_issue.GoodsIssue{}
+		require.NoError(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, draft))
+		require.Len(t, draft.Goods, 1)
+		line := draft.Goods[0]
+		require.Equal(t, pieces(int64(3-i)), line.Quantity)
+		require.Equal(t, want, line.Amount)
+		if line.Quantity > pieces(1) {
+			line.Quantity, line.Reserve, line.Amount = pieces(1), min(line.Reserve, pieces(1)), line.Price
+		}
+		charged += line.Amount
+		issue := f.issue(line)
+		issue.CustomerOrderID = &order.ID
+		require.NoError(t, f.post(issue))
+	}
+	require.Equal(t, order.Goods[0].Amount, charged)
+}
+
 // A line of an issue that names no order line takes the only one that awaits
 // its quantity; the issue ships no line more than it ordered, even when
 // another line of the item awaits enough.

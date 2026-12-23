@@ -59,7 +59,6 @@ export type CustomerOrderGoodsLineAutomotiveRequest = {
 
 export type CustomerOrderGoodsLineAutomotiveResponse = {
   "requestedArticle": string
-  "requestedArticleNormalized": string
   "fitmentChecked": boolean
 }
 

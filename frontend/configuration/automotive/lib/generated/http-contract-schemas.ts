@@ -62,7 +62,6 @@ export const CustomerOrderGoodsLineAutomotiveRequestSchema: z.ZodType<Wire.Custo
 
 export const CustomerOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.CustomerOrderGoodsLineAutomotiveResponse> = z.lazy(() => z.object({
   "requestedArticle": z.string(),
-  "requestedArticleNormalized": z.string(),
   "fitmentChecked": z.boolean(),
 }))
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -129,6 +130,29 @@ func FillAmounts(lines []PricedLine) error {
 func linePrice(amount types.MinorUnits, quantity types.Quantity) (types.MinorUnits, error) {
 	return minorUnits(decimal.NewFromInt(int64(amount)).Mul(decimal.NewFromInt(types.QuantityScale)).
 		DivRound(decimal.NewFromInt(quantity.Int64Scaled()), 0))
+}
+
+// RestAmount is what a line of amount for quantity at price charges for left
+// of it, the rest having been shipped. The shipped part was charged at the
+// price, so the rest takes what remains of the amount: of 3 pieces for 100.00
+// shipped singly the last costs 33.34. An amount agreed apart from the price
+// is divided by the quantity.
+func RestAmount(price, amount types.MinorUnits, quantity, left types.Quantity) (types.MinorUnits, error) {
+	if left == quantity {
+		return amount, nil
+	}
+	perUnit, err := linePrice(amount, quantity)
+	if err != nil {
+		return 0, err
+	}
+	if perUnit != price {
+		return proportion.Of(amount, left, quantity)
+	}
+	shipped, err := LineAmount(price, quantity-left)
+	if err != nil {
+		return 0, err
+	}
+	return max(amount-shipped, 0), nil
 }
 
 // LineAmount multiplies a price in minor units by a scaled quantity and

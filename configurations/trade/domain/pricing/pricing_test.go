@@ -69,3 +69,27 @@ func TestFillAmounts(t *testing.T) {
 	err := pricing.FillAmounts([]pricing.PricedLine{{Quantity: 2 * one, Price: &price, Amount: &amount}})
 	require.ErrorContains(t, err, "Строка 1: цена или сумма превышает допустимое значение")
 }
+
+func TestRestAmount(t *testing.T) {
+	t.Parallel()
+	const one = types.Quantity(types.QuantityScale)
+	for _, tt := range []struct {
+		name           string
+		price, amount  types.MinorUnits
+		quantity, left types.Quantity
+		want           types.MinorUnits
+	}{
+		{"nothing shipped", 3333, 10000, 3 * one, 3 * one, 10000},
+		{"one of three shipped", 3333, 10000, 3 * one, 2 * one, 6667},
+		{"the last takes the odd kopeck", 3333, 10000, 3 * one, one, 3334},
+		{"an exact price", 120000, 720000, 6 * one, 3 * one, 360000},
+		{"an amount apart from the price", 5000, 10000, 3 * one, one, 3333},
+		{"never below zero", 1, 60, 100 * one, 20 * one, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := pricing.RestAmount(tt.price, tt.amount, tt.quantity, tt.left)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}

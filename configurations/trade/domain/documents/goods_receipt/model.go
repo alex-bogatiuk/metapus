@@ -1,7 +1,6 @@
 // Package goods_receipt is the goods receipt (Приходная накладная): parts
-// received from a supplier into a warehouse. Posting adds them to the
-// warehouse stock and to the stock: free, or reserved for the customer order
-// a line was bought for.
+// received from a supplier into a warehouse. Posting adds them to the stock:
+// free, or reserved for the customer order a line was bought for.
 package goods_receipt
 
 import (
