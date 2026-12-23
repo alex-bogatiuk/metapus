@@ -20,7 +20,7 @@ const Group = "Автобизнес"
 var ItemExtension = registry.Extend[item.Item, item_automotive.ItemAutomotive](Name, Group).
 	OnWrite(item_automotive.BeforeWrite).
 	Search("normalized_article", item_automotive.NormalizeArticle).
-	MassEdit("brand")
+	MassEdit("brandId")
 
 // CustomerOrderExtension is the add-on's extension of the base's customer
 // orders: the VIN and the mileage of the car the parts are for; the order
@@ -36,6 +36,7 @@ var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrd
 var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации")
 
 func register(reg *registry.Registry) {
+	registerPriceLists(reg)
 	reg.RegisterExtension(ItemExtension)
 	reg.RegisterExtension(CustomerOrderExtension)
 	reg.RegisterExtension(CustomerOrderGoodsExtension)

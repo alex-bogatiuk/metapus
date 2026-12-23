@@ -45,11 +45,11 @@ func TestCustomerOrderRecommendationsAreRecorded(t *testing.T) {
 		assertSchema(true)
 		down, err := migrations.DownTo(ctx, 0)
 		require.NoError(t, err)
-		require.Len(t, down, 5)
+		require.Len(t, down, 6)
 		assertSchema(false)
 		up, err := migrations.Up(ctx)
 		require.NoError(t, err)
-		require.Len(t, up, 5)
+		require.Len(t, up, 6)
 		assertSchema(true)
 		var foreignKeys int
 		require.NoError(t, sqlDB.QueryRowContext(ctx, `

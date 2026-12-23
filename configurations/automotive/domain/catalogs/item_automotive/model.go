@@ -3,7 +3,6 @@
 // normalized article, by which the shop finds a part whatever way a
 // supplier writes it (OC-90, OC 90, oc90).
 //
-// The brand stays a string until the brand catalog (part_brand) is introduced.
 // The base's string Manufacturer stays for items outside the auto business.
 package item_automotive
 
@@ -13,22 +12,23 @@ import (
 	"unicode"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
 
 // ItemAutomotive is the add-on's extension of an item, stored in
 // cat_items__automotive one to one with cat_items.
 type ItemAutomotive struct {
-	// Brand is the brand of the part (MANN-FILTER, BOSCH), as the supplier's
-	// price list names it.
-	Brand string `db:"brand" json:"brand" meta:"label:Бренд"`
+	BrandID *id.ID `db:"brand_id" json:"brandId,omitempty" meta:"label:Бренд,ref:part_brand"`
 	// NormalizedArticle is the item's article normalized by
 	// NormalizeArticle; the write hook keeps it, the list search uses it.
 	NormalizedArticle string `db:"normalized_article" json:"normalizedArticle" meta:"label:Нормализованный артикул,readOnly:true"`
 }
 
-// Validate trims the brand.
+// Validate treats a zero brand as none.
 func (e *ItemAutomotive) Validate(context.Context) error {
-	e.Brand = strings.TrimSpace(e.Brand)
+	if e.BrandID != nil && id.IsNil(*e.BrandID) {
+		e.BrandID = nil
+	}
 	return nil
 }
 

@@ -9,6 +9,8 @@ import type { HTTPRouteContract } from "../../lib/http-contract-types"
 
 test.describe.configure({ mode: "serial" })
 
+const brandId = "0196ccfb-e149-7be6-90f3-b3f50e5c97d1"
+
 test("an extension route needs its base route", () => {
   const orphan: HTTPRouteContract[] = [{ scope: "api", method: "POST", path: "/catalog/no-such-catalog", request: null, requestFields: null, response: null, extends: true }]
   expect(() => registerHTTPRoutes(orphan)).toThrow("extends a route that is not registered")
@@ -17,24 +19,24 @@ test("an extension route needs its base route", () => {
 test("the add-on's fields join the base's create and update requests", () => {
   registerHTTPRoutes(tradeRoutes)
   registerHTTPRoutes(automotiveRoutes)
-  const draft = { code: "IT-1", name: "Фильтр", article: "W 712/75", manufacturer: "", unit: "шт", brand: "MANN", normalizedArticle: "W71275", attributes: {} }
+  const draft = { code: "IT-1", name: "Фильтр", article: "W 712/75", manufacturer: "", unit: "шт", brandId, normalizedArticle: "W71275", attributes: {} }
   const created = projectFormRequest("POST", "/catalog/items", draft)
-  expect(created.brand).toBe("MANN")
+  expect(created.brandId).toBe(brandId)
   expect(created.article).toBe("W 712/75")
   expect(created).not.toHaveProperty("normalizedArticle")
-  expect(projectFormRequest("PUT", "/catalog/items/0196", { ...draft, version: 3 }).brand).toBe("MANN")
+  expect(projectFormRequest("PUT", "/catalog/items/0196", { ...draft, version: 3 }).brandId).toBe(brandId)
 
   const contract = findHTTPContract("api", "POST", "/catalog/items")!
-  expect(() => validateHTTPBody(contract, JSON.stringify({ name: "Фильтр", brand: 7 }))).toThrow()
+  expect(() => validateHTTPBody(contract, JSON.stringify({ name: "Фильтр", brandId: 7 }))).toThrow()
   expect(() => validateHTTPBody(contract, JSON.stringify({ name: "Фильтр", injected: true }))).toThrow()
-  expect(() => validateHTTPBody(contract, JSON.stringify({ name: "Фильтр", brand: "MANN" }))).not.toThrow()
+  expect(() => validateHTTPBody(contract, JSON.stringify({ name: "Фильтр", brandId }))).not.toThrow()
   expect(contract.extends).toBeUndefined()
 })
 
 test("the response carries the add-on's fields", () => {
   const read = findHTTPContract("api", "GET", "/catalog/items/0196")!
   const item = { id: "0196", version: 1, deletionMark: false, code: "IT-1", name: "Фильтр", isFolder: false, attributes: {}, article: "W 712/75", manufacturer: "", unit: "шт" }
-  expect(() => read.response!.parse({ ...item, brand: "MANN", normalizedArticle: "W71275" })).not.toThrow()
+  expect(() => read.response!.parse({ ...item, brandId, normalizedArticle: "W71275" })).not.toThrow()
   expect(() => read.response!.parse(item)).toThrow()
 })
 
@@ -61,15 +63,15 @@ test("trade adds the sales price type to the platform's contract routes", () => 
 
 test("the merged request preserves omission and null for an add-on's reference", () => {
   registerHTTPRoutes([{
-    scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["brandId"],
-    request: z.strictObject({ brandId: z.guid().nullable().optional() }),
+    scope: "api", method: "PUT", path: "/catalog/items/:id", requestFields: ["seriesId"],
+    request: z.strictObject({ seriesId: z.guid().nullable().optional() }),
     response: null, extends: true,
   }])
   const path = "/catalog/items/0196"
-  const draft = { name: "Фильтр", brand: "MANN", version: 1 }
-  expect(projectFormRequest("PUT", path, draft)).not.toHaveProperty("brandId")
-  expect(projectFormRequest("PUT", path, { ...draft, brandId: null })).toMatchObject({ brandId: null, brand: "MANN" })
-  expect(() => projectFormRequest("PUT", path, { ...draft, brandId: "" })).toThrow()
+  const draft = { name: "Фильтр", brandId, version: 1 }
+  expect(projectFormRequest("PUT", path, draft)).not.toHaveProperty("seriesId")
+  expect(projectFormRequest("PUT", path, { ...draft, seriesId: null })).toMatchObject({ seriesId: null, brandId })
+  expect(() => projectFormRequest("PUT", path, { ...draft, seriesId: "" })).toThrow()
 })
 
 test("document row contracts merge the base fields, writable extension fields and both response schemas", () => {

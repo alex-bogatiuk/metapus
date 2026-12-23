@@ -47,6 +47,7 @@
 | [systems/numerator.md](systems/numerator.md) | Автонумерация, генерация кодов и номеров | numerator, codes, auto-increment, numbering |
 | [systems/operational-modes.md](systems/operational-modes.md) | SaaS, Self-Hosted, Dedicated режимы | saas, dedicated, self-hosted, modes, deployment |
 | [systems/posting-engine.md](systems/posting-engine.md) | Движок проведения, Visitor pattern, **Debit-First Posting** | posting, engine, visitor, stock, balances, movements, debit-first, withdrawal |
+| [automotive/price-lists.md](automotive/price-lists.md) | Загрузка прайсов поставщиков: бренды и синонимы, предложения, проверка цен, файл в обработке | прайс, price list, supplier offers, part brand, бренд, синоним, предложения поставщиков |
 | [systems/printing-system.md](systems/printing-system.md) | Печатные формы, шаблоны HTML/PDF | printing, templates, pdf, gohtml, export |
 | [systems/realtime-notifications.md](systems/realtime-notifications.md) | Push-уведомления, WebSockets | realtime, websockets, notifications, sse, push |
 | [systems/related-documents.md](systems/related-documents.md) | Дерево подчиненности, превью карточек, context menu, API-контракт | related, documents, tree, links, subordination, preview, hover card, context menu, basis_id, FK-references |

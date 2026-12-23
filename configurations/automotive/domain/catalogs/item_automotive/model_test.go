@@ -8,6 +8,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
 
 func TestNormalizeArticleDropsSeparatorsAndCase(t *testing.T) {
@@ -26,9 +27,9 @@ func TestNormalizeArticleDropsSeparatorsAndCase(t *testing.T) {
 
 func TestBeforeWriteKeepsTheNormalizedArticle(t *testing.T) {
 	t.Parallel()
-	ext := &item_automotive.ItemAutomotive{NormalizedArticle: "STALE", Brand: " MANN "}
+	ext := &item_automotive.ItemAutomotive{NormalizedArticle: "STALE", BrandID: new(id.ID)}
 	require.NoError(t, item_automotive.BeforeWrite(context.Background(), &item.Item{Article: "W 712/75"}, ext))
 	require.Equal(t, "W71275", ext.NormalizedArticle)
 	require.NoError(t, ext.Validate(context.Background()))
-	require.Equal(t, "MANN", ext.Brand)
+	require.Nil(t, ext.BrandID, "a zero brand is none")
 }
