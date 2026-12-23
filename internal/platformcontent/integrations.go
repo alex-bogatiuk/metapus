@@ -22,7 +22,8 @@ func registerProviderEnum(catalog *integrations.Catalog) {
 
 // IntegrationAccountRegistration is the integration accounts catalog. Its
 // providers come from the application's catalog; the configuration's pool
-// consumers check new keys of an account their pools use.
+// consumers check new keys of an account their pools use. The registration is
+// explicit because the write-only credentials need their own DTOs.
 type IntegrationAccountRegistration struct {
 	v1.CatalogRegistrationFor[integrations.Account, dto.CreateIntegrationAccountRequest, dto.UpdateIntegrationAccountRequest, dto.IntegrationAccountResponse]
 	catalog   *integrations.Catalog
@@ -56,7 +57,9 @@ func (r *IntegrationAccountRegistration) Build(deps v1.CatalogDeps) v1.CatalogRo
 
 // IntegrationPoolRegistration is the integration pools catalog. A pool
 // consumer of the configuration keeps a pool it uses from being deleted or
-// given another provider.
+// given another provider. The registration is explicit because accountIds is a
+// list of references kept in sys_integration_pool_accounts: AutoCatalog
+// describes only the fields that have a column of the catalog's table.
 type IntegrationPoolRegistration struct {
 	v1.CatalogRegistrationFor[integrations.Pool, dto.CreateIntegrationPoolRequest, dto.UpdateIntegrationPoolRequest, dto.IntegrationPoolResponse]
 	catalog   *integrations.Catalog
