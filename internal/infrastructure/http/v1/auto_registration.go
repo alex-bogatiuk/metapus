@@ -203,6 +203,7 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	configure    []func(*domain.BaseDocumentService[PT])
 	reader       atomic.Pointer[basisReader]
 	print        autoPrint[PT]
+	readOnly     bool
 }
 
 // Document declares a document from its model T, which embeds entity.Document
@@ -230,9 +231,19 @@ func (r *AutoDocument[T, PT]) Option(opt *options.Option) *AutoDocument[T, PT] {
 	return r
 }
 
+// ReadOnly leaves the document its list, form and export: a processing or
+// another service of the configuration writes it, users only read it.
+func (r *AutoDocument[T, PT]) ReadOnly() *AutoDocument[T, PT] {
+	r.readOnly = true
+	return r
+}
+
 func (r *AutoDocument[T, PT]) EntityPresentation() metadata.Presentation { return r.presentation }
 func (r *AutoDocument[T, PT]) DocumentCapabilities() metadata.DocumentCapabilities {
 	caps := autoDocumentCapabilities
+	if r.readOnly {
+		caps = metadata.DocumentCapabilities{List: true, Read: true, ExportList: true}
+	}
 	caps.PrintForms = len(r.print.forms) > 0
 	return caps
 }
@@ -268,10 +279,10 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 	return bundle
 }
 
-func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
+// assemble builds the document's service, plain and with the event log and the
+// outbox around it.
+func (r *AutoDocument[T, PT]) assemble(deps DocumentDeps, shape *autoShape, specs []*extensionSpec) (*domain.BaseDocumentService[PT], domain.DocumentService[PT]) {
 	def := r.EntityDefinition()
-	specs := r.extensionSpecs()
-	shape := extendAutoShape(autoShapeFor[T](), specs)
 	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
 	partNames := make([]string, 0, len(shape.parts))
 	for _, part := range def.Parts {
@@ -288,8 +299,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		Parts:      autoDocumentParts(def, repo),
 		PartNames:  partNames,
 	})
-	gate := r.optionGate(r.presentation.Singular)
-	installOptionHook(service.GetHooks(), gate)
+	installOptionHook(service.GetHooks(), r.optionGate(r.presentation.Singular))
 	for _, fn := range r.configure {
 		fn(service)
 	}
@@ -303,10 +313,18 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	r.installAddedParts(service, repo)
 	// Automation rules react to every document: the outbox records each
 	// committed change, as for the hand-written crypto registrations.
-	decorated := domain.Chain[PT](
+	return service, domain.Chain[PT](
 		domain.WithEventLog[PT](def.Key, deps.EventWriter),
 		domain.WithOutboxEvents[PT](def.Key, deps.OutboxPublisher),
 	)(service)
+}
+
+func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
+	def := r.EntityDefinition()
+	specs := r.extensionSpecs()
+	shape := extendAutoShape(autoShapeFor[T](), specs)
+	service, decorated := r.assemble(deps, shape, specs)
+	gate := r.optionGate(r.presentation.Singular)
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)

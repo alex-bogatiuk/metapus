@@ -11,7 +11,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { FileUp, Loader2 } from "lucide-react"
 import {
     Dialog,
     DialogContent,
@@ -23,16 +22,14 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Progress } from "@/components/ui/progress"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { api, ApiError } from "@/lib/api"
-import { Sha256, sha256Hex } from "@/lib/api/sha256"
+import { FilePicker } from "@/components/shared/file-input"
+import { api } from "@/lib/api"
+import { uploadErrorMessage, uploadFile, type Transfer } from "@/lib/file-upload"
 import {
-    chunkRange,
     fileProblem,
-    formatBytes,
     missingFields,
     type ImportableRegister,
     type ImportField,
@@ -42,7 +39,6 @@ import type * as Contract from "@/types/generated/http-contracts"
 type Preview = Contract.RegisterImportPreviewResponse
 
 const SKIP = "__skip"
-const HASH_PART = 8 << 20
 
 interface RegisterImportDialogProps {
     open: boolean
@@ -50,43 +46,6 @@ interface RegisterImportDialogProps {
     register: ImportableRegister
     /** Called with the job's ID once it is queued. */
     onStarted: (id: string) => void
-}
-
-interface Transfer {
-    label: string
-    done: number
-    total: number
-}
-
-/** The blob's content in base64, as the chunk route takes it. */
-function readBase64(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => {
-            const url = String(reader.result ?? "")
-            resolve(url.slice(url.indexOf(",") + 1))
-        }
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(blob)
-    })
-}
-
-/** What the user reads of a failed request. */
-function errorMessage(err: Error): string {
-    if (err instanceof ApiError) return err.parsedBody?.message ?? `Ошибка ${err.status}`
-    return err.message || FAILED
-}
-
-const FAILED = "Не удалось передать файл"
-
-async function hashFile(file: File, signal: AbortSignal, progress: (done: number) => void): Promise<string> {
-    const hash = new Sha256()
-    for (let offset = 0; offset < file.size; offset += HASH_PART) {
-        signal.throwIfAborted()
-        hash.update(new Uint8Array(await file.slice(offset, offset + HASH_PART).arrayBuffer()))
-        progress(Math.min(file.size, offset + HASH_PART))
-    }
-    return hash.hex()
 }
 
 function fieldLabel(field: ImportField): string {
@@ -112,7 +71,7 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
         let current = true
         api.registerImports.fields(register.key)
             .then((answer) => { if (current) setFields(answer.columns) })
-            .catch((err) => toast.error(errorMessage(err)))
+            .catch((err) => toast.error(uploadErrorMessage(err)))
         return () => { current = false }
     }, [open, register.key])
 
@@ -144,8 +103,7 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
         onOpenChange(next)
     }
 
-    const choose = async (file: File | undefined) => {
-        if (!file) return
+    const choose = async (file: File) => {
         const problem = fileProblem(file.name, file.size)
         if (problem) {
             toast.error(problem)
@@ -157,24 +115,16 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
         setFileName(file.name)
         setBusy(true)
         try {
-            setTransfer({ label: "Подсчёт контрольной суммы", done: 0, total: file.size })
-            const sha256 = await hashFile(file, controller.signal, (done) =>
-                setTransfer({ label: "Подсчёт контрольной суммы", done, total: file.size }))
-            controller.signal.throwIfAborted()
-            const upload = await api.registerImports.create(register.key, { fileName: file.name, size: file.size, sha256 })
-            pending.current = upload.id
-            setTransfer({ label: "Передача файла", done: 0, total: file.size })
-            for (let n = 0; n < upload.chunks; n++) {
-                controller.signal.throwIfAborted()
-                const [from, to] = chunkRange(file.size, upload.chunkSize, n)
-                const part = file.slice(from, to)
-                const bytes = new Uint8Array(await part.arrayBuffer())
-                await api.registerImports.putChunk(upload.id, n,
-                    { content: await readBase64(part), sha256: sha256Hex(bytes) }, controller.signal)
-                setTransfer({ label: "Передача файла", done: to, total: file.size })
-            }
+            const id = await uploadFile(file, {
+                create: async (data) => {
+                    const upload = await api.registerImports.create(register.key, data)
+                    pending.current = upload.id
+                    return upload
+                },
+                putChunk: api.registerImports.putChunk,
+            }, controller.signal, setTransfer)
             setTransfer({ label: "Чтение заголовков", done: file.size, total: file.size })
-            const answer = await api.registerImports.preview(upload.id)
+            const answer = await api.registerImports.preview(id)
             controller.signal.throwIfAborted()
             setPreview(answer)
             setMapping(answer.mapping)
@@ -183,7 +133,7 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
         } catch (err) {
             // Closing the dialog aborts the upload and resets it already.
             if (controller.signal.aborted) return
-            toast.error(err instanceof Error ? errorMessage(err) : FAILED)
+            toast.error(uploadErrorMessage(err instanceof Error ? err : undefined))
             discard()
             setTransfer(null)
             setFileName("")
@@ -218,7 +168,7 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
             onStarted(id)
             close(false)
         } catch (err) {
-            toast.error(err instanceof Error ? errorMessage(err) : FAILED)
+            toast.error(uploadErrorMessage(err instanceof Error ? err : undefined))
             setBusy(false)
         }
     }
@@ -226,7 +176,6 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
     const taken = new Set(Object.values(mapping).filter(Boolean))
     const sample = (index: number) =>
         (preview?.rows ?? []).slice(0, 3).map((row) => row[index]).filter(Boolean).join(", ")
-    const percent = transfer && transfer.total > 0 ? Math.round((transfer.done / transfer.total) * 100) : 0
 
     return (
         <Dialog open={open} onOpenChange={close}>
@@ -240,28 +189,7 @@ export function RegisterImportDialog({ open, onOpenChange, register, onStarted }
                 </DialogHeader>
 
                 <div className="space-y-4">
-                    <label className="flex cursor-pointer items-center gap-3 rounded-md border border-dashed p-3 text-sm hover:bg-muted/50">
-                        {transfer ? <Loader2 className="size-4 animate-spin text-muted-foreground" /> : <FileUp className="size-4 text-muted-foreground" />}
-                        <span className="flex-1">{fileName || "Выберите файл"}</span>
-                        <input
-                            type="file"
-                            accept=".xlsx,.csv,.txt"
-                            className="hidden"
-                            aria-label="Файл для загрузки"
-                            disabled={busy}
-                            onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = "" }}
-                        />
-                    </label>
-
-                    {transfer && (
-                        <div className="space-y-1.5" role="status">
-                            <div className="flex justify-between text-xs text-muted-foreground">
-                                <span>{transfer.label}</span>
-                                <span className="tabular-nums">{formatBytes(transfer.done)} из {formatBytes(transfer.total)}</span>
-                            </div>
-                            <Progress value={percent} aria-label={transfer.label} />
-                        </div>
-                    )}
+                    <FilePicker label="Файл для загрузки" fileName={fileName} transfer={transfer} disabled={busy} onChoose={(file) => void choose(file)} />
 
                     {preview && (
                         <ScrollArea className="max-h-64 rounded-md border">

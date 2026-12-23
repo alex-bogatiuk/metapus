@@ -1,4 +1,5 @@
 import { apiFetch } from "./core"
+import type { FileTarget } from "@/lib/file-upload"
 import type { JsonObject } from "@/lib/json-value"
 import { metadataFieldSchema } from "@/lib/schemas/metadata"
 import type * as Wire from "@/types/generated/http-contracts"
@@ -21,6 +22,15 @@ export const processingsApi = {
         apiFetch<Wire.ProcessingResultResponse>(`${command(key, name)}/preview`, { method: "POST", body: JSON.stringify(params) }),
     run: (key: string, name: string, params: JsonObject) =>
         apiFetch<Wire.ProcessingRunResponse>(`${command(key, name)}/run`, { method: "POST", body: JSON.stringify(params) }),
+    createFile: (key: string, data: Wire.CreateFileRequest) =>
+        apiFetch<Wire.FileUploadResponse>(`${item(key)}/files`, { method: "POST", body: JSON.stringify(data) }),
+    putChunk: (key: string, id: string, n: number, data: Wire.PutFileChunkRequest, signal?: AbortSignal) =>
+        apiFetch<void>(`${item(key)}/files/${encodeURIComponent(id)}/chunks/${n}`, { method: "PUT", body: JSON.stringify(data), signal }),
+    /** Where the file parameter of the processing is sent. */
+    fileTarget: (key: string): FileTarget => ({
+        create: data => processingsApi.createFile(key, data),
+        putChunk: (id, n, data, signal) => processingsApi.putChunk(key, id, n, data, signal),
+    }),
     jobs: (key: string, offset: number, limit: number) =>
         apiFetch<Wire.ProcessingJobsResponse>(`${item(key)}/jobs?offset=${offset}&limit=${limit}`),
     status: (key: string, name: string, id: string) => apiFetch<Wire.ProcessingJobResponse>(job(key, name, id)),

@@ -1251,7 +1251,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             ? { label: "Проведён", variant: "success" as const }
             : formData.deletionMark
                 ? { label: "Помечен на удаление", variant: "destructive" as const }
-                : { label: "Черновик", variant: "outline" as const }
+                // A document kept only for the record has nothing to finish.
+                : hasDocCapability("update") || hasDocCapability("post")
+                    ? { label: "Черновик", variant: "outline" as const }
+                    : undefined
         : storedGroupOrItem && formData.isFolder === true
             ? { label: "Группа", variant: "outline" as const }
             : undefined

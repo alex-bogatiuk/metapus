@@ -24,6 +24,7 @@ type Jobs[P, R any] struct {
 	FirstPhase         string
 	InterruptedCode    string
 	InterruptedMessage string
+	KeepFile           bool
 	Terminal           func(context.Context, operation.Job[P, R], operation.Status) error
 }
 
@@ -179,7 +180,11 @@ func (r *Jobs[P, R]) terminal(ctx context.Context, job operation.Job[P, R], stat
 		return err
 	}
 	if !id.IsNil(job.FileID) {
-		if _, err := db(ctx).Exec(ctx, "DELETE FROM sys_temporary_files WHERE operation_id=$1", job.ID); err != nil {
+		release := "DELETE FROM sys_temporary_files WHERE operation_id=$1"
+		if r.KeepFile {
+			release = "UPDATE sys_temporary_files SET operation_id=NULL, last_activity_at=clock_timestamp() WHERE operation_id=$1"
+		}
+		if _, err := db(ctx).Exec(ctx, release, job.ID); err != nil {
 			return err
 		}
 	}

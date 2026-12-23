@@ -7,10 +7,10 @@ import (
 
 func registerImportContracts() []Contract {
 	return []Contract{
-		Request[dto.CreateRegisterImportRequest]("CreateRegisterImportRequest"),
-		Request[dto.PutRegisterImportChunkRequest]("PutRegisterImportChunkRequest"),
+		Request[dto.CreateFileRequest]("CreateFileRequest"),
+		Request[dto.PutFileChunkRequest]("PutFileChunkRequest"),
 		Request[registerimport.Options]("StartRegisterImportRequest"),
-		Response[dto.RegisterImportUploadResponse]("RegisterImportUploadResponse"),
+		Response[dto.FileUploadResponse]("FileUploadResponse"),
 		Response[[]registerimport.Register]("ImportableRegistersResponse"),
 		Response[registerimport.Fields]("RegisterImportFieldsResponse"),
 		Response[registerimport.Preview]("RegisterImportPreviewResponse"),
@@ -24,9 +24,9 @@ func registerImportRoutes() []RouteContract {
 	return []RouteContract{
 		{Scope: "api", Method: "GET", Path: "/registers/information", Response: "ImportableRegistersResponse"},
 		{Scope: "api", Method: "GET", Path: "/registers/information/:key/import/fields", Response: "RegisterImportFieldsResponse"},
-		{Scope: "api", Method: "POST", Path: "/registers/information/:key/imports", Request: "CreateRegisterImportRequest", Response: "RegisterImportUploadResponse"},
+		{Scope: "api", Method: "POST", Path: "/registers/information/:key/imports", Request: "CreateFileRequest", Response: "FileUploadResponse"},
 		{Scope: "api", Method: "GET", Path: "/registers/information/:key/imports", Response: "RegisterImportListResponse"},
-		{Scope: "api", Method: "PUT", Path: "/register-imports/:id/chunks/:n", Request: "PutRegisterImportChunkRequest"},
+		{Scope: "api", Method: "PUT", Path: "/register-imports/:id/chunks/:n", Request: "PutFileChunkRequest"},
 		{Scope: "api", Method: "POST", Path: "/register-imports/:id/preview", Response: "RegisterImportPreviewResponse"},
 		{Scope: "api", Method: "POST", Path: "/register-imports/:id/start", Request: "StartRegisterImportRequest"},
 		{Scope: "api", Method: "GET", Path: "/register-imports/:id", Response: "RegisterImportResponse"},

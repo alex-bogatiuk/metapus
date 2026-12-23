@@ -36,6 +36,9 @@ type Store interface {
 type Repository interface {
 	Store
 	LockOwned(context.Context, id.ID, id.ID) (File, error)
+	// FindOwned reads the owner's file without a lock, so a read-only
+	// transaction can use it. The file may belong to an operation by now.
+	FindOwned(context.Context, id.ID, id.ID) (File, error)
 }
 
 func Owner(ctx context.Context) (id.ID, error) {

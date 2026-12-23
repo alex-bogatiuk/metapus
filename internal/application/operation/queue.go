@@ -36,6 +36,9 @@ type Definition[P, R any] struct {
 	Mode      Mode
 	Authorize func(context.Context, Action, string) error
 	Execute   func(context.Context, Run[P]) (R, error)
+	// KeepFile returns the file to its author when the operation ends, so that
+	// another one can use it; without it the file is deleted.
+	KeepFile bool
 	// Terminal runs in the transaction recording the final state. DB writes only.
 	Terminal func(context.Context, State[R]) error
 }

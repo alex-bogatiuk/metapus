@@ -116,12 +116,12 @@ func TestRegisterImportComponent(t *testing.T) {
 	hash := sha256.Sum256(data)
 	sha := hex.EncodeToString(hash[:])
 	response := request(http.MethodPost, "/api/v1/registers/information/probe_component/imports",
-		dto.CreateRegisterImportRequest{FileName: "probe.csv", Size: int64(len(data)), SHA256: sha})
+		dto.CreateFileRequest{FileName: "probe.csv", Size: int64(len(data)), SHA256: sha})
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
-	var upload dto.RegisterImportUploadResponse
+	var upload dto.FileUploadResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &upload))
 	path := "/api/v1/register-imports/" + upload.ID.String()
-	response = request(http.MethodPut, path+"/chunks/0", dto.PutRegisterImportChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
+	response = request(http.MethodPut, path+"/chunks/0", dto.PutFileChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
 	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
 	response = request(http.MethodPost, path+"/start", registerimport.Options{
 		Mode: registerimport.Replace, Scope: map[string]string{"received": "01.06.2026"},
@@ -229,16 +229,16 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 	sha := hex.EncodeToString(hash[:])
 	create := func() *httptest.ResponseRecorder {
 		return request(http.MethodPost, "/api/v1/registers/information/probe_opt_import/imports",
-			dto.CreateRegisterImportRequest{FileName: "opt.csv", Size: int64(len(data)), SHA256: sha})
+			dto.CreateFileRequest{FileName: "opt.csv", Size: int64(len(data)), SHA256: sha})
 	}
 	uploadFile := func() string {
 		t.Helper()
 		resp := create()
 		require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
-		var upload dto.RegisterImportUploadResponse
+		var upload dto.FileUploadResponse
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &upload))
 		path := "/api/v1/register-imports/" + upload.ID.String()
-		resp = request(http.MethodPut, path+"/chunks/0", dto.PutRegisterImportChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
+		resp = request(http.MethodPut, path+"/chunks/0", dto.PutFileChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
 		require.Equal(t, http.StatusNoContent, resp.Code, resp.Body.String())
 		return path
 	}

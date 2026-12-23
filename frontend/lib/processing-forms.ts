@@ -1,7 +1,7 @@
 import type { ComponentType } from "react"
 import type { ProcessingMetadata } from "@/lib/api/processings"
 import type { JsonObject } from "@/lib/json-value"
-import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
+import type { ProcessingCommandInfo, ProcessingJobResponse, ProcessingResultResponse } from "@/types/generated/http-contracts"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 
 /** The parameters a processing's tab holds. */
@@ -17,14 +17,34 @@ export interface ProcessingFormProps {
     result?: ProcessingResultResponse
 }
 
-const forms = new Map<string, ComponentType<ProcessingFormProps>>()
+/** What a background run's screen shows of its result, in place of the raw data. */
+export interface ProcessingOutcomeProps {
+    meta: ProcessingMetadata
+    command: ProcessingCommandInfo
+    job: ProcessingJobResponse
+    /** A command is being submitted. */
+    disabled: boolean
+    /** Runs a command with these parameters and leaves them in the form. */
+    execute: (command: string, params: JsonObject) => Promise<void>
+}
+
+interface ProcessingScreens {
+    form: ComponentType<ProcessingFormProps>
+    outcome?: ComponentType<ProcessingOutcomeProps>
+}
+
+const screens = new Map<string, ProcessingScreens>()
 
 /** Called once by the owning configuration at startup. */
-export function registerProcessingForm(key: string, form: ComponentType<ProcessingFormProps>) {
-    if (forms.has(key)) throw new Error(`Duplicate processing form: ${key}`)
-    forms.set(key, form)
+export function registerProcessingForm(key: string, form: ProcessingScreens["form"], outcome?: ProcessingScreens["outcome"]) {
+    if (screens.has(key)) throw new Error(`Duplicate processing form: ${key}`)
+    screens.set(key, { form, outcome })
 }
 
 export function processingForm(key: string) {
-    return forms.get(key)
+    return screens.get(key)?.form
+}
+
+export function processingOutcome(key: string) {
+    return screens.get(key)?.outcome
 }

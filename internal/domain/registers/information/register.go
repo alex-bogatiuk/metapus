@@ -3,6 +3,7 @@ package information
 import (
 	"context"
 	"fmt"
+	"iter"
 	"reflect"
 	"slices"
 	"sync/atomic"
@@ -28,6 +29,9 @@ type Store interface {
 	Upsert(ctx context.Context, schema *Schema, record Record) error
 	// DeleteKey removes the record with the key of record using the same lock as Upsert.
 	DeleteKey(ctx context.Context, schema *Schema, record Record) error
+	// Load writes many records in the caller's transaction, replacing those with
+	// their keys, and deletes the other records of a non-empty scope.
+	Load(ctx context.Context, schema *Schema, scope Filter, records iter.Seq2[Record, error]) (LoadResult, error)
 	// InsertRecords writes a document's records; a key another record holds
 	// is refused.
 	InsertRecords(ctx context.Context, schema *Schema, records []Record) error
@@ -143,6 +147,66 @@ func (r *Register[R]) Set(ctx context.Context, record R) error {
 		return fmt.Errorf("set %s: %w", r.schema.Key, err)
 	}
 	return nil
+}
+
+// LoadResult counts what a bulk write has done.
+type LoadResult struct {
+	Written int64 `json:"written"`
+	Deleted int64 `json:"deleted"`
+}
+
+// Load writes many records of an Independent register at once, replacing those
+// with the same period and dimensions. It runs in the caller's transaction and
+// holds the register's writer lock until its end; a register another load holds
+// for long answers operation.ErrBusy, by which a background operation starts
+// over later. Records are read once and may come from a query page by page. Two
+// records with one key are refused.
+func (r *Register[R]) Load(ctx context.Context, records iter.Seq2[R, error]) (LoadResult, error) {
+	return r.load(ctx, nil, records)
+}
+
+// Replace is Load that also deletes the records of scope which records do not
+// name: the offers of a supplier missing from a new price list. The scope holds
+// one value per dimension it names, and every record belongs to it. A periodic
+// register is not replaced.
+func (r *Register[R]) Replace(ctx context.Context, scope Filter, records iter.Seq2[R, error]) (LoadResult, error) {
+	if len(scope) == 0 || r.schema.Periodic() {
+		return LoadResult{}, apperror.NewInternal(fmt.Errorf("register %s: Replace needs a scope and a non-periodic register", r.schema.Key))
+	}
+	for column, value := range scope {
+		if !r.schema.IsDimension(column) || value == nil || reflect.TypeOf(value).Kind() == reflect.Slice {
+			return LoadResult{}, apperror.NewInternal(fmt.Errorf("register %s: the scope needs one value of dimension %s", r.schema.Key, column))
+		}
+	}
+	return r.load(ctx, scope, records)
+}
+
+func (r *Register[R]) load(ctx context.Context, scope Filter, records iter.Seq2[R, error]) (LoadResult, error) {
+	if r.schema.Mode != Independent || r.schema.HasTypedRefs() {
+		return LoadResult{}, apperror.NewInternal(fmt.Errorf("register %s: bulk write needs an independent register without composite references", r.schema.Key))
+	}
+	store, err := r.storage()
+	if err != nil {
+		return LoadResult{}, err
+	}
+	result, err := store.Load(ctx, r.schema, scope, func(yield func(Record, error) bool) {
+		for record, err := range records {
+			if err == nil {
+				err = r.prepare(ctx, &record, false)
+			}
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(any(&record).(Record), nil) {
+				return
+			}
+		}
+	})
+	if err != nil {
+		return LoadResult{}, fmt.Errorf("load %s: %w", r.schema.Key, err)
+	}
+	return result, nil
 }
 
 // Delete removes the record of an Independent register with the period and

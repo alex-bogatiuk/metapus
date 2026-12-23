@@ -3,7 +3,7 @@ import * as Wire from "@/lib/generated/http-contract-schemas"
 import type * as Contract from "@/types/generated/http-contracts"
 
 export const entityTypeSchema = z.enum(["catalog", "document", "register"])
-export const metadataFieldTypeSchema = z.enum(["string", "text", "integer", "number", "decimal", "boolean", "date", "datetime", "reference", "typed_ref", "enum", "money", "json"])
+export const metadataFieldTypeSchema = z.enum(["string", "text", "integer", "number", "decimal", "boolean", "date", "datetime", "reference", "typed_ref", "enum", "money", "json", "file"])
 export const entityActionSchema = Wire.MetadataEntityActionDefSchema.and(z.object({
   scope: z.enum(["item", "collection"]),
   input: z.object({ kind: z.literal("reasonedDecision"), summaryFields: z.array(z.string()).optional(), reasonMaxBytes: z.int().positive() }).optional(),

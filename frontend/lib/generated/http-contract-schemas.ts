@@ -574,6 +574,12 @@ export const CreateCurrencyRequestSchema: z.ZodType<Wire.CreateCurrencyRequest> 
   "country": z.string().nullable().optional(),
 }))
 
+export const CreateFileRequestSchema: z.ZodType<Wire.CreateFileRequest> = z.lazy(() => z.strictObject({
+  "fileName": z.string(),
+  "size": z.number().int(),
+  "sha256": z.string(),
+}))
+
 export const CreateIntegrationAccountRequestSchema: z.ZodType<Wire.CreateIntegrationAccountRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
@@ -643,12 +649,6 @@ export const CreateRateSourceRequestSchema: z.ZodType<Wire.CreateRateSourceReque
   "integrationPoolId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "rateLimitRpm": z.number().int().optional(),
   "isActive": z.boolean().optional(),
-}))
-
-export const CreateRegisterImportRequestSchema: z.ZodType<Wire.CreateRegisterImportRequest> = z.lazy(() => z.strictObject({
-  "fileName": z.string(),
-  "size": z.number().int(),
-  "sha256": z.string(),
 }))
 
 export const CreateRoleRequestSchema: z.ZodType<Wire.CreateRoleRequest> = z.lazy(() => z.strictObject({
@@ -1219,6 +1219,12 @@ export const FieldPolicyResponseSchema: z.ZodType<Wire.FieldPolicyResponse> = z.
   "action": z.string(),
   "allowedFields": z.array(z.string()),
   "tableParts": z.record(z.string(), z.array(z.string())).optional(),
+}))
+
+export const FileUploadResponseSchema: z.ZodType<Wire.FileUploadResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "chunkSize": z.number().int(),
+  "chunks": z.number().int(),
 }))
 
 export const FilterFieldMetadataResponseSchema: z.ZodType<Wire.FilterFieldMetadataResponse> = z.lazy(() => z.object({
@@ -2020,7 +2026,7 @@ export const ProfileUserListResponseSchema: z.ZodType<Wire.ProfileUserListRespon
   "items": z.array(ProfileUserItemSchema),
 }))
 
-export const PutRegisterImportChunkRequestSchema: z.ZodType<Wire.PutRegisterImportChunkRequest> = z.lazy(() => z.strictObject({
+export const PutFileChunkRequestSchema: z.ZodType<Wire.PutFileChunkRequest> = z.lazy(() => z.strictObject({
   "content": z.string(),
   "sha256": z.string(),
 }))
@@ -2118,12 +2124,6 @@ export const RegisterImportResponseSchema: z.ZodType<Wire.RegisterImportResponse
   "dryRun": z.boolean().optional(),
   "errorCode": z.string().optional(),
   "errorMessage": z.string().optional(),
-}))
-
-export const RegisterImportUploadResponseSchema: z.ZodType<Wire.RegisterImportUploadResponse> = z.lazy(() => z.object({
-  "id": z.string(),
-  "chunkSize": z.number().int(),
-  "chunks": z.number().int(),
 }))
 
 export const RegisterIntegrityCheckResponseSchema: z.ZodType<Wire.RegisterIntegrityCheckResponse> = z.lazy(() => z.object({

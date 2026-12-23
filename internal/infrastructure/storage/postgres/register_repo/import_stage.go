@@ -23,6 +23,8 @@ type importStage struct {
 	index   map[string]int
 	columns []string
 	key     []string
+	// resolved rows carry the IDs of their references and need no Resolve.
+	resolved bool
 }
 
 const (
@@ -35,28 +37,8 @@ const (
 )
 
 func NewImportStage(ctx context.Context, plan registerimport.Plan, reads *readaccess.Service) (registerimport.Stage, error) {
-	s := &importStage{tx: postgres.MustGetTxManager(ctx).GetTx(ctx), plan: plan, reads: reads, key: plan.Schema.KeyColumns(),
-		index: make(map[string]int, len(plan.Fields)), columns: make([]string, 1, len(plan.Fields)*2+1)}
-	s.columns[0] = "_line"
-	definitions := []string{"_line integer PRIMARY KEY"}
-	for i, field := range plan.Fields {
-		s.index[field.Column] = i
-		if field.Type == information.FieldRef {
-			s.columns = append(s.columns, rawName(i))
-			definitions = append(definitions, rawName(i)+" text", quote(field.Column)+" uuid")
-			continue
-		}
-		s.columns = append(s.columns, field.Column)
-		dataType := field.Type.SQLType()
-		if field.Column == "period" {
-			dataType = "timestamptz"
-		}
-		definitions = append(definitions, quote(field.Column)+" "+dataType)
-	}
-	if _, err := s.tx.Exec(ctx, "CREATE TEMP TABLE "+_importRows+" ("+strings.Join(definitions, ", ")+") ON COMMIT DROP"); err != nil {
-		return nil, err
-	}
-	if _, err := s.tx.Exec(ctx, "CREATE TEMP TABLE "+_importIssues+" (line integer, field integer, code text, message text) ON COMMIT DROP"); err != nil {
+	s, err := newStage(ctx, plan, reads, false)
+	if err != nil {
 		return nil, err
 	}
 	if plan.Mode == registerimport.Replace {
@@ -75,6 +57,34 @@ func NewImportStage(ctx context.Context, plan registerimport.Plan, reads *readac
 	return s, nil
 }
 
+func newStage(ctx context.Context, plan registerimport.Plan, reads *readaccess.Service, resolved bool) (*importStage, error) {
+	s := &importStage{resolved: resolved, tx: postgres.MustGetTxManager(ctx).GetTx(ctx), plan: plan, reads: reads, key: plan.Schema.KeyColumns(),
+		index: make(map[string]int, len(plan.Fields)), columns: make([]string, 1, len(plan.Fields)*2+1)}
+	s.columns[0] = "_line"
+	definitions := []string{"_line integer PRIMARY KEY"}
+	for i, field := range plan.Fields {
+		s.index[field.Column] = i
+		if field.Type == information.FieldRef && !resolved {
+			s.columns = append(s.columns, rawName(i))
+			definitions = append(definitions, rawName(i)+" text", quote(field.Column)+" uuid")
+			continue
+		}
+		s.columns = append(s.columns, field.Column)
+		dataType := field.Type.SQLType()
+		if field.Column == "period" {
+			dataType = "timestamptz"
+		}
+		definitions = append(definitions, quote(field.Column)+" "+dataType)
+	}
+	if _, err := s.tx.Exec(ctx, "CREATE TEMP TABLE "+_importRows+" ("+strings.Join(definitions, ", ")+") ON COMMIT DROP"); err != nil {
+		return nil, err
+	}
+	if _, err := s.tx.Exec(ctx, "CREATE TEMP TABLE "+_importIssues+" (line integer, field integer, code text, message text) ON COMMIT DROP"); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 func rawName(index int) string { return "_raw_" + strconv.Itoa(index) }
 
 func (s *importStage) Copy(ctx context.Context, rows []registerimport.Row, issues []registerimport.RowError) error {
@@ -83,7 +93,7 @@ func (s *importStage) Copy(ctx context.Context, rows []registerimport.Row, issue
 		values := make([]any, 1, len(s.columns))
 		values[0] = row.Line
 		for j, value := range row.Values {
-			if s.plan.Fields[j].Type == information.FieldRef && value != nil {
+			if !s.resolved && s.plan.Fields[j].Type == information.FieldRef && value != nil {
 				text := value.(string)
 				if uid, err := id.Parse(text); err == nil {
 					value = "u:" + uid.String()

@@ -570,6 +570,12 @@ export type CreateCurrencyRequest = {
   "country"?: string | null
 }
 
+export type CreateFileRequest = {
+  "fileName": string
+  "size": number
+  "sha256": string
+}
+
 export type CreateIntegrationAccountRequest = {
   "code"?: string
   "name": string
@@ -639,12 +645,6 @@ export type CreateRateSourceRequest = {
   "integrationPoolId"?: string | null
   "rateLimitRpm"?: number
   "isActive"?: boolean
-}
-
-export type CreateRegisterImportRequest = {
-  "fileName": string
-  "size": number
-  "sha256": string
 }
 
 export type CreateRoleRequest = {
@@ -1215,6 +1215,12 @@ export type FieldPolicyResponse = {
   "action": string
   "allowedFields": Array<string>
   "tableParts"?: Record<string, Array<string>>
+}
+
+export type FileUploadResponse = {
+  "id": string
+  "chunkSize": number
+  "chunks": number
 }
 
 export type FilterFieldMetadataResponse = {
@@ -2016,7 +2022,7 @@ export type ProfileUserListResponse = {
   "items": Array<ProfileUserItem>
 }
 
-export type PutRegisterImportChunkRequest = {
+export type PutFileChunkRequest = {
   "content": string
   "sha256": string
 }
@@ -2114,12 +2120,6 @@ export type RegisterImportResponse = {
   "dryRun"?: boolean
   "errorCode"?: string
   "errorMessage"?: string
-}
-
-export type RegisterImportUploadResponse = {
-  "id": string
-  "chunkSize": number
-  "chunks": number
 }
 
 export type RegisterIntegrityCheckResponse = {

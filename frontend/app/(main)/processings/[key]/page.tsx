@@ -6,6 +6,7 @@ import Link from "next/link"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { fieldToInput } from "@/components/shared/auto-form"
+import { FileInput } from "@/components/shared/file-input"
 import { MassEditForm } from "@/components/shared/mass-edit-form"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { useTabState } from "@/hooks/useTabState"
@@ -63,7 +64,10 @@ function StandardForm({ meta, values, onChange, disabled, execute }: ProcessingF
                         <label htmlFor={field.name} className="text-sm font-medium">
                             {field.label || field.name}{field.required && <span className="text-destructive"> *</span>}
                         </label>
-                        {fieldToInput(field, values[field.name], change, disabled, false, false, false, null)}
+                        {field.type === "file"
+                            ? <FileInput id={field.name} label={field.label || field.name} value={String(values[field.name] ?? "")} disabled={disabled}
+                                target={processingsApi.fileTarget(meta.key)} onChange={id => change(field.name, id)} />
+                            : fieldToInput(field, values[field.name], change, disabled, false, false, false, null)}
                     </div>
                 ))}
             </div>
@@ -130,6 +134,11 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
         }
     }
 
+    const notice = <>
+        {pending && <p role="status">Выполнение…</p>}
+        {outcome && "error" in outcome && <p role="alert" className="text-destructive">{outcome.error}</p>}
+    </>
+
     return (
         <main className="mx-auto w-full max-w-5xl space-y-5 p-6">
             <Link href="/processings" className="text-sm text-muted-foreground hover:underline">Все обработки</Link>
@@ -138,13 +147,19 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
                 {meta.description && <p className="text-sm text-muted-foreground">{meta.description}</p>}
             </header>
             {job ? command
-                ? <JobPanel key={job} meta={meta} command={command} id={job} />
+                ? <>
+                    <JobPanel key={job} meta={meta} command={command} id={job} disabled={pending}
+                        execute={async (name, params) => {
+                            setValues(params)
+                            await execute(name, false, params)
+                        }} />
+                    {notice}
+                </>
                 : <p role="alert">Команда недоступна.</p>
                 : <>
                     <Form meta={meta} values={values} disabled={pending} execute={execute} result={output?.result}
                         onChange={next => { setValues(next); setOutcome(null) }} />
-                    {pending && <p role="status">Выполнение…</p>}
-                    {outcome && "error" in outcome && <p role="alert" className="text-destructive">{outcome.error}</p>}
+                    {notice}
                     {output && <section role="status" className="space-y-2 rounded-lg border p-4">
                         <h2 className="font-medium">{output.preview ? "Предпросмотр" : "Результат"}</h2>
                         <p>{output.result.message}</p>

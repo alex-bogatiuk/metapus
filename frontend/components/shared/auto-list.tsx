@@ -299,12 +299,14 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
 
     const renderPrefix = useMemo(() => {
         if (!isDocument) return undefined
+        const posts = !documentCapabilities || hasDocumentCapability(documentCapabilities, "post") || hasDocumentCapability(documentCapabilities, "update")
         return function DocumentStatusIcon(item: DynamicRow) {
             if (item.deletionMark) return React.createElement(Ban, { className: "h-4 w-4 text-destructive" })
             if (item.posted) return React.createElement(CircleCheck, { className: "h-4 w-4 text-success" })
-            return React.createElement(Circle, { className: "h-4 w-4 text-muted-foreground" })
+            // A document kept only for the record is never posted.
+            return posts ? React.createElement(Circle, { className: "h-4 w-4 text-muted-foreground" }) : null
         }
-    }, [isDocument])
+    }, [isDocument, documentCapabilities])
 
     const rowClassName = useMemo(() => {
         return (item: DynamicRow) =>

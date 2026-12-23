@@ -23,9 +23,11 @@ import (
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/operation_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/tempfile_repo"
 )
 
 // ProcessingQueues builds matching HTTP/worker queues from the same declarations.
@@ -56,12 +58,13 @@ func parameterViolation(params any) *processing.Violation {
 
 type processingHTTP struct {
 	registry *processing.Registry
+	files    *tempfile.Service
 	queues   map[string]*processing.Queue
 	executor *command.Executor
 }
 
 func RegisterProcessingRoutes(group *gin.RouterGroup, r *FactoryRegistry, checker middleware.StepUpChecker, writer middleware.DirectEventWriter) {
-	h := processingHTTP{registry: r.processings, queues: ProcessingQueues(r, r.FieldOptions().Rebind),
+	h := processingHTTP{registry: r.processings, files: tempfile.New(tempfile_repo.Store{}), queues: ProcessingQueues(r, r.FieldOptions().Rebind),
 		executor: command.NewExecutor(tenant.ContextTxManager{}, postgres.NewCommandRepository())}
 	group.GET("/meta/processings", func(c *gin.Context) { c.JSON(http.StatusOK, h.registry.Tree(c.Request.Context())) })
 	root := group.Group("/processings")
@@ -75,6 +78,8 @@ func RegisterProcessingRoutes(group *gin.RouterGroup, r *FactoryRegistry, checke
 		c.JSON(http.StatusOK, meta)
 	})
 	root.GET("/:key/jobs", h.runs)
+	root.POST("/:key/files", h.createFile)
+	root.PUT("/:key/files/:id/chunks/:n", h.putFileChunk)
 	actions := root.Group("/:key/commands/:command")
 	actions.POST("/preview", h.handle(true))
 	actions.POST("/run", func(c *gin.Context) {
@@ -256,5 +261,40 @@ func (h processingHTTP) job(action string) gin.HandlerFunc {
 			}
 			c.Status(http.StatusNoContent)
 		}
+	}
+}
+
+// createFile starts the upload of a file for a parameter of the processing.
+func (h processingHTTP) createFile(c *gin.Context) {
+	ctx := c.Request.Context()
+	if err := h.registry.AcceptsFile(ctx, c.Param("key")); err != nil {
+		processingError(c, err)
+		return
+	}
+	var request dto.CreateFileRequest
+	if err := bindRegisterImport(c, &request); err != nil {
+		processingError(c, err)
+		return
+	}
+	file, err := h.files.Create(ctx, request.FileName, request.Size, request.SHA256)
+	if err != nil {
+		processingError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, dto.FileUploadResponse{ID: file.FileID, ChunkSize: tempfile.ChunkSize, Chunks: file.Chunks})
+}
+
+func (h processingHTTP) putFileChunk(c *gin.Context) {
+	if err := h.registry.AcceptsFile(c.Request.Context(), c.Param("key")); err != nil {
+		processingError(c, err)
+		return
+	}
+	uid, err := id.Parse(c.Param("id"))
+	if err != nil {
+		processingError(c, apperror.NewValidation("Некорректный ID файла"))
+		return
+	}
+	if err := putChunk(c, uid, h.files.Put); err != nil {
+		processingError(c, err)
 	}
 }

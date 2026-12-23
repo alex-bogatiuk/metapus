@@ -11,12 +11,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 // Definition shares a parameter schema between commands. Use explicit JSON
-// names, meta tags and binding rules on P and any temporary rows.
+// names, meta tags and binding rules on P and any temporary rows. One id.ID
+// parameter with meta:"type:file" may hold a temporary file the form uploads;
+// a background command then reads it from Run.File.
 type Definition[P any] struct {
 	Key, Label, Subsystem string
 	Description           string
@@ -31,6 +34,9 @@ type Command[P any] struct {
 	Key, Label string
 	Restricted bool // additionally require processing:<key>:<command>
 	Sensitive  bool // require fresh action-specific step-up on execution
+	// Validate adds the checks of this command to those of the definition: what
+	// it needs and the other commands do not.
+	Validate func(context.Context, P) error
 	// Preview answers in a read-only transaction and stores nothing. A command
 	// with neither Run nor Background only shows its Preview: a page to print,
 	// a calculation.
@@ -99,6 +105,7 @@ type entry struct {
 	fields   []metadata.FieldDef
 	parts    []metadata.TablePartDef
 	commands []*Action
+	file     bool // a parameter holds a temporary file
 }
 
 var identifier = regexp.MustCompile("^[a-z][a-z0-9_]{0,37}$")
@@ -109,9 +116,10 @@ func (d Definition[P]) compile(check validator) *entry {
 		panic("invalid processing definition: " + d.Key)
 	}
 	rows := checkFields(t, d.Key, true)
+	file := fileParameter(t, d.Key)
 	schema := metadata.Inspect(new(P), d.Key, metadata.TypeProcessing)
 	e := &entry{summary: Summary{Key: d.Key, Label: d.Label, Subsystem: d.Subsystem, Description: d.Description,
-		URL: "/processings/" + d.Key, Permission: "processing:" + d.Key + ":run"}, fields: schema.Fields, parts: schema.TableParts}
+		URL: "/processings/" + d.Key, Permission: "processing:" + d.Key + ":run"}, fields: schema.Fields, parts: schema.TableParts, file: file != nil}
 	decode := func(ctx context.Context, raw json.RawMessage) (P, error) {
 		var params P
 		if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
@@ -155,8 +163,15 @@ func (d Definition[P]) compile(check validator) *entry {
 		if cmd.Restricted {
 			a.Info.Permission = "processing:" + d.Key + ":" + cmd.Key
 		}
-		a.prepare = func(ctx context.Context, raw json.RawMessage, preview bool) (prepared, error) {
+		read := func(ctx context.Context, raw json.RawMessage) (P, error) {
 			params, err := decode(ctx, raw)
+			if err == nil && cmd.Validate != nil {
+				err = cmd.Validate(ctx, params)
+			}
+			return params, err
+		}
+		a.prepare = func(ctx context.Context, raw json.RawMessage, preview bool) (prepared, error) {
+			params, err := read(ctx, raw)
 			if err != nil {
 				return prepared{}, err
 			}
@@ -168,6 +183,9 @@ func (d Definition[P]) compile(check validator) *entry {
 				return prepared{}, err
 			}
 			req := prepared{input: input, queue: d.Key}
+			if file != nil {
+				req.file = reflect.ValueOf(params).FieldByIndex(file).Interface().(id.ID)
+			}
 			if cmd.QueueKey != nil {
 				if key := strings.TrimSpace(cmd.QueueKey(ctx, params)); key != "" {
 					req.queue = key
@@ -186,18 +204,41 @@ func (d Definition[P]) compile(check validator) *entry {
 			if mode != operation.Atomic && mode != operation.Batched && mode != operation.External {
 				panic("invalid processing mode: " + d.Key)
 			}
+			if file != nil && mode != operation.Atomic {
+				panic("processing reads a file only in the atomic mode: " + d.Key)
+			}
 			a.Info.Mode = string(mode)
 			a.execute = func(ctx context.Context, r operation.Run[json.RawMessage]) (Result, error) {
-				params, err := decode(ctx, r.Options)
+				params, err := read(ctx, r.Options)
 				if err != nil {
 					return Result{}, err
 				}
-				return cmd.Background(ctx, operation.Run[P]{ID: r.ID, Key: r.Key, Options: params, Checkpoint: r.Checkpoint, Advance: r.Advance, Report: r.Report, CommitBatch: r.CommitBatch})
+				return cmd.Background(ctx, operation.Run[P]{ID: r.ID, Key: r.Key, Options: params, Checkpoint: r.Checkpoint, File: r.File, Advance: r.Advance, Report: r.Report, CommitBatch: r.CommitBatch})
 			}
 		}
 		e.commands = append(e.commands, a)
 	}
 	return e
+}
+
+// fileParameter finds the header parameter that holds a temporary file,
+// an id.ID with meta:"type:file".
+func fileParameter(t reflect.Type, owner string) []int {
+	var found []int
+	for _, f := range reflect.VisibleFields(t) {
+		if !isFile(f) {
+			continue
+		}
+		if found != nil || f.Type != reflect.TypeFor[id.ID]() {
+			panic("a processing takes one file as an id.ID: " + owner + "." + f.Name)
+		}
+		found = f.Index
+	}
+	return found
+}
+
+func isFile(f reflect.StructField) bool {
+	return slices.Contains(strings.Split(f.Tag.Get("meta"), ","), "type:"+string(metadata.TypeFile))
 }
 
 // Metadata defaults to camelCase while the strict JSON codec uses Go names.
@@ -214,6 +255,9 @@ func checkFields(t reflect.Type, owner string, allowRows bool) []int {
 			panic("invalid processing parameter: " + owner + "." + f.Name)
 		}
 		names[name] = true
+		if !allowRows && isFile(f) {
+			panic("a table row takes no file: " + owner + "." + name)
+		}
 		if f.Type.Kind() == reflect.Slice {
 			if !allowRows || f.Type.Elem().Kind() != reflect.Struct {
 				panic("expected temporary rows: " + owner + "." + name)

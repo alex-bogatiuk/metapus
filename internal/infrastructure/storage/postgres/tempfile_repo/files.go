@@ -23,8 +23,17 @@ func (Store) CreateFile(ctx context.Context, f tempfile.File, owner id.ID) error
 }
 
 func (Store) LockOwned(ctx context.Context, uid, owner id.ID) (tempfile.File, error) {
+	return findOwned(ctx, " AND operation_id IS NULL FOR UPDATE", uid, owner)
+}
+
+func (Store) FindOwned(ctx context.Context, uid, owner id.ID) (tempfile.File, error) {
+	return findOwned(ctx, "", uid, owner)
+}
+
+func findOwned(ctx context.Context, condition string, uid, owner id.ID) (tempfile.File, error) {
 	var file tempfile.File
-	err := db(ctx).QueryRow(ctx, "SELECT id,file_name,file_size,sha256,chunks FROM sys_temporary_files WHERE id=$1 AND owner_id=$2 AND operation_id IS NULL FOR UPDATE", uid, owner).Scan(&file.FileID, &file.Name, &file.Size, &file.Hash, &file.Chunks)
+	err := db(ctx).QueryRow(ctx, "SELECT id,file_name,file_size,sha256,chunks FROM sys_temporary_files WHERE id=$1 AND owner_id=$2"+condition, uid, owner).
+		Scan(&file.FileID, &file.Name, &file.Size, &file.Hash, &file.Chunks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return file, apperror.NewNotFound("temporary file", uid)
 	}

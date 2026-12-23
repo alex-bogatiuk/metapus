@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { expect, test, type Page, type Route } from "@playwright/test"
 import type {
-    CreateRegisterImportRequest,
-    PutRegisterImportChunkRequest,
+    CreateFileRequest,
+    PutFileChunkRequest,
     RegisterImportFieldsResponse,
     RegisterImportResponse,
     RegisterimportRegister,
@@ -49,8 +49,8 @@ type Setup = {
 async function setup(page: Page, flags: Setup = {}) {
     await installSession(page)
     const calls = {
-        create: [] as CreateRegisterImportRequest[],
-        chunks: new Map<number, PutRegisterImportChunkRequest>(),
+        create: [] as CreateFileRequest[],
+        chunks: new Map<number, PutFileChunkRequest>(),
         start: [] as StartRegisterImportRequest[],
         cancel: 0,
         errorPages: [] as string[],
@@ -66,7 +66,7 @@ async function setup(page: Page, flags: Setup = {}) {
         if (path === "/registers/information") return json(route, [offers, rates])
         if (path === `/registers/information/${offers.key}/import/fields`) return json(route, fields)
         if (path === `/registers/information/${offers.key}/imports` && method === "POST") {
-            const body: CreateRegisterImportRequest = request.postDataJSON()
+            const body: CreateFileRequest = request.postDataJSON()
             calls.create.push(body)
             return json(route, { id: jobID, chunkSize, chunks: Math.ceil(body.size / chunkSize) }, 201)
         }

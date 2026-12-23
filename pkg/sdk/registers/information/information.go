@@ -44,6 +44,8 @@ type (
 	FieldType = core.FieldType
 	// Filter selects combinations of dimensions: column → value or values.
 	Filter = core.Filter
+	// LoadResult counts what Register.Load and Register.Replace have done.
+	LoadResult = core.LoadResult
 	// Declared is a register whatever its record type.
 	Declared = core.Declared
 )

@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/button"
 import { MassEditOutcomes } from "@/components/shared/mass-edit-form"
 import { MASS_EDIT_KEY } from "@/lib/mass-edit"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
+import { processingOutcome, type ProcessingOutcomeProps } from "@/lib/processing-forms"
 import { isActiveJob, jobStatusLabel } from "@/lib/processing-jobs"
 import type { ProcessingCommandInfo } from "@/types/generated/http-contracts"
 import { ResultPage } from "./result-page"
 
-type JobProps = { meta: ProcessingMetadata; command: ProcessingCommandInfo; id: string }
+type JobProps = Pick<ProcessingOutcomeProps, "disabled" | "execute"> & { meta: ProcessingMetadata; command: ProcessingCommandInfo; id: string }
 
-function JobErrors({ meta, command, id, count }: JobProps & { count: number }) {
+function JobErrors({ meta, command, id, count }: Pick<JobProps, "meta" | "command" | "id"> & { count: number }) {
     const [cursors, setCursors] = useState([0])
     const after = cursors.at(-1) ?? 0
     const { data, error } = useSWR(["processing-errors", meta.key, command.key, id, after],
@@ -32,7 +33,8 @@ function JobErrors({ meta, command, id, count }: JobProps & { count: number }) {
 }
 
 export function JobPanel(props: JobProps) {
-    const { meta, command, id } = props
+    const { meta, command, id, disabled, execute } = props
+    const Outcome = processingOutcome(meta.key)
     const [cancelling, setCancelling] = useState(false)
     const [errorText, setErrorText] = useState("")
     const { data, error, mutate } = useSWR(["processing-job", meta.key, command.key, id],
@@ -57,17 +59,19 @@ export function JobPanel(props: JobProps) {
         <section className="space-y-4 rounded-lg border p-4">
             <h2 className="font-medium" role="status">{command.label} — {jobStatusLabel(status)}</h2>
             {/* A phase the processing names itself; the queue's own ones are the status above. */}
-            {progress.phase && jobStatusLabel(progress.phase) === progress.phase && <p>{progress.phase}</p>}
+            {isActiveJob(status) && progress.phase && jobStatusLabel(progress.phase) === progress.phase && <p>{progress.phase}</p>}
             {progress.bytesRead > 0 && <p className="text-sm">Прочитано байт {progress.bytesRead}</p>}
             <p className="text-sm">Строк обработано {progress.rows} · Применено {progress.applied} · Ошибок {progress.errorCount}</p>
             {command.mode === "batched" && isActiveJob(status) && <p>При отмене уже применённые изменения сохранятся.</p>}
             {data.errorMessage && <p role="alert" className="text-destructive">{data.errorMessage}</p>}
             {meta.key === MASS_EDIT_KEY
                 ? <MassEditOutcomes meta={meta} command={command} job={data} />
-                : progress.errorCount > 0 && <JobErrors {...props} count={progress.errorCount} />}
+                : progress.errorCount > 0 && <JobErrors meta={meta} command={command} id={id} count={progress.errorCount} />}
             {result.message && <p>{result.message}</p>}
             {result.page && <ResultPage html={result.page} />}
-            {result.data !== undefined && <pre className="overflow-auto text-xs">{JSON.stringify(result.data, null, 2)}</pre>}
+            {Outcome
+                ? <Outcome meta={meta} command={command} job={data} disabled={disabled} execute={execute} />
+                : result.data !== undefined && <pre className="overflow-auto text-xs">{JSON.stringify(result.data, null, 2)}</pre>}
             {errorText && <p role="alert">{errorText}</p>}
             {isActiveJob(status)
                 ? <Button variant="outline" disabled={cancelling || status === "cancel_requested"} onClick={cancel}>Отменить задание</Button>

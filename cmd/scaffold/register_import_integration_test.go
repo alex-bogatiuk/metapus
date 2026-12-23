@@ -231,17 +231,17 @@ func (f *registerImportFixture) request(ctx context.Context, method, path, body 
 func registerPath(key string) string { return "/registers/information/" + key }
 func importPath(uid id.ID) string    { return "/register-imports/" + uid.String() }
 
-func (f *registerImportFixture) create(key, name string, size int64, hash string) dto.RegisterImportUploadResponse {
+func (f *registerImportFixture) create(key, name string, size int64, hash string) dto.FileUploadResponse {
 	f.t.Helper()
-	result := f.call(f.ctx, "POST", registerPath(key)+"/imports", dto.CreateRegisterImportRequest{FileName: name, Size: size, SHA256: hash}, 201)
-	var upload dto.RegisterImportUploadResponse
+	result := f.call(f.ctx, "POST", registerPath(key)+"/imports", dto.CreateFileRequest{FileName: name, Size: size, SHA256: hash}, 201)
+	var upload dto.FileUploadResponse
 	require.NoError(f.t, json.Unmarshal(result.Body.Bytes(), &upload))
 	return upload
 }
 
 func (f *registerImportFixture) put(uid id.ID, n int, data []byte, hash string, want int) {
 	f.t.Helper()
-	f.call(f.ctx, "PUT", importPath(uid)+"/chunks/"+strconv.Itoa(n), dto.PutRegisterImportChunkRequest{
+	f.call(f.ctx, "PUT", importPath(uid)+"/chunks/"+strconv.Itoa(n), dto.PutFileChunkRequest{
 		Content: base64.StdEncoding.EncodeToString(data), SHA256: hash,
 	}, want)
 }
@@ -334,7 +334,7 @@ func TestRegisterImportUpload(t *testing.T) {
 		first, last := data[:upload.ChunkSize], data[upload.ChunkSize:]
 		without := appctx.WithUser(f.ctx, &appctx.UserContext{UserID: f.author.String()})
 		for _, operator := range []context.Context{without, f.other} {
-			f.call(operator, "PUT", importPath(upload.ID)+"/chunks/1", dto.PutRegisterImportChunkRequest{
+			f.call(operator, "PUT", importPath(upload.ID)+"/chunks/1", dto.PutFileChunkRequest{
 				Content: base64.StdEncoding.EncodeToString(last), SHA256: importHash(last),
 			}, 403)
 			f.call(operator, "POST", importPath(upload.ID)+"/start", offerMapping(), 403)
@@ -359,7 +359,7 @@ func TestRegisterImportUpload(t *testing.T) {
 		}{
 			{"large.csv", registerimport.MaxFileSize + 1}, {"large.xlsx", registerimport.MaxWorkbookSize + 1},
 		} {
-			f.call(f.ctx, "POST", registerPath("sub_offer")+"/imports", dto.CreateRegisterImportRequest{
+			f.call(f.ctx, "POST", registerPath("sub_offer")+"/imports", dto.CreateFileRequest{
 				FileName: limit.name, Size: limit.size, SHA256: importHash(nil)}, 422)
 		}
 		f.request(f.ctx, "POST", registerPath("sub_offer")+"/imports", `{"fileName":"f.csv","extra":1}`, 400)

@@ -13,7 +13,6 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
-	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
@@ -23,8 +22,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/httpvalue"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
@@ -331,8 +328,7 @@ func isConcurrentModification(err error) bool {
 	return ok && app.Code == apperror.CodeConcurrentModification
 }
 
-// massEditorFor builds the catalog as its routes do, for the user of ctx:
-// with the hooks, the event log and the policies of its service.
+// massEditorFor builds the editor of the catalog for the user of ctx.
 func (r *FactoryRegistry) massEditorFor(ctx context.Context, key string) (massEditor, error) {
 	factory := r.catalogByKey(key)
 	if editable, ok := factory.(massEditable); !ok || len(editable.massEditFields()) == 0 {
@@ -345,22 +341,9 @@ func (r *FactoryRegistry) massEditorFor(ctx context.Context, key string) (massEd
 			return nil, apperror.NewForbidden("Нет прав на изменение справочника").WithDetail("required_permission", permission+action)
 		}
 	}
-	reads, ok := readaccess.FromContext(ctx)
-	if !ok {
-		return nil, apperror.NewForbidden("authorized reader is unavailable")
-	}
-	deps := CatalogDeps{
-		BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New(), PolicyEngine: reads.PolicyEngine(),
-		EventWriter: postgres.NewEventLogRepo(), ownership: newCatalogOwnership(r),
-	}
-	handler := factory.Build(deps)
-	if _, owned := deps.ownership.catalogs[key]; owned {
-		for other := range deps.ownership.catalogs {
-			if other != key {
-				deps.ownership.bind(other, r.catalogByKey(other).Build(deps))
-			}
-		}
-		deps.ownership.bind(key, handler)
+	handler, err := r.catalogFor(ctx, key)
+	if err != nil {
+		return nil, err
 	}
 	return handler.(massEditHandler).massEditor(), nil
 }

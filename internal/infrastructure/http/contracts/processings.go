@@ -28,6 +28,8 @@ func processingRoutes() []RouteContract {
 		{Scope: "api", Method: "GET", Path: "/processings", Response: "ProcessingListResponse"},
 		{Scope: "api", Method: "GET", Path: "/processings/:key", Response: "ProcessingMetadataResponse"},
 		{Scope: "api", Method: "GET", Path: "/processings/:key/jobs", Response: "ProcessingJobsResponse"},
+		{Scope: "api", Method: "POST", Path: "/processings/:key/files", Request: "CreateFileRequest", Response: "FileUploadResponse"},
+		{Scope: "api", Method: "PUT", Path: "/processings/:key/files/:id/chunks/:n", Request: "PutFileChunkRequest"},
 		{Scope: "api", Method: "POST", Path: cmd + "/preview", Request: "ProcessingParametersRequest", Response: "ProcessingResultResponse"},
 		{Scope: "api", Method: "POST", Path: cmd + "/run", Request: "ProcessingParametersRequest", Response: "ProcessingRunResponse"},
 		{Scope: "api", Method: "GET", Path: cmd + "/jobs/:id", Response: "ProcessingJobResponse"},

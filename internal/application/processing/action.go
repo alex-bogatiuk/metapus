@@ -17,6 +17,7 @@ type Queue = operation.Queue[json.RawMessage, Result]
 type prepared struct {
 	input json.RawMessage
 	queue string
+	file  id.ID
 	call  func(context.Context) (Result, error)
 }
 
@@ -41,7 +42,7 @@ func (a *Action) Authorize(ctx context.Context) error {
 // checks both permissions after 034 reloads the principal on each attempt.
 func (a *Action) Operation(bind func(context.Context) (context.Context, error), outcomes Outcomes) operation.Definition[json.RawMessage, Result] {
 	return operation.Definition[json.RawMessage, Result]{
-		Kind: a.Code(), Mode: operation.Mode(a.Info.Mode),
+		Kind: a.Code(), Mode: operation.Mode(a.Info.Mode), KeepFile: true,
 		Authorize: func(ctx context.Context, _ operation.Action, _ string) error { return a.Authorize(ctx) },
 		Execute: func(ctx context.Context, run operation.Run[json.RawMessage]) (Result, error) {
 			bound, err := bind(ctx)
@@ -88,7 +89,7 @@ func (a *Action) Invoke(ctx context.Context, raw json.RawMessage, key string, co
 		return Response{}, err
 	}
 	if a.Background() {
-		uid, err := queue.Enqueue(ctx, key, operation.Request[json.RawMessage]{Key: p.queue, Options: p.input})
+		uid, err := queue.Enqueue(ctx, key, operation.Request[json.RawMessage]{Key: p.queue, Options: p.input, FileID: p.file})
 		if err != nil {
 			return Response{}, err
 		}

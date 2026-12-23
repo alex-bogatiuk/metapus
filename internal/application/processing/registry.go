@@ -124,3 +124,16 @@ func (r *Registry) Lookup(ctx context.Context, key, name string) (*Action, error
 }
 
 func denied() error { return apperror.NewForbidden("Нет доступа к обработке") }
+
+// AcceptsFile checks that the user may run the processing and that one of its
+// parameters is a file, before anything is uploaded for it.
+func (r *Registry) AcceptsFile(ctx context.Context, key string) error {
+	e := r.entries[key]
+	if e == nil || !e.file {
+		return apperror.NewNotFound("processing file", key)
+	}
+	if !allowed(ctx, e.summary.Permission) {
+		return denied()
+	}
+	return nil
+}

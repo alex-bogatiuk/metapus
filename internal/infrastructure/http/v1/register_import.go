@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -87,7 +88,7 @@ func (h registerImportHandler) fields(c *gin.Context) {
 }
 
 func (h registerImportHandler) create(c *gin.Context) {
-	var request dto.CreateRegisterImportRequest
+	var request dto.CreateFileRequest
 	if err := bindRegisterImport(c, &request); err != nil {
 		failRegisterImport(c, err)
 		return
@@ -97,15 +98,20 @@ func (h registerImportHandler) create(c *gin.Context) {
 		failRegisterImport(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, dto.RegisterImportUploadResponse{ID: job.ID, ChunkSize: registerimport.ChunkSize, Chunks: job.Chunks})
+	c.JSON(http.StatusCreated, dto.FileUploadResponse{ID: job.ID, ChunkSize: registerimport.ChunkSize, Chunks: job.Chunks})
 }
 
 func (h registerImportHandler) put(c *gin.Context, uid id.ID) error {
+	return putChunk(c, uid, h.service.Put)
+}
+
+// putChunk stores one part of an upload.
+func putChunk(c *gin.Context, uid id.ID, put func(ctx context.Context, uid id.ID, n int, data []byte, sha string) error) error {
 	n, err := strconv.Atoi(c.Param("n"))
 	if err != nil {
 		return apperror.NewBusinessRule(apperror.CodeValidation, "Некорректный номер части")
 	}
-	var request dto.PutRegisterImportChunkRequest
+	var request dto.PutFileChunkRequest
 	if err := bindRegisterImport(c, &request); err != nil {
 		return err
 	}
@@ -116,7 +122,7 @@ func (h registerImportHandler) put(c *gin.Context, uid id.ID) error {
 	if err != nil {
 		return apperror.NewBusinessRule(apperror.CodeValidation, "Часть должна быть закодирована в base64")
 	}
-	if err := h.service.Put(c.Request.Context(), uid, n, data, request.SHA256); err != nil {
+	if err := put(c.Request.Context(), uid, n, data, request.SHA256); err != nil {
 		return err
 	}
 	c.Status(http.StatusNoContent)

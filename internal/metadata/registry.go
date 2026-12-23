@@ -43,6 +43,7 @@ const (
 	TypeEnum      FieldType = "enum"
 	TypeMoney     FieldType = "money"
 	TypeJSON      FieldType = "json" // arbitrary JSON
+	TypeFile      FieldType = "file" // temporary file in the parameters of a processing
 )
 
 // Presentation holds the human-readable display names for an entity.

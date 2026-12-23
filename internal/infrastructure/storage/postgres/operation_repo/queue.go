@@ -15,7 +15,7 @@ const _sdkKind = "sdk."
 // NewQueue reserves the sdk namespace for configuration-defined kinds.
 func NewQueue[P, R any](def operation.Definition[P, R]) *operation.Queue[P, R] {
 	jobs := &Jobs[P, R]{Kind: _sdkKind + def.Kind, FirstPhase: "running",
-		InterruptedCode: "OPERATION_INTERRUPTED", InterruptedMessage: "Операция прерывалась трижды"}
+		InterruptedCode: "OPERATION_INTERRUPTED", InterruptedMessage: "Операция прерывалась трижды", KeepFile: def.KeepFile}
 	if def.Terminal != nil {
 		jobs.Terminal = func(ctx context.Context, job operation.Job[P, R], _ operation.Status) error {
 			return def.Terminal(ctx, job.State())
