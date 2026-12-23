@@ -110,7 +110,6 @@ func (r *AutoCatalog[T, PT]) Search(fields platform.SearchFields) *AutoCatalog[T
 }
 
 func (r *AutoCatalog[T, PT]) EntityPresentation() metadata.Presentation { return r.presentation }
-func (r *AutoCatalog[T, PT]) EntityLabel() string                       { return r.presentation.Plural }
 func (r *AutoCatalog[T, PT]) ReferenceTypes() []string {
 	if len(r.references) > 0 {
 		return r.references

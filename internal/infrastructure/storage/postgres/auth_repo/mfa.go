@@ -335,12 +335,15 @@ func (r *MFARepo) HasFreshStepUp(ctx context.Context, sessionID, userID id.ID, t
 	return ok, nil
 }
 
-func (r *MFARepo) DeleteExpiredStepUps(ctx context.Context) error {
+// DeleteExpiredStepUps removes confirmations that no longer open an action and
+// returns their number.
+func (r *MFARepo) DeleteExpiredStepUps(ctx context.Context) (int, error) {
 	q := r.getTxManager(ctx).GetQuerier(ctx)
-	if _, err := q.Exec(ctx, `DELETE FROM auth_step_up_confirmations WHERE expires_at <= now()`); err != nil {
-		return fmt.Errorf("delete expired step-ups: %w", err)
+	result, err := q.Exec(ctx, `DELETE FROM auth_step_up_confirmations WHERE expires_at <= now()`)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired step-ups: %w", err)
 	}
-	return nil
+	return int(result.RowsAffected()), nil
 }
 
 var _ auth.MFARepository = (*MFARepo)(nil)

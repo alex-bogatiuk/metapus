@@ -32,9 +32,6 @@ type IntegrationAccountRegistration struct {
 func (*IntegrationAccountRegistration) ReferenceTypes() []string {
 	return []string{"integration_account"}
 }
-func (*IntegrationAccountRegistration) EntityLabel() string {
-	return "Аккаунты интеграций"
-}
 func (*IntegrationAccountRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Аккаунт интеграции", Plural: "Аккаунты интеграций", NewLabel: "Создать", Genitive: "интеграции"}
 }
@@ -67,7 +64,6 @@ type IntegrationPoolRegistration struct {
 }
 
 func (*IntegrationPoolRegistration) ReferenceTypes() []string { return []string{"integration_pool"} }
-func (*IntegrationPoolRegistration) EntityLabel() string      { return "Пулы аккаунтов" }
 func (*IntegrationPoolRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Пул аккаунтов", Plural: "Пулы аккаунтов", NewLabel: "Создать", Genitive: "интеграции"}
 }

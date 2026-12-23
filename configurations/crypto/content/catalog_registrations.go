@@ -136,7 +136,6 @@ type BlockchainNetworkRegistration struct {
 func (r *BlockchainNetworkRegistration) ReferenceTypes() []string {
 	return []string{"blockchain_network"}
 }
-func (r *BlockchainNetworkRegistration) EntityLabel() string { return "Блокчейн-сети" }
 func (r *BlockchainNetworkRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Блокчейн-сеть",
@@ -194,7 +193,6 @@ type MerchantRegistration struct {
 }
 
 func (r *MerchantRegistration) ReferenceTypes() []string { return []string{"merchant"} }
-func (r *MerchantRegistration) EntityLabel() string      { return "Мерчанты" }
 func (r *MerchantRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Мерчант",
@@ -233,7 +231,6 @@ type WalletRegistration struct {
 }
 
 func (r *WalletRegistration) ReferenceTypes() []string { return []string{"wallet"} }
-func (r *WalletRegistration) EntityLabel() string      { return "Кошельки" }
 func (r *WalletRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Кошелёк",
@@ -293,9 +290,6 @@ type CryptoProviderAccountRegistration struct {
 
 func (r *CryptoProviderAccountRegistration) ReferenceTypes() []string {
 	return []string{"crypto_provider_account"}
-}
-func (r *CryptoProviderAccountRegistration) EntityLabel() string {
-	return "Аккаунты крипто-провайдеров"
 }
 func (r *CryptoProviderAccountRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Аккаунт крипто-провайдера", Plural: "Аккаунты крипто-провайдеров", NewLabel: "Новый аккаунт", Genitive: "аккаунта крипто-провайдера"}

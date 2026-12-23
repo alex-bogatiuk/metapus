@@ -26,9 +26,6 @@ type CryptoCustodyReceiptRegistration struct {
 	v1.EntityRegistration[crypto_custody_receipt.CryptoCustodyReceipt]
 }
 
-func (r *CryptoCustodyReceiptRegistration) EntityLabel() string {
-	return "Поступление на кошелёк"
-}
 func (r *CryptoCustodyReceiptRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Поступление на кошелёк", Plural: "Поступления на кошельки", Genitive: "поступления на кошелёк"}
 }
@@ -62,9 +59,6 @@ type CryptoMerchantCreditRegistration struct {
 	v1.EntityRegistration[crypto_merchant_credit.CryptoMerchantCredit]
 }
 
-func (r *CryptoMerchantCreditRegistration) EntityLabel() string {
-	return "Ручное зачисление мерчанту"
-}
 func (r *CryptoMerchantCreditRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Ручное зачисление мерчанту", Plural: "Ручные зачисления мерчантам", Genitive: "ручного зачисления"}
 }
@@ -95,9 +89,6 @@ type CryptoPlatformFundingRegistration struct {
 	v1.EntityRegistration[crypto_platform_funding.CryptoPlatformFunding]
 }
 
-func (r *CryptoPlatformFundingRegistration) EntityLabel() string {
-	return "Пополнение платформы"
-}
 func (r *CryptoPlatformFundingRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Пополнение платформы", Plural: "Пополнения платформы", Genitive: "пополнения платформы"}
 }

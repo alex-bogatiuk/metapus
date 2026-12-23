@@ -371,8 +371,6 @@ type pagePin struct {
 	Binding string `json:"binding"`
 }
 
-func retryAt(value string, now time.Time) time.Time { return profiles.RetryAt(value, now) }
-
 // throttledResponse is the 429 a caller receives when the pool's accounts share
 // a rate limit; Retry-After carries the provider's wait, at least one second.
 func throttledResponse(req *http.Request, retry, now time.Time) *http.Response {

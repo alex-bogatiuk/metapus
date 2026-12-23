@@ -16,11 +16,6 @@ type Present[T any] struct {
 	Set   bool `httpvalue:"present"`
 }
 
-// PresentOf wraps an included output value.
-func PresentOf[T any](value T) Present[T] {
-	return Present[T]{Value: value, Set: true}
-}
-
 // IsZero reports whether the field is omitted so json:",omitzero" skips it
 // while preserving zero inner values (false, 0, "", nil) when Set is true.
 func (p Present[T]) IsZero() bool { return !p.Set }

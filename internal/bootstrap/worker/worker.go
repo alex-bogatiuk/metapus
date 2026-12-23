@@ -577,6 +577,9 @@ func (w *MultiTenantWorker) cleanupPlatform(ctx context.Context, pool *pgxpool.P
 	recorder.Record(ctx, "cleanup.sessions", "cleanup", func(ctx context.Context) (int, error) {
 		return w.cleanupSessions(ctx, pool, tenantID)
 	})
+	recorder.Record(ctx, "cleanup.step_ups", "cleanup", func(ctx context.Context) (int, error) {
+		return w.cleanupStepUps(ctx, pool, tenantID)
+	})
 	recorder.Record(ctx, "cleanup.idempotency", "cleanup", func(ctx context.Context) (int, error) {
 		return w.cleanupIdempotency(ctx, pool, tenantID)
 	})
@@ -734,6 +737,18 @@ func (w *MultiTenantWorker) cleanupSessions(ctx context.Context, pool *pgxpool.P
 
 	if n > 0 {
 		w.log.Infow("cleaned up expired sessions", "tenant_id", tenantID, "count", n)
+	}
+	return n, nil
+}
+
+func (w *MultiTenantWorker) cleanupStepUps(ctx context.Context, pool *pgxpool.Pool, tenantID string) (int, error) {
+	ctx = tenant.WithTxManager(ctx, postgres.NewTxManagerFromRawPool(pool))
+	n, err := auth_repo.NewMFARepo().DeleteExpiredStepUps(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		w.log.Infow("cleaned up expired step-up confirmations", "tenant_id", tenantID, "count", n)
 	}
 	return n, nil
 }

@@ -15,16 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// sdkConfigurations are the configurations built on the public platform API
-// (github.com/alex-bogatiuk/metapus/pkg/sdk) alone, as a configuration in its own repository has to
-// be: their code and tests import no other platform package. An add-on
-// imports its base's packages too.
-var sdkConfigurations = repositoryConfigurations
-
+// TestSDKConfigurationsUseOnlyThePublicAPI: the repository's configurations are
+// built on the public platform API (github.com/alex-bogatiuk/metapus/pkg/sdk)
+// alone, as a configuration in its own repository has to be: their code and
+// tests import no other platform package. An add-on imports its base's
+// packages too.
 func TestSDKConfigurationsUseOnlyThePublicAPI(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
-	for _, c := range sdkConfigurations {
+	for _, c := range repositoryConfigurations {
 		own := c.pkg()
 		files := 0
 		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
@@ -129,7 +128,7 @@ func TestSDKTestStaysInTests(t *testing.T) {
 	t.Parallel()
 	const sdkTestPkg = "github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	repoRoot := repositoryRoot(t)
-	for _, c := range sdkConfigurations {
+	for _, c := range repositoryConfigurations {
 		files := 0
 		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
@@ -164,7 +163,7 @@ func TestSDKTestStaysInTests(t *testing.T) {
 func TestConfigurationsDoNotHoldTheEncryptionKey(t *testing.T) {
 	t.Parallel()
 	repoRoot := repositoryRoot(t)
-	for _, c := range sdkConfigurations {
+	for _, c := range repositoryConfigurations {
 		files := 0
 		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
@@ -265,7 +264,7 @@ func requireConfigurationsDoNotName(t *testing.T, tablePattern, hint string) {
 	}
 	require.NotEmpty(t, tables, "platform migrations create no table matching %s", tablePattern)
 	named := regexp.MustCompile(`\b(` + strings.Join(tables, "|") + `)\b`)
-	for _, c := range sdkConfigurations {
+	for _, c := range repositoryConfigurations {
 		files := 0
 		err := filepath.WalkDir(filepath.Join(repoRoot, filepath.FromSlash(c.dir)), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {

@@ -281,7 +281,7 @@ func TestAutoCatalogOptionsShapeItsRegistration(t *testing.T) {
 			return domain.NewCatalogService(domain.CatalogServiceConfig[*autoProbe]{Definition: &def, Repo: catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[autoProbe](), func() *autoProbe { return new(autoProbe) })})
 		})
 	require.Equal(t, []string{"supplier", "customer"}, reg.ReferenceTypes())
-	require.Equal(t, "Пробы", reg.EntityLabel())
+	require.Equal(t, "Пробы", permissionEntityLabel(reg))
 	fields, ok := searchableFields(reg)
 	require.True(t, ok)
 	require.Equal(t, []string{"name", "plate"}, fields.SearchCols)

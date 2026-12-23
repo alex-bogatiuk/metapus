@@ -227,10 +227,6 @@ func stableCommandFailure(err error) (command.Result, bool) {
 	}, true
 }
 
-func readCanonicalCommandBody(request *http.Request) ([]byte, json.RawMessage, error) {
-	return readCommandBody(request, _maxIdempotencyBodyBytes, true)
-}
-
 func readCommandBody(request *http.Request, limit int64, canonicalize bool) ([]byte, json.RawMessage, error) {
 	limited := io.LimitReader(request.Body, limit+1)
 	body, err := io.ReadAll(limited)

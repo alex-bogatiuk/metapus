@@ -51,7 +51,6 @@ type DocumentDeps struct {
 // Optional interfaces (checked via type assertion — see internal/platform/):
 //   - platform.Presentable      — EntityPresentation() metadata.Presentation
 //   - platform.Inspectable      — EntityStruct() interface{}
-//   - platform.Labeled           — EntityLabel() string
 //
 // Adding a new document type:
 //  1. Create model, repo, service (embed BaseDocumentService).

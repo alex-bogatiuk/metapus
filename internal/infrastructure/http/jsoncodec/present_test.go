@@ -40,12 +40,12 @@ func TestPresentMarshalSemantics(t *testing.T) {
 			name: "included zero values and explicit nulls stay",
 			give: row{
 				ID:     "2",
-				Flag:   httpvalue.PresentOf(false),
-				Count:  httpvalue.PresentOf(0),
-				Name:   httpvalue.PresentOf(""),
-				Amount: httpvalue.PresentOf(types.MinorUnits(0)),
-				Parent: httpvalue.PresentOf[*id.ID](nil),
-				Ref:    httpvalue.PresentOf(entity.TypedRef{}),
+				Flag:   presentOf(false),
+				Count:  presentOf(0),
+				Name:   presentOf(""),
+				Amount: presentOf(types.MinorUnits(0)),
+				Parent: presentOf[*id.ID](nil),
+				Ref:    presentOf(entity.TypedRef{}),
 			},
 			want: `{"id":"2","flag":false,"count":0,"name":"","amount":"0","parent":null,"ref":null}`,
 		},
@@ -53,12 +53,12 @@ func TestPresentMarshalSemantics(t *testing.T) {
 			name: "included non-zero values serialize normally",
 			give: row{
 				ID:     "3",
-				Flag:   httpvalue.PresentOf(true),
-				Count:  httpvalue.PresentOf(42),
-				Name:   httpvalue.PresentOf("ok"),
-				Amount: httpvalue.PresentOf(types.MinorUnits(1250)),
-				Parent: httpvalue.PresentOf(&uid),
-				Ref:    httpvalue.PresentOf(entity.TypedRef{Type: "item", ID: uid}),
+				Flag:   presentOf(true),
+				Count:  presentOf(42),
+				Name:   presentOf("ok"),
+				Amount: presentOf(types.MinorUnits(1250)),
+				Parent: presentOf(&uid),
+				Ref:    presentOf(entity.TypedRef{Type: "item", ID: uid}),
 			},
 			want: `{"id":"3","flag":true,"count":42,"name":"ok","amount":"1250","parent":"` + uid.String() + `","ref":{"refType":"item","refId":"` + uid.String() + `"}}`,
 		},
@@ -93,4 +93,8 @@ func TestProjectedObjectMarshal(t *testing.T) {
 	elem, ok := httpvalue.PresentElement(httpvalue.PresentType(reflect.TypeFor[*string]()))
 	require.True(t, ok)
 	require.Equal(t, reflect.TypeFor[*string](), elem)
+}
+
+func presentOf[T any](value T) httpvalue.Present[T] {
+	return httpvalue.Present[T]{Value: value, Set: true}
 }

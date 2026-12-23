@@ -142,7 +142,6 @@ type MFARepository interface {
 
 	CreateStepUpConfirmation(ctx context.Context, sessionID, userID id.ID, tenantID, actionCode string, expiresAt time.Time) error
 	HasFreshStepUp(ctx context.Context, sessionID, userID id.ID, tenantID, actionCode string, now time.Time) (bool, error)
-	DeleteExpiredStepUps(ctx context.Context) error
 }
 
 // AuthStateRepository defines server-side session and auth epoch operations.

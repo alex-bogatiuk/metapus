@@ -28,7 +28,6 @@ type CatalogDeps struct {
 // Optional interfaces (checked via type assertion — see internal/platform/):
 //   - platform.Presentable      — EntityPresentation() metadata.Presentation
 //   - platform.Inspectable      — EntityStruct() interface{}
-//   - platform.Labeled           — EntityLabel() string
 //   - platform.ReferenceProvider — ReferenceTypes() []string
 //
 // Adding a new catalog type:
@@ -59,7 +58,6 @@ type CatalogRegistration interface {
 //
 //	func (r *MyReg) EntityPresentation() metadata.Presentation { ... }  // platform.Presentable
 //	func (r *MyReg) EntityStruct() interface{} { return MyModel{} }     // platform.Inspectable
-//	func (r *MyReg) EntityLabel() string { return "My Catalogs" }       // platform.Labeled
 //	func (r *MyReg) ReferenceTypes() []string { return []string{"my"} } // platform.ReferenceProvider
 //
 // Concrete registrations: see catalog_registrations.go.

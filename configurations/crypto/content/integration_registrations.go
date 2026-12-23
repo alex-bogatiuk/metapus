@@ -17,7 +17,6 @@ type CryptoRPCEndpointRegistration struct {
 func (*CryptoRPCEndpointRegistration) ReferenceTypes() []string {
 	return []string{"crypto_rpc_endpoint"}
 }
-func (*CryptoRPCEndpointRegistration) EntityLabel() string { return "Подключения RPC" }
 func (*CryptoRPCEndpointRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Подключение RPC", Plural: "Подключения RPC", NewLabel: "Новое подключение", Genitive: "подключения RPC"}
 }

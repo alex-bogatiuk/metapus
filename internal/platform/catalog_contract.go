@@ -22,11 +22,6 @@ type Inspectable interface {
 	EntityStruct() any
 }
 
-// Labeled provides a human-readable entity label.
-type Labeled interface {
-	EntityLabel() string
-}
-
 // ReferenceProvider declares which reference types this catalog satisfies.
 // E.g. ["supplier", "customer"] for Counterparty.
 type ReferenceProvider interface {

@@ -124,9 +124,6 @@ type CryptoNetworkOperationRegistration struct {
 	v1.EntityRegistration[crypto_network_operation.CryptoNetworkOperation]
 }
 
-func (r *CryptoNetworkOperationRegistration) EntityLabel() string {
-	return "Сетевая криптооперация"
-}
 func (r *CryptoNetworkOperationRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Сетевая криптооперация", Plural: "Сетевые криптооперации",
@@ -157,9 +154,6 @@ type CryptoProviderBalanceOperationRegistration struct {
 	v1.EntityRegistration[crypto_provider_balance_operation.CryptoProviderBalanceOperation]
 }
 
-func (r *CryptoProviderBalanceOperationRegistration) EntityLabel() string {
-	return "Операция баланса крипто-провайдера"
-}
 func (r *CryptoProviderBalanceOperationRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Операция баланса провайдера", Plural: "Операции баланса провайдера", NewLabel: "Новая операция", Genitive: "операции баланса провайдера"}
 }
@@ -195,9 +189,6 @@ type CryptoResourceRentalRegistration struct {
 	v1.EntityRegistration[crypto_resource_rental.CryptoResourceRental]
 }
 
-func (r *CryptoResourceRentalRegistration) EntityLabel() string {
-	return "Аренда TRON-ресурсов"
-}
 func (r *CryptoResourceRentalRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{Singular: "Аренда TRON-ресурсов", Plural: "Аренды TRON-ресурсов", Genitive: "аренды TRON-ресурсов"}
 }
@@ -232,7 +223,6 @@ type CryptoInvoiceRegistration struct {
 	services Services
 }
 
-func (r *CryptoInvoiceRegistration) EntityLabel() string { return "Крипто-инвойс" }
 func (r *CryptoInvoiceRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Крипто-инвойс",
@@ -284,7 +274,6 @@ type CryptoPaymentRegistration struct {
 	v1.EntityRegistration[crypto_payment.CryptoPayment]
 }
 
-func (r *CryptoPaymentRegistration) EntityLabel() string { return "Крипто-платёж" }
 func (r *CryptoPaymentRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Крипто-платёж",
@@ -328,7 +317,6 @@ type CryptoWithdrawalRegistration struct {
 	v1.EntityRegistration[crypto_withdrawal.CryptoWithdrawal]
 }
 
-func (r *CryptoWithdrawalRegistration) EntityLabel() string { return "Крипто-вывод" }
 func (r *CryptoWithdrawalRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Крипто-вывод",
@@ -372,7 +360,6 @@ type CryptoSweepRegistration struct {
 	v1.EntityRegistration[crypto_sweep.CryptoSweep]
 }
 
-func (r *CryptoSweepRegistration) EntityLabel() string { return "Крипто-свип" }
 func (r *CryptoSweepRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Крипто-свип",
@@ -423,9 +410,6 @@ type TreasuryWithdrawalRegistration struct {
 	services Services
 }
 
-func (r *TreasuryWithdrawalRegistration) EntityLabel() string {
-	return "Казначейский вывод"
-}
 func (r *TreasuryWithdrawalRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Казначейский вывод",
@@ -560,9 +544,6 @@ type WithdrawalRequestRegistration struct {
 	services Services
 }
 
-func (r *WithdrawalRequestRegistration) EntityLabel() string {
-	return "Заявка на вывод"
-}
 func (r *WithdrawalRequestRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Заявка на вывод",

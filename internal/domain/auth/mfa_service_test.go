@@ -611,16 +611,6 @@ func (r *fakeMFARepo) HasFreshStepUp(ctx context.Context, sessionID, userID id.I
 	return ok && expiresAt.After(now), nil
 }
 
-func (r *fakeMFARepo) DeleteExpiredStepUps(ctx context.Context) error {
-	now := time.Now().UTC()
-	for key, expiresAt := range r.confirmations {
-		if !expiresAt.After(now) {
-			delete(r.confirmations, key)
-		}
-	}
-	return nil
-}
-
 func stepUpKey(sessionID, userID id.ID, tenantID, actionCode string) string {
 	return fmt.Sprintf("%s:%s:%s:%s", sessionID, userID, tenantID, actionCode)
 }

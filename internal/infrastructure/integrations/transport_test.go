@@ -163,5 +163,5 @@ func TestProviderQuotaClassificationAndRetryBounds(t *testing.T) {
 	require.Equal(t, model.Exhausted, profiles.Classify(403, []byte(`{"error":"Monthly capacity limit exceeded"}`)))
 	require.Equal(t, model.Throttled, profiles.Classify(429, []byte(`{"error":"Account includes monthly capacity; reduce requests per second"}`)))
 	now := time.Now()
-	require.Equal(t, now.Add(24*time.Hour), retryAt("9223372036854775807", now))
+	require.Equal(t, now.Add(24*time.Hour), profiles.RetryAt("9223372036854775807", now))
 }

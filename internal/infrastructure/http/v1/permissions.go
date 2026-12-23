@@ -115,11 +115,6 @@ func permissionEntityLabel(factory entityIdentity) string {
 			return plural
 		}
 	}
-	if labeled, ok := factory.(platform.Labeled); ok {
-		if label := labeled.EntityLabel(); label != "" {
-			return label
-		}
-	}
 	return factory.EntityDefinition().Name
 }
 

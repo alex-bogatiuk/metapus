@@ -12,6 +12,10 @@ import (
 	corejson "github.com/alex-bogatiuk/metapus/internal/core/json"
 )
 
+func readCanonicalCommandBody(request *http.Request) ([]byte, corejson.RawMessage, error) {
+	return readCommandBody(request, _maxIdempotencyBodyBytes, true)
+}
+
 func TestReadCanonicalCommandBodyRejectsTrailingJSONValue(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/merchant/v1/invoices", strings.NewReader(`{"amount":"10"} {"amount":"20"}`))
 
