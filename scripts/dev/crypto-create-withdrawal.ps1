@@ -71,7 +71,7 @@ $authHeaders = @{ "Authorization" = "Bearer $adminToken"; "X-Tenant-ID" = $tenan
 
 $merchantSql = ConvertTo-CryptoSqlLiteral $merchantID
 $networkSql = ConvertTo-CryptoSqlLiteral $networkID
-$addressID = Invoke-CryptoPsql -Database $tenantDb -Sql "SELECT id FROM reg_withdrawal_addresses WHERE merchant_id='$merchantSql' AND network_id='$networkSql' AND address='$toSql' AND _deleted_at IS NULL LIMIT 1;"
+$addressID = Invoke-CryptoPsql -Database $tenantDb -Sql "SELECT id FROM reg_withdrawal_addresses WHERE merchant_id='$merchantSql' AND network_id='$networkSql' AND address='$toSql' AND removed_at IS NULL LIMIT 1;"
 if ([string]::IsNullOrWhiteSpace($addressID)) {
     $addr = Invoke-RestMethod -Method Post `
         -Uri "$ApiBaseUrl/portal/v1/withdrawal-addresses?merchant_id=$merchantID" `

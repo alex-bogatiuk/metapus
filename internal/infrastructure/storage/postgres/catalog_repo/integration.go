@@ -151,7 +151,7 @@ func (r *IntegrationPoolRepo) ValidateMembers(ctx context.Context, p *integratio
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	for _, uid := range p.AccountIDs {
 		var valid bool
-		if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_integration_accounts WHERE id=$1 AND provider=$2 AND NOT deletion_mark AND _deleted_at IS NULL AND NOT is_folder)`, uid, p.Provider).Scan(&valid); err != nil {
+		if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_integration_accounts WHERE id=$1 AND provider=$2 AND NOT deletion_mark AND NOT is_folder)`, uid, p.Provider).Scan(&valid); err != nil {
 			return fmt.Errorf("validate pool account: %w", err)
 		}
 		if !valid {

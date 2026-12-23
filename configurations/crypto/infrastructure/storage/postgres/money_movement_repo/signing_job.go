@@ -67,7 +67,7 @@ func (r *Repo) ReplaySigningJob(ctx context.Context, basisType string, basisID, 
 			WHERE job.basis_type=$1 AND job.basis_id=$2 AND job.status='needs_review'
 			  AND EXISTS (SELECT 1 FROM `+basisTable+` basis
 			              WHERE basis.id=job.basis_id AND basis.status='pending_signature'
-			                AND basis._deleted_at IS NULL)
+			                AND NOT basis.deletion_mark)
 			FOR UPDATE
 		), replayed AS (
 			UPDATE reg_money_movement_signing_jobs job

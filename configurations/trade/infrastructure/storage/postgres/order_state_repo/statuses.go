@@ -26,7 +26,7 @@ func New() Statuses { return Statuses{} }
 func (Statuses) StatusOf(ctx context.Context, state id.ID) (order_state.Status, error) {
 	var status order_state.Status
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).
-		QueryRow(ctx, `SELECT status FROM cat_customer_order_states WHERE id = $1 AND _deleted_at IS NULL`, state).Scan(&status)
+		QueryRow(ctx, `SELECT status FROM cat_customer_order_states WHERE id = $1 AND NOT deletion_mark`, state).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", apperror.NewValidation("the order state is not found")
 	}

@@ -569,7 +569,6 @@ func configureNileNetworkPolicy(ctx context.Context, q postgres.Querier, network
 		    updated_by='public-test-bootstrap',
 		    version=version+1
 		WHERE network_id=$1
-		  AND _deleted_at IS NULL
 		  AND updated_by IN ('', 'public-test-bootstrap')
 	`, networkID); err != nil {
 		return fmt.Errorf("configure Nile network policy: %w", err)
@@ -602,7 +601,6 @@ func configureSepoliaNetworkPolicy(ctx context.Context, q postgres.Querier, netw
 		    updated_by='public-test-bootstrap',
 		    version=version+1
 		WHERE network_id=$1
-		  AND _deleted_at IS NULL
 		  AND updated_by IN ('', 'public-test-bootstrap')
 	`, networkID); err != nil {
 		return fmt.Errorf("configure Sepolia network policy: %w", err)

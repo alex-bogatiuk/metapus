@@ -89,7 +89,7 @@ func (r *DashboardRepo) ListAdminWithdrawalRequestsPage(ctx context.Context, f d
 	spec.FieldType = fieldType
 	spec.Nullable = orderBy == "approved_at"
 
-	conditions := []squirrel.Sqlizer{squirrel.Expr("wr._deleted_at IS NULL")}
+	conditions := []squirrel.Sqlizer{squirrel.Expr("NOT wr.deletion_mark")}
 	switch status {
 	case "all":
 	case "active":

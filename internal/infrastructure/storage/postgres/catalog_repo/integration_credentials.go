@@ -56,7 +56,7 @@ func (r *IntegrationAccountRepo) validateUniqueKeys(ctx context.Context, a *inte
 	}
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	rows, err := q.Query(ctx, `SELECT code,name,credentials_enc FROM cat_integration_accounts
-		WHERE provider=$1 AND id<>$2 AND NOT deletion_mark AND _deleted_at IS NULL
+		WHERE provider=$1 AND id<>$2 AND NOT deletion_mark
 		AND credentials_enc IS NOT NULL ORDER BY code,id`, a.Provider, a.ID)
 	if err != nil {
 		return fmt.Errorf("check integration credential uniqueness: %w", err)

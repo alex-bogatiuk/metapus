@@ -32,20 +32,18 @@ CREATE TABLE doc_customer_orders (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_customer_orders IS 'Заказ покупателя: заказанные запчасти и их резерв на складе';
 CREATE UNIQUE INDEX idx_doc_customer_orders_number ON doc_customer_orders (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_customer_orders_keyset ON doc_customer_orders (date,id);
 CREATE INDEX idx_doc_customer_orders_number_trgm ON doc_customer_orders USING gin (number gin_trgm_ops);
 CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organization_id);
 CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_price_type ON doc_customer_orders (price_type_id) WHERE price_type_id IS NOT NULL;
-CREATE TRIGGER trg_doc_customer_orders_soft_delete BEFORE UPDATE OF deletion_mark ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Table part goods: reserve is how much of the quantity is reserved now;
@@ -110,17 +108,15 @@ CREATE TABLE doc_goods_receipts (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_goods_receipts IS 'Приходная накладная: поступление запчастей от поставщика на склад';
 CREATE UNIQUE INDEX idx_doc_goods_receipts_number ON doc_goods_receipts (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_goods_receipts_keyset ON doc_goods_receipts (date,id);
 CREATE INDEX idx_doc_goods_receipts_organization ON doc_goods_receipts (organization_id);
 CREATE INDEX idx_doc_goods_receipts_contract ON doc_goods_receipts (contract_id) WHERE contract_id IS NOT NULL;
-CREATE TRIGGER trg_doc_goods_receipts_soft_delete BEFORE UPDATE OF deletion_mark ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_goods_receipts_updated_at BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Table part goods: one row per line, replaced with the document.

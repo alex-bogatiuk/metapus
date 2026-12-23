@@ -21,7 +21,7 @@ func recordAMLCancellation(ctx context.Context, resource bool, key id.ID, reason
 		}
 	}
 	var matches bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` WHERE `+column+`=$1 AND reason=$2 AND cancelled_by=$3 AND _deleted_at IS NULL)`, key, reason, actor).Scan(&matches); err != nil {
+	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` WHERE `+column+`=$1 AND reason=$2 AND cancelled_by=$3)`, key, reason, actor).Scan(&matches); err != nil {
 		return err
 	}
 	if !matches {

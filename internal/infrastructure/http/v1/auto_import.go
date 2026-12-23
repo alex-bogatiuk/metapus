@@ -672,7 +672,6 @@ func lookupReference(ctx context.Context, refKey, table, text string, folder *bo
 	qb := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
 		Select("id").
 		From(table).
-		Where("_deleted_at IS NULL").
 		Where("NOT deletion_mark").
 		Where(matchParts).
 		OrderBy("id").
@@ -742,11 +741,11 @@ func lookupByCode(ctx context.Context, def entity.Definition, owner id.ID, code 
 	qb := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar).
 		Select("id").
 		From(def.Table).
-		Where("_deleted_at IS NULL").
+		Where("NOT deletion_mark").
 		Where(squirrel.Eq{"code": code}).
 		Limit(1)
 	if def.Owner != "" {
-		qb = qb.Where(squirrel.Eq{"owner_id": owner, "deletion_mark": false})
+		qb = qb.Where(squirrel.Eq{"owner_id": owner})
 	}
 	for _, cond := range readpolicy.ApplyConditions(security.GetDataScope(ctx), def.Key, def.RLSDimensions) {
 		qb = qb.Where(cond)

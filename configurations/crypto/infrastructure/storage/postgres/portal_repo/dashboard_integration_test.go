@@ -136,10 +136,8 @@ func TestGetCurrenciesIncludesActiveTokensWithoutInvoiceHistory(t *testing.T) {
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
 		WHERE t.is_active = TRUE
 			AND t.deletion_mark = FALSE
-			AND t._deleted_at IS NULL
 			AND n.is_active = TRUE
-			AND n.deletion_mark = FALSE
-			AND n._deleted_at IS NULL`).Scan(&activeTokenCount)
+			AND n.deletion_mark = FALSE`).Scan(&activeTokenCount)
 	require.NoError(t, err)
 	if activeTokenCount == 0 {
 		t.Skip("test database has no active crypto tokens")

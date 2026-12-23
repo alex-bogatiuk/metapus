@@ -83,7 +83,7 @@ func AdoptRPCKeyNames(ctx context.Context) (RPCKeyAdoption, error) {
 				// the endpoints now would leave them without a usable key.
 				continue
 			}
-			tag, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `UPDATE sys_crypto_rpc_endpoints SET credential_slot=$2,version=version+1 WHERE pool_id=$1 AND credential_slot<>$2 AND _deleted_at IS NULL`, poolID, name)
+			tag, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `UPDATE sys_crypto_rpc_endpoints SET credential_slot=$2,version=version+1 WHERE pool_id=$1 AND credential_slot<>$2 AND NOT deletion_mark`, poolID, name)
 			if err != nil {
 				return out, fmt.Errorf("adopt RPC endpoint key name: %w", err)
 			}
@@ -95,7 +95,7 @@ func AdoptRPCKeyNames(ctx context.Context) (RPCKeyAdoption, error) {
 
 // rpcEndpointPools lists the pools RPC endpoints read through, deleted endpoints aside.
 func rpcEndpointPools(ctx context.Context) ([]id.ID, error) {
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT DISTINCT pool_id FROM sys_crypto_rpc_endpoints WHERE pool_id IS NOT NULL AND _deleted_at IS NULL ORDER BY pool_id`)
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT DISTINCT pool_id FROM sys_crypto_rpc_endpoints WHERE pool_id IS NOT NULL AND NOT deletion_mark ORDER BY pool_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list RPC endpoint pools: %w", err)
 	}

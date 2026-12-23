@@ -52,9 +52,9 @@ func (r *RPCConfigurationRepo) load(ctx context.Context, network id.ID) (rpcConf
 	 'networkId',e.network_id,'role',e.role,'providerId',e.provider_id,'trustGroup',e.trust_group,'url',e.url,
 	 'poolId',e.pool_id,'credentialSlot',e.credential_slot,'priority',e.priority,'minRequestIntervalMs',e.min_request_interval_ms,
 	 'disableKeepAlives',e.disable_keep_alives,'isActive',e.is_active) ORDER BY e.priority,e.id)
-	 FROM sys_crypto_rpc_endpoints e WHERE e.network_id=n.id AND NOT e.deletion_mark AND e._deleted_at IS NULL),'[]'::jsonb)
+	 FROM sys_crypto_rpc_endpoints e WHERE e.network_id=n.id AND NOT e.deletion_mark),'[]'::jsonb)
 	 FROM cat_blockchain_networks n LEFT JOIN sys_crypto_rpc_network_settings s ON s.network_id=n.id
-	 WHERE n.id=$1 AND NOT n.deletion_mark AND n._deleted_at IS NULL`, network).Scan(&source, &family, &identifier, &version, &evm, &tron, &alerts, &decoder, &raw)
+	 WHERE n.id=$1 AND NOT n.deletion_mark`, network).Scan(&source, &family, &identifier, &version, &evm, &tron, &alerts, &decoder, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return state, apperror.NewNotFound("blockchain_network", network.String())
 	}

@@ -66,7 +66,7 @@ func (m *FeeBudgetManager) Get(ctx context.Context, basisType string, basisID id
 }
 
 func (m *FeeBudgetManager) LoadPolicy(ctx context.Context, networkID id.ID) (crypto.NetworkPolicy, error) {
-	return scanNetworkPolicy(postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, networkPolicySelect+` WHERE p.network_id=$1 AND p._deleted_at IS NULL`, networkID))
+	return scanNetworkPolicy(postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, networkPolicySelect+` WHERE p.network_id=$1`, networkID))
 }
 
 func (m *FeeBudgetManager) Reserve(ctx context.Context, req FeeReservationRequest) (reserved crypto.FeeReservation, err error) {
@@ -718,7 +718,7 @@ const networkPolicySelect = `
 
 // Lock only the policy row. A bare FOR UPDATE is invalid when the LEFT JOIN
 // resource-policy side is NULL, which is the EVM/Sepolia default.
-const networkPolicyLockSQL = networkPolicySelect + ` WHERE p.network_id=$1 AND p._deleted_at IS NULL FOR UPDATE OF p`
+const networkPolicyLockSQL = networkPolicySelect + ` WHERE p.network_id=$1 FOR UPDATE OF p`
 
 func scanNetworkPolicy(row pgx.Row) (crypto.NetworkPolicy, error) {
 	var p crypto.NetworkPolicy

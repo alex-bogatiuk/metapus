@@ -140,7 +140,7 @@ func (r *Runtime) definition(provider integrations.Provider, slot string) (integ
 func loadPool(ctx context.Context, q postgres.Querier, poolID id.ID, provider integrations.Provider) (int, error) {
 	var actual integrations.Provider
 	var version int
-	if err := q.QueryRow(ctx, `SELECT provider,version FROM cat_integration_pools WHERE id=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`, poolID).Scan(&actual, &version); err != nil {
+	if err := q.QueryRow(ctx, `SELECT provider,version FROM cat_integration_pools WHERE id=$1 AND is_active AND NOT deletion_mark`, poolID).Scan(&actual, &version); err != nil {
 		if err == pgx.ErrNoRows {
 			return 0, apperror.NewValidation("Пул интеграции отсутствует или отключён")
 		}
@@ -153,7 +153,7 @@ func loadPool(ctx context.Context, q postgres.Querier, poolID id.ID, provider in
 }
 
 func loadCandidates(ctx context.Context, q postgres.Querier, poolID id.ID, provider integrations.Provider) ([]candidate, error) {
-	rows, err := q.Query(ctx, `SELECT a.id,a.name,a.provider,a.version,a.credentials_enc,a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),m.position,s.exhausted_until,s.throttled_until,s.probe_lease_until,COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]) FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 AND a.provider=$2 AND a.is_active AND NOT a.deletion_mark AND a._deleted_at IS NULL ORDER BY m.position`, poolID, provider)
+	rows, err := q.Query(ctx, `SELECT a.id,a.name,a.provider,a.version,a.credentials_enc,a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),m.position,s.exhausted_until,s.throttled_until,s.probe_lease_until,COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]) FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 AND a.provider=$2 AND a.is_active AND NOT a.deletion_mark ORDER BY m.position`, poolID, provider)
 	if err != nil {
 		return nil, fmt.Errorf("load available integration accounts: %w", err)
 	}

@@ -204,7 +204,7 @@ func (r *WorkerRuntimeRepo) EnqueueMissingMerchantWebhooks(ctx context.Context) 
 			FROM doc_crypto_invoices ci
 			JOIN cat_tokens t ON t.id=ci.token_id
 			LEFT JOIN sys_crypto_network_policies np
-			  ON np.network_id=t.network_id AND np._deleted_at IS NULL
+			  ON np.network_id=t.network_id
 			WHERE ci.id=me.invoice_id
 			  AND (
 				np.network_id IS NULL OR np.enabled=FALSE OR EXISTS (

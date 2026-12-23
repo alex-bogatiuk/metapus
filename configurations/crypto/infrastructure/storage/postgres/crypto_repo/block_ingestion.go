@@ -333,7 +333,7 @@ func (r *BlockIngestionRepo) ExpectedAccountingTransfer(ctx context.Context, bas
 	event.DecoderVersion = version
 	if event.EventKind == crypto.EventKindInternalValue {
 		var row crypto.InboundChainEvent
-		if err := q.QueryRow(ctx, `SELECT payload FROM reg_crypto_inbound_chain_events WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4 AND _deleted_at IS NULL`,
+		if err := q.QueryRow(ctx, `SELECT payload FROM reg_crypto_inbound_chain_events WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4`,
 			basis.NetworkID, basis.TxHash, basis.EventKind, basis.EventIndex).Scan(&row.Payload); err != nil {
 			return crypto.BlockchainEvent{}, fmt.Errorf("read expected internal transfer inbox payload: %w", err)
 		}

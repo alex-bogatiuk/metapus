@@ -41,7 +41,7 @@ func TestCreateWithdrawalRequestStoresTheDocumentDate(t *testing.T) {
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := txm.GetQuerier(ctx)
 		var tokenID, networkID id.ID
-		err := q.QueryRow(ctx, `SELECT id, network_id FROM cat_tokens WHERE _deleted_at IS NULL AND deletion_mark = FALSE ORDER BY created_at LIMIT 1`).Scan(&tokenID, &networkID)
+		err := q.QueryRow(ctx, `SELECT id, network_id FROM cat_tokens WHERE deletion_mark = FALSE ORDER BY created_at LIMIT 1`).Scan(&tokenID, &networkID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			t.Skip("test database has no crypto token")
 		}

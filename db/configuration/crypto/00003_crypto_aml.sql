@@ -1196,7 +1196,7 @@ BEGIN
   RAISE EXCEPTION 'pool cancellation requires read committed isolation' USING ERRCODE='23514';
  END IF;
  IF NEW.intent_id IS NULL OR NEW.reason IS NULL OR length(btrim(NEW.reason)) NOT BETWEEN 3 AND 500
-    OR NEW.cancelled_by IS NULL OR btrim(NEW.cancelled_by)='' OR NEW._deleted_at IS NOT NULL THEN
+    OR NEW.cancelled_by IS NULL OR btrim(NEW.cancelled_by)='' THEN
   RAISE EXCEPTION 'pool cancellation requires intent, reason and actor' USING ERRCODE='23514';
  END IF;
  SELECT p.network_id INTO network FROM reg_crypto_aml_pool_intents i JOIN sys_crypto_aml_pool_policies p ON p.id=i.policy_id WHERE i.id=NEW.intent_id;
@@ -1255,7 +1255,7 @@ BEGIN
    JOIN reg_crypto_aml_wallet_provisions v ON v.wallet_id=j.wallet_id AND v.status='completed'
    JOIN reg_crypto_aml_pool_intents i ON i.id=v.id AND i.policy_id=p.id JOIN cat_wallets w ON w.id=v.wallet_id AND w.is_active AND NOT w.deletion_mark AND w.custody_merchant_id=p.merchant_id AND w.wallet_role=p.wallet_role
    JOIN cat_blockchain_networks network ON network.id=w.network_id JOIN cat_tokens asset ON asset.id=j.token_id
-   LEFT JOIN sys_crypto_watch_targets watch ON watch.network_id=w.network_id AND watch.target_kind='address' AND watch.owner_id=w.id AND watch._deleted_at IS NULL AND watch.start_height<=o.block_number
+   LEFT JOIN sys_crypto_watch_targets watch ON watch.network_id=w.network_id AND watch.target_kind='address' AND watch.owner_id=w.id AND watch.start_height<=o.block_number
    JOIN reg_crypto_reconciliation_checks c ON c.id=NEW.reconciliation_check_id AND c.observed_at=o.observed_at
    WHERE o.id::text=NEW.evidence_reference AND o.wallet_id=NEW.wallet_id AND o.token_id=NEW.token_id AND o.network_id=NEW.network_id
      AND ((network.chain_family='tron' AND watch.owner_id IS NOT NULL) OR (network.chain_family='evm' AND EXISTS(SELECT 1 FROM reg_crypto_aml_watch_coverage coverage WHERE coverage.wallet_id=w.id AND coverage.token_id=j.token_id AND coverage.network_id=w.network_id AND coverage.start_height<=o.block_number AND coverage.watcher_key=CASE WHEN asset.token_standard='native' THEN 'native_eth' ELSE 'erc20:'||LOWER(asset.contract_address) END)))
@@ -1748,7 +1748,7 @@ DECLARE a reg_crypto_signing_authorizations;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'authorization renewal history is immutable' USING ERRCODE='23514'; END IF;
  IF TG_OP='UPDATE' THEN
-  IF (NEW.id,NEW.authorization_id,NEW.expires_at,NEW.reason,NEW.authorized_by,NEW.created_at,NEW._deleted_at) IS DISTINCT FROM (OLD.id,OLD.authorization_id,OLD.expires_at,OLD.reason,OLD.authorized_by,OLD.created_at,OLD._deleted_at)
+  IF (NEW.id,NEW.authorization_id,NEW.expires_at,NEW.reason,NEW.authorized_by,NEW.created_at) IS DISTINCT FROM (OLD.id,OLD.authorization_id,OLD.expires_at,OLD.reason,OLD.authorized_by,OLD.created_at)
     OR (OLD.authorization_jws<>'' AND NEW.authorization_jws<>OLD.authorization_jws) OR btrim(NEW.authorization_jws)='' THEN
    RAISE EXCEPTION 'authorization renewal identity and signature are immutable' USING ERRCODE='23514';
   END IF;
@@ -1790,7 +1790,6 @@ CREATE TABLE reg_crypto_aml_subjects (
     generation BIGINT NOT NULL DEFAULT 1 CHECK(generation>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     FOREIGN KEY(wallet_id,network_id,merchant_id)
         REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(token_id,network_id) REFERENCES cat_tokens(id,network_id),
@@ -1821,7 +1820,6 @@ CREATE TABLE reg_crypto_aml_jobs (
     last_error_code TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     UNIQUE(subject_id,generation,provider,provider_account_id),
     UNIQUE(id,subject_id),
     CHECK(poll_request_id IS NULL OR length(poll_request_id) BETWEEN 1 AND 32),
@@ -1831,7 +1829,7 @@ CREATE TABLE reg_crypto_aml_jobs (
     CONSTRAINT uq_crypto_aml_job_generation_provider UNIQUE(subject_id,generation,provider)
 );
 CREATE INDEX idx_crypto_aml_jobs_due ON reg_crypto_aml_jobs(next_attempt_at,id)
-    WHERE status IN ('pending_submit','awaiting_result','submitting','polling') AND _deleted_at IS NULL;
+    WHERE status IN ('pending_submit','awaiting_result','submitting','polling');
 
 CREATE TABLE reg_crypto_aml_provider_checks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -1843,7 +1841,6 @@ CREATE TABLE reg_crypto_aml_provider_checks (
     request_digest TEXT NOT NULL CHECK(request_digest ~ '^[0-9a-f]{64}$'),
     ticket JSONB NOT NULL CHECK(jsonb_typeof(ticket)='object'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     UNIQUE(provider,provider_account_id,check_hash),
     FOREIGN KEY(job_id,subject_id) REFERENCES reg_crypto_aml_jobs(id,subject_id),
     UNIQUE(id,subject_id)
@@ -1866,7 +1863,6 @@ CREATE TABLE reg_crypto_aml_reports (
     received_at TIMESTAMPTZ NOT NULL,
     dataset_as_of TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     FOREIGN KEY(provider_check_id,subject_id) REFERENCES reg_crypto_aml_provider_checks(id,subject_id),
     UNIQUE(id,subject_id)
 );
@@ -1882,7 +1878,6 @@ CREATE TABLE reg_crypto_aml_decisions (
     expires_at TIMESTAMPTZ,
     evaluated_at TIMESTAMPTZ NOT NULL CHECK(isfinite(evaluated_at)),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     FOREIGN KEY(report_id,subject_id) REFERENCES reg_crypto_aml_reports(id,subject_id),
     UNIQUE(subject_id,generation,report_id,policy_version)
 );
@@ -1898,7 +1893,6 @@ CREATE TABLE reg_crypto_wallet_risk_states (
     expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     scope_version BIGINT NOT NULL DEFAULT 0,
     evidence_hash TEXT NOT NULL DEFAULT '',
     reason TEXT NOT NULL DEFAULT 'unclassified',
@@ -1921,7 +1915,6 @@ CREATE TABLE reg_crypto_withdrawal_risk_snapshots (
     risk_accepted BOOLEAN NOT NULL DEFAULT FALSE,
     evidence JSONB NOT NULL CHECK(jsonb_typeof(evidence)='object'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     UNIQUE(request_id,stage,generation),
     CHECK(stage='reassessed' OR risk_class NOT IN ('high','unknown') OR risk_accepted)
 );
@@ -1933,8 +1926,7 @@ CREATE TABLE sys_crypto_custody_policies (
     enforced BOOLEAN NOT NULL DEFAULT FALSE,
     version BIGINT NOT NULL DEFAULT 1 CHECK(version>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- A mapping is an accepted, immutable contract snapshot. New vendor contracts
@@ -1955,7 +1947,6 @@ CREATE TABLE sys_crypto_aml_provider_mappings (
     pending_statuses TEXT[] NOT NULL DEFAULT '{}',
     failure_statuses TEXT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     PRIMARY KEY(network_id,token_id,version),
     FOREIGN KEY(token_id,network_id) REFERENCES cat_tokens(id,network_id),
     CHECK((native AND contract_address='' AND provider_token_id='') OR
@@ -1968,8 +1959,7 @@ CREATE TABLE sys_crypto_aml_account_policies (
     allow_submissions BOOLEAN NOT NULL DEFAULT FALSE,
     version BIGINT NOT NULL DEFAULT 1 CHECK(version>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Local grants bound paid use of a purchased package. They are deliberately
@@ -1982,7 +1972,6 @@ CREATE TABLE reg_crypto_aml_package_credits (
     external_reference TEXT NOT NULL CHECK(external_reference<>''),
     authorized_by TEXT NOT NULL CHECK(authorized_by<>''),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     UNIQUE(account_id,external_reference)
 );
 
@@ -1990,7 +1979,6 @@ CREATE TABLE reg_crypto_aml_paid_admissions (
     job_id UUID PRIMARY KEY,
     account_id UUID NOT NULL REFERENCES cat_integration_accounts(id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     FOREIGN KEY(job_id,account_id) REFERENCES reg_crypto_aml_jobs(id,provider_account_id)
 );
 CREATE INDEX idx_crypto_aml_paid_admissions_account ON reg_crypto_aml_paid_admissions(account_id);
@@ -2004,7 +1992,6 @@ CREATE TABLE sys_crypto_aml_risk_policies (
     accepted_signals TEXT[] NOT NULL CHECK(cardinality(accepted_signals)>0),
     critical_signals TEXT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     CHECK(critical_signals <@ accepted_signals)
 );
 
@@ -2020,7 +2007,6 @@ CREATE TABLE sys_crypto_aml_routing_scopes (
     version BIGINT NOT NULL DEFAULT 1 CHECK(version>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     PRIMARY KEY(merchant_id,network_id,token_id),
     FOREIGN KEY(network_id,token_id,mapping_version) REFERENCES sys_crypto_aml_provider_mappings(network_id,token_id,version),
     FOREIGN KEY(token_id,network_id) REFERENCES cat_tokens(id,network_id)
@@ -2046,7 +2032,6 @@ CREATE TABLE reg_crypto_aml_wallet_baselines (
     evidence_reference TEXT NOT NULL CHECK(evidence_reference<>''),
     verified_by TEXT NOT NULL CHECK(verified_by<>''),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     PRIMARY KEY(wallet_id,token_id),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id)
@@ -2069,7 +2054,6 @@ CREATE TABLE reg_crypto_aml_effects (
     source_wallet_id UUID,
     expected_effect_id UUID REFERENCES reg_crypto_expected_chain_effects(id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(source_wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id),
@@ -2082,8 +2066,7 @@ CREATE INDEX idx_crypto_aml_effect_source ON reg_crypto_aml_effects(source_walle
 CREATE TABLE reg_crypto_aml_effect_checks (
     effect_id UUID PRIMARY KEY REFERENCES reg_crypto_aml_effects(id),
     subject_id UUID NOT NULL REFERENCES reg_crypto_aml_subjects(id),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_effect_chain_states (
@@ -2091,8 +2074,7 @@ CREATE TABLE reg_crypto_aml_effect_chain_states (
     canonicality TEXT NOT NULL CHECK(canonicality IN ('canonical','orphaned')),
     coverage_complete BOOLEAN NOT NULL DEFAULT FALSE,
     verification_id UUID NOT NULL REFERENCES reg_crypto_transfer_verifications(id),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_rescreen_requests (
@@ -2102,8 +2084,7 @@ CREATE TABLE reg_crypto_aml_rescreen_requests (
     generation BIGINT NOT NULL CHECK(generation=previous_generation+1),
     reason TEXT NOT NULL CHECK(length(reason) BETWEEN 3 AND 500),
     requested_by TEXT NOT NULL CHECK(requested_by<>''),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_projection_queue (
@@ -2132,7 +2113,6 @@ CREATE TABLE reg_crypto_aml_risk_changes (
     expires_at TIMESTAMPTZ,
     inventory_covered BOOLEAN NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     UNIQUE(wallet_id,token_id,revision),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id)
 );
@@ -2149,7 +2129,6 @@ CREATE TABLE reg_crypto_aml_inventory_positions (
     revision BIGINT NOT NULL DEFAULT 1 CHECK(revision>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     PRIMARY KEY(wallet_id,token_id),
     FOREIGN KEY(wallet_id,token_id) REFERENCES reg_crypto_aml_wallet_baselines(wallet_id,token_id),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
@@ -2183,7 +2162,6 @@ CREATE TABLE reg_crypto_aml_resource_positions (
     revision BIGINT NOT NULL DEFAULT 1 CHECK(revision>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     PRIMARY KEY(wallet_id,token_id),
     FOREIGN KEY(wallet_id,token_id) REFERENCES reg_crypto_aml_wallet_baselines(wallet_id,token_id),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
@@ -2206,7 +2184,6 @@ CREATE TABLE reg_crypto_aml_operating_receipts (
     evidence_reference TEXT NOT NULL CHECK(evidence_reference<>''),
     recorded_by TEXT NOT NULL CHECK(recorded_by<>''),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     UNIQUE(network_id,tx_hash,event_kind,event_index,wallet_id),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id)
@@ -2232,7 +2209,6 @@ CREATE TABLE reg_crypto_aml_resource_budgets (
     actual_fee NUMERIC(78,0) NOT NULL DEFAULT 0 CHECK(actual_fee>=0 AND actual_fee<=max_fee),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id),
     CHECK((funding_id IS NULL AND funding_amount=0) OR (funding_id IS NOT NULL AND funding_amount>0)),
@@ -2244,8 +2220,7 @@ CREATE TABLE reg_crypto_aml_resource_cancellations (
     budget_id UUID PRIMARY KEY REFERENCES reg_crypto_aml_resource_budgets(id),
     reason TEXT NOT NULL CHECK(length(reason) BETWEEN 3 AND 500),
     cancelled_by TEXT NOT NULL CHECK(cancelled_by<>''),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_resource_facts (
@@ -2263,7 +2238,6 @@ CREATE TABLE reg_crypto_aml_resource_facts (
     source_movement_id UUID UNIQUE REFERENCES reg_crypto_balance_movements(line_id),
     destination_movement_id UUID UNIQUE REFERENCES reg_crypto_balance_movements(line_id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     UNIQUE(kind,budget_id),
     FOREIGN KEY(source_wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(destination_wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
@@ -2283,7 +2257,6 @@ CREATE TABLE sys_crypto_aml_batch_policies (
  max_age_seconds INT NOT NULL CHECK(max_age_seconds BETWEEN 1 AND 2592000),
  configured_by TEXT NOT NULL CHECK(btrim(configured_by)<>''),
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
  PRIMARY KEY(merchant_id,network_id,token_id,risk_class,version),
  FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id)
 );
@@ -2303,7 +2276,6 @@ CREATE TABLE reg_crypto_aml_batches (
  request_digest TEXT NOT NULL CHECK(request_digest<>''),
  created_by TEXT NOT NULL CHECK(btrim(created_by)<>''), last_actor TEXT NOT NULL CHECK(btrim(last_actor)<>''),
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
  FOREIGN KEY(merchant_id,network_id,token_id,risk_class,policy_version) REFERENCES sys_crypto_aml_batch_policies(merchant_id,network_id,token_id,risk_class,version),
  FOREIGN KEY(collector_wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
  CHECK(intake_closes_at>opened_at),
@@ -2332,7 +2304,6 @@ CREATE TABLE reg_crypto_aml_internal_allocations (
     status TEXT NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','applied','cancelled')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     batch_id UUID REFERENCES reg_crypto_aml_batches(id),
     batch_revision BIGINT,
     batch_execution_revision BIGINT,
@@ -2351,8 +2322,7 @@ CREATE TABLE reg_crypto_aml_allocation_cancellations (
     allocation_id UUID PRIMARY KEY REFERENCES reg_crypto_aml_internal_allocations(id),
     reason TEXT NOT NULL CHECK(length(reason) BETWEEN 3 AND 500),
     cancelled_by TEXT NOT NULL CHECK(cancelled_by<>''),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_inventory_facts (
@@ -2373,7 +2343,6 @@ CREATE TABLE reg_crypto_aml_inventory_facts (
     source_movement_id UUID UNIQUE REFERENCES reg_crypto_balance_movements(line_id),
     destination_movement_id UUID NOT NULL REFERENCES reg_crypto_balance_movements(line_id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id),
     FOREIGN KEY(source_wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
     FOREIGN KEY(destination_wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
@@ -2390,7 +2359,7 @@ CREATE TABLE reg_crypto_aml_batch_events (
  event_kind TEXT NOT NULL CHECK(event_kind IN ('opened','closed','held','reserved','applied','cancelled')),
  allocation_id UUID REFERENCES reg_crypto_aml_internal_allocations(id),
  reason TEXT NOT NULL CHECK(reason<>''), recorded_by TEXT NOT NULL CHECK(btrim(recorded_by)<>''),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), 
  UNIQUE(batch_id,event_kind,allocation_id)
 );
 
@@ -2398,7 +2367,7 @@ CREATE TABLE reg_crypto_aml_batch_events (
 CREATE TABLE sys_crypto_aml_provisioning_identity (
  id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK(id), vault_namespace UUID NOT NULL,
  database_name TEXT NOT NULL CHECK(database_name<>''), enrolled_by TEXT NOT NULL CHECK(btrim(enrolled_by)<>''),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Separate control-plane queue. Ordinary wallet-pool workers cannot claim it
@@ -2414,7 +2383,6 @@ CREATE TABLE reg_crypto_aml_wallet_provisions (
  lease_expires_at TIMESTAMPTZ, next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_error TEXT NOT NULL DEFAULT '',
  wallet_id UUID UNIQUE REFERENCES cat_wallets(id), enrollment_digest TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), completed_at TIMESTAMPTZ,
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
  UNIQUE(network_id,derivation_path),
  FOREIGN KEY(network_id,derivation_path) REFERENCES sys_crypto_wallet_derivations(network_id,derivation_path),
  CHECK((status='processing' AND claim_token IS NOT NULL AND lease_expires_at IS NOT NULL AND claimed_by<>'') OR (status<>'processing' AND claim_token IS NULL AND lease_expires_at IS NULL AND claimed_by='')),
@@ -2434,7 +2402,6 @@ CREATE TABLE sys_crypto_aml_pool_policies (
  configured_by TEXT NOT NULL CHECK(btrim(configured_by)<>''),
  next_reconcile_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_reconcile_error TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     automatic_baseline BOOLEAN NOT NULL DEFAULT FALSE,
  UNIQUE NULLS NOT DISTINCT(merchant_id,network_id,wallet_role,token_id,risk_class),
  FOREIGN KEY(token_id,network_id) REFERENCES cat_tokens(id,network_id),
@@ -2448,7 +2415,6 @@ CREATE TABLE reg_crypto_aml_pool_policy_versions (
  policy_id UUID NOT NULL REFERENCES sys_crypto_aml_pool_policies(id), version BIGINT NOT NULL,
  enabled BOOLEAN NOT NULL, low_watermark INT NOT NULL, target_ready INT NOT NULL, max_total INT NOT NULL, max_provision_batch INT NOT NULL,
  configured_by TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     automatic_baseline BOOLEAN NOT NULL DEFAULT FALSE,
  PRIMARY KEY(policy_id,version)
 );
@@ -2458,7 +2424,6 @@ CREATE TABLE reg_crypto_aml_pool_intents (
  plan_id UUID NOT NULL, ordinal INT NOT NULL CHECK(ordinal BETWEEN 1 AND 50),
  next_batch_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), batch_attempts INT NOT NULL DEFAULT 0 CHECK(batch_attempts>=0), batch_error TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
  UNIQUE(policy_id,plan_id,ordinal), FOREIGN KEY(policy_id,policy_version) REFERENCES reg_crypto_aml_pool_policy_versions(policy_id,version)
 );
 CREATE INDEX idx_crypto_aml_pool_intent_due ON reg_crypto_aml_pool_intents(next_batch_attempt_at,created_at,id);
@@ -2466,14 +2431,13 @@ CREATE INDEX idx_crypto_aml_pool_intent_policy ON reg_crypto_aml_pool_intents(po
 
 CREATE TABLE reg_crypto_aml_pool_intent_cancellations (
  intent_id UUID PRIMARY KEY REFERENCES reg_crypto_aml_pool_intents(id), reason TEXT NOT NULL CHECK(length(btrim(reason)) BETWEEN 3 AND 500),
- cancelled_by TEXT NOT NULL CHECK(btrim(cancelled_by)<>''), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ cancelled_by TEXT NOT NULL CHECK(btrim(cancelled_by)<>''), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_watch_coverage (
  wallet_id UUID NOT NULL REFERENCES cat_wallets(id), token_id UUID NOT NULL REFERENCES cat_tokens(id), network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
  watcher_key TEXT NOT NULL CHECK(watcher_key<>''), lease_owner TEXT NOT NULL CHECK(lease_owner<>''), fencing_token BIGINT NOT NULL CHECK(fencing_token>0), start_height BIGINT NOT NULL CHECK(start_height>0), acknowledged_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL), PRIMARY KEY(wallet_id,token_id,watcher_key),
+ PRIMARY KEY(wallet_id,token_id,watcher_key),
  FOREIGN KEY(token_id,network_id) REFERENCES cat_tokens(id,network_id)
 );
 
@@ -2484,7 +2448,6 @@ CREATE TABLE reg_crypto_aml_preflight_jobs (
  attempts INT NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 120), next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  lease_token UUID, lease_expires_at TIMESTAMPTZ, worker_id TEXT NOT NULL DEFAULT '', error_code TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     initial_policy_version BIGINT,
     initial_scope_version BIGINT,
  UNIQUE(wallet_id,token_id), FOREIGN KEY(policy_id,policy_version) REFERENCES reg_crypto_aml_pool_policy_versions(policy_id,version),
@@ -2498,21 +2461,19 @@ CREATE INDEX idx_crypto_aml_preflight_due ON reg_crypto_aml_preflight_jobs(next_
 CREATE TABLE reg_crypto_aml_dispatch_starts (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(), authorization_id UUID NOT NULL REFERENCES reg_crypto_signing_authorizations(id),
  phase TEXT NOT NULL CHECK(phase IN ('authorize','sign','broadcast')), snapshot JSONB NOT NULL CHECK(jsonb_typeof(snapshot)='object'),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_crypto_aml_dispatch_authorization ON reg_crypto_aml_dispatch_starts(authorization_id,phase,created_at,id);
 
 CREATE TABLE reg_crypto_aml_first_dispatches (
  authorization_id UUID PRIMARY KEY REFERENCES reg_crypto_signing_authorizations(id), start_id UUID NOT NULL UNIQUE REFERENCES reg_crypto_aml_dispatch_starts(id),
- snapshot JSONB NOT NULL CHECK(jsonb_typeof(snapshot)='object'), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ snapshot JSONB NOT NULL CHECK(jsonb_typeof(snapshot)='object'), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_withdrawal_plans (
  request_id UUID PRIMARY KEY REFERENCES doc_withdrawal_requests(id), merchant_id UUID NOT NULL REFERENCES cat_merchants(id), network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id), token_id UUID NOT NULL REFERENCES cat_tokens(id),
  risk_class TEXT NOT NULL CHECK(risk_class IN ('low','medium','high','unknown')), risk_accepted BOOLEAN NOT NULL, source_count INT NOT NULL CHECK(source_count BETWEEN 1 AND 1000),
  request_digest TEXT NOT NULL CHECK(request_digest ~ '^[a-f0-9]{64}$'), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
  CHECK(risk_class NOT IN ('high','unknown') OR risk_accepted), FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id)
 );
 
@@ -2524,21 +2485,21 @@ CREATE TABLE reg_crypto_aml_withdrawal_lines (
  status TEXT NOT NULL DEFAULT 'reserved' CHECK(status IN ('reserved','held','broadcast','confirmed','failed','cancelled')),
  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), lease_token UUID, lease_expires_at TIMESTAMPTZ, error_code TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL), UNIQUE(request_id,wallet_id)
+ UNIQUE(request_id,wallet_id)
 );
 CREATE INDEX idx_crypto_aml_withdrawal_due ON reg_crypto_aml_withdrawal_lines(next_attempt_at,id) WHERE status IN ('reserved','held','broadcast');
 CREATE INDEX idx_crypto_aml_withdrawal_source ON reg_crypto_aml_withdrawal_lines(wallet_id,token_id) WHERE status IN ('reserved','held','broadcast');
 
 CREATE TABLE reg_crypto_aml_withdrawal_cancellations (
  line_id UUID PRIMARY KEY REFERENCES reg_crypto_aml_withdrawal_lines(id), reason TEXT NOT NULL CHECK(length(btrim(reason)) BETWEEN 3 AND 500), actor TEXT NOT NULL CHECK(btrim(actor)<>''),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_withdrawal_facts (
  line_id UUID PRIMARY KEY REFERENCES reg_crypto_aml_withdrawal_lines(id), wallet_id UUID NOT NULL REFERENCES cat_wallets(id), token_id UUID NOT NULL REFERENCES cat_tokens(id),
  amount NUMERIC(78,0) NOT NULL CHECK(amount>0), succeeded BOOLEAN NOT NULL, settlement_id UUID NOT NULL UNIQUE REFERENCES reg_crypto_chain_settlements(id),
  expense_movement_id UUID UNIQUE REFERENCES reg_crypto_balance_movements(line_id),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL), CONSTRAINT reg_crypto_aml_withdrawal_facts_check CHECK(
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), CONSTRAINT reg_crypto_aml_withdrawal_facts_check CHECK(
     (expense_movement_id IS NOT NULL)=succeeded)
 );
 
@@ -2546,14 +2507,14 @@ CREATE TABLE reg_crypto_aml_withdrawal_events (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(), request_id UUID NOT NULL REFERENCES reg_crypto_aml_withdrawal_plans(request_id), merchant_id UUID NOT NULL REFERENCES cat_merchants(id),
  resource_version INT NOT NULL CHECK(resource_version>0), event_type TEXT NOT NULL CHECK(event_type IN ('withdrawal.confirmed','withdrawal.failed','withdrawal.partially_completed')),
  snapshot JSONB NOT NULL CHECK(jsonb_typeof(snapshot)='object'), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL), UNIQUE(request_id,resource_version)
+ UNIQUE(request_id,resource_version)
 );
 
 CREATE TABLE sys_crypto_aml_testnet_emulators (
  account_id UUID PRIMARY KEY REFERENCES cat_integration_accounts(id), network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
  seed TEXT NOT NULL CHECK(length(seed) BETWEEN 1 AND 128), max_delay_seconds INT NOT NULL DEFAULT 10 CHECK(max_delay_seconds BETWEEN 0 AND 60),
  unknown_rate_bp INT NOT NULL DEFAULT 1000 CHECK(unknown_rate_bp BETWEEN 0 AND 10000), configured_by TEXT NOT NULL CHECK(btrim(configured_by)<>''),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_crypto_aml_testnet_network ON sys_crypto_aml_testnet_emulators(network_id);
 
@@ -2562,7 +2523,7 @@ CREATE TABLE reg_crypto_aml_testnet_bootstraps (
  id UUID PRIMARY KEY, merchant_id UUID NOT NULL REFERENCES cat_merchants(id), network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
  block_number BIGINT NOT NULL CHECK(block_number>=0), block_hash TEXT NOT NULL CHECK(block_hash<>''),
  expires_at TIMESTAMPTZ NOT NULL, actor TEXT NOT NULL CHECK(btrim(actor)<>''), request_digest TEXT NOT NULL CHECK(request_digest ~ '^[0-9a-f]{64}$'),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), 
  UNIQUE(merchant_id,network_id), CHECK(expires_at>created_at AND expires_at<=created_at+interval '365 days')
 );
 
@@ -2572,7 +2533,7 @@ CREATE TABLE reg_crypto_aml_testnet_openings (
  principal NUMERIC(78,0) NOT NULL CHECK(principal>=0), service_fee NUMERIC(78,0) NOT NULL CHECK(service_fee>=0), operating NUMERIC(78,0) NOT NULL CHECK(operating>=0),
  amount NUMERIC(78,0) GENERATED ALWAYS AS (principal+service_fee+operating) STORED,
  ledger_hash TEXT NOT NULL CHECK(ledger_hash ~ '^[0-9a-f]{64}$'),
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), 
  PRIMARY KEY(wallet_id,token_id), FOREIGN KEY(wallet_id,network_id,merchant_id) REFERENCES cat_wallets(id,network_id,custody_merchant_id),
  FOREIGN KEY(merchant_id,network_id,token_id) REFERENCES sys_crypto_aml_routing_scopes(merchant_id,network_id,token_id)
 );
@@ -2581,8 +2542,7 @@ CREATE INDEX idx_crypto_aml_testnet_opening_bootstrap ON reg_crypto_aml_testnet_
 CREATE TABLE reg_crypto_aml_authorization_renewals (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(), authorization_id UUID NOT NULL UNIQUE REFERENCES reg_crypto_signing_authorizations(id),
  expires_at TIMESTAMPTZ NOT NULL, reason TEXT NOT NULL CHECK(length(reason) BETWEEN 3 AND 500), authorized_by TEXT NOT NULL CHECK(length(btrim(authorized_by)) BETWEEN 1 AND 100),
- authorization_jws TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL)
+ authorization_jws TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE reg_crypto_aml_preflight_attempts (
@@ -2590,7 +2550,6 @@ CREATE TABLE reg_crypto_aml_preflight_attempts (
  lease_token UUID PRIMARY KEY, basis JSONB NOT NULL CHECK(jsonb_typeof(basis)='object'),
  worker_id TEXT NOT NULL CHECK(btrim(worker_id)<>''),
  claimed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), lease_expires_at TIMESTAMPTZ NOT NULL,
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
  UNIQUE(job_id,lease_token)
 );
 
@@ -2600,7 +2559,7 @@ CREATE TABLE reg_crypto_aml_preflight_observations (
  block_number BIGINT NOT NULL CHECK(block_number>=0), block_hash TEXT NOT NULL CHECK(block_hash ~ '^(0x)?[a-f0-9]{64}$'),
  chain_amount NUMERIC(78,0) NOT NULL CHECK(chain_amount>=0), proof JSONB NOT NULL CHECK(jsonb_typeof(proof)='object'),
  observed_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL), UNIQUE(job_id,lease_token),
+ UNIQUE(job_id,lease_token),
     CONSTRAINT fk_crypto_preflight_observation_attempt
  FOREIGN KEY(job_id,lease_token) REFERENCES reg_crypto_aml_preflight_attempts(job_id,lease_token)
 );

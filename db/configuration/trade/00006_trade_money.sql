@@ -12,7 +12,6 @@ CREATE TABLE cat_cash_desks (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -20,7 +19,6 @@ COMMENT ON TABLE cat_cash_desks IS 'Кассы';
 CREATE INDEX idx_cat_cash_desks_owner ON cat_cash_desks (owner_id);
 CREATE UNIQUE INDEX idx_cat_cash_desks_code ON cat_cash_desks (owner_id, code) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_cash_desks_keyset ON cat_cash_desks (name,id);
-CREATE TRIGGER trg_cat_cash_desks_soft_delete BEFORE UPDATE OF deletion_mark ON cat_cash_desks FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_cash_desks_updated_at BEFORE UPDATE ON cat_cash_desks FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE doc_cash_receipts (
@@ -42,15 +40,13 @@ CREATE TABLE doc_cash_receipts (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_cash_receipts IS 'Приходный кассовый ордер';
 CREATE UNIQUE INDEX idx_doc_cash_receipts_number ON doc_cash_receipts (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_cash_receipts_keyset ON doc_cash_receipts (date,id);
-CREATE TRIGGER trg_doc_cash_receipts_soft_delete BEFORE UPDATE OF deletion_mark ON doc_cash_receipts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_cash_receipts_updated_at BEFORE UPDATE ON doc_cash_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE doc_cash_payments (
@@ -72,15 +68,13 @@ CREATE TABLE doc_cash_payments (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_cash_payments IS 'Расходный кассовый ордер';
 CREATE UNIQUE INDEX idx_doc_cash_payments_number ON doc_cash_payments (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_cash_payments_keyset ON doc_cash_payments (date,id);
-CREATE TRIGGER trg_doc_cash_payments_soft_delete BEFORE UPDATE OF deletion_mark ON doc_cash_payments FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_cash_payments_updated_at BEFORE UPDATE ON doc_cash_payments FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE cat_bank_accounts (
@@ -98,7 +92,6 @@ CREATE TABLE cat_bank_accounts (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -107,7 +100,6 @@ CREATE INDEX idx_cat_bank_accounts_owner ON cat_bank_accounts (owner_id);
 CREATE UNIQUE INDEX idx_cat_bank_accounts_code ON cat_bank_accounts (owner_id, code) WHERE deletion_mark = FALSE;
 CREATE UNIQUE INDEX ux_cat_bank_accounts_owner_bic_number ON cat_bank_accounts (owner_id, COALESCE(bic, ''), account_number) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_bank_accounts_keyset ON cat_bank_accounts (name,id);
-CREATE TRIGGER trg_cat_bank_accounts_soft_delete BEFORE UPDATE OF deletion_mark ON cat_bank_accounts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_bank_accounts_updated_at BEFORE UPDATE ON cat_bank_accounts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Money (Деньги): where it is is a cash desk or a bank account, so the place
@@ -171,15 +163,13 @@ CREATE TABLE doc_bank_receipts (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_bank_receipts IS 'Поступление на счёт';
 CREATE UNIQUE INDEX idx_doc_bank_receipts_number ON doc_bank_receipts (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_bank_receipts_keyset ON doc_bank_receipts (date,id);
-CREATE TRIGGER trg_doc_bank_receipts_soft_delete BEFORE UPDATE OF deletion_mark ON doc_bank_receipts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_bank_receipts_updated_at BEFORE UPDATE ON doc_bank_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE doc_bank_payments (
@@ -201,15 +191,13 @@ CREATE TABLE doc_bank_payments (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_bank_payments IS 'Списание со счёта';
 CREATE UNIQUE INDEX idx_doc_bank_payments_number ON doc_bank_payments (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_bank_payments_keyset ON doc_bank_payments (date,id);
-CREATE TRIGGER trg_doc_bank_payments_soft_delete BEFORE UPDATE OF deletion_mark ON doc_bank_payments FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_bank_payments_updated_at BEFORE UPDATE ON doc_bank_payments FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- +goose StatementEnd

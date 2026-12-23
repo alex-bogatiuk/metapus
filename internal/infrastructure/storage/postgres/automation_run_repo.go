@@ -34,12 +34,12 @@ func (r *AutomationRunRepo) EnqueueDue(ctx context.Context, rule automations.Rul
 		}
 		var previous string
 		var next, disabledAt *time.Time
-		if err := q.QueryRow(txCtx, `SELECT expression,next_run_at,_deleted_at
+		if err := q.QueryRow(txCtx, `SELECT expression,next_run_at,removed_at
  FROM sys_automation_schedules WHERE rule_id=$1 FOR UPDATE`, rule.ID).Scan(&previous, &next, &disabledAt); err != nil {
 			return err
 		}
 		if previous != expression || disabledAt != nil {
-			_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET expression=$2,next_run_at=$3,_deleted_at=NULL,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, expression, initial)
+			_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET expression=$2,next_run_at=$3,removed_at=NULL,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, expression, initial)
 			return err
 		}
 		if next == nil || next.After(now) {
@@ -85,8 +85,8 @@ func (r *AutomationRunRepo) Claim(ctx context.Context, limit int) ([]automations
  AND (NOT r.is_active OR r.deletion_mark OR r.trigger_type<>'scheduled' OR r.event_type<>j.expression)`); err != nil {
 		return nil, err
 	}
-	if _, err := q.Exec(ctx, `UPDATE sys_automation_schedules s SET _deleted_at=clock_timestamp()
- FROM sys_automation_rules r WHERE s.rule_id=r.id AND s._deleted_at IS NULL
+	if _, err := q.Exec(ctx, `UPDATE sys_automation_schedules s SET removed_at=clock_timestamp()
+ FROM sys_automation_rules r WHERE s.rule_id=r.id AND s.removed_at IS NULL
  AND (NOT r.is_active OR r.deletion_mark OR r.trigger_type<>'scheduled')`); err != nil {
 		return nil, err
 	}

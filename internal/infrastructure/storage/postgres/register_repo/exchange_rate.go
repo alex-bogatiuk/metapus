@@ -37,7 +37,7 @@ func (r *ExchangeRateRepo) LoadConfiguration(ctx context.Context) (er.Configurat
 	var cfg er.Configuration
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var base []byte
-	if err := q.QueryRow(ctx, `SELECT `+_currencyJSON+` FROM cat_currencies c WHERE c.iso_code='USD' AND NOT c.deletion_mark AND c._deleted_at IS NULL AND NOT c.is_folder ORDER BY c.id LIMIT 1`).Scan(&base); err != nil {
+	if err := q.QueryRow(ctx, `SELECT `+_currencyJSON+` FROM cat_currencies c WHERE c.iso_code='USD' AND NOT c.deletion_mark AND NOT c.is_folder ORDER BY c.id LIMIT 1`).Scan(&base); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return cfg, apperror.NewBusinessRule("RATE_BASE_CURRENCY_MISSING", "В справочнике отсутствует USD")
 		}
@@ -48,7 +48,7 @@ func (r *ExchangeRateRepo) LoadConfiguration(ctx context.Context) (er.Configurat
 	}
 	var source []byte
 	err := q.QueryRow(ctx, `SELECT s.version, CASE WHEN rs.id IS NULL THEN NULL ELSE `+_sourceJSON+` END,
- COALESCE(rs.is_active AND NOT rs.deletion_mark AND rs._deleted_at IS NULL AND NOT rs.is_folder AND rs.source_type='coingecko',false),COALESCE(rs.version,0),COALESCE(rs.rate_limit_rpm,1),rs.integration_pool_id
+ COALESCE(rs.is_active AND NOT rs.deletion_mark AND NOT rs.is_folder AND rs.source_type='coingecko',false),COALESCE(rs.version,0),COALESCE(rs.rate_limit_rpm,1),rs.integration_pool_id
  FROM sys_settings s LEFT JOIN cat_rate_sources rs ON rs.id::text=s.exchange_rates->>'sourceId' WHERE s.singleton`).Scan(&cfg.SettingsVersion, &source, &cfg.SourceActive, &cfg.SourceVersion, &cfg.RateLimitRPM, &cfg.IntegrationPoolID)
 	if err != nil {
 		return cfg, fmt.Errorf("load rate configuration: %w", err)
@@ -66,7 +66,7 @@ const _candidateSelect = `SELECT ` + _currencyJSON + `,
  CASE WHEN r.id IS NULL THEN NULL ELSE ` + _quoteJSON + ` END
  FROM cat_currencies c CROSS JOIN cat_currencies b
  LEFT JOIN cat_rate_sources rs ON rs.id=$2
- LEFT JOIN reg_rate_source_mappings m ON m.currency_id=c.id AND m.base_currency_id=b.id AND m.rate_source_id=rs.id AND m._deleted_at IS NULL
+ LEFT JOIN reg_rate_source_mappings m ON m.currency_id=c.id AND m.base_currency_id=b.id AND m.rate_source_id=rs.id
  LEFT JOIN LATERAL (SELECT * FROM reg_exchange_rates e WHERE e.currency_id=c.id AND e.base_currency_id=b.id AND e.rate_source_id=rs.id AND e.provider_updated_at<=$3 ORDER BY e.provider_updated_at DESC,e.version DESC LIMIT 1) r ON true
  WHERE b.id=$1 `
 
@@ -103,7 +103,7 @@ func sourceID(cfg er.Configuration) id.ID {
 	return cfg.Source.ID
 }
 func (r *ExchangeRateRepo) Candidates(ctx context.Context, cfg er.Configuration, ids []id.ID, at time.Time) ([]er.Candidate, error) {
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, _candidateSelect+` AND c.id=ANY($4) AND NOT c.deletion_mark AND c._deleted_at IS NULL AND NOT c.is_folder`, cfg.BaseCurrency.ID, sourceID(cfg), at, ids)
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, _candidateSelect+` AND c.id=ANY($4) AND NOT c.deletion_mark AND NOT c.is_folder`, cfg.BaseCurrency.ID, sourceID(cfg), at, ids)
 	if err != nil {
 		return nil, fmt.Errorf("query rate candidates: %w", err)
 	}
@@ -119,7 +119,7 @@ const _statusSQL = `CASE WHEN c.id=b.id THEN 'identity'
 
 func (r *ExchangeRateRepo) Current(ctx context.Context, cfg er.Configuration, f er.CurrentFilter, at time.Time) ([]er.Candidate, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, _candidateSelect+`
- AND NOT c.deletion_mark AND c._deleted_at IS NULL AND NOT c.is_folder
+ AND NOT c.deletion_mark AND NOT c.is_folder
  AND ($5::uuid IS NULL OR c.id=$5) AND ($6='' OR (`+_statusSQL+`)=$6)
  AND ($7='' OR (COALESCE(c.iso_code,c.code),c.id)>($7,$8::uuid))
  ORDER BY COALESCE(c.iso_code,c.code),c.id LIMIT $9`, cfg.BaseCurrency.ID, sourceID(cfg), at, cfg.SourceActive, f.CurrencyID, string(f.Status), f.AfterCode, f.AfterID, f.Limit)

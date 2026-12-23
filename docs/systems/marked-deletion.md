@@ -63,7 +63,7 @@
 
 ## 4. Чтение помеченных объектов
 
-Триггер CDC заполняет `_deleted_at` при установке пометки, а авторизованное чтение по умолчанию скрывает такие строки. Обработка и «Найти ссылки» читают через `ReadIDsWithDeletionMarked` / `ResolveRefsWithDeletionMarked`. Флаг `readaccess.Query.IncludeDeletionMarked` снимает только фильтр мягкого удаления, RBAC, RLS, FLS и CEL продолжают действовать.
+Авторизованное чтение по умолчанию скрывает строки с `deletion_mark`. Обработка и «Найти ссылки» читают через `ReadIDsWithDeletionMarked` / `ResolveRefsWithDeletionMarked`. Флаг `readaccess.Query.IncludeDeletionMarked` снимает только этот фильтр, RBAC, RLS, FLS и CEL продолжают действовать.
 
 ## 5. API
 

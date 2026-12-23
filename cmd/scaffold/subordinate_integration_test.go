@@ -164,11 +164,10 @@ func newSubordinateFixture(t *testing.T, reverseReference bool) *subordinateFixt
 			CREATE TABLE %[1]s (
 				id UUID PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
 				version INT NOT NULL DEFAULT 1, attributes JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-				updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), _deleted_at TIMESTAMPTZ,
+				updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), 
 				is_folder BOOLEAN NOT NULL DEFAULT FALSE, parent_id UUID %[2]s
 			);
 			CREATE UNIQUE INDEX uq_%[1]s_code ON %[1]s (%[3]s) WHERE NOT deletion_mark;
-			CREATE TRIGGER cdc_mark BEFORE UPDATE OF deletion_mark ON %[1]s FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 		`, def.Table, columns, index))
 		require.NoError(t, err)
 		if def.Owner != "" {

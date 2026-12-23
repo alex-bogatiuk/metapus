@@ -31,7 +31,7 @@ func (r *MerchantCryptoQueryRepo) ResolveTokenContext(ctx context.Context, code 
 		SELECT t.id,n.id,n.code,t.decimal_places,n.confirmations_needed,n.finality_mode,COALESCE(p.enabled,FALSE),
 		       EXISTS(SELECT 1 FROM reg_crypto_network_holds h WHERE h.network_id=n.id AND h.status='open')
 		FROM cat_tokens t JOIN cat_blockchain_networks n ON n.id=t.network_id
-		LEFT JOIN sys_crypto_network_policies p ON p.network_id=n.id AND p._deleted_at IS NULL
+		LEFT JOIN sys_crypto_network_policies p ON p.network_id=n.id
 		WHERE t.code=$1 AND t.deletion_mark=FALSE AND t.is_active=TRUE
 		  AND n.deletion_mark=FALSE AND n.is_active=TRUE LIMIT 1
 	`, code).Scan(&value.TokenID, &value.NetworkID, &value.NetworkCode, &value.DecimalPlaces, &value.RequiredConfirmations, &value.FinalityMode, &value.Enabled, &value.Held)
@@ -50,9 +50,9 @@ func (r *MerchantCryptoQueryRepo) ListMerchantCurrencies(ctx context.Context) ([
 		       )) AS accepts_payments
 		FROM cat_tokens t
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
-		LEFT JOIN sys_crypto_network_policies p ON p.network_id = n.id AND p._deleted_at IS NULL
-		WHERE t.deletion_mark = FALSE AND t.is_active = TRUE AND t._deleted_at IS NULL
-		  AND n.deletion_mark = FALSE AND n.is_active = TRUE AND n._deleted_at IS NULL
+		LEFT JOIN sys_crypto_network_policies p ON p.network_id = n.id
+		WHERE t.deletion_mark = FALSE AND t.is_active = TRUE
+		  AND n.deletion_mark = FALSE AND n.is_active = TRUE
 		ORDER BY t.code ASC
 	`)
 	if err != nil {
@@ -114,7 +114,7 @@ func (r *MerchantCryptoQueryRepo) ListMerchantInvoicePaymentsByInvoices(ctx cont
 		       status, canonicality, finality_status, posted, confirmations, required_confs,
 		       source_nonce, source_address, replacement_tx_hash, detected_at, confirmed_at, updated_at
 		FROM doc_crypto_payments
-		WHERE invoice_id = ANY($1) AND deletion_mark = FALSE AND _deleted_at IS NULL
+		WHERE invoice_id = ANY($1) AND deletion_mark = FALSE
 		ORDER BY detected_at ASC, id ASC
 	`, invoiceIDs)
 	if err != nil {
@@ -150,7 +150,7 @@ func (r *MerchantCryptoQueryRepo) ListMerchantInvoicePaymentsByInvoices(ctx cont
 }
 
 func (r *MerchantCryptoQueryRepo) ListMerchantInvoices(ctx context.Context, filter cryptoapp.MerchantInvoiceListFilter) ([]cryptoapp.MerchantInvoiceRecord, error) {
-	where := `ci.merchant_id = $1 AND ci.deletion_mark = FALSE AND ci._deleted_at IS NULL`
+	where := `ci.merchant_id = $1 AND ci.deletion_mark = FALSE`
 	args := make([]any, 0, 12)
 	args = append(args, filter.MerchantID)
 	nextArg := func(v any) string {

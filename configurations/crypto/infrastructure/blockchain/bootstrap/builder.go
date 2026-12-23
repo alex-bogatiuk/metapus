@@ -77,7 +77,7 @@ func (b *Builder) Build(ctx context.Context, networks []crypto.NetworkRef, deriv
 		var maxFee types.RawAmount
 		if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 			SELECT rpc_failure_threshold,rpc_open_seconds,per_transaction_max_fee_minor
-			FROM sys_crypto_network_policies WHERE network_id=$1 AND _deleted_at IS NULL
+			FROM sys_crypto_network_policies WHERE network_id=$1
 		`, network.ID).Scan(&failureThreshold, &openSeconds, &maxFee); err != nil {
 			buildErrors = append(buildErrors, fmt.Errorf("load RPC policy for %s: %w", network.Code, err))
 			continue

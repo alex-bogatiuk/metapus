@@ -145,8 +145,7 @@ func newRegisterImportFixture(t *testing.T) *registerImportFixture {
 			id UUID PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, organization_id UUID NOT NULL,
 			deletion_mark BOOLEAN NOT NULL DEFAULT FALSE, is_folder BOOLEAN NOT NULL DEFAULT FALSE, parent_id UUID,
 			version INT NOT NULL DEFAULT 1, attributes JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), _deleted_at TIMESTAMPTZ);
-			CREATE TRIGGER cdc_mark BEFORE UPDATE OF deletion_mark ON cat_sub_suppliers FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();`)
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT now());`)
 		for _, register := range factories.InformationRegisters() {
 			ddl := migration.InformationDDL(register.Schema())
 			if register == f.fk {

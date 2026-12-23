@@ -24,8 +24,7 @@ func (r *DashboardRepo) GetPendingAmounts(ctx context.Context, merchantIDs []id.
 		FROM doc_crypto_payments p
 		WHERE p.merchant_id = ANY($1)
 		  AND p.status IN ('detected','confirming','confirmed')
-		  AND p.canonicality = 'canonical' AND p.posted = FALSE
-		  AND p._deleted_at IS NULL AND p.deletion_mark = FALSE
+		  AND p.canonicality = 'canonical' AND p.posted = FALSE AND p.deletion_mark = FALSE
 		GROUP BY p.token_id
 	`
 
@@ -58,7 +57,7 @@ func (r *DashboardRepo) GetAvailableTokens(ctx context.Context, merchantIDs []id
 		FROM doc_crypto_invoices i
 		JOIN cat_tokens t ON t.id = i.token_id
 		LEFT JOIN cat_blockchain_networks n ON n.id = t.network_id
-		WHERE i.merchant_id = ANY($1) AND i._deleted_at IS NULL
+		WHERE i.merchant_id = ANY($1) AND NOT i.deletion_mark
 		UNION
 		SELECT t.id::text, t.symbol, COALESCE(n.name, '') AS network, t.decimal_places
 		FROM cat_tokens t

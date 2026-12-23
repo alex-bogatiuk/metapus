@@ -19,7 +19,7 @@ func AccountKeyNames(ctx context.Context, accountIDs []id.ID) ([]integrations.Ac
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT id,name,credentials_enc FROM cat_integration_accounts WHERE id=ANY($1) AND NOT deletion_mark AND _deleted_at IS NULL`, accountIDs)
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT id,name,credentials_enc FROM cat_integration_accounts WHERE id=ANY($1) AND NOT deletion_mark`, accountIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load pool account keys: %w", err)
 	}
@@ -111,7 +111,7 @@ func AccountKeysOf(account *integrations.Account) (integrations.AccountKeys, err
 // stays in the platform; a deleted account has none.
 func AccountCredentials(ctx context.Context, accountID id.ID) (integrations.Credentials, error) {
 	var sealed []byte
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT credentials_enc FROM cat_integration_accounts WHERE id=$1 AND _deleted_at IS NULL`, accountID).Scan(&sealed)
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT credentials_enc FROM cat_integration_accounts WHERE id=$1 AND NOT deletion_mark`, accountID).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return integrations.Credentials{}, apperror.NewNotFound("integration_account", accountID.String())
 	}

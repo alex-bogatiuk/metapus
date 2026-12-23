@@ -27,8 +27,8 @@ func SQLConstraints(ctx context.Context, s *readaccess.Service, key, alias strin
 		dimensions[dimension] = alias + "." + column
 	}
 	conditions := squirrel.And(ApplyConditions(security.GetDataScope(ctx), d.Key, dimensions))
-	if d.SoftDelete {
-		conditions = append(conditions, squirrel.Eq{alias + "._deleted_at": nil})
+	if d.HasDeletionMark {
+		conditions = append(conditions, squirrel.Eq{alias + ".deletion_mark": false})
 	}
 	rules := security.GetApplicableRules(ctx, d.Key, "read")
 	if len(rules) == 0 {

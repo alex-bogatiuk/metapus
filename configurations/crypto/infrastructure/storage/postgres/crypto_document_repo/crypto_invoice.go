@@ -196,7 +196,7 @@ func (r *CryptoInvoiceRepo) ReleaseInvoiceWallet(ctx context.Context, invoiceID 
 		    leased_for_id=NULL,leased_until=NULL,
 		    cooldown_until=NOW()+make_interval(secs=>COALESCE((
 		      SELECT p.address_reuse_cooldown_seconds FROM sys_crypto_wallet_pool_policies p
-		      WHERE p.network_id=w.network_id AND p._deleted_at IS NULL
+		      WHERE p.network_id=w.network_id
 		    ),0)),version=w.version+1,updated_at=NOW()
 		WHERE w.leased_for_id=$2
 	`, wallet.WalletStatusFree, invoiceID, closeReason); err != nil {
@@ -207,7 +207,7 @@ func (r *CryptoInvoiceRepo) ReleaseInvoiceWallet(ctx context.Context, invoiceID 
 		SET closed_at=NOW(),cooldown_until=COALESCE(w.cooldown_until,NOW()),
 		    close_reason=$2,version=a.version+1
 		FROM cat_wallets w
-		WHERE a.invoice_id=$1 AND a.wallet_id=w.id AND a.closed_at IS NULL AND a._deleted_at IS NULL
+		WHERE a.invoice_id=$1 AND a.wallet_id=w.id AND a.closed_at IS NULL
 	`, invoiceID, closeReason); err != nil {
 		return fmt.Errorf("close invoice wallet allocation: %w", err)
 	}
@@ -228,7 +228,7 @@ func (r *CryptoInvoiceRepo) CleanupOrphanedExpiredLeases(ctx context.Context) er
 		SET status=$3,leased_for_id=NULL,leased_until=NULL,
 		    cooldown_until=NOW()+make_interval(secs=>COALESCE((
 		      SELECT p.address_reuse_cooldown_seconds FROM sys_crypto_wallet_pool_policies p
-		      WHERE p.network_id=w.network_id AND p._deleted_at IS NULL
+		      WHERE p.network_id=w.network_id
 		    ),0)),version=w.version+1,updated_at=NOW()
 		FROM candidates c WHERE w.id=c.id
 	`, wallet.WalletStatusLeased, wallet.AllocationModeTransient, wallet.WalletStatusFree); err != nil {
@@ -239,7 +239,7 @@ func (r *CryptoInvoiceRepo) CleanupOrphanedExpiredLeases(ctx context.Context) er
 		SET closed_at=NOW(),cooldown_until=COALESCE(w.cooldown_until,NOW()),
 		    close_reason='orphaned_lease',version=a.version+1
 		FROM cat_wallets w
-		WHERE a.wallet_id=w.id AND a.closed_at IS NULL AND a._deleted_at IS NULL
+		WHERE a.wallet_id=w.id AND a.closed_at IS NULL
 		  AND w.allocation_mode=$1
 		  AND NOT EXISTS(SELECT 1 FROM doc_crypto_invoices i WHERE i.id=a.invoice_id)
 	`, wallet.AllocationModeTransient); err != nil {

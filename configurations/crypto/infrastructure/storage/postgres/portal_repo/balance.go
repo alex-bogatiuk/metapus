@@ -30,8 +30,7 @@ func (r *DashboardRepo) GetMerchantBalances(ctx context.Context, merchantIDs []i
             UNION ALL
             SELECT DISTINCT p.merchant_id,p.token_id,0::numeric FROM doc_crypto_payments p
             WHERE p.merchant_id=ANY($1) AND p.status IN ('detected','confirming','confirmed')
-              AND p.canonicality='canonical' AND p.posted=FALSE
-              AND p._deleted_at IS NULL AND p.deletion_mark=FALSE
+              AND p.canonicality='canonical' AND p.posted=FALSE AND p.deletion_mark=FALSE
               AND NOT EXISTS (SELECT 1 FROM reg_crypto_merchant_balance_balances b WHERE b.merchant_id=p.merchant_id AND b.token_id=p.token_id)
         ) b
 		JOIN cat_tokens t ON t.id = b.token_id

@@ -31,7 +31,7 @@ func (r *OutboundRepo) ClaimApprovedTreasuryWithdrawals(ctx context.Context, lim
 			WHERE (status IN ('approved','signing') OR (status='held' AND EXISTS(
                     SELECT 1 FROM reg_crypto_signing_authorizations a WHERE a.basis_type='TreasuryWithdrawal' AND a.basis_id=doc_treasury_withdrawals.id AND a.signed_envelope IS NOT NULL)))
 			  AND tx_hash = ''
-			  AND _deleted_at IS NULL
+			  AND NOT deletion_mark
 			ORDER BY COALESCE(approved_at, updated_at), id
 			FOR UPDATE SKIP LOCKED
 			LIMIT $1
@@ -478,7 +478,7 @@ func (r *OutboundRepo) MarkTreasuryHeld(ctx context.Context, withdrawalID id.ID,
 		    version = version + 1
 		WHERE id = $1
 		  AND status IN ('approved','signing','held')
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, withdrawalID, statusFailedReason(errors.New(reason)))
 	if err != nil {
 		return fmt.Errorf("mark treasury held: %w", err)
@@ -501,7 +501,7 @@ func (r *OutboundRepo) MarkTreasuryFailed(ctx context.Context, withdrawalID id.I
 		    version = version + 1
 		WHERE id = $1
 		  AND status IN ('approved','signing')
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, withdrawalID, reason)
 	if err != nil {
 		return fmt.Errorf("mark treasury failed: %w", err)
@@ -525,7 +525,7 @@ func (r *OutboundRepo) RequeueTreasuryWithdrawal(ctx context.Context, withdrawal
 		WHERE id = $1
 		  AND status = 'signing'
 		  AND tx_hash = ''
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, withdrawalID, reason)
 	if err != nil {
 		return fmt.Errorf("requeue treasury withdrawal: %w", err)
@@ -554,7 +554,7 @@ func (r *OutboundRepo) ListBroadcastTreasuryWithdrawals(ctx context.Context, lim
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
 		WHERE tw.status = 'broadcast'
 		  AND tw.tx_hash <> ''
-		  AND tw._deleted_at IS NULL
+		  AND NOT tw.deletion_mark
 		ORDER BY tw.updated_at ASC
 		LIMIT $1
 	`, limit)
@@ -585,7 +585,7 @@ func (r *OutboundRepo) MarkTreasuryConfirmed(ctx context.Context, withdrawalID i
 		    version = version + 1
 		WHERE id = $1
 		  AND status = 'broadcast'
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, withdrawalID)
 	if err != nil {
 		return fmt.Errorf("confirm treasury withdrawal: %w", err)

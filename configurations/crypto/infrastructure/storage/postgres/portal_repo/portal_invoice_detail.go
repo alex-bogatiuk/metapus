@@ -53,7 +53,7 @@ func (r *DashboardRepo) getInvoiceDetailSnapshot(ctx context.Context, invoiceID 
 		LEFT JOIN cat_wallets w ON w.id = i.wallet_id
 		WHERE i.id = $1
 			AND i.merchant_id = ANY($2)
-			AND i._deleted_at IS NULL`
+			AND NOT i.deletion_mark`
 
 	var item portalapp.PortalInvoiceDetailResponse
 	var iid, merchantID, tokenID id.ID
@@ -139,7 +139,7 @@ func (r *DashboardRepo) getInvoiceTimeline(ctx context.Context, invoiceID id.ID)
 		SELECT pe.id, pe.payment_id, pe.event_type, pe.from_status, pe.to_status, pe.metadata, pe.created_at
 		FROM reg_crypto_payment_events pe
 		JOIN doc_crypto_payments p ON p.id = pe.payment_id
-		WHERE p.invoice_id = $1 AND p._deleted_at IS NULL
+		WHERE p.invoice_id = $1 AND NOT p.deletion_mark
 		ORDER BY pe.created_at ASC, pe.id ASC`
 
 	rows, err := q.Query(ctx, sqlQuery, invoiceID)
@@ -257,7 +257,7 @@ func (r *DashboardRepo) ListWithdrawals(ctx context.Context, activeMerchantID *i
 	q := querier(ctx)
 
 	// ── Build WHERE clause ──
-	where := `w.merchant_id = ANY($1) AND w._deleted_at IS NULL`
+	where := `w.merchant_id = ANY($1) AND NOT w.deletion_mark`
 	args := []any{ids}
 	argIdx := 2
 

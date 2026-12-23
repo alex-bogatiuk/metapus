@@ -21,9 +21,9 @@ import (
 type Reader struct{ settlement_parties_repo.Reader }
 
 func (Reader) ActiveAccount(ctx context.Context, account id.ID, bank bool) (*payments.Identity, error) {
-	query := "SELECT owner_id,currency_id FROM cat_cash_desks WHERE id=$1 AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE"
+	query := "SELECT owner_id,currency_id FROM cat_cash_desks WHERE id=$1 AND NOT deletion_mark FOR SHARE"
 	if bank {
-		query = "SELECT owner_id,currency_id FROM cat_bank_accounts WHERE id=$1 AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE"
+		query = "SELECT owner_id,currency_id FROM cat_bank_accounts WHERE id=$1 AND NOT deletion_mark FOR SHARE"
 	}
 	var a payments.Identity
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, query, account).Scan(&a.Owner, &a.Currency)

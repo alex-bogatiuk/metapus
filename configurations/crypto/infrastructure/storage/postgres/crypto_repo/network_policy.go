@@ -41,7 +41,7 @@ const networkPolicyStateSelect = `
 		WHERE network_id=n.id AND token_standard='native' AND is_active=TRUE AND deletion_mark=FALSE
 		ORDER BY created_at,id LIMIT 1
 	) native ON TRUE
-	JOIN sys_crypto_network_policies p ON p.network_id=n.id AND p._deleted_at IS NULL
+	JOIN sys_crypto_network_policies p ON p.network_id=n.id
 	LEFT JOIN sys_crypto_external_resource_policies tr ON tr.network_id=n.id
 	LEFT JOIN sys_crypto_network_runtime_status rs ON rs.network_id=n.id
 	WHERE n.deletion_mark=FALSE`
@@ -216,7 +216,7 @@ func (r *NetworkPolicyRepo) UpdateNetworkPolicy(ctx context.Context, policy cryp
 			daily_jit_funding_budget_minor=$6,min_fee_wallet_balance_minor=$7,min_source_wallet_residual_minor=$8,
 			jit_funding_max_amount_minor=$9,retry_delay_seconds=$10,rpc_failure_threshold=$11,rpc_open_seconds=$12,
 			version=version+1,updated_by=$13
-		WHERE network_id=$1 AND version=$14 AND _deleted_at IS NULL
+		WHERE network_id=$1 AND version=$14
 	`, policy.NetworkID, policy.Enabled, policy.PerTransactionMaxFee, policy.DailyNetworkFeeBudget, policy.FeeFunding.Mode,
 		policy.FeeFunding.DailyBudget, policy.FeeFunding.MinFeeWalletBalance, policy.FeeFunding.MinSourceWalletResidual, policy.FeeFunding.MaxFundingAmount,
 		int(policy.RetryDelay.Seconds()), policy.RPCFailureThreshold, int(policy.RPCOpenDuration.Seconds()),

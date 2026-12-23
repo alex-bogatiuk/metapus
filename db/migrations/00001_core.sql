@@ -54,19 +54,6 @@ BEGIN
 END;
 $func$ LANGUAGE plpgsql;
 
--- CDC: set _deleted_at timestamp when deletion_mark toggled
-CREATE OR REPLACE FUNCTION soft_delete_with_timestamp()
-RETURNS TRIGGER AS $func$
-BEGIN
-    IF NEW.deletion_mark = TRUE AND OLD.deletion_mark = FALSE THEN
-        NEW._deleted_at = NOW();
-    ELSIF NEW.deletion_mark = FALSE AND OLD.deletion_mark = TRUE THEN
-        NEW._deleted_at = NULL;
-    END IF;
-    RETURN NEW;
-END;
-$func$ LANGUAGE plpgsql;
-
 -- Scope, operation, key and request fingerprint are durable command identity.
 -- They must survive result archival as a tombstone and can never be rewritten.
 CREATE OR REPLACE FUNCTION fn_sys_idempotency_guard() RETURNS TRIGGER AS $$
@@ -258,7 +245,6 @@ DROP TABLE sys_outbox;
 DROP TABLE sys_sequences;
 DROP FUNCTION fn_sys_event_log_append_only();
 DROP FUNCTION fn_sys_idempotency_guard();
-DROP FUNCTION soft_delete_with_timestamp();
 DROP FUNCTION update_updated_at_column();
 DROP FUNCTION gen_random_uuid_v7();
 DROP TYPE idempotency_status;

@@ -25,7 +25,6 @@ type Definition struct {
 	RequiredRoles          []string
 	Dimensions             map[string]string
 	Fields                 []Field
-	SoftDelete             bool
 	HasDeletionMark        bool
 	HasFolder              bool
 	// MovementSources maps movement column keys to the source document
@@ -56,9 +55,8 @@ type Query struct {
 	Search          string
 	SearchColumns   []string
 	Scope           *security.DataScope
-	// IncludeDeletionMarked also returns rows hidden by the soft-delete
-	// filter. Setting a deletion mark fills _deleted_at, so ordinary reads
-	// never see marked objects; tools that work on them (the deletion plan,
+	// IncludeDeletionMarked also returns the objects marked for deletion.
+	// Ordinary reads never see them; tools that work on them (the deletion plan,
 	// "Найти ссылки") opt in. Every other constraint still applies.
 	IncludeDeletionMarked bool
 }

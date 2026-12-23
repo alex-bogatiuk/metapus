@@ -9,7 +9,7 @@
 
 | Тип | Поля и назначение |
 |---|---|
-| `BaseEntity` | `ID`, `DeletionMark`, `Version`, `Attributes`, встроенные `CDCFields` |
+| `BaseEntity` | `ID`, `DeletionMark`, `Version`, `Attributes` |
 | `BaseCatalog` | Встраивает `BaseEntity`; не добавляет code/name или audit timestamps |
 | `Catalog` | Встраивает `BaseCatalog`, добавляет `Code`, `Name`, `ParentID`, `IsFolder` |
 | `BaseDocument` | Встраивает `BaseEntity`, добавляет `CreatedAt`, `UpdatedAt`, `CreatedBy`, `UpdatedBy` |

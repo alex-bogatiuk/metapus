@@ -340,7 +340,7 @@ func (r *MerchantWebhookRepo) claimDueJobs(ctx context.Context, eventID string, 
       SELECT 1 FROM sys_merchant_events me
       JOIN doc_crypto_invoices ci ON ci.id=me.invoice_id
       JOIN cat_tokens t ON t.id=ci.token_id
-      LEFT JOIN sys_crypto_network_policies np ON np.network_id=t.network_id AND np._deleted_at IS NULL
+      LEFT JOIN sys_crypto_network_policies np ON np.network_id=t.network_id
       WHERE me.event_id=j.event_id AND (np.network_id IS NULL OR np.enabled=FALSE OR EXISTS (
        SELECT 1 FROM reg_crypto_network_holds h WHERE h.network_id=t.network_id AND h.status='open'))
      ))
@@ -357,7 +357,7 @@ func (r *MerchantWebhookRepo) claimDueJobs(ctx context.Context, eventID string, 
      SELECT 1 FROM sys_merchant_events me
      JOIN doc_crypto_invoices ci ON ci.id=me.invoice_id
      JOIN cat_tokens t ON t.id=ci.token_id
-     LEFT JOIN sys_crypto_network_policies np ON np.network_id=t.network_id AND np._deleted_at IS NULL
+     LEFT JOIN sys_crypto_network_policies np ON np.network_id=t.network_id
      WHERE me.event_id=j.event_id AND (np.network_id IS NULL OR np.enabled=FALSE OR EXISTS (
       SELECT 1 FROM reg_crypto_network_holds h WHERE h.network_id=t.network_id AND h.status='open'))
     )

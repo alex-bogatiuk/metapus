@@ -111,16 +111,14 @@ CREATE TABLE doc_month_closings (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_month_closings IS 'Закрытие месяца: себестоимость продаж организации за месяц по средней в валюте учёта';
 CREATE UNIQUE INDEX idx_doc_month_closings_number ON doc_month_closings (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_month_closings_keyset ON doc_month_closings (date,id);
 CREATE INDEX idx_doc_month_closings_organization ON doc_month_closings (organization_id);
-CREATE TRIGGER trg_doc_month_closings_soft_delete BEFORE UPDATE OF deletion_mark ON doc_month_closings FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_month_closings_updated_at BEFORE UPDATE ON doc_month_closings FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 -- +goose StatementEnd
 

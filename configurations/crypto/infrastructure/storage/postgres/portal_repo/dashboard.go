@@ -76,13 +76,11 @@ func (r *DashboardRepo) GetCurrencies(ctx context.Context, activeMerchantID *id.
 			ON i.token_id = t.id
 			AND i.merchant_id = ANY($1)
 			AND i.status IN ('confirmed','completed')
-			AND i._deleted_at IS NULL
+			AND NOT i.deletion_mark
 		WHERE t.is_active = TRUE
 			AND t.deletion_mark = FALSE
-			AND t._deleted_at IS NULL
 			AND n.is_active = TRUE
 			AND n.deletion_mark = FALSE
-			AND n._deleted_at IS NULL
 		GROUP BY t.id, t.symbol, t.network_id, n.name, t.decimal_places
 		ORDER BY cnt DESC, t.symbol, n.name`
 
@@ -134,8 +132,7 @@ func (r *DashboardRepo) GetChart(ctx context.Context, period string, activeMerch
 		LEFT JOIN cat_blockchain_networks n ON n.id = t.network_id
 		WHERE p.merchant_id = ANY($1)
 			AND p.status IN ('confirmed', 'settled')
-			AND p.canonicality = 'canonical' AND p.posted = TRUE
-			AND p._deleted_at IS NULL AND p.deletion_mark = FALSE
+			AND p.canonicality = 'canonical' AND p.posted = TRUE AND p.deletion_mark = FALSE
 			AND COALESCE(p.confirmed_at, p.date) >=
 				((NOW() AT TIME ZONE 'UTC')::date - ($2::int - 1))::timestamp AT TIME ZONE 'UTC'
 			AND COALESCE(p.confirmed_at, p.date) <
@@ -181,7 +178,7 @@ func (r *DashboardRepo) ListMerchants(ctx context.Context) ([]portalapp.PortalMe
 		SELECT id, name, code
 		FROM cat_merchants
 		WHERE id = ANY($1)
-			AND _deleted_at IS NULL
+			AND NOT deletion_mark
 		ORDER BY name`
 
 	rows, err := q.Query(ctx, sql, scope.MerchantIDs)
@@ -222,7 +219,7 @@ func (r *DashboardRepo) ListInvoices(ctx context.Context, activeMerchantID *id.I
 	q := querier(ctx)
 
 	// ── Build WHERE clause dynamically ──
-	where := `i.merchant_id = ANY($1) AND i._deleted_at IS NULL`
+	where := `i.merchant_id = ANY($1) AND NOT i.deletion_mark`
 	args := []any{ids}
 	argIdx := 2
 

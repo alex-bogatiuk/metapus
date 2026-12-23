@@ -32,13 +32,13 @@ func (r *AMLRepository) ReadMerchantRiskBalance(ctx context.Context, merchantID 
  UNION SELECT token_id FROM sys_crypto_aml_routing_scopes WHERE merchant_id=$1 AND enabled
  UNION SELECT token_id FROM doc_withdrawal_requests WHERE merchant_id=$1 AND status<>'confirmed'
  UNION SELECT token_id FROM doc_crypto_payments WHERE merchant_id=$1 AND NOT posted AND canonicality='canonical'
-   AND status IN ('detected','confirming','confirmed') AND _deleted_at IS NULL AND NOT deletion_mark
+   AND status IN ('detected','confirming','confirmed') AND NOT deletion_mark
  ), financial AS (
  SELECT token_id,SUM(CASE WHEN record_type='receipt' THEN amount ELSE -amount END) amount
  FROM reg_crypto_merchant_balance_movements WHERE merchant_id=$1 GROUP BY token_id
  ), pending AS (
  SELECT token_id,SUM(amount) amount FROM doc_crypto_payments WHERE merchant_id=$1 AND NOT posted AND canonicality='canonical'
- AND status IN ('detected','confirming','confirmed') AND _deleted_at IS NULL AND NOT deletion_mark GROUP BY token_id
+ AND status IN ('detected','confirming','confirmed') AND NOT deletion_mark GROUP BY token_id
  ) SELECT t.id,t.network_id,t.symbol,n.name,t.decimal_places,COALESCE(scope.enabled,FALSE),COALESCE(scope.version,0),
  COALESCE(financial.amount,0),COALESCE(b.amount,0)=COALESCE(financial.amount,0),COALESCE(pending.amount,0),
  EXISTS(SELECT 1 FROM reg_crypto_wallet_risk_states state JOIN cat_wallets w ON w.id=state.wallet_id AND w.custody_merchant_id=$1

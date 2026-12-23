@@ -22,7 +22,7 @@ func (Reader) DefaultOrganizations(ctx context.Context) ([]id.ID, error) {
 	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	rows, err := querier.Query(ctx, `
 		SELECT id FROM cat_organizations
-		WHERE is_default AND NOT deletion_mark AND _deleted_at IS NULL
+		WHERE is_default AND NOT deletion_mark
 		ORDER BY id LIMIT 2 FOR SHARE
 	`)
 	if err != nil {
@@ -40,7 +40,7 @@ func (Reader) HasActiveOrganization(ctx context.Context, organization id.ID) (bo
 	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var selected id.ID
 	err := querier.QueryRow(ctx, `
-		SELECT id FROM cat_organizations WHERE id = $1 AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE
+		SELECT id FROM cat_organizations WHERE id = $1 AND NOT deletion_mark FOR SHARE
 	`, organization).Scan(&selected)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -57,7 +57,7 @@ func (Reader) ActiveContract(ctx context.Context, contractID id.ID) (*settlement
 	var contract settlement_parties.Contract
 	err := querier.QueryRow(ctx, `
 		SELECT counterparty_id, currency_id, type FROM cat_contracts
-		WHERE id = $1 AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE
+		WHERE id = $1 AND NOT deletion_mark FOR SHARE
 	`, contractID).Scan(&contract.CounterpartyID, &contract.CurrencyID, &contract.Kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

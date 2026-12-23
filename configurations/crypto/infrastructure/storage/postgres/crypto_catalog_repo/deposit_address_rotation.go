@@ -47,7 +47,7 @@ func (r *WalletRepo) RotatePersistentAddress(ctx context.Context, command wallet
 	var networkID id.ID
 	var customerID string
 	err = q.QueryRow(ctx, `SELECT network_id,customer_id FROM cat_wallets
- WHERE id=$1 AND merchant_id=$2 AND allocation_mode='persistent' AND NOT deletion_mark AND _deleted_at IS NULL`, command.WalletID, command.MerchantID).Scan(&networkID, &customerID)
+ WHERE id=$1 AND merchant_id=$2 AND allocation_mode='persistent' AND NOT deletion_mark`, command.WalletID, command.MerchantID).Scan(&networkID, &customerID)
 	if pgxscan.NotFound(err) {
 		return nil, apperror.NewNotFound("deposit_address", command.WalletID)
 	}
@@ -66,7 +66,7 @@ func (r *WalletRepo) RotatePersistentAddress(ctx context.Context, command wallet
 	var retiredAt *time.Time
 	err = q.QueryRow(ctx, `SELECT address,status,deposit_retired_at FROM cat_wallets
  WHERE id=$1 AND merchant_id=$2 AND network_id=$3 AND customer_id=$4 AND allocation_mode='persistent'
- AND is_active AND NOT deletion_mark AND _deleted_at IS NULL FOR UPDATE`,
+ AND is_active AND NOT deletion_mark FOR UPDATE`,
 		command.WalletID, command.MerchantID, networkID, customerID).Scan(&oldAddress, &status, &retiredAt)
 	if pgxscan.NotFound(err) {
 		return nil, apperror.NewNotFound("deposit_address", command.WalletID)
@@ -83,8 +83,8 @@ func (r *WalletRepo) RotatePersistentAddress(ctx context.Context, command wallet
 	var used, pending bool
 	err = q.QueryRow(ctx, `SELECT
  EXISTS(SELECT 1 FROM doc_crypto_payments p WHERE p.wallet_id=$1 AND p.merchant_id=$2
-   AND p.canonicality='canonical' AND p.status IN ('confirmed','settled') AND p._deleted_at IS NULL),
- EXISTS(SELECT 1 FROM doc_crypto_payments p WHERE p.wallet_id=$1 AND p.status IN ('detected','confirming') AND p._deleted_at IS NULL)
+   AND p.canonicality='canonical' AND p.status IN ('confirmed','settled') AND NOT p.deletion_mark),
+ EXISTS(SELECT 1 FROM doc_crypto_payments p WHERE p.wallet_id=$1 AND p.status IN ('detected','confirming') AND NOT p.deletion_mark)
  OR EXISTS(SELECT 1 FROM reg_crypto_sweep_attempts a WHERE a.wallet_id=$1 AND a.status IN ('claimed','resource_ready','signing','broadcast','held'))`,
 		command.WalletID, command.MerchantID).Scan(&used, &pending)
 	if err != nil {
@@ -143,7 +143,7 @@ func (r *WalletRepo) RotatePersistentAddress(ctx context.Context, command wallet
 		Version: revision, CreatedAt: now,
 	}
 	if err := q.QueryRow(ctx, `SELECT n.code,n.name,COALESCE(ARRAY_AGG(DISTINCT t.symbol ORDER BY t.symbol) FILTER(WHERE t.id IS NOT NULL),ARRAY[]::TEXT[])
- FROM cat_blockchain_networks n LEFT JOIN cat_tokens t ON t.network_id=n.id AND t.is_active AND NOT t.deletion_mark AND t._deleted_at IS NULL
+ FROM cat_blockchain_networks n LEFT JOIN cat_tokens t ON t.network_id=n.id AND t.is_active AND NOT t.deletion_mark
  WHERE n.id=$1 AND n.is_active AND NOT n.deletion_mark GROUP BY n.id,n.code,n.name`, networkID).Scan(&rotation.NetworkCode, &rotation.NetworkName, &rotation.Tokens); err != nil {
 		return nil, fmt.Errorf("snapshot rotated address network: %w", err)
 	}

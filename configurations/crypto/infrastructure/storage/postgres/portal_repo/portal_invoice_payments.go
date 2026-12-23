@@ -55,7 +55,7 @@ func (r *DashboardRepo) loadInvoicePayments(ctx context.Context, invoiceIDs []id
 				FROM doc_withdrawal_requests r WHERE r.basis_type='CryptoPayment' AND r.basis_id=p.id
 			) x
 		) refunds
-		WHERE p.invoice_id = ANY($1) AND p._deleted_at IS NULL AND p.deletion_mark = FALSE
+		WHERE p.invoice_id = ANY($1) AND p.deletion_mark = FALSE
 		ORDER BY p.created_at ASC, p.id ASC`
 	rows, err := querier(ctx).Query(ctx, query, invoiceIDs)
 	if err != nil {

@@ -86,8 +86,7 @@ CREATE TABLE sys_automation_accounts (
     deletion_mark     BOOLEAN       NOT NULL DEFAULT FALSE,
     version           INT           NOT NULL DEFAULT 1,
     created_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at       TIMESTAMPTZ
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp()
 );
 CREATE INDEX idx_sys_auto_accounts_type
     ON sys_automation_accounts(account_type, status);
@@ -102,7 +101,7 @@ CREATE TABLE cat_integration_accounts (
     code VARCHAR(50) NOT NULL, name VARCHAR(255) NOT NULL,
     parent_id UUID, is_folder BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT is_folder),
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE, version INT NOT NULL DEFAULT 1,
-    attributes JSONB NOT NULL DEFAULT '{}', _deleted_at TIMESTAMPTZ,
+    attributes JSONB NOT NULL DEFAULT '{}', 
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     provider TEXT NOT NULL CHECK(provider ~ '^[a-z][a-z0-9_]{0,63}$'),
@@ -131,7 +130,7 @@ CREATE TABLE cat_integration_pools (
     code VARCHAR(50) NOT NULL, name VARCHAR(255) NOT NULL,
     parent_id UUID, is_folder BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT is_folder),
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE, version INT NOT NULL DEFAULT 1,
-    attributes JSONB NOT NULL DEFAULT '{}', _deleted_at TIMESTAMPTZ,
+    attributes JSONB NOT NULL DEFAULT '{}', 
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     provider TEXT NOT NULL CHECK(provider ~ '^[a-z][a-z0-9_]{0,63}$'), is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -213,7 +212,6 @@ CREATE TABLE sys_automation_rules (
     version            INT           NOT NULL DEFAULT 1,
     created_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
     updated_at         TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at        TIMESTAMPTZ,
     webhook_token_hash BYTEA,
     webhook_token_issued_at TIMESTAMPTZ,
     CHECK ((webhook_token_hash IS NULL) = (webhook_token_issued_at IS NULL)),
@@ -241,7 +239,7 @@ CREATE TABLE sys_automation_schedules (
  -- NULL: the period of the rule is over.
  next_run_at TIMESTAMPTZ,
  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
- _deleted_at TIMESTAMPTZ
+ removed_at TIMESTAMPTZ
 );
 
 CREATE TABLE sys_automation_runs (
@@ -258,7 +256,6 @@ CREATE TABLE sys_automation_runs (
  last_error TEXT NOT NULL DEFAULT '',
  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
- _deleted_at TIMESTAMPTZ,
  UNIQUE(rule_id,scheduled_for)
 );
 CREATE UNIQUE INDEX uq_automation_runs_processing_rule ON sys_automation_runs(rule_id) WHERE status='processing';
@@ -287,8 +284,7 @@ CREATE TABLE sys_automation_channels (
     deletion_mark     BOOLEAN       NOT NULL DEFAULT FALSE,
     version           INT           NOT NULL DEFAULT 1,
     created_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at       TIMESTAMPTZ
+    updated_at        TIMESTAMPTZ   NOT NULL DEFAULT statement_timestamp()
 );
 CREATE INDEX idx_sys_auto_channels_account
     ON sys_automation_channels(account_id);
@@ -312,8 +308,7 @@ CREATE TABLE sys_notifications (
     deletion_mark BOOLEAN NOT NULL DEFAULT false,
     
     created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
-    _deleted_at TIMESTAMPTZ
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp()
 );
 CREATE INDEX idx_sys_notifications_user_unread ON sys_notifications(user_id) WHERE is_read = false AND deletion_mark = false;
 CREATE INDEX idx_sys_notifications_created_at_desc ON sys_notifications(created_at DESC);
@@ -413,7 +408,6 @@ CREATE TABLE sys_report_variants (
     
     -- CDC 
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
-    _deleted_at TIMESTAMPTZ,
     version INT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -434,7 +428,6 @@ CREATE TABLE sys_list_views (
 
     -- CDC
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
-    _deleted_at TIMESTAMPTZ,
     version INT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -523,8 +516,6 @@ CREATE TABLE cat_rate_sources (
     version       INT         NOT NULL DEFAULT 1,
     attributes    JSONB       DEFAULT '{}',
 
-    _deleted_at TIMESTAMPTZ,
-
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
@@ -554,7 +545,6 @@ CREATE TABLE reg_rate_source_mappings (
     version INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    _deleted_at TIMESTAMPTZ,
     PRIMARY KEY (currency_id, base_currency_id, rate_source_id),
     CHECK (currency_id <> base_currency_id)
 );
@@ -573,7 +563,6 @@ CREATE TABLE reg_exchange_rates (
     version INT NOT NULL CHECK (version > 0),
     mapping_version INT NOT NULL CHECK (mapping_version > 0),
     feed_attempt_id UUID NOT NULL,
-    _deleted_at TIMESTAMPTZ,
     CHECK (provider_updated_at <= received_at),
     UNIQUE (currency_id, base_currency_id, rate_source_id, provider_updated_at, version),
     UNIQUE (feed_attempt_id, currency_id, base_currency_id, rate_source_id)
@@ -598,13 +587,8 @@ CREATE TABLE sys_rate_feed_state (
     repeated INT NOT NULL DEFAULT 0,
     rejected INT NOT NULL DEFAULT 0,
     problems JSONB NOT NULL DEFAULT '[]',
-    _deleted_at TIMESTAMPTZ,
     PRIMARY KEY (rate_source_id, base_currency_id)
 );
-
-CREATE TRIGGER trg_cat_rate_sources_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_rate_sources
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_cat_rate_sources_updated_at
     BEFORE UPDATE ON cat_rate_sources
@@ -619,43 +603,22 @@ CREATE TRIGGER trg_sys_automation_accounts_modtime
     BEFORE UPDATE ON sys_automation_accounts
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER soft_delete_sys_automation_accounts
-    BEFORE UPDATE ON sys_automation_accounts
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_cat_integration_accounts_modtime BEFORE UPDATE ON cat_integration_accounts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_cat_integration_accounts_delete BEFORE UPDATE OF deletion_mark ON cat_integration_accounts FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_cat_integration_pools_modtime BEFORE UPDATE ON cat_integration_pools FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_cat_integration_pools_delete BEFORE UPDATE OF deletion_mark ON cat_integration_pools FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_sys_automation_rules_modtime
     BEFORE UPDATE ON sys_automation_rules
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER soft_delete_sys_automation_rules
-    BEFORE UPDATE ON sys_automation_rules
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_sys_automation_channels_modtime
     BEFORE UPDATE ON sys_automation_channels
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER soft_delete_sys_automation_channels
-    BEFORE UPDATE ON sys_automation_channels
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER update_sys_notifications_modtime
     BEFORE UPDATE ON sys_notifications
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER soft_delete_sys_notifications
-    BEFORE UPDATE ON sys_notifications
-    FOR EACH ROW
-    EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_sys_report_variants_modtime
     BEFORE UPDATE ON sys_report_variants
@@ -664,22 +627,12 @@ CREATE TRIGGER trg_sys_report_variants_modtime
 
 -- Triggers for CDC
 
-CREATE TRIGGER trg_sys_report_variants_soft_delete
-    BEFORE UPDATE ON sys_report_variants
-    FOR EACH ROW
-    EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_sys_list_views_modtime
     BEFORE UPDATE ON sys_list_views
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
 
 -- Triggers for CDC
-
-CREATE TRIGGER trg_sys_list_views_soft_delete
-    BEFORE UPDATE ON sys_list_views
-    FOR EACH ROW
-    EXECUTE FUNCTION soft_delete_with_timestamp();
 
 -- ---- Seed data ----
 -- Seed the single row with defaults

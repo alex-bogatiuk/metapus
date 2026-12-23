@@ -36,7 +36,7 @@ func (r *OutboundRepo) ClaimApprovedWithdrawals(ctx context.Context, limit int) 
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
 		WHERE wr.token_id = t.id
 		  AND wr.status IN ('approved','signing')
-		  AND wr._deleted_at IS NULL
+		  AND NOT wr.deletion_mark
 		  AND EXISTS (
 		      SELECT 1
 		      FROM cat_wallets w
@@ -60,7 +60,7 @@ func (r *OutboundRepo) ClaimApprovedWithdrawals(ctx context.Context, limit int) 
 			WHERE (wr.status IN ('approved','signing') OR
 			       (wr.status='held' AND EXISTS (SELECT 1 FROM reg_crypto_signing_authorizations a WHERE a.basis_type='WithdrawalRequest' AND a.basis_id=wr.id AND a.signed_envelope IS NOT NULL)))
 			  AND (wr.status = 'approved' OR wr.updated_at < $2)
-			  AND wr._deleted_at IS NULL
+			  AND NOT wr.deletion_mark
               AND NOT EXISTS(SELECT 1 FROM reg_crypto_aml_withdrawal_plans aml_plan WHERE aml_plan.request_id=wr.id)
 			  AND (EXISTS (SELECT 1 FROM reg_crypto_signing_authorizations a WHERE a.basis_type='WithdrawalRequest' AND a.basis_id=wr.id AND a.signed_envelope IS NOT NULL) OR NOT EXISTS (
 			      SELECT 1
@@ -182,7 +182,7 @@ func (r *OutboundRepo) EnsureWithdrawalExecutionDocument(
 		if err := q.QueryRow(txCtx, `
 			SELECT withdrawal_id
 			FROM doc_withdrawal_requests
-			WHERE id=$1 AND status IN ('approved','signing','broadcast') AND _deleted_at IS NULL
+			WHERE id=$1 AND status IN ('approved','signing','broadcast') AND NOT deletion_mark
 			FOR UPDATE
 		`, requestID).Scan(&existingID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -531,7 +531,7 @@ func (r *OutboundRepo) LinkWithdrawalBroadcast(ctx context.Context, requestID, w
 		WHERE id = $1
 		  AND status IN ('signing','broadcast','held')
 		  AND withdrawal_id = $2
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, requestID, withdrawalID)
 	if err != nil {
 		return fmt.Errorf("link withdrawal broadcast: %w", err)
@@ -555,7 +555,7 @@ func (r *OutboundRepo) MarkWithdrawalFailed(ctx context.Context, requestID id.ID
 		    version = version + 1
 		WHERE id = $1
 		  AND status IN ('approved','signing')
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, requestID, reason)
 	if err != nil {
 		return fmt.Errorf("mark withdrawal failed: %w", err)
@@ -581,7 +581,7 @@ func (r *OutboundRepo) RequeueWithdrawalRequest(ctx context.Context, requestID i
 		WHERE id = $1
 		  AND status = 'signing'
 		  AND withdrawal_id IS NULL
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, requestID, reason)
 	if err != nil {
 		return fmt.Errorf("requeue withdrawal request: %w", err)
@@ -607,7 +607,7 @@ func (r *OutboundRepo) MarkWithdrawalHeld(ctx context.Context, requestID id.ID, 
 		    version = version + 1
 		WHERE id = $1
 		  AND status IN ('approved','signing')
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, requestID, reason)
 	if err != nil {
 		return fmt.Errorf("mark withdrawal held: %w", err)
@@ -639,7 +639,7 @@ func (r *OutboundRepo) ListBroadcastWithdrawals(ctx context.Context, limit int) 
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
 		WHERE wr.status = 'broadcast'
 		  AND cw.status = 'broadcast'
-		  AND wr._deleted_at IS NULL
+		  AND NOT wr.deletion_mark
 		  AND cw.deletion_mark = FALSE
 		  AND cw.tx_hash <> ''
 		ORDER BY wr.updated_at ASC
@@ -685,7 +685,7 @@ func (r *OutboundRepo) MarkWithdrawalConfirmed(ctx context.Context, requestID, w
 			    version = version + 1
 			WHERE id = $1
 			  AND status = 'broadcast'
-			  AND _deleted_at IS NULL
+			  AND NOT deletion_mark
 		`, requestID); err != nil {
 			return fmt.Errorf("confirm withdrawal request: %w", err)
 		}

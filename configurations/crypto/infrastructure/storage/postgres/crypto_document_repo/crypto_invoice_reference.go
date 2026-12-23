@@ -19,7 +19,7 @@ var _ crypto_invoice.ReferenceRepository = (*CryptoInvoiceRepo)(nil)
 
 func (r *CryptoInvoiceRepo) GetMerchantInvoiceForUpdate(ctx context.Context, merchantID, invoiceID id.ID) (*crypto_invoice.CryptoInvoice, error) {
 	q := r.Builder().Select(r.SelectColumns()...).From(crypto_invoice.Definition.Table).
-		Where(squirrel.Eq{"id": invoiceID, "merchant_id": merchantID, "_deleted_at": nil, "deletion_mark": false}).
+		Where(squirrel.Eq{"id": invoiceID, "merchant_id": merchantID, "deletion_mark": false}).
 		Suffix("FOR UPDATE")
 	sql, args, err := q.ToSql()
 	if err != nil {
@@ -43,14 +43,14 @@ func (r *CryptoInvoiceRepo) IsPersistentTopUp(ctx context.Context, merchantID, i
 		SELECT EXISTS (
 			SELECT 1 FROM doc_crypto_invoices i
 			JOIN cat_wallets w ON w.id=i.wallet_id
-			WHERE i.id=$1 AND i.merchant_id=$2 AND i._deleted_at IS NULL AND i.deletion_mark=FALSE
+			WHERE i.id=$1 AND i.merchant_id=$2 AND i.deletion_mark=FALSE
 			  AND i.invoice_kind='top_up' AND i.creation_source='system'
 			  AND w.allocation_mode='persistent'
 			  AND w.merchant_id=i.merchant_id
 			  AND EXISTS (
 				SELECT 1 FROM doc_crypto_payments p
 				WHERE p.invoice_id=i.id AND p.merchant_id=i.merchant_id
-				  AND p.wallet_id=i.wallet_id AND p._deleted_at IS NULL
+				  AND p.wallet_id=i.wallet_id AND NOT p.deletion_mark
 				  AND p.token_id=i.token_id AND p.network_id=w.network_id
 			  )
 		)`, invoiceID, merchantID).Scan(&topUp)
@@ -64,7 +64,7 @@ func (r *CryptoInvoiceRepo) UpdateMerchantReference(ctx context.Context, in cryp
 	q := r.Builder().Update(crypto_invoice.Definition.Table).
 		Set("order_id", in.OrderID).Set("external_id", in.ExternalID).
 		Set("version", squirrel.Expr("version + 1")).Set("updated_at", squirrel.Expr("NOW()")).
-		Where(squirrel.Eq{"id": in.InvoiceID, "merchant_id": in.MerchantID, "version": in.Version, "_deleted_at": nil, "deletion_mark": false}).
+		Where(squirrel.Eq{"id": in.InvoiceID, "merchant_id": in.MerchantID, "version": in.Version, "deletion_mark": false}).
 		Suffix("RETURNING version, updated_at")
 	if in.Metadata != nil {
 		q = q.Set("metadata", in.Metadata)

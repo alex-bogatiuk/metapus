@@ -95,11 +95,12 @@ func TestPlatformMigrationsDoNotNameConfigurationTables(t *testing.T) {
 	}
 }
 
-var _removedColumnPattern = regexp.MustCompile(`(?i)\b_txid\b`)
+var _removedColumnPattern = regexp.MustCompile(`(?i)\b(?:_txid|_deleted_at)\b`)
 
-// TestMigrationsDoNotBringBackRemovedColumns: _txid cost every UPDATE a trigger
-// and nothing read it. An exchange of changes selects its column together with
-// the query that reads it. The scaffold's template is checked with the
+// TestMigrationsDoNotBringBackRemovedColumns: nothing read _txid, and
+// _deleted_at repeated deletion_mark or was never written. An exchange of
+// changes selects its column together with the query that reads it. The
+// scaffold's template is checked with the
 // migrations it starts.
 func TestMigrationsDoNotBringBackRemovedColumns(t *testing.T) {
 	t.Parallel()

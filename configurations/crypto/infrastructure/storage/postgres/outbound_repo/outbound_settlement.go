@@ -164,7 +164,7 @@ func (r *OutboundRepo) claimTreasurySettlements(ctx context.Context, workerID st
 			WHERE tw.tx_hash <> '' AND tw.status IN ($4,$5,$6)
 			  AND tw.settlement_status IN ($7,$8,$9)
 			  AND (tw.settlement_lease_expires_at IS NULL OR tw.settlement_lease_expires_at < NOW())
-			  AND tw._deleted_at IS NULL
+			  AND NOT tw.deletion_mark
 			ORDER BY COALESCE(tw.settlement_checked_at,tw.updated_at),tw.id
 			FOR UPDATE SKIP LOCKED LIMIT $1
 		), claimed AS (

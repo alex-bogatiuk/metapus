@@ -34,7 +34,7 @@ func (r *DashboardRepo) ListWhitelistedAddresses(ctx context.Context, merchantID
 		       wa.address, wa.label, wa.created_at
 		FROM reg_withdrawal_addresses wa
 		LEFT JOIN cat_blockchain_networks n ON n.id = wa.network_id
-		WHERE wa.merchant_id = $1 AND wa._deleted_at IS NULL
+		WHERE wa.merchant_id = $1 AND wa.removed_at IS NULL
 		ORDER BY wa.created_at DESC
 	`
 
@@ -99,8 +99,8 @@ func (r *DashboardRepo) RemoveWithdrawalAddress(ctx context.Context, merchantID 
 
 	tag, err := q.Exec(ctx, `
 		UPDATE reg_withdrawal_addresses
-		SET _deleted_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND merchant_id = $2 AND _deleted_at IS NULL
+		SET removed_at = NOW(), updated_at = NOW()
+		WHERE id = $1 AND merchant_id = $2 AND removed_at IS NULL
 	`, addressID, merchantID)
 	if err != nil {
 		return fmt.Errorf("remove withdrawal address: %w", err)
@@ -138,7 +138,7 @@ const refundablePaymentQuery = `SELECT p.id,p.invoice_id,COALESCE(i.number,''),p
    WHERE r.basis_type='CryptoPayment' AND r.basis_id=p.id),0)
  FROM doc_crypto_payments p LEFT JOIN doc_crypto_invoices i ON i.id=p.invoice_id
  WHERE p.id=$2 AND p.merchant_id=$1 AND p.posted AND p.canonicality='canonical' AND p.status IN ('confirmed','settled')
-   AND NOT p.deletion_mark AND p._deleted_at IS NULL`
+   AND NOT p.deletion_mark`
 
 // GetRefundablePayment reads what is left to refund of a merchant's payment.
 func (r *DashboardRepo) GetRefundablePayment(ctx context.Context, merchantID, paymentID id.ID) (cryptoapp.RefundablePayment, error) {
@@ -191,7 +191,7 @@ func (r *DashboardRepo) MarkWithdrawalRequestApprovedByPolicy(ctx context.Contex
 		    updated_at = NOW()
 		WHERE id = $1
 		  AND status = 'pending_signature'
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, requestID)
 	if err != nil {
 		return fmt.Errorf("policy approve withdrawal request: %w", err)
@@ -215,7 +215,7 @@ func (r *DashboardRepo) ListWithdrawalRequests(ctx context.Context, merchantIDs 
 		FROM doc_withdrawal_requests wr
 		JOIN cat_tokens t ON t.id = wr.token_id
 		LEFT JOIN cat_blockchain_networks n ON n.id = t.network_id
-		WHERE wr.merchant_id = ANY($1) AND wr._deleted_at IS NULL
+		WHERE wr.merchant_id = ANY($1) AND NOT wr.deletion_mark
 		ORDER BY wr.created_at DESC
 		LIMIT 200
 	`
@@ -284,7 +284,7 @@ func (r *DashboardRepo) ListAdminWithdrawalRequests(ctx context.Context, status 
 		JOIN cat_merchants m ON m.id = wr.merchant_id
 		JOIN cat_tokens t ON t.id = wr.token_id
 		LEFT JOIN cat_blockchain_networks n ON n.id = t.network_id
-		WHERE wr._deleted_at IS NULL
+		WHERE NOT wr.deletion_mark
 		  AND (
 		    $1 = 'all'
 		    OR ($1 = 'active' AND wr.status NOT IN ('confirmed','rejected','failed'))
@@ -340,7 +340,7 @@ func (r *DashboardRepo) GetAdminWithdrawalRequest(ctx context.Context, requestID
 		JOIN cat_merchants m ON m.id = wr.merchant_id
 		JOIN cat_tokens t ON t.id = wr.token_id
 		LEFT JOIN cat_blockchain_networks n ON n.id = t.network_id
-		WHERE wr.id = $1 AND wr._deleted_at IS NULL
+		WHERE wr.id = $1 AND NOT wr.deletion_mark
 	`
 
 	item, err := scanAdminWithdrawalRequestDetail(q.QueryRow(ctx, sqlQuery, requestID))
@@ -450,7 +450,7 @@ func (r *DashboardRepo) ApproveWithdrawalRequest(ctx context.Context, requestID 
 		    version = version + 1
 		WHERE id = $1
 		  AND status = 'pending_approval'
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 	`, requestID, approvedBy)
 	if err != nil {
 		return fmt.Errorf("approve withdrawal request: %w", err)
@@ -469,7 +469,7 @@ func (r *DashboardRepo) LockWithdrawalRequestForApproval(ctx context.Context, re
 	err := querier(ctx).QueryRow(ctx, `
 		SELECT status
 		FROM doc_withdrawal_requests
-		WHERE id = $1 AND _deleted_at IS NULL
+		WHERE id = $1 AND NOT deletion_mark
 		FOR UPDATE
 	`, requestID).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -506,7 +506,7 @@ func (r *DashboardRepo) LockWithdrawalRequestForAdminRejection(ctx context.Conte
 	var status withdrawal_request.Status
 	err := querier(ctx).QueryRow(ctx, `
 		SELECT id, posted_version, status FROM doc_withdrawal_requests
-		WHERE id = $1 AND _deleted_at IS NULL FOR UPDATE
+		WHERE id = $1 AND NOT deletion_mark FOR UPDATE
 	`, requestID).Scan(&docID, &postedVersion, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return id.ID{}, 0, "", apperror.NewNotFound("withdrawal request", requestID.String())
@@ -522,7 +522,7 @@ func (r *DashboardRepo) RejectAdminWithdrawalRequest(ctx context.Context, reques
 		UPDATE doc_withdrawal_requests
 		SET status = 'rejected', rejection_reason = $3, updated_by = $2,
 		    updated_at = NOW(), version = version + 1
-		WHERE id = $1 AND status IN ('pending_signature','pending_approval') AND _deleted_at IS NULL
+		WHERE id = $1 AND status IN ('pending_signature','pending_approval') AND NOT deletion_mark
 	`, requestID, actorID, reason)
 	if err != nil {
 		return fmt.Errorf("reject admin withdrawal request: %w", err)
@@ -544,7 +544,7 @@ func (r *DashboardRepo) GetWhitelistedAddress(ctx context.Context, merchantID id
 		       wa.address, wa.label, wa.created_at
 		FROM reg_withdrawal_addresses wa
 		LEFT JOIN cat_blockchain_networks n ON n.id = wa.network_id
-		WHERE wa.id = $1 AND wa.merchant_id = $2 AND wa._deleted_at IS NULL
+		WHERE wa.id = $1 AND wa.merchant_id = $2 AND wa.removed_at IS NULL
 	`, addressID, merchantID).Scan(
 		&item.ID, &item.NetworkID, &item.Network,
 		&item.Address, &item.Label,
@@ -565,7 +565,7 @@ func (r *DashboardRepo) GetWithdrawalAddressContext(ctx context.Context, merchan
 	err := q.QueryRow(ctx, `
 		SELECT network_id, address
 		FROM reg_withdrawal_addresses
-		WHERE id = $1 AND merchant_id = $2 AND _deleted_at IS NULL
+		WHERE id = $1 AND merchant_id = $2 AND removed_at IS NULL
 	`, addressID, merchantID).Scan(&result.NetworkID, &result.Address)
 	if err != nil {
 		return result, fmt.Errorf("get withdrawal address context: %w", err)
@@ -601,7 +601,7 @@ func (r *DashboardRepo) GetWithdrawalRequestForStorno(
 	err = q.QueryRow(ctx, `
 		SELECT id, posted_version, status
 		FROM doc_withdrawal_requests
-		WHERE id = $1 AND merchant_id = ANY($2) AND _deleted_at IS NULL
+		WHERE id = $1 AND merchant_id = ANY($2) AND NOT deletion_mark
 		FOR UPDATE
 	`, requestID, merchantIDs).Scan(&docID, &postedVersion, &status)
 	if err != nil {
@@ -622,7 +622,7 @@ func (r *DashboardRepo) LockWithdrawalRequestForRejection(
 	err = q.QueryRow(ctx, `
 		SELECT id, posted_version, status
 		FROM doc_withdrawal_requests
-		WHERE id = $1 AND merchant_id = $2 AND _deleted_at IS NULL
+		WHERE id = $1 AND merchant_id = $2 AND NOT deletion_mark
 		FOR UPDATE
 	`, requestID, merchantID).Scan(&docID, &postedVersion, &status)
 	if err != nil {

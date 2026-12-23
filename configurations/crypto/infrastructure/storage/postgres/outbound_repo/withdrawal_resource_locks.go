@@ -31,7 +31,7 @@ func prepareWithdrawalResources(ctx context.Context, request id.ID) (withdrawalR
 		return b, err
 	}
 	err := tm.GetQuerier(ctx).QueryRow(ctx, `SELECT r.merchant_id,t.network_id,r.token_id,r.amount,r.withdrawal_id
-		FROM doc_withdrawal_requests r JOIN cat_tokens t ON t.id=r.token_id WHERE r.id=$1 AND r._deleted_at IS NULL`, request).
+		FROM doc_withdrawal_requests r JOIN cat_tokens t ON t.id=r.token_id WHERE r.id=$1 AND NOT r.deletion_mark`, request).
 		Scan(&b.merchant, &b.network, &b.token, &b.amount, &b.execution)
 	if err != nil {
 		return b, err
@@ -79,7 +79,7 @@ func (b withdrawalResourceBasis) lockWalletSet(ctx context.Context, extra []id.I
 func (b withdrawalResourceBasis) lockRequest(ctx context.Context) error {
 	var current bool
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT merchant_id=$2 AND token_id=$3 AND amount=$4 AND withdrawal_id IS NOT DISTINCT FROM $5::uuid
-		FROM doc_withdrawal_requests WHERE id=$1 AND _deleted_at IS NULL FOR UPDATE`, b.request, b.merchant, b.token, b.amount, b.execution).Scan(&current)
+		FROM doc_withdrawal_requests WHERE id=$1 AND NOT deletion_mark FOR UPDATE`, b.request, b.merchant, b.token, b.amount, b.execution).Scan(&current)
 	if err != nil {
 		return err
 	}

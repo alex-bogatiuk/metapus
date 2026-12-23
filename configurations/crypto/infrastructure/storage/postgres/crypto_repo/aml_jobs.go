@@ -133,7 +133,7 @@ func (r *AMLRepository) ClaimAMLJob(ctx context.Context, now time.Time, lease ti
 		leaseToken := id.New()
 		err = q.QueryRow(txCtx, `WITH candidate AS (
 			SELECT j.id FROM reg_crypto_aml_jobs j WHERE j.status IN ('pending_submit','awaiting_result')
-            AND j.next_attempt_at <= $1 AND j.deadline_at > $1 AND j._deleted_at IS NULL
+            AND j.next_attempt_at <= $1 AND j.deadline_at > $1
             AND (j.status='awaiting_result' OR EXISTS(
                 SELECT 1 FROM sys_crypto_aml_account_policies p
                 WHERE p.account_id=j.provider_account_id AND p.allow_submissions

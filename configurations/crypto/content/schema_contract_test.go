@@ -23,10 +23,10 @@ func TestCryptoInvoiceIdempotencyIndexesAreInBaseMigration(t *testing.T) {
 	require.NotContains(t, sql, "public_ref    TEXT        NOT NULL DEFAULT")
 	require.Contains(t, sql, "CREATE UNIQUE INDEX idx_crypto_invoices_merchant_order_id")
 	require.Contains(t, sql, "ON doc_crypto_invoices (merchant_id, order_id)")
-	require.Contains(t, sql, "WHERE order_id <> '' AND _deleted_at IS NULL")
+	require.Contains(t, sql, "WHERE order_id <> '' AND NOT deletion_mark")
 	require.Contains(t, sql, "CREATE UNIQUE INDEX idx_crypto_invoices_merchant_external_id")
 	require.Contains(t, sql, "ON doc_crypto_invoices (merchant_id, external_id)")
-	require.Contains(t, sql, "WHERE external_id <> '' AND _deleted_at IS NULL")
+	require.Contains(t, sql, "WHERE external_id <> '' AND NOT deletion_mark")
 }
 
 func TestBlockchainExplorerTemplateContractIsInBaseMigrationAndSeed(t *testing.T) {
@@ -55,9 +55,7 @@ func TestWithdrawalRequestMigrationUsesGoGeneratedDocumentID(t *testing.T) {
 
 	require.Regexp(t, `(?m)^\s*id\s+UUID\s+PRIMARY KEY,`, table)
 	require.NotContains(t, table, "DEFAULT gen_random_uuid_v7()")
-	require.Contains(t, sql, "NEW._deleted_at := NOW();")
-	require.Contains(t, sql, "NEW._deleted_at := NULL;")
-	require.Contains(t, sql, "NEW.updated_at := NOW();")
+	require.Contains(t, sql, "BEFORE UPDATE ON doc_withdrawal_requests\n    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();")
 	require.Contains(t, sql, "'partial_failed','held'")
 }
 

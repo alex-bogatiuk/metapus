@@ -59,17 +59,13 @@ func TestPortalMerchantSettingsPatch(t *testing.T) {
 			err := txm.RunInTransaction(ctx, func(txCtx context.Context) error {
 				q := txm.GetQuerier(txCtx)
 				merchantID := id.New()
-				var deletedAt *time.Time
-				if tt.deleted {
-					deletedAt = new(time.Now())
-				}
 				_, err := q.Exec(txCtx, `
-					INSERT INTO cat_merchants (id, code, name, attributes, updated_at, _deleted_at)
+					INSERT INTO cat_merchants (id, code, name, attributes, updated_at, deletion_mark)
 					VALUES ($1, $2, 'Portal settings regression', $3::jsonb, NOW() - INTERVAL '1 day', $4)
 				`, merchantID, "SETTINGS-"+id.Compact(merchantID), map[string]any{
 					"defaultTtlMinutes": "60", "singlePaymentPerInvoice": tt.initialSingle,
 					"integrationMarker": map[string]bool{"enabled": true},
-				}, deletedAt)
+				}, tt.deleted)
 				require.NoError(t, err)
 				var beforeAttributes string
 				var beforeUpdatedAt time.Time

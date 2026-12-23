@@ -171,9 +171,6 @@ func (s *importStage) matchReferences(ctx context.Context, group importReference
 
 func liveElementFilter(def readaccess.Definition) string {
 	filter := " WHERE true"
-	if def.SoftDelete {
-		filter += " AND c._deleted_at IS NULL"
-	}
 	if def.HasFolder {
 		filter += " AND NOT c.is_folder"
 	}

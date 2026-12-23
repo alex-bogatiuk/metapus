@@ -314,7 +314,7 @@ func (r *WorkerRuntimeRepo) InFlightInbound(ctx context.Context, walletID, token
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT COALESCE(SUM(e.amount),0)::text
 		FROM reg_crypto_inbound_chain_events e
-		WHERE e.wallet_id=$1 AND e.token_id=$2 AND e._deleted_at IS NULL
+		WHERE e.wallet_id=$1 AND e.token_id=$2
 		  AND e.direction IN ('incoming','') AND e.canonicality<>'orphaned'
 		  AND e.match_status IN ('received','matched','unmatched','needs_review')
 		  AND e.receipt_id IS NULL

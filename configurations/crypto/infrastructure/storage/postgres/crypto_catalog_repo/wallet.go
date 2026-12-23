@@ -248,13 +248,10 @@ func (r *WalletRepo) lockEffectiveAllocationPolicy(
 		FROM sys_crypto_wallet_pool_policies p
 		JOIN sys_crypto_network_policies np
 		  ON np.network_id=p.network_id
-		 AND np._deleted_at IS NULL
 		LEFT JOIN reg_merchant_wallet_allocation_overrides o
 		  ON o.network_id = p.network_id
 		 AND o.merchant_id = $1
-		 AND o._deleted_at IS NULL
 		WHERE p.network_id = $2
-		  AND p._deleted_at IS NULL
 		  AND p.enabled = TRUE
 		  AND p.needs_review = FALSE
 		  AND np.enabled = TRUE
@@ -295,8 +292,8 @@ func (r *WalletRepo) walletPoolUnavailable(ctx context.Context, networkID id.ID)
 		         ELSE $7 END,
 		       p.retry_after_seconds
 		FROM sys_crypto_wallet_pool_policies p
-		LEFT JOIN sys_crypto_network_policies np ON np.network_id=p.network_id AND np._deleted_at IS NULL
-		WHERE p.network_id=$1 AND p._deleted_at IS NULL`, networkID,
+		LEFT JOIN sys_crypto_network_policies np ON np.network_id=p.network_id
+		WHERE p.network_id=$1`, networkID,
 		wallet.PoolReasonNetworkDisabled, wallet.PoolReasonNetworkHold, wallet.PoolReasonDisabled,
 		wallet.PoolReasonNeedsReview, wallet.PoolReasonWatcherLag, wallet.PoolReasonNoReadyWallet).Scan(&reason, &retryAfter)
 	if err != nil && !pgxscan.NotFound(err) {
@@ -392,8 +389,7 @@ func (r *WalletRepo) consumeLeaseRateWindow(
 		        THEN 1
 		        ELSE reg_merchant_wallet_lease_rate_windows.lease_starts + 1
 		    END,
-		    version = reg_merchant_wallet_lease_rate_windows.version + 1,
-		    _deleted_at = NULL
+		    version = reg_merchant_wallet_lease_rate_windows.version + 1
 		RETURNING lease_starts,
 		          GREATEST(1, CEIL(EXTRACT(EPOCH FROM window_started_at + INTERVAL '1 minute' - NOW())))::INT
 	`, merchantID, networkID).Scan(&starts, &retryAfter)

@@ -87,7 +87,7 @@ func (r *CryptoRPCEndpointRepo) ValidateBinding(ctx context.Context, e *rpcconfi
 			return err
 		}
 		var conflicting bool
-		if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_rpc_endpoints other WHERE other.pool_id=ANY($1) AND other.id<>$2 AND other.is_active AND NOT other.deletion_mark AND other._deleted_at IS NULL AND GREATEST(other.min_request_interval_ms,$4::int)<>GREATEST($3::int,$4::int))`, pools, e.ID, e.MinRequestIntervalMS, definition.AccountMinRequestIntervalMS).Scan(&conflicting); err != nil {
+		if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sys_crypto_rpc_endpoints other WHERE other.pool_id=ANY($1) AND other.id<>$2 AND other.is_active AND NOT other.deletion_mark AND GREATEST(other.min_request_interval_ms,$4::int)<>GREATEST($3::int,$4::int))`, pools, e.ID, e.MinRequestIntervalMS, definition.AccountMinRequestIntervalMS).Scan(&conflicting); err != nil {
 			return err
 		}
 		if conflicting {

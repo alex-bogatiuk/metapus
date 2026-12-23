@@ -42,7 +42,7 @@ func (r *DashboardRepo) ListDepositAddresses(
 	}
 
 	q := querier(ctx)
-	where := `w.merchant_id = $1 AND w.allocation_mode = 'persistent' AND w.deposit_retired_at IS NULL AND w.is_active = TRUE AND w.deletion_mark = FALSE AND w._deleted_at IS NULL`
+	where := `w.merchant_id = $1 AND w.allocation_mode = 'persistent' AND w.deposit_retired_at IS NULL AND w.is_active = TRUE AND w.deletion_mark = FALSE`
 	args := make([]any, 0, 5)
 	args = append(args, merchantID)
 	argIdx := 2
@@ -86,7 +86,7 @@ func (r *DashboardRepo) ListDepositAddresses(
 			(SELECT MAX(r.created_at)+INTERVAL '24 hours' FROM reg_crypto_deposit_address_rotations r WHERE r.merchant_id=w.merchant_id AND r.customer_id=w.customer_id),
 			CASE WHEN COALESCE(stats.top_up_count,0)=0 THEN 'unused_address'
 			 WHEN w.status='sweeping' THEN 'sweep_in_progress'
-			 WHEN EXISTS(SELECT 1 FROM doc_crypto_payments p WHERE p.wallet_id=w.id AND p.status IN ('detected','confirming') AND p._deleted_at IS NULL)
+			 WHEN EXISTS(SELECT 1 FROM doc_crypto_payments p WHERE p.wallet_id=w.id AND p.status IN ('detected','confirming') AND NOT p.deletion_mark)
 			 OR EXISTS(SELECT 1 FROM reg_crypto_sweep_attempts a WHERE a.wallet_id=w.id AND a.status IN ('claimed','resource_ready','signing','broadcast','held')) THEN 'operation_in_progress'
 			 WHEN EXISTS(SELECT 1 FROM reg_crypto_deposit_address_rotations r WHERE r.merchant_id=w.merchant_id AND r.customer_id=w.customer_id AND r.created_at>NOW()-INTERVAL '24 hours') THEN 'rotation_cooldown'
 			 WHEN (SELECT COUNT(*) FROM reg_crypto_deposit_address_rotations r WHERE r.merchant_id=w.merchant_id AND r.network_id=w.network_id AND r.created_at>NOW()-INTERVAL '24 hours')
@@ -94,8 +94,8 @@ func (r *DashboardRepo) ListDepositAddresses(
 			 ELSE '' END
 		FROM cat_wallets w
 		LEFT JOIN cat_blockchain_networks n ON n.id = w.network_id
-		LEFT JOIN sys_crypto_wallet_pool_policies pool_policy ON pool_policy.network_id=w.network_id AND pool_policy._deleted_at IS NULL
-		LEFT JOIN reg_merchant_wallet_allocation_overrides limits_override ON limits_override.merchant_id=w.merchant_id AND limits_override.network_id=w.network_id AND limits_override._deleted_at IS NULL
+		LEFT JOIN sys_crypto_wallet_pool_policies pool_policy ON pool_policy.network_id=w.network_id
+		LEFT JOIN reg_merchant_wallet_allocation_overrides limits_override ON limits_override.merchant_id=w.merchant_id AND limits_override.network_id=w.network_id
 		LEFT JOIN LATERAL (
 			SELECT
 				COUNT(*)::INT AS top_up_count,
@@ -104,7 +104,7 @@ func (r *DashboardRepo) ListDepositAddresses(
 			WHERE p.wallet_id = w.id
 			  AND p.merchant_id = w.merchant_id
 			  AND p.status IN ('confirmed','settled') AND p.canonicality='canonical'
-			  AND p._deleted_at IS NULL
+			  AND NOT p.deletion_mark
 		) stats ON TRUE
 		WHERE %s
 		ORDER BY w.updated_at DESC, w.id DESC
@@ -200,7 +200,6 @@ func (r *DashboardRepo) listDepositAddressQuotas(
 				  AND w.deposit_retired_at IS NULL
 				  AND w.is_active = TRUE
 				  AND w.deletion_mark = FALSE
-				  AND w._deleted_at IS NULL
 			), 0) AS used_count,
 			COALESCE(o.max_persistent_addresses, p.max_persistent_addresses_per_merchant, 0) AS max_count,
 			COALESCE(
@@ -212,17 +211,13 @@ func (r *DashboardRepo) listDepositAddressQuotas(
 		  ON t.network_id = n.id
 		 AND t.is_active = TRUE
 		 AND t.deletion_mark = FALSE
-		 AND t._deleted_at IS NULL
 		LEFT JOIN sys_crypto_wallet_pool_policies p
 		  ON p.network_id = n.id
-		 AND p._deleted_at IS NULL
 		LEFT JOIN reg_merchant_wallet_allocation_overrides o
 		  ON o.network_id = n.id
 		 AND o.merchant_id = $1
-		 AND o._deleted_at IS NULL
 		WHERE n.is_active = TRUE
 		  AND n.deletion_mark = FALSE
-		  AND n._deleted_at IS NULL
 		GROUP BY n.id, n.code, n.name, o.max_persistent_addresses, p.max_persistent_addresses_per_merchant
 		ORDER BY n.name, n.code
 	`
@@ -285,11 +280,9 @@ func (r *DashboardRepo) GetDepositNetworkMeta(
 		  ON t.network_id = n.id
 		 AND t.is_active = TRUE
 		 AND t.deletion_mark = FALSE
-		 AND t._deleted_at IS NULL
 		WHERE n.id = $1
 		  AND n.is_active = TRUE
 		  AND n.deletion_mark = FALSE
-		  AND n._deleted_at IS NULL
 		GROUP BY n.id, n.code, n.name
 	`, networkID).Scan(&networkCode, &networkName, &tokens)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -22,7 +22,7 @@ import (
 // PoolProvider returns the provider of a pool that is not marked for deletion.
 func PoolProvider(ctx context.Context, poolID id.ID) (integrations.Provider, error) {
 	var provider integrations.Provider
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT provider FROM cat_integration_pools WHERE id=$1 AND NOT deletion_mark AND _deleted_at IS NULL`, poolID).Scan(&provider)
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT provider FROM cat_integration_pools WHERE id=$1 AND NOT deletion_mark`, poolID).Scan(&provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", apperror.NewNotFound("integration_pool", poolID.String())
 	}
@@ -48,7 +48,7 @@ func PoolsSharingAccounts(ctx context.Context, poolID id.ID) ([]id.ID, error) {
 // whatever its activity.
 func AccountProvider(ctx context.Context, accountID id.ID) (integrations.Provider, error) {
 	var provider integrations.Provider
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT provider FROM cat_integration_accounts WHERE id=$1 AND _deleted_at IS NULL`, accountID).Scan(&provider)
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT provider FROM cat_integration_accounts WHERE id=$1 AND NOT deletion_mark`, accountID).Scan(&provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", apperror.NewNotFound("integration_account", accountID.String())
 	}
@@ -61,12 +61,12 @@ func AccountProvider(ctx context.Context, accountID id.ID) (integrations.Provide
 // ProviderAccountIDs lists the provider's accounts that are not deleted,
 // whatever their activity.
 func ProviderAccountIDs(ctx context.Context, provider integrations.Provider) ([]id.ID, error) {
-	return queryIDs(ctx, "list provider accounts", `SELECT id FROM cat_integration_accounts WHERE provider=$1 AND _deleted_at IS NULL ORDER BY id`, string(provider))
+	return queryIDs(ctx, "list provider accounts", `SELECT id FROM cat_integration_accounts WHERE provider=$1 AND NOT deletion_mark ORDER BY id`, string(provider))
 }
 
 // UsableAccountIDs lists the provider's usable accounts.
 func UsableAccountIDs(ctx context.Context, provider integrations.Provider) ([]id.ID, error) {
-	return queryIDs(ctx, "list usable provider accounts", `SELECT id FROM cat_integration_accounts WHERE provider=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL ORDER BY id`, string(provider))
+	return queryIDs(ctx, "list usable provider accounts", `SELECT id FROM cat_integration_accounts WHERE provider=$1 AND is_active AND NOT deletion_mark ORDER BY id`, string(provider))
 }
 
 // RequireUsableAccount fails with NotFound unless the account is usable and
@@ -84,7 +84,7 @@ func LockUsableAccount(ctx context.Context, accountID id.ID, provider integratio
 
 func usableAccount(ctx context.Context, accountID id.ID, provider integrations.Provider, lock string) error {
 	var found id.ID
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT id FROM cat_integration_accounts WHERE id=$1 AND provider=$2 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`+lock, accountID, string(provider)).Scan(&found)
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT id FROM cat_integration_accounts WHERE id=$1 AND provider=$2 AND is_active AND NOT deletion_mark`+lock, accountID, string(provider)).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return apperror.NewNotFound("integration_account", accountID.String())
 	}

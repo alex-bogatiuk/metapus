@@ -17,7 +17,6 @@ CREATE TABLE cat_currencies (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -59,7 +58,6 @@ CREATE TABLE cat_organizations (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -108,7 +106,6 @@ CREATE TABLE cat_counterparties (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -163,7 +160,6 @@ CREATE TABLE cat_contracts (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -203,33 +199,17 @@ COMMENT ON TABLE cat_contracts IS 'Справочник Договоры кон�
 
 -- ---- Triggers ----
 
-CREATE TRIGGER trg_cat_currencies_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_currencies
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_cat_currencies_updated_at
     BEFORE UPDATE ON cat_currencies
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_cat_organizations_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_organizations
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_cat_organizations_updated_at
     BEFORE UPDATE ON cat_organizations
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_cat_counterparties_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_counterparties
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_cat_counterparties_updated_at
     BEFORE UPDATE ON cat_counterparties
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_cat_contracts_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_contracts
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_cat_contracts_updated_at
     BEFORE UPDATE ON cat_contracts

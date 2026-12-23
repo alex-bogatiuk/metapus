@@ -16,12 +16,12 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 	if _, err := env.Pool.Exec(ctx, `
 		WITH active AS (
 			SELECT id, code, is_default FROM cat_organizations
-			WHERE NOT deletion_mark AND _deleted_at IS NULL
+			WHERE NOT deletion_mark
 		), promoted AS (
 			UPDATE cat_organizations
 			SET is_default = TRUE, version = version + 1
 			WHERE id = (SELECT id FROM active ORDER BY code, id LIMIT 1)
-			  AND NOT is_default AND NOT deletion_mark AND _deleted_at IS NULL
+			  AND NOT is_default AND NOT deletion_mark
 			  AND NOT EXISTS (SELECT 1 FROM active WHERE is_default)
 		)
 		INSERT INTO cat_organizations (id, code, name, is_default)
@@ -39,7 +39,7 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 		if _, err := env.Pool.Exec(ctx, `
 			INSERT INTO cat_warehouses (id, code, name, address)
 			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (code) WHERE _deleted_at IS NULL AND code != '' DO NOTHING
+			ON CONFLICT (code) WHERE NOT deletion_mark AND code != '' DO NOTHING
 		`, id.New(), w.code, w.name, w.address); err != nil {
 			return fmt.Errorf("seed warehouse %s: %w", w.code, err)
 		}
@@ -52,7 +52,7 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 		if _, err := env.Pool.Exec(ctx, `
 			INSERT INTO cat_items (id, code, name, article, manufacturer, unit)
 			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (code) WHERE _deleted_at IS NULL AND code != '' DO NOTHING
+			ON CONFLICT (code) WHERE NOT deletion_mark AND code != '' DO NOTHING
 		`, id.New(), i.code, i.name, i.article, i.manufacturer, i.unit); err != nil {
 			return fmt.Errorf("seed item %s: %w", i.code, err)
 		}
@@ -66,7 +66,7 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 	if _, err := env.Pool.Exec(ctx, `
 		INSERT INTO cat_cash_desks (id, code, name, owner_id, currency_id)
 		SELECT $1, 'К-001', 'Основная касса', o.id, $2 FROM cat_organizations o
-		WHERE o.is_default AND NOT o.deletion_mark AND o._deleted_at IS NULL
+		WHERE o.is_default AND NOT o.deletion_mark
 		  AND NOT EXISTS (SELECT 1 FROM cat_cash_desks WHERE owner_id = o.id)
 		ON CONFLICT DO NOTHING
 	`, id.New(), rub); err != nil {
@@ -76,7 +76,7 @@ func (trade) Seed(ctx context.Context, env configuration.SeedEnv) error {
 		INSERT INTO cat_price_types (id, code, name, currency_id, is_main)
 		SELECT $1, 'PT-000001', 'Розничная', $2, NOT EXISTS (
 			SELECT 1 FROM cat_price_types
-			WHERE currency_id = $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL
+			WHERE currency_id = $2 AND is_main AND NOT deletion_mark
 		)
 		ON CONFLICT DO NOTHING
 	`, id.New(), rub); err != nil {

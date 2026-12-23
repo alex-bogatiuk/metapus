@@ -41,7 +41,7 @@ func (r *ExchangeRateRepo) FeedState(ctx context.Context, source, base id.ID) (e
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT status,next_run_at,last_attempt_at,last_success_at,requested,received,inserted,repeated,rejected,problems FROM sys_rate_feed_state WHERE rate_source_id=$1 AND base_currency_id=$2`, source, base).Scan(&s.Status, &s.NextRunAt, &s.LastAttemptAt, &s.LastSuccessAt, &s.Requested, &s.Received, &s.Inserted, &s.Repeated, &s.Rejected, &problems)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
-		if err = postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_rate_sources WHERE id=$1 AND NOT deletion_mark AND _deleted_at IS NULL)`, source).Scan(&exists); err != nil {
+		if err = postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_rate_sources WHERE id=$1 AND NOT deletion_mark)`, source).Scan(&exists); err != nil {
 			return s, err
 		}
 		if !exists {
@@ -80,7 +80,7 @@ func (r *ExchangeRateRepo) Finish(ctx context.Context, cfg er.Configuration, tok
 			return apperror.NewBusinessRule("RATE_LEASE_LOST", "Попытка загрузки больше не владеет правом записи")
 		}
 		var unchanged bool
-		if err = q.QueryRow(ctx, `SELECT rs.version=$2 AND s.version=$3 AND rs.is_active AND NOT rs.deletion_mark AND rs._deleted_at IS NULL AND rs.source_type='coingecko' AND s.exchange_rates->>'sourceId'=rs.id::text FROM cat_rate_sources rs CROSS JOIN sys_settings s WHERE rs.id=$1 FOR SHARE OF rs,s`, sourceID(cfg), cfg.SourceVersion, cfg.SettingsVersion).Scan(&unchanged); err != nil {
+		if err = q.QueryRow(ctx, `SELECT rs.version=$2 AND s.version=$3 AND rs.is_active AND NOT rs.deletion_mark AND rs.source_type='coingecko' AND s.exchange_rates->>'sourceId'=rs.id::text FROM cat_rate_sources rs CROSS JOIN sys_settings s WHERE rs.id=$1 FOR SHARE OF rs,s`, sourceID(cfg), cfg.SourceVersion, cfg.SettingsVersion).Scan(&unchanged); err != nil {
 			return err
 		}
 		state = er.FeedState{SourceID: sourceID(cfg), BaseCurrencyID: cfg.BaseCurrency.ID, Requested: result.Requested, Problems: append([]er.Problem{}, result.Problems...)}

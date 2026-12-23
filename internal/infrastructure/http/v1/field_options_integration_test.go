@@ -368,8 +368,8 @@ func TestFieldOptionsBaseEntitiesOverHTTPAndTenantIsolation(t *testing.T) {
 		}
 		tctx := readaccess.WithService(tenantDB.Context(user), postgres.NewAuthorizedReadService(meta, nil))
 		_, err := tenantDB.Pool.Exec(tctx, `
-			CREATE TABLE cat_auto_probes(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,article text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_deleted_at timestamptz);
-			CREATE TABLE doc_opt_base(id uuid PRIMARY KEY,number text UNIQUE,date timestamptz,posted bool DEFAULT false,posted_version int DEFAULT 0,description text,store text,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb,_deleted_at timestamptz);
+			CREATE TABLE cat_auto_probes(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,article text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb);
+			CREATE TABLE doc_opt_base(id uuid PRIMARY KEY,number text UNIQUE,date timestamptz,posted bool DEFAULT false,posted_version int DEFAULT 0,description text,store text,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb);
 			CREATE TABLE doc_opt_base__goods(document_id uuid REFERENCES doc_opt_base ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,lot_code text);
 		`+migration.AccumulationDDL(reg.Schema())+`
 			INSERT INTO reg_iso_lots_balances(lot, units, updated_at) VALUES ('L1',10000,now()),('L2',20000,now());`)

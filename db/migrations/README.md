@@ -81,7 +81,7 @@
 CREATE TABLE cat_new_entity (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
     -- ... columns ...
-    _deleted_at TIMESTAMPTZ
+    deletion_mark BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 -- +goose Down
@@ -101,25 +101,29 @@ DSN мигратора должен сохранять один серверны
 `migration.Run`. Используйте прямое подключение или PgBouncer в режиме
 session pooling. Режим transaction pooling для мигратора не подходит.
 
-### 2. CDC и тип таблицы
+### 2. Служебные столбцы и тип таблицы
 
 Mutable catalog/document/configuration tables содержат `version`,
-`deletion_mark`, `_deleted_at`, `created_at`, `updated_at` и соответствующие
-triggers. Application update выполняется с optimistic lock по `version`.
+`deletion_mark`, `created_at`, `updated_at` и триггер `updated_at`. Application update выполняется с optimistic lock по `version`.
 
-Колонку `_txid` не добавляйте (проверяет `internal/architecture`): её никто не
-читал, а триггер срабатывал на каждый UPDATE. Колонку и индекс для обмена
-данными выбирайте вместе с запросом обмена.
+Удалённый объект — это `deletion_mark`. Условие «только живые» пишется
+`NOT deletion_mark`, в том числе в частичных индексах. Таблица без пометки, из
+которой строки убирают, а историю хранят, получает свой столбец с понятным
+именем, например `removed_at`.
+
+Столбцы `_txid` и `_deleted_at` не добавляйте (проверяет `internal/architecture`):
+первый никто не читал, второй повторял `deletion_mark` или не заполнялся вовсе.
+Столбец и индекс для обмена данными выбирайте вместе с запросом обмена.
 
 Append-only event, movement и delivery audit tables не получают искусственный
 soft delete: их контракт — immutable rows и reversal/compensating records.
-Перестраиваемые projections/balances могут не иметь CDC, если source register
+Перестраиваемые projections/balances обходятся без служебных столбцов, если source register
 однозначно восстанавливает их.
 
 Служебное состояние (auth sessions/refresh tokens, MFA enrollment, signing
 authorizations, nonce reservations, worker leases) использует собственные
-условные переходы, версии полномочий, сроки действия и retention. Полный CRUD/CDC
-набор к нему автоматически не добавляется. В криптографических артефактах нельзя
+условные переходы, версии полномочий, сроки действия и retention. Полный набор
+столбцов к нему автоматически не добавляется. В криптографических артефактах нельзя
 подменять отзыв разрешения или завершение settlement через soft delete.
 
 В tenant DB `tenant_id` сохранён ровно в двух защитных контрактах:

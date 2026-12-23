@@ -40,7 +40,7 @@ func (r *RateSourceRepo) validatePool(ctx context.Context, s *rate_source.RateSo
 		return apperror.NewValidation("Пул аккаунтов поддерживается источником CoinGecko")
 	}
 	var valid bool
-	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_integration_pools WHERE id=$1 AND provider='coingecko_demo' AND NOT deletion_mark AND _deleted_at IS NULL)`, s.IntegrationPoolID).Scan(&valid); err != nil {
+	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_integration_pools WHERE id=$1 AND provider='coingecko_demo' AND NOT deletion_mark)`, s.IntegrationPoolID).Scan(&valid); err != nil {
 		return err
 	}
 	if !valid {

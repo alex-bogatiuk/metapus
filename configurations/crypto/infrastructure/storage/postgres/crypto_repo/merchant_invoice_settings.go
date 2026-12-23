@@ -20,7 +20,7 @@ func (r *MerchantInvoiceSettingsRepo) GetMerchantInvoiceSettings(ctx context.Con
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT COALESCE((attributes->>'defaultTtlMinutes')::INT,60),
 		       COALESCE((attributes->>'singlePaymentPerInvoice')::BOOLEAN,FALSE)
-		FROM cat_merchants WHERE id=$1 AND _deleted_at IS NULL
+		FROM cat_merchants WHERE id=$1 AND NOT deletion_mark
 	`, merchantID).Scan(&settings.DefaultTTLMinutes, &settings.SinglePaymentPerInvoice)
 	if err != nil {
 		return settings, fmt.Errorf("get merchant invoice settings: %w", err)

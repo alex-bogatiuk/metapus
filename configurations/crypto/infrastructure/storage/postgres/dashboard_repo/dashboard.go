@@ -22,7 +22,7 @@ const queueProjection = `WITH queue AS (
  r.token_id, t.symbol, n.name network, t.decimal_places, r.amount::text amount, r.created_at, 1 priority
  FROM doc_withdrawal_requests r JOIN cat_tokens t ON t.id=r.token_id
  JOIN cat_blockchain_networks n ON n.id=t.network_id LEFT JOIN cat_merchants m ON m.id=r.merchant_id
- WHERE r.status IN ('pending_signature','pending_approval') AND r.deletion_mark=FALSE AND r._deleted_at IS NULL
+ WHERE r.status IN ('pending_signature','pending_approval') AND r.deletion_mark=FALSE
  UNION ALL
  SELECT d.id, 'inbound', d.number,
  CASE WHEN EXISTS(SELECT 1 FROM doc_crypto_merchant_credits c WHERE c.receipt_id=d.id AND c.status='prepared')
@@ -95,7 +95,7 @@ func (r *Repository) Assets(ctx context.Context) ([]dashboard.Asset, error) {
 ), checks AS (
  SELECT t.id token_id,COUNT(w.id) wallets,COUNT(c.wallet_id) checked,MIN(c.observed_at) observed_at,COUNT(c.wallet_id) FILTER (WHERE c.delta_amount<>0) mismatched,
  SUM(c.ledger_amount) ledger_amount,SUM(c.chain_amount) chain_amount,SUM(c.delta_amount) delta_amount
- FROM cat_tokens t JOIN cat_wallets w ON w.network_id=t.network_id AND ((w.is_active=TRUE AND w.deletion_mark=FALSE AND w._deleted_at IS NULL) OR EXISTS(SELECT 1 FROM reg_crypto_balance_balances bb WHERE bb.wallet_id=w.id AND bb.token_id=t.id AND bb.amount<>0))
+ FROM cat_tokens t JOIN cat_wallets w ON w.network_id=t.network_id AND ((w.is_active=TRUE AND w.deletion_mark=FALSE) OR EXISTS(SELECT 1 FROM reg_crypto_balance_balances bb WHERE bb.wallet_id=w.id AND bb.token_id=t.id AND bb.amount<>0))
  LEFT JOIN latest_checks c ON c.wallet_id=w.id AND c.token_id=t.id GROUP BY t.id
 )
  SELECT t.id::text,t.network_id::text,t.symbol,n.name,n.color,t.decimal_places,
@@ -107,7 +107,7 @@ func (r *Repository) Assets(ctx context.Context) ([]dashboard.Asset, error) {
  FROM cat_tokens t JOIN cat_blockchain_networks n ON n.id=t.network_id
  LEFT JOIN merchant_balances m ON m.token_id=t.id LEFT JOIN payouts p ON p.token_id=t.id LEFT JOIN wallet_balances b ON b.token_id=t.id
  LEFT JOIN checks c ON c.token_id=t.id
- WHERE (t._deleted_at IS NULL AND t.is_active=TRUE) OR COALESCE(m.amount,0)<>0 OR COALESCE(p.amount,0)<>0 OR COALESCE(b.amount,0)<>0 OR COALESCE(c.chain_amount,0)<>0 OR COALESCE(c.mismatched,0)>0
+ WHERE (NOT t.deletion_mark AND t.is_active=TRUE) OR COALESCE(m.amount,0)<>0 OR COALESCE(p.amount,0)<>0 OR COALESCE(b.amount,0)<>0 OR COALESCE(c.chain_amount,0)<>0 OR COALESCE(c.mismatched,0)>0
  ORDER BY t.symbol,n.name,t.id`)
 	if err != nil {
 		return nil, err
@@ -164,10 +164,10 @@ func (r *Repository) Analytics(ctx context.Context, period string) (dashboard.An
  COUNT(*) FILTER(WHERE status='underpaid') underpaid,COUNT(*) FILTER(WHERE status='expired') expired,
  COUNT(*) FILTER(WHERE status IN ('created','partially_paid')) pending,
  COUNT(*) FILTER(WHERE status='cancelled') cancelled,COUNT(*) FILTER(WHERE status='paid') awaiting_confirmation,COUNT(*) FILTER(WHERE status='reversed') reversed
- FROM doc_crypto_invoices WHERE created_at >= $1 AND created_at < $2 AND deletion_mark=FALSE AND _deleted_at IS NULL GROUP BY token_id
+ FROM doc_crypto_invoices WHERE created_at >= $1 AND created_at < $2 AND deletion_mark=FALSE GROUP BY token_id
 ), receipt_tokens AS (
  SELECT DISTINCT token_id FROM doc_crypto_payments
- WHERE posted=TRUE AND status IN ('confirmed','settled') AND canonicality='canonical' AND deletion_mark=FALSE AND _deleted_at IS NULL
+ WHERE posted=TRUE AND status IN ('confirmed','settled') AND canonicality='canonical' AND deletion_mark=FALSE
  AND COALESCE(confirmed_at,date) >= $1 AND COALESCE(confirmed_at,date) < $2
 ), fees AS (
  -- Revenue net of reversals. Treasury withdrawals spend fees already earned:
@@ -179,7 +179,7 @@ func (r *Repository) Analytics(ctx context.Context, period string) (dashboard.An
  COALESCE(i.created,0),COALESCE(i.paid,0),COALESCE(i.underpaid,0),COALESCE(i.expired,0),COALESCE(i.pending,0),COALESCE(i.cancelled,0),COALESCE(i.awaiting_confirmation,0),COALESCE(i.reversed,0)
  FROM cat_tokens t JOIN cat_blockchain_networks n ON n.id=t.network_id
  LEFT JOIN invoices i ON i.token_id=t.id LEFT JOIN fees f ON f.token_id=t.id LEFT JOIN receipt_tokens rt ON rt.token_id=t.id
- WHERE (t._deleted_at IS NULL AND t.is_active=TRUE) OR i.token_id IS NOT NULL OR f.token_id IS NOT NULL OR rt.token_id IS NOT NULL
+ WHERE (NOT t.deletion_mark AND t.is_active=TRUE) OR i.token_id IS NOT NULL OR f.token_id IS NOT NULL OR rt.token_id IS NOT NULL
  ORDER BY t.symbol,n.name,t.id`, start, end)
 	if err != nil {
 		return result, err
@@ -199,7 +199,7 @@ func (r *Repository) Analytics(ctx context.Context, period string) (dashboard.An
 	}
 	rows, err = q.Query(ctx, `SELECT (COALESCE(p.confirmed_at,p.date) AT TIME ZONE 'UTC')::date,p.token_id::text,t.symbol,n.name,t.decimal_places,SUM(p.amount)::text
  FROM doc_crypto_payments p JOIN cat_tokens t ON t.id=p.token_id JOIN cat_blockchain_networks n ON n.id=t.network_id
- WHERE p.posted=TRUE AND p.status IN ('confirmed','settled') AND p.canonicality='canonical' AND p.deletion_mark=FALSE AND p._deleted_at IS NULL
+ WHERE p.posted=TRUE AND p.status IN ('confirmed','settled') AND p.canonicality='canonical' AND p.deletion_mark=FALSE
  AND COALESCE(p.confirmed_at,p.date) >= $1 AND COALESCE(p.confirmed_at,p.date) < $2
  GROUP BY 1,p.token_id,t.symbol,n.name,t.decimal_places ORDER BY 1,p.token_id`, start, end)
 	if err != nil {

@@ -139,12 +139,6 @@ Metapus
 | Версия | `Version` / `version` | Целое число | — |
 | Дополнительные реквизиты | `Attributes` / `attributes` | Дополнительные реквизиты (JSON) | — |
 
-Служебные поля CDC встроены через `CDCFields`:
-
-| Реквизит | Поле модели / JSON | Тип | Особенности |
-|---|---|---|---|
-| Дата удаления CDC | `DeletedAt` | Дата и время; допускает null в модели | Внутреннее поле; JSON скрыт |
-
 ### Стандартные реквизиты справочников
 
 Дополняют общие реквизиты. Иерархия «группы и элементы» включена у контрагентов; остальные справочники общего реестра плоские. Наличие `ParentID` и `IsFolder` в базовой модели не включает иерархию автоматически: её объявляет `Definition.Hierarchy`.
@@ -882,7 +876,7 @@ Broadcast не создаёт physical principal или expense platform revenue
 | Идентификация | `id` — UUID; `public_ref` — публичный идентификатор; `deletion_mark` — пометка удаления; `version` — версия |
 | Получатель и сумма | `merchant_id` → Мерчанты; `token_id` → Токены; `amount` — криптосумма; `description` — строка |
 | Использование | `reusable` — булево; `max_uses`, `current_uses` — целые; `status` — `active` / `disabled`; `ttl_minutes` — срок инвойса в минутах |
-| Аудит | `created_by`, `created_at`, `updated_at`, `_deleted_at` |
+| Аудит | `created_by`, `created_at`, `updated_at` |
 
 ## Регистры накопления
 
@@ -1002,7 +996,7 @@ Broadcast не создаёт physical principal или expense platform revenue
 | Версия соответствия валюты | `MappingVersion` / `mappingVersion` | Целое число | — |
 | Попытка загрузки | `FeedAttemptID` / `feedAttemptId` | UUID | — |
 
-В модели чтения `Currency`, `BaseCurrency`, `Source` — вложенные представления ссылок с названием и кодом; в БД им соответствуют `currency_id`, `base_currency_id`, `rate_source_id`. Котировка также содержит служебный `_deleted_at`.
+В модели чтения `Currency`, `BaseCurrency`, `Source` — вложенные представления ссылок с названием и кодом; в БД им соответствуют `currency_id`, `base_currency_id`, `rate_source_id`.
 
 ### Соответствия валют источникам
 

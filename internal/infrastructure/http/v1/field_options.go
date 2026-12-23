@@ -31,7 +31,6 @@ var _systemFieldOptionColumns = map[string]bool{
 	"created_by":     true,
 	"updated_by":     true,
 	"attributes":     true,
-	"_deleted_at":    true,
 }
 
 func (r *FactoryRegistry) checkFieldOption(owner LayerKind, entity, name, key string) {

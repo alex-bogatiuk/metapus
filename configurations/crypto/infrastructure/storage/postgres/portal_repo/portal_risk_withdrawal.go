@@ -30,7 +30,7 @@ func (r *DashboardRepo) CancelAMLWithdrawalRemainder(ctx context.Context, mercha
 
 func (r *DashboardRepo) WithdrawalRequestStatus(ctx context.Context, merchant, requestID id.ID) (string, error) {
 	var status string
-	err := querier(ctx).QueryRow(ctx, `SELECT status FROM doc_withdrawal_requests WHERE id=$1 AND merchant_id=$2 AND _deleted_at IS NULL`, requestID, merchant).Scan(&status)
+	err := querier(ctx).QueryRow(ctx, `SELECT status FROM doc_withdrawal_requests WHERE id=$1 AND merchant_id=$2 AND NOT deletion_mark`, requestID, merchant).Scan(&status)
 	return status, err
 }
 func (r *DashboardRepo) ReserveAMLWithdrawalSources(ctx context.Context, intent crypto.MoneyMovementIntent, request aml.WithdrawalRequest) (crypto.MoneyMovementIntent, error) {

@@ -133,20 +133,6 @@ BEGIN
 END;
 $func$ LANGUAGE plpgsql;
 
--- CDC trigger for merchants
-CREATE OR REPLACE FUNCTION fn_cat_merchants_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
 CREATE OR REPLACE FUNCTION fn_deposit_address_retirement_guard() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_TABLE_NAME='reg_crypto_deposit_address_rotations' THEN
@@ -187,19 +173,11 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- CDC trigger for wallets
-CREATE OR REPLACE FUNCTION fn_cat_wallets_cdc() RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION fn_cat_wallets_address_key() RETURNS TRIGGER AS $$
 DECLARE family TEXT;
 BEGIN
 	SELECT chain_family INTO family FROM cat_blockchain_networks WHERE id=NEW.network_id;
 	NEW.address_key := CASE WHEN family='evm' THEN LOWER(NEW.address) ELSE NEW.address END;
-    IF TG_OP = 'UPDATE' THEN
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -245,20 +223,6 @@ BEGIN
         RAISE EXCEPTION 'enforce mode requires at least one active CIDR';
     END IF;
     PERFORM pg_notify('merchant_network_policy_changed',target_policy::text);
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE FUNCTION fn_doc_crypto_payments_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        NEW.updated_at := NOW();
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -562,7 +526,6 @@ CREATE TABLE cat_blockchain_networks (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -629,7 +592,6 @@ CREATE TABLE cat_tokens (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -690,7 +652,7 @@ CREATE TABLE sys_crypto_rpc_endpoints(
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),code VARCHAR(50) NOT NULL,name VARCHAR(255) NOT NULL,
  parent_id UUID CHECK(parent_id IS NULL),is_folder BOOLEAN NOT NULL DEFAULT FALSE CHECK(NOT is_folder),
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,version INT NOT NULL DEFAULT 1,attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  network_id UUID NOT NULL REFERENCES cat_blockchain_networks(id),
  role TEXT NOT NULL CHECK(role IN ('rpc','indexer','fullnode','solidity')),
  provider_id VARCHAR(64) NOT NULL,trust_group VARCHAR(64) NOT NULL,
@@ -715,7 +677,6 @@ CREATE TABLE doc_crypto_invoices (
     attributes    JSONB       DEFAULT '{}',
 
     -- CDC
-    _deleted_at TIMESTAMPTZ,
 
     -- Audit fields
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -801,10 +762,10 @@ CREATE INDEX idx_crypto_invoices_wallet       ON doc_crypto_invoices (wallet_id)
 CREATE INDEX idx_crypto_invoices_status       ON doc_crypto_invoices (status) WHERE status IN ('created','partially_paid','paid','confirmed','reversed');
 CREATE UNIQUE INDEX idx_crypto_invoices_merchant_order_id
     ON doc_crypto_invoices (merchant_id, order_id)
-    WHERE order_id <> '' AND _deleted_at IS NULL;
+    WHERE order_id <> '' AND NOT deletion_mark;
 CREATE UNIQUE INDEX idx_crypto_invoices_merchant_external_id
     ON doc_crypto_invoices (merchant_id, external_id)
-    WHERE external_id <> '' AND _deleted_at IS NULL;
+    WHERE external_id <> '' AND NOT deletion_mark;
 CREATE INDEX idx_crypto_invoices_expires      ON doc_crypto_invoices (expires_at) WHERE status IN ('created','partially_paid');
 CREATE INDEX idx_crypto_invoices_posted       ON doc_crypto_invoices (posted) WHERE posted = FALSE;
 CREATE INDEX idx_crypto_invoices_number_trgm  ON doc_crypto_invoices USING gin (number gin_trgm_ops);
@@ -812,8 +773,8 @@ CREATE INDEX idx_crypto_invoices_api_key      ON doc_crypto_invoices (api_key_id
 -- Keyset pagination
 CREATE INDEX idx_doc_crypto_invoices_date_id    ON doc_crypto_invoices (date DESC, id DESC);
 CREATE INDEX idx_doc_crypto_invoices_created_id ON doc_crypto_invoices (created_at DESC, id DESC);
-CREATE INDEX idx_crypto_invoices_merchant_created_id ON doc_crypto_invoices (merchant_id, created_at DESC, id DESC) WHERE _deleted_at IS NULL;
-CREATE INDEX idx_crypto_invoices_merchant_completed_id ON doc_crypto_invoices (merchant_id, completed_at DESC, id DESC) WHERE completed_at IS NOT NULL AND _deleted_at IS NULL;
+CREATE INDEX idx_crypto_invoices_merchant_created_id ON doc_crypto_invoices (merchant_id, created_at DESC, id DESC) WHERE NOT deletion_mark;
+CREATE INDEX idx_crypto_invoices_merchant_completed_id ON doc_crypto_invoices (merchant_id, completed_at DESC, id DESC) WHERE completed_at IS NOT NULL AND NOT deletion_mark;
 COMMENT ON TABLE doc_crypto_invoices IS 'Документ Крипто-инвойс — запрос на оплату криптовалютой (без табличной части)';
 COMMENT ON COLUMN doc_crypto_invoices.public_ref IS 'Opaque customer-facing checkout reference: ci_<128-bit-hex>';
 COMMENT ON COLUMN doc_crypto_invoices.expected_amount IS 'Ожидаемая сумма в точных raw units токена (NUMERIC(78,0))';
@@ -947,10 +908,7 @@ CREATE TABLE cat_merchants (
     legal_name      TEXT NOT NULL DEFAULT '',
     webhook_url     TEXT NOT NULL DEFAULT '',
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
-    kyb_status      TEXT NOT NULL DEFAULT 'pending' CHECK (kyb_status IN ('pending','approved','rejected')),
-
-    -- CDC fields
-    _deleted_at     TIMESTAMPTZ
+    kyb_status      TEXT NOT NULL DEFAULT 'pending' CHECK (kyb_status IN ('pending','approved','rejected'))
 );
 CREATE UNIQUE INDEX idx_cat_merchants_code ON cat_merchants (code) WHERE deletion_mark = FALSE;
 CREATE INDEX idx_cat_merchants_name ON cat_merchants (name) WHERE deletion_mark = FALSE;
@@ -1008,11 +966,10 @@ CREATE TABLE cat_wallets (
     deposit_retired_at  TIMESTAMPTZ,
     CONSTRAINT chk_deposit_address_retired CHECK (deposit_retired_at IS NULL OR
         (allocation_mode='persistent' AND merchant_id IS NOT NULL AND customer_id<>''
-         AND status IN ('assigned','frozen') AND is_active AND NOT deletion_mark AND _deleted_at IS NULL)),
+         AND status IN ('assigned','frozen') AND is_active AND NOT deletion_mark)),
     last_swept_at   TIMESTAMPTZ,      -- when last sweep was executed
 
     -- CDC fields
-    _deleted_at     TIMESTAMPTZ,
     custody_merchant_id UUID REFERENCES cat_merchants(id),
     CONSTRAINT uq_crypto_wallet_custody_scope UNIQUE(id,network_id,custody_merchant_id)
 );
@@ -1079,7 +1036,6 @@ CREATE TABLE reg_crypto_deposit_address_rotations (
     version INT NOT NULL CHECK (version>0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     UNIQUE (merchant_id,idempotency_key),
     CHECK (old_wallet_id<>new_wallet_id)
 );
@@ -1305,7 +1261,6 @@ CREATE TABLE doc_payment_links (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     -- CDC
-    _deleted_at     TIMESTAMPTZ,
 
     CONSTRAINT uq_payment_link_public_ref UNIQUE (public_ref),
     CONSTRAINT chk_payment_link_amount_positive CHECK (amount > 0),
@@ -1356,7 +1311,6 @@ CREATE TABLE sys_crypto_wallet_pool_policies (
     last_error_message              TEXT NOT NULL DEFAULT '',
     last_emitted_state              TEXT NOT NULL DEFAULT '',
     created_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at                     TIMESTAMPTZ,
     CONSTRAINT chk_wallet_pool_watermarks
         CHECK (low_watermark >= 0
            AND low_watermark < target_ready
@@ -1408,7 +1362,6 @@ CREATE TABLE reg_merchant_wallet_allocation_overrides (
     created_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_by                       TEXT NOT NULL DEFAULT '',
-    _deleted_at                      TIMESTAMPTZ,
     PRIMARY KEY (merchant_id, network_id),
     CONSTRAINT chk_merchant_wallet_allocation_override_limits
         CHECK ((max_active_invoice_leases IS NULL OR max_active_invoice_leases > 0)
@@ -1427,7 +1380,6 @@ CREATE TABLE reg_merchant_wallet_lease_rate_windows (
     version           INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at       TIMESTAMPTZ,
     PRIMARY KEY (merchant_id, network_id)
 );
 
@@ -1446,7 +1398,6 @@ CREATE TABLE sys_crypto_wallet_derivations (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     version          INT NOT NULL DEFAULT 1 CHECK (version > 0),
-    _deleted_at      TIMESTAMPTZ,
     PRIMARY KEY (network_id, derivation_path),
     CONSTRAINT chk_crypto_wallet_derivation_path_nonempty
         CHECK (BTRIM(derivation_path) <> '')
@@ -1460,7 +1411,6 @@ CREATE TABLE sys_crypto_wallet_derivation_cursors (
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     version              INT NOT NULL DEFAULT 1 CHECK (version > 0),
-    _deleted_at          TIMESTAMPTZ,
     CONSTRAINT uq_wallet_derivation_cursor_namespace
         UNIQUE (network_id, derivation_namespace)
 );
@@ -1483,7 +1433,6 @@ CREATE TABLE sys_crypto_wallet_provisioning_jobs (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at        TIMESTAMPTZ,
     version             INT NOT NULL DEFAULT 1 CHECK (version > 0),
-    _deleted_at         TIMESTAMPTZ,
     CONSTRAINT uq_wallet_provisioning_derivation_path
         UNIQUE (network_id, derivation_path),
     CONSTRAINT fk_wallet_provisioning_derivation
@@ -1516,7 +1465,6 @@ CREATE TABLE sys_crypto_network_policies (
     updated_by                         TEXT NOT NULL DEFAULT '',
     created_at                         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at                        TIMESTAMPTZ,
     CONSTRAINT chk_crypto_network_policy_enablement CHECK (
         enabled = FALSE OR (
             per_transaction_max_fee_minor > 0
@@ -1750,7 +1698,6 @@ CREATE TABLE reg_crypto_wallet_allocations (
     version         INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at     TIMESTAMPTZ,
     CONSTRAINT chk_allocation_close CHECK (
         (closed_at IS NULL AND cooldown_until IS NULL AND close_reason = '')
         OR (closed_at IS NOT NULL AND cooldown_until IS NOT NULL AND close_reason <> '')
@@ -1767,20 +1714,16 @@ CREATE TABLE reg_crypto_wallet_allocations (
             '[]'
         ) WITH &&
     )
-    WHERE (_deleted_at IS NULL)
 );
 CREATE UNIQUE INDEX idx_crypto_wallet_allocations_invoice
-    ON reg_crypto_wallet_allocations (invoice_id)
-    WHERE _deleted_at IS NULL;
+    ON reg_crypto_wallet_allocations (invoice_id);
 CREATE UNIQUE INDEX idx_crypto_wallet_allocations_open_wallet
     ON reg_crypto_wallet_allocations (wallet_id)
-    WHERE closed_at IS NULL AND _deleted_at IS NULL;
+    WHERE closed_at IS NULL;
 CREATE UNIQUE INDEX idx_crypto_wallet_allocations_wallet_leased_at
-    ON reg_crypto_wallet_allocations (wallet_id, leased_at)
-    WHERE _deleted_at IS NULL;
+    ON reg_crypto_wallet_allocations (wallet_id, leased_at);
 CREATE INDEX idx_crypto_wallet_allocations_cover
-    ON reg_crypto_wallet_allocations (wallet_id, token_id, leased_at, cooldown_until)
-    WHERE _deleted_at IS NULL;
+    ON reg_crypto_wallet_allocations (wallet_id, token_id, leased_at, cooldown_until);
 
 CREATE TABLE cat_merchant_webhook_endpoints (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -1800,7 +1743,6 @@ CREATE TABLE cat_merchant_webhook_endpoints (
     attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     CONSTRAINT chk_merchant_webhook_endpoint_name CHECK (BTRIM(name) <> ''),
     CONSTRAINT chk_merchant_webhook_endpoint_url CHECK (url ~ '^https://'),
     CONSTRAINT chk_merchant_webhook_endpoint_secret_ref CHECK (BTRIM(secret_ref) <> ''),
@@ -1975,7 +1917,6 @@ CREATE TABLE sys_crypto_block_ingestion (
     last_error_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     registration_basis JSONB,
     activation_basis JSONB
 );
@@ -1988,7 +1929,6 @@ CREATE TABLE sys_crypto_watch_targets (
     start_height BIGINT NOT NULL CHECK (start_height >= 0),
     source TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     PRIMARY KEY (network_id,target_kind,target_key)
 );
 
@@ -2006,7 +1946,6 @@ CREATE TABLE reg_crypto_transfer_verifications (
     evidence JSONB NOT NULL,
     verified_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     UNIQUE (network_id,tx_hash,event_kind,event_index,block_hash,economics_hash,confirmations,evidence_hash)
 );
 CREATE INDEX idx_crypto_transfer_verifications_identity
@@ -2069,7 +2008,6 @@ CREATE TABLE doc_crypto_payments (
     confirmation_lease_expires_at TIMESTAMPTZ,
 
     -- CDC fields
-    _deleted_at       TIMESTAMPTZ,
     next_confirmation_check_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     confirmation_check_attempts INT NOT NULL DEFAULT 0
         CHECK (confirmation_check_attempts >= 0),
@@ -2183,26 +2121,24 @@ CREATE TABLE reg_crypto_inbound_chain_events (
     version          INT NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at      TIMESTAMPTZ,
     receipt_id       UUID UNIQUE,
     receipt_check_at TIMESTAMPTZ,
     receipt_attempts INT NOT NULL DEFAULT 0 CHECK(receipt_attempts>=0),
     receipt_error    TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX idx_crypto_inbound_chain_events_identity
-    ON reg_crypto_inbound_chain_events (network_id, tx_hash, event_kind, event_index)
-    WHERE _deleted_at IS NULL;
+    ON reg_crypto_inbound_chain_events (network_id, tx_hash, event_kind, event_index);
 CREATE INDEX idx_crypto_inbound_chain_events_retry
     ON reg_crypto_inbound_chain_events (next_retry_at, created_at)
     WHERE match_status = 'received' AND next_retry_at IS NOT NULL;
 CREATE INDEX idx_crypto_inbound_chain_events_single_review
     ON reg_crypto_inbound_chain_events (match_status, created_at, id)
-    WHERE match_reason IN ('additional_single_payment','retired_deposit_address') AND _deleted_at IS NULL;
+    WHERE match_reason IN ('additional_single_payment','retired_deposit_address');
 CREATE INDEX idx_crypto_inbound_chain_events_replay_due
     ON reg_crypto_inbound_chain_events (match_reason, next_retry_at, created_at, id)
-    WHERE match_status = 'unmatched' AND _deleted_at IS NULL;
+    WHERE match_status = 'unmatched';
 CREATE INDEX idx_crypto_inbound_receipt_candidates ON reg_crypto_inbound_chain_events(receipt_check_at NULLS FIRST,created_at,id)
-    WHERE receipt_id IS NULL AND match_status IN ('unmatched','needs_review') AND wallet_id IS NOT NULL AND token_id IS NOT NULL AND _deleted_at IS NULL;
+    WHERE receipt_id IS NULL AND match_status IN ('unmatched','needs_review') AND wallet_id IS NOT NULL AND token_id IS NOT NULL;
 
 CREATE TABLE sys_invoice_reconciliation_drift (
     invoice_id UUID PRIMARY KEY REFERENCES doc_crypto_invoices(id),
@@ -2310,29 +2246,15 @@ CREATE TABLE reg_crypto_wallet_variance_movements (
 
 -- ---- Triggers ----
 
-CREATE TRIGGER trg_cat_blockchain_networks_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_blockchain_networks
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
 CREATE TRIGGER trg_cat_blockchain_networks_updated_at
     BEFORE UPDATE ON cat_blockchain_networks
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_cat_tokens_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_tokens
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_cat_tokens_updated_at
     BEFORE UPDATE ON cat_tokens
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_rpc_endpoint_modtime BEFORE UPDATE ON sys_crypto_rpc_endpoints FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_rpc_endpoint_delete BEFORE UPDATE OF deletion_mark ON sys_crypto_rpc_endpoints FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
-
-CREATE TRIGGER trg_doc_crypto_invoices_soft_delete
-    BEFORE UPDATE OF deletion_mark ON doc_crypto_invoices
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_crypto_balance_movements_balance
     AFTER INSERT OR DELETE ON reg_crypto_balance_movements
@@ -2343,10 +2265,6 @@ CREATE TRIGGER trg_crypto_merchant_balance_movements_balance
     AFTER INSERT OR DELETE ON reg_crypto_merchant_balance_movements
     FOR EACH ROW
     EXECUTE FUNCTION update_crypto_merchant_balance();
-
-CREATE TRIGGER trg_cat_merchants_cdc
-    BEFORE UPDATE ON cat_merchants
-    FOR EACH ROW EXECUTE FUNCTION fn_cat_merchants_cdc();
 
 CREATE TRIGGER trg_cat_merchants_updated_at
     BEFORE UPDATE ON cat_merchants
@@ -2364,9 +2282,9 @@ CREATE TRIGGER trg_deposit_rotation_identity
     BEFORE INSERT ON reg_crypto_deposit_address_rotations
     FOR EACH ROW EXECUTE FUNCTION fn_deposit_rotation_identity_guard();
 
-CREATE TRIGGER trg_cat_wallets_cdc
+CREATE TRIGGER trg_cat_wallets_address_key
     BEFORE INSERT OR UPDATE ON cat_wallets
-    FOR EACH ROW EXECUTE FUNCTION fn_cat_wallets_cdc();
+    FOR EACH ROW EXECUTE FUNCTION fn_cat_wallets_address_key();
 
 CREATE TRIGGER trg_cat_wallets_updated_at
     BEFORE UPDATE ON cat_wallets
@@ -2396,17 +2314,13 @@ CREATE CONSTRAINT TRIGGER trg_merchant_allowed_network_has_cidr
     AFTER INSERT OR UPDATE ON auth_merchant_allowed_networks
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fn_merchant_network_policy_enforce_has_cidr();
 
-CREATE TRIGGER trg_doc_crypto_payments_cdc
+CREATE TRIGGER trg_doc_crypto_payments_updated_at
     BEFORE UPDATE ON doc_crypto_payments
-    FOR EACH ROW EXECUTE FUNCTION fn_doc_crypto_payments_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_crypto_fee_balance
     AFTER INSERT OR DELETE ON reg_crypto_fee_movements
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_fee_balance_update();
-
-CREATE TRIGGER trg_doc_payment_links_soft_delete
-    BEFORE UPDATE OF deletion_mark ON doc_payment_links
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_crypto_wallet_fundings_immutable
     BEFORE UPDATE OR DELETE ON reg_crypto_wallet_fundings
@@ -2483,10 +2397,6 @@ CREATE TRIGGER trg_crypto_inbound_chain_events_updated_at
 CREATE TRIGGER trg_merchant_webhook_endpoints_updated_at
     BEFORE UPDATE ON cat_merchant_webhook_endpoints
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER trg_merchant_webhook_endpoints_soft_delete
-    BEFORE UPDATE OF deletion_mark ON cat_merchant_webhook_endpoints
-    FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 
 CREATE TRIGGER trg_crypto_token_identity_guard
     BEFORE UPDATE ON cat_tokens
@@ -2768,13 +2678,11 @@ DROP FUNCTION initialize_crypto_wallet_pool_policy();
 DROP FUNCTION fn_crypto_wallet_fundings_immutable();
 DROP FUNCTION recalculate_crypto_fee();
 DROP FUNCTION fn_crypto_fee_balance_update();
-DROP FUNCTION fn_doc_crypto_payments_cdc();
 DROP FUNCTION fn_merchant_network_policy_enforce_has_cidr();
 DROP FUNCTION fn_merchant_network_policy_guard();
-DROP FUNCTION fn_cat_wallets_cdc();
+DROP FUNCTION fn_cat_wallets_address_key();
 DROP FUNCTION fn_deposit_rotation_identity_guard();
 DROP FUNCTION fn_deposit_address_retirement_guard();
-DROP FUNCTION fn_cat_merchants_cdc();
 DROP FUNCTION recalculate_crypto_merchant_balance();
 DROP FUNCTION update_crypto_merchant_balance();
 DROP FUNCTION recalculate_crypto_balance();

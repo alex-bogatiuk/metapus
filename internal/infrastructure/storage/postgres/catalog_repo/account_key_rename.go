@@ -29,7 +29,7 @@ func RenameAccountKey(ctx context.Context, accountID id.ID, from, to string) (bo
 	}
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var sealed []byte
-	err := q.QueryRow(ctx, `SELECT credentials_enc FROM cat_integration_accounts WHERE id=$1 AND _deleted_at IS NULL FOR UPDATE`, accountID).Scan(&sealed)
+	err := q.QueryRow(ctx, `SELECT credentials_enc FROM cat_integration_accounts WHERE id=$1 AND NOT deletion_mark FOR UPDATE`, accountID).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, apperror.NewNotFound("integration_account", accountID.String())
 	}

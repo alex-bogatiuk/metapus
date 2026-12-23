@@ -32,7 +32,7 @@ const receiptJournalFrom = `
 
 const receiptPendingFrom = `
 	FROM reg_crypto_inbound_chain_events e
-	WHERE e.receipt_id IS NULL AND e._deleted_at IS NULL AND e.match_status IN ('unmatched','needs_review')
+	WHERE e.receipt_id IS NULL AND e.match_status IN ('unmatched','needs_review')
 	  AND e.match_reason=ANY($1) AND e.wallet_id IS NOT NULL AND e.token_id IS NOT NULL
 	  AND e.direction IN ('incoming','') AND e.canonicality<>'orphaned'
 	  AND ($2 OR e.match_reason<>'dust')`

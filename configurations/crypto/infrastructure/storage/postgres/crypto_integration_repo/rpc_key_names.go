@@ -96,7 +96,7 @@ func (RPCPoolConsumer) RPCKeyOptions(ctx context.Context, q rpcconfig.RPCKeyQuer
 
 // ValidatePool checks a new member list against endpoints of the pool.
 func (RPCPoolConsumer) ValidatePool(ctx context.Context, p *integrations.Pool) error {
-	users, err := loadRPCKeyUsers(ctx, `SELECT name,credential_slot FROM sys_crypto_rpc_endpoints WHERE pool_id=$1 AND NOT deletion_mark AND _deleted_at IS NULL ORDER BY name`, p.ID)
+	users, err := loadRPCKeyUsers(ctx, `SELECT name,credential_slot FROM sys_crypto_rpc_endpoints WHERE pool_id=$1 AND NOT deletion_mark ORDER BY name`, p.ID)
 	if err != nil || len(users) == 0 {
 		return err
 	}
@@ -114,7 +114,7 @@ func (RPCPoolConsumer) ValidateAccount(ctx context.Context, a *integrations.Acco
 	if err != nil || len(pools) == 0 {
 		return err
 	}
-	users, err := loadRPCKeyUsers(ctx, `SELECT DISTINCT name,credential_slot FROM sys_crypto_rpc_endpoints WHERE pool_id=ANY($1) AND NOT deletion_mark AND _deleted_at IS NULL ORDER BY name`, pools)
+	users, err := loadRPCKeyUsers(ctx, `SELECT DISTINCT name,credential_slot FROM sys_crypto_rpc_endpoints WHERE pool_id=ANY($1) AND NOT deletion_mark ORDER BY name`, pools)
 	if err != nil || len(users) == 0 {
 		return err
 	}

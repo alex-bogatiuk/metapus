@@ -37,7 +37,7 @@ func (Reader) ItemRates(ctx context.Context, items []id.ID) (map[id.ID]id.ID, er
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
 		SELECT i.id, COALESCE(i.vat_rate_id, m.id)
 		FROM cat_items i
-		LEFT JOIN cat_vat_rates m ON m.is_main AND NOT m.deletion_mark AND m._deleted_at IS NULL
+		LEFT JOIN cat_vat_rates m ON m.is_main AND NOT m.deletion_mark
 		WHERE i.id = ANY($1) AND COALESCE(i.vat_rate_id, m.id) IS NOT NULL`, items)
 	if err != nil {
 		return nil, fmt.Errorf("read item VAT rates: %w", err)
@@ -106,7 +106,7 @@ func (Writer) Referenced(ctx context.Context, rate id.ID) (bool, error) {
 func (Writer) ClearMain(ctx context.Context, except id.ID) error {
 	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
 		UPDATE cat_vat_rates SET is_main = FALSE, version = version + 1
-		WHERE id <> $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, except)
+		WHERE id <> $1 AND is_main AND NOT deletion_mark`, except)
 	if err != nil {
 		return fmt.Errorf("clear previous main VAT rate: %w", err)
 	}

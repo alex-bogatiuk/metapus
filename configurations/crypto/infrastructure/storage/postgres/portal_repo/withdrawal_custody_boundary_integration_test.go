@@ -65,4 +65,17 @@ func TestWithdrawalAllowlistRejectsManagedCustodyDestination(t *testing.T) {
 	createdID, err := repo.AddWithdrawalAddress(ctx, merchantID, networkID, externalAddress, externalAddress, "external")
 	require.NoError(t, err)
 	require.NotEmpty(t, createdID)
+
+	// The address is unique while it is on the list, and a removed one may be
+	// added again.
+	_, err = repo.AddWithdrawalAddress(ctx, merchantID, networkID, externalAddress, externalAddress, "twice")
+	require.ErrorContains(t, err, "uq_reg_withdrawal_addresses_active")
+	require.NoError(t, repo.RemoveWithdrawalAddress(ctx, merchantID, createdID))
+	again, err := repo.AddWithdrawalAddress(ctx, merchantID, networkID, externalAddress, externalAddress, "again")
+	require.NoError(t, err)
+	require.NotEqual(t, createdID, again)
+	listed, err := repo.ListWhitelistedAddresses(ctx, merchantID)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, again.String(), listed[0].ID)
 }

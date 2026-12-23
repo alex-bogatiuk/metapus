@@ -49,16 +49,14 @@ CREATE TABLE doc_price_list_loads (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE doc_price_list_loads IS 'Загрузки прайс-листов поставщиков; ID документа равен ID запуска обработки';
 CREATE UNIQUE INDEX idx_doc_price_list_loads_number ON doc_price_list_loads (number)
- WHERE _deleted_at IS NULL AND number != '';
+ WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_price_list_loads_keyset ON doc_price_list_loads (date,id);
 CREATE INDEX idx_doc_price_list_loads_supplier ON doc_price_list_loads (supplier_id);
-CREATE TRIGGER trg_doc_price_list_loads_soft_delete BEFORE UPDATE OF deletion_mark ON doc_price_list_loads FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_doc_price_list_loads_updated_at BEFORE UPDATE ON doc_price_list_loads FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 -- +goose StatementEnd
 

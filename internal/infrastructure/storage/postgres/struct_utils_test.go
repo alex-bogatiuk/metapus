@@ -7,7 +7,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -18,11 +17,11 @@ type MockCatalog struct {
 	Name string `db:"name" json:"name"`
 }
 
-func TestExtractDBColumns_CDCFields(t *testing.T) {
+func TestExtractDBColumns_PromotedFields(t *testing.T) {
 	cols := ExtractDBColumns[MockCatalog]()
 
 	expectedCols := []string{
-		"id", "deletion_mark", "version", "attributes", "_deleted_at", "code", "name",
+		"id", "deletion_mark", "version", "attributes", "code", "name",
 	}
 
 	for _, expected := range expectedCols {
@@ -30,13 +29,11 @@ func TestExtractDBColumns_CDCFields(t *testing.T) {
 	}
 }
 
-func TestStructToMap_CDCFields(t *testing.T) {
-	now := time.Now().UTC()
+func TestStructToMap_PromotedFields(t *testing.T) {
 	cat := MockCatalog{
 		ID:           id.New(),
 		DeletionMark: true,
 		Version:      5,
-		DeletedAt:    &now,
 		Code:         "TEST",
 		Name:         "Test Name",
 	}
@@ -46,7 +43,6 @@ func TestStructToMap_CDCFields(t *testing.T) {
 	assert.Equal(t, cat.ID, m["id"])
 	assert.Equal(t, true, m["deletion_mark"])
 	assert.Equal(t, 5, m["version"])
-	assert.Equal(t, &now, m["_deleted_at"])
 	assert.Equal(t, "TEST", m["code"])
 	assert.Equal(t, "Test Name", m["name"])
 }

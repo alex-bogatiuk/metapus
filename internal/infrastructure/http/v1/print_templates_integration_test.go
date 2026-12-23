@@ -55,7 +55,7 @@ func TestPrintTemplatesPerTenant(t *testing.T) {
 	docs := make([]id.ID, 2)
 	for i, db := range f.dbs {
 		_, err := db.Pool.Exec(t.Context(), `CREATE TABLE doc_printed_notes(id uuid PRIMARY KEY,number text UNIQUE,date timestamptz,posted bool DEFAULT false,posted_version int DEFAULT 0,description text DEFAULT '',note text,
-			created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb,_deleted_at timestamptz)`)
+			created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb)`)
 		require.NoError(t, err)
 		docs[i] = id.New()
 		_, err = db.Pool.Exec(t.Context(), `INSERT INTO doc_printed_notes(id, number, date, note, created_at, updated_at) VALUES ($1, $2, now(), $3, now(), now())`,

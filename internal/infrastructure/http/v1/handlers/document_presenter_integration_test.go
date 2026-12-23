@@ -107,7 +107,7 @@ func newDocumentFixture(t *testing.T) *documentFixture {
 	f.ctx = readaccess.WithService(f.db.Context(principal), postgres.NewAuthorizedReadService(reg, nil))
 	f.exec(t, `CREATE TABLE doc_replay(id uuid PRIMARY KEY, number text UNIQUE, date timestamptz, posted bool, posted_version int,
  basis_type text, basis_id uuid, description text, created_by uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz,
- deletion_mark bool, version int, attributes jsonb, _deleted_at timestamptz)`)
+ deletion_mark bool, version int, attributes jsonb)`)
 	f.exec(t, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'replay@test','fixture')", principal.UserID)
 	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[replayDocument](), func() *replayDocument { return new(replayDocument) })
 	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[*replayDocument]{Definition: &def, Repo: repo, Numerator: numerator.New()})

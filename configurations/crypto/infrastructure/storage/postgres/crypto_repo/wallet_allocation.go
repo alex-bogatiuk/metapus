@@ -67,7 +67,6 @@ func (r *WalletAllocationRepo) CloseOpenForWallet(
 		    version = version + 1
 		WHERE wallet_id = $1
 		  AND closed_at IS NULL
-		  AND _deleted_at IS NULL
 		RETURNING id, wallet_id, invoice_id, merchant_id, token_id, network_id,
 		          leased_at, closed_at, cooldown_until, close_reason, version, created_at, updated_at
 	`, walletID, closedAt.UTC(), cooldownUntil.UTC(), reason)
@@ -89,7 +88,6 @@ func (r *WalletAllocationRepo) GetOpenByWallet(ctx context.Context, walletID id.
 		FROM `+_walletAllocationsTable+`
 		WHERE wallet_id = $1
 		  AND closed_at IS NULL
-		  AND _deleted_at IS NULL
 	`, walletID)
 	if err != nil {
 		if pgxscan.NotFound(err) {
@@ -108,7 +106,6 @@ func (r *WalletAllocationRepo) FindCovering(ctx context.Context, walletID id.ID,
 		       leased_at, closed_at, cooldown_until, close_reason, version, created_at, updated_at
 		FROM `+_walletAllocationsTable+`
 		WHERE wallet_id = $1
-		  AND _deleted_at IS NULL
 		  AND (
 		        (closed_at IS NOT NULL AND $2 >= leased_at AND $2 <= cooldown_until)
 		     OR (closed_at IS NULL AND cooldown_until IS NULL AND $2 >= leased_at)
@@ -154,7 +151,7 @@ func (r *WalletAllocationRepo) CloseTransientLease(
 	if err := querier.QueryRow(ctx, `
 		SELECT address_reuse_cooldown_seconds
 		FROM sys_crypto_wallet_pool_policies
-		WHERE network_id = $1 AND _deleted_at IS NULL
+		WHERE network_id = $1
 	`, networkID).Scan(&cooldownSeconds); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("load reuse cooldown: %w", err)
 	}

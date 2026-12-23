@@ -91,7 +91,7 @@ func newReportFixture(t *testing.T) *reportFixture {
 	_, err := migration.SyncPermissions(f.ctx, sqlDB, factories.Permissions())
 	require.NoError(t, err)
 
-	_, err = db.Pool.Exec(f.ctx, `CREATE TABLE cat_report_probe_items (code text NOT NULL, merchant_id uuid NOT NULL, _deleted_at timestamptz)`)
+	_, err = db.Pool.Exec(f.ctx, `CREATE TABLE cat_report_probe_items (code text NOT NULL, merchant_id uuid NOT NULL, deletion_mark boolean NOT NULL DEFAULT false)`)
 	require.NoError(t, err)
 	f.exec(t, `INSERT INTO cat_report_probe_items (code,merchant_id) VALUES ($1,$2),($3,$4)`, 2, itemOfA, f.merchantA, itemOfB, f.merchantB)
 	f.exec(t, `INSERT INTO auth_roles (id,code,name,description) VALUES ($1,'report_reader','Report reader','')`, 1, f.roleID)

@@ -267,7 +267,6 @@ const walletPoolStateQuery = `
 	           COUNT(*) FILTER (WHERE match_status = 'poison')::INT AS poison
 	    FROM reg_crypto_inbound_chain_events e
 	    WHERE e.network_id = p.network_id
-	      AND e._deleted_at IS NULL
 	) inbox ON TRUE
 	WHERE TRUE
 `
@@ -361,7 +360,6 @@ func (r *WalletPoolRepo) SetWatcherLagLeaseBlock(ctx context.Context, networkID 
 			    lease_blocked_at = NOW(),
 			    updated_at = NOW()
 			WHERE network_id = $1
-			  AND _deleted_at IS NULL
 			  AND lease_blocked_reason <> $2
 		`, networkID, crypto.LeaseBlockedReasonWatcherLag)
 		if err != nil {
@@ -375,7 +373,6 @@ func (r *WalletPoolRepo) SetWatcherLagLeaseBlock(ctx context.Context, networkID 
 		    lease_blocked_at = NULL,
 		    updated_at = NOW()
 		WHERE network_id = $1
-		  AND _deleted_at IS NULL
 		  AND lease_blocked_reason = $2
 	`, networkID, crypto.LeaseBlockedReasonWatcherLag)
 	if err != nil {
@@ -397,7 +394,6 @@ func (r *WalletPoolRepo) GetMerchantAllocationOverride(
 		FROM reg_merchant_wallet_allocation_overrides
 		WHERE merchant_id = $1
 		  AND network_id = $2
-		  AND _deleted_at IS NULL
 	`, merchantID, networkID).Scan(
 		&override.MerchantID,
 		&override.NetworkID,
@@ -444,7 +440,6 @@ func (r *WalletPoolRepo) UpsertMerchantAllocationOverride(
 		SELECT network_id
 		FROM sys_crypto_wallet_pool_policies
 		WHERE network_id = $1
-		  AND _deleted_at IS NULL
 		FOR UPDATE
 	`, override.NetworkID).Scan(&lockedNetwork); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -482,7 +477,6 @@ func (r *WalletPoolRepo) UpsertMerchantAllocationOverride(
 		    updated_by = EXCLUDED.updated_by,
 		    version = reg_merchant_wallet_allocation_overrides.version + 1
 		WHERE reg_merchant_wallet_allocation_overrides.version = $7
-		  AND reg_merchant_wallet_allocation_overrides._deleted_at IS NULL
 		RETURNING merchant_id, network_id, max_active_invoice_leases,
 		          max_persistent_addresses, max_lease_starts_per_minute,
 		          version, updated_at, updated_by
@@ -546,7 +540,6 @@ const walletPoolRefillCandidatesQuery = `
 	JOIN cat_blockchain_networks n ON n.id = p.network_id
 	WHERE p.enabled = TRUE
 	  AND p.needs_review = FALSE
-	  AND p._deleted_at IS NULL
 	  AND n.is_active = TRUE
 	  AND n.deletion_mark = FALSE
 	  AND NOT EXISTS (SELECT 1 FROM sys_crypto_custody_policies custody WHERE custody.network_id=p.network_id AND custody.enforced)
@@ -601,7 +594,6 @@ func (r *WalletPoolRepo) planNetworkRefill(ctx context.Context, networkID id.ID)
 		FROM sys_crypto_wallet_pool_policies p
 		JOIN cat_blockchain_networks n ON n.id = p.network_id
 		WHERE p.network_id = $1
-		  AND p._deleted_at IS NULL
 		  AND n.is_active = TRUE
 		  AND n.deletion_mark = FALSE
 		  AND p.lease_blocked_reason = ''

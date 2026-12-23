@@ -14,7 +14,7 @@ func checkWithdrawalCancellationReplay(ctx context.Context, request id.ID, reaso
 		SELECT 1 FROM reg_crypto_aml_withdrawal_lines l
 		LEFT JOIN reg_crypto_aml_withdrawal_cancellations c ON c.line_id=l.id
 		WHERE l.request_id=$1 AND l.status IN ('reserved','held','cancelled')
-		AND (c.line_id IS NULL OR c.reason<>$2 OR c.actor<>$3 OR c._deleted_at IS NOT NULL))`, request, reason, actor).Scan(&conflict)
+		AND (c.line_id IS NULL OR c.reason<>$2 OR c.actor<>$3))`, request, reason, actor).Scan(&conflict)
 	if err != nil {
 		return err
 	}

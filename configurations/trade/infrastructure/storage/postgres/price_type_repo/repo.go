@@ -49,7 +49,7 @@ func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool
 	var info price_type.Info
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT id, name, currency_id, deletion_mark, without_vat FROM cat_price_types
-		WHERE currency_id = $1 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL FOR SHARE`, currencyID).
+		WHERE currency_id = $1 AND is_main AND NOT deletion_mark FOR SHARE`, currencyID).
 		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark, &info.WithoutVAT)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return info, false, nil
@@ -89,7 +89,7 @@ func (Writer) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
 func (Writer) ClearMain(ctx context.Context, currencyID, except id.ID) error {
 	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
 		UPDATE cat_price_types SET is_main = FALSE, version = version + 1
-		WHERE currency_id = $1 AND id <> $2 AND is_main AND NOT deletion_mark AND _deleted_at IS NULL`, currencyID, except)
+		WHERE currency_id = $1 AND id <> $2 AND is_main AND NOT deletion_mark`, currencyID, except)
 	if err != nil {
 		return fmt.Errorf("clear previous main price type: %w", err)
 	}

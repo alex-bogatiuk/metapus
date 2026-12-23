@@ -12,7 +12,7 @@ import (
 // LoadIngestionAlertSettings reads one tenant snapshot on each monitor tick.
 // RPC budgets remain on their independently versioned client generations.
 func LoadIngestionAlertSettings(ctx context.Context) (map[string]rpcconfig.IngestionAlertSettings, error) {
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT n.code,COALESCE(s.ingestion_alert_settings,'{}'::jsonb) FROM cat_blockchain_networks n LEFT JOIN sys_crypto_rpc_network_settings s ON s.network_id=n.id WHERE NOT n.deletion_mark AND n._deleted_at IS NULL`)
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT n.code,COALESCE(s.ingestion_alert_settings,'{}'::jsonb) FROM cat_blockchain_networks n LEFT JOIN sys_crypto_rpc_network_settings s ON s.network_id=n.id WHERE NOT n.deletion_mark`)
 	if err != nil {
 		return nil, fmt.Errorf("load ingestion alert settings: %w", err)
 	}

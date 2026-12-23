@@ -86,7 +86,7 @@ func TestWithdrawalAddressesAfterCursor(t *testing.T) {
 		VALUES($3,$4,'Policy server sync network','tron',$5,'TRX',6,FALSE);
 		INSERT INTO reg_withdrawal_addresses(merchant_id,network_id,address,address_key,created_at) VALUES
 			($1,$3,$6,$6,'2026-12-01T09:00:00Z'),($1,$3,$7,$7,'2026-12-01T09:00:01Z');
-		INSERT INTO reg_withdrawal_addresses(merchant_id,network_id,address,address_key,created_at,_deleted_at)
+		INSERT INTO reg_withdrawal_addresses(merchant_id,network_id,address,address_key,created_at,removed_at)
 		VALUES($1,$3,$8,$8,'2026-12-01T09:00:02Z',NOW())
 	`, pgx.QueryExecModeSimpleProtocol, merchantID, "PS-M-"+suffix, networkID, "PS-NET-"+suffix, "ps-"+suffix,
 		"TPolicySyncFirst"+suffix, "TPolicySyncSecond"+suffix, "TPolicySyncDeleted"+suffix)

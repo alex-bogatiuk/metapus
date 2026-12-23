@@ -67,8 +67,7 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
 				is_folder BOOLEAN NOT NULL DEFAULT FALSE,
 				deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
 				version INT NOT NULL DEFAULT 1,
-				attributes JSONB NOT NULL DEFAULT '{}',
-				_deleted_at TIMESTAMPTZ
+				attributes JSONB NOT NULL DEFAULT '{}'
 			);
 			CREATE TABLE IF NOT EXISTS test_search_docs (
 				id UUID PRIMARY KEY,
@@ -87,7 +86,6 @@ func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {
 				deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
 				version INT NOT NULL DEFAULT 1,
 				attributes JSONB NOT NULL DEFAULT '{}',
-				_deleted_at TIMESTAMPTZ,
 				created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 				posted_version INT NOT NULL DEFAULT 0,

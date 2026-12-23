@@ -88,13 +88,13 @@ func requireDefaultOrganization(t *testing.T, db *sdktest.Tenant, code string, a
 	t.Helper()
 	var count, defaults int
 	require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE is_default)
-		FROM cat_organizations WHERE NOT deletion_mark AND _deleted_at IS NULL`).Scan(&count, &defaults))
+		FROM cat_organizations WHERE NOT deletion_mark`).Scan(&count, &defaults))
 	require.Equal(t, active, count)
 	require.Equal(t, 1, defaults)
 	var organization id.ID
 	var actual string
 	require.NoError(t, db.Pool.QueryRow(t.Context(), `SELECT id, code FROM cat_organizations
-		WHERE NOT deletion_mark AND _deleted_at IS NULL AND is_default`).Scan(&organization, &actual))
+		WHERE NOT deletion_mark AND is_default`).Scan(&organization, &actual))
 	require.Equal(t, code, actual)
 	return organization
 }

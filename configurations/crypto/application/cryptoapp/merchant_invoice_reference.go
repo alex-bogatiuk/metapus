@@ -29,7 +29,7 @@ func (s *MerchantInvoiceService) CheckInvoiceReferenceAccess(ctx context.Context
 	if err != nil {
 		return err
 	}
-	if invoice.MerchantID != merchantID || invoice.IsDeletionMarked() || invoice.DeletedAt != nil {
+	if invoice.MerchantID != merchantID || invoice.IsDeletionMarked() {
 		return apperror.NewNotFound("invoice", invoiceID.String())
 	}
 	return nil
@@ -68,7 +68,7 @@ func (s *MerchantInvoiceService) BindMerchantInvoiceReference(ctx context.Contex
 		if err != nil {
 			return err
 		}
-		if invoice.MerchantID != in.MerchantID || invoice.IsDeletionMarked() || invoice.DeletedAt != nil {
+		if invoice.MerchantID != in.MerchantID || invoice.IsDeletionMarked() {
 			return apperror.NewNotFound("invoice", in.InvoiceID.String())
 		}
 		topUp, err := s.referenceRepo.IsPersistentTopUp(txCtx, in.MerchantID, in.InvoiceID)

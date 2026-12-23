@@ -27,7 +27,7 @@ func (r *DashboardRepo) GetFunnel(ctx context.Context, activeMerchantID *id.ID) 
 			COUNT(*) FILTER (WHERE status IN ('confirmed','completed','reversed')) AS confirmed,
 			COUNT(*) FILTER (WHERE status IN ('expired','underpaid')) AS expired
 		FROM doc_crypto_invoices
-		WHERE merchant_id = ANY($1) AND _deleted_at IS NULL`
+		WHERE merchant_id = ANY($1) AND NOT deletion_mark`
 
 	var resp portalapp.PortalFunnelResponse
 	err := q.QueryRow(ctx, sql, ids).Scan(
@@ -50,7 +50,7 @@ func (r *DashboardRepo) ListPaymentLinks(ctx context.Context, activeMerchantID *
 	var total int
 	err := q.QueryRow(ctx, `
 		SELECT COUNT(*) FROM doc_payment_links
-		WHERE merchant_id = ANY($1) AND _deleted_at IS NULL
+		WHERE merchant_id = ANY($1) AND NOT deletion_mark
 	`, ids).Scan(&total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("portal payment links count: %w", err)
@@ -71,7 +71,7 @@ func (r *DashboardRepo) ListPaymentLinks(ctx context.Context, activeMerchantID *
 		FROM doc_payment_links pl
 		LEFT JOIN cat_tokens t ON t.id = pl.token_id
 		LEFT JOIN cat_blockchain_networks n ON n.id = t.network_id
-		WHERE pl.merchant_id = ANY($1) AND pl._deleted_at IS NULL
+		WHERE pl.merchant_id = ANY($1) AND NOT pl.deletion_mark
 		ORDER BY pl.created_at DESC
 		LIMIT $2 OFFSET $3
 	`, ids, limit, offset)
@@ -138,7 +138,7 @@ func (r *DashboardRepo) LockPaymentLinkForRedeem(ctx context.Context, publicRef 
 		SELECT id, public_ref, merchant_id, token_id, amount, description, reusable, max_uses,
 		       current_uses, status, ttl_minutes
 		FROM doc_payment_links
-		WHERE public_ref = $1 AND _deleted_at IS NULL
+		WHERE public_ref = $1 AND NOT deletion_mark
 		FOR UPDATE
 	`, publicRef).Scan(
 		&row.ID, &row.PublicRef, &row.MerchantID, &row.TokenID, &row.Amount, &row.Description,
@@ -167,7 +167,7 @@ func (r *DashboardRepo) MarkPaymentLinkRedeemed(ctx context.Context, linkID id.I
 			END
 		WHERE id = $1
 		  AND status = 'active'
-		  AND _deleted_at IS NULL
+		  AND NOT deletion_mark
 		  AND (max_uses = 0 OR current_uses < max_uses)
 		RETURNING current_uses, status = 'active'`
 
@@ -211,7 +211,7 @@ func (r *DashboardRepo) GetMerchantSettings(ctx context.Context, merchantID id.I
 		SELECT COALESCE((attributes->>'defaultTtlMinutes')::INT, 60) AS default_ttl_minutes,
 		       COALESCE((attributes->>'singlePaymentPerInvoice')::BOOLEAN,FALSE)
 		FROM cat_merchants
-		WHERE id = $1 AND _deleted_at IS NULL
+		WHERE id = $1 AND NOT deletion_mark
 	`, merchantID).Scan(&resp.DefaultTTLMinutes, &resp.SinglePaymentPerInvoice)
 	if err != nil {
 		return nil, fmt.Errorf("portal get settings: %w", err)
@@ -253,7 +253,7 @@ func (r *DashboardRepo) UpdateMerchantSettings(ctx context.Context, merchantID i
 	_, err := querier(ctx).Exec(ctx, `
 		UPDATE cat_merchants
 		SET updated_at = NOW(), attributes = attributes || $2::jsonb
-		WHERE id = $1 AND _deleted_at IS NULL
+		WHERE id = $1 AND NOT deletion_mark
 	`, merchantID, patch)
 	if err != nil {
 		return fmt.Errorf("portal update settings: %w", err)

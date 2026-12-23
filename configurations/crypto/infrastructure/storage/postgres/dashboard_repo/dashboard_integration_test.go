@@ -51,7 +51,7 @@ func TestDashboardReadModels(t *testing.T) {
    VALUES($1,'DSHB','Dashboard test','DSHB','D',2,FALSE,1,TRUE,'{}')`, currency)
 		exec(`UPDATE cat_tokens SET currency_id=$2 WHERE id=$1`, token, currency)
 		exec(`UPDATE cat_tokens SET is_active=TRUE WHERE id=$1`, token)
-		exec(`UPDATE cat_wallets SET is_active=TRUE,deletion_mark=FALSE,_deleted_at=NULL`)
+		exec(`UPDATE cat_wallets SET is_active=TRUE,deletion_mark=FALSE`)
 		exec(`INSERT INTO doc_crypto_invoices(public_ref,number,date,merchant_id,token_id,expected_amount,expires_at,status)
    SELECT 'dashboard-'||n,'CI-test-'||n,NOW(),$1,$2,1000000,NOW()+INTERVAL '1 hour','completed' FROM generate_series(1,60) n`, merchant, token)
 		exec(`INSERT INTO doc_crypto_invoices(public_ref,number,date,merchant_id,token_id,expected_amount,expires_at,status,created_at)
@@ -130,7 +130,7 @@ func TestDashboardReadModels(t *testing.T) {
    (gen_random_uuid_v7(),gen_random_uuid_v7(),'CryptoPayment',1,NOW(),'expense',$1,$2,'processing',20),
    (gen_random_uuid_v7(),gen_random_uuid_v7(),'TreasuryWithdrawal',1,NOW(),'expense',$1,$2,'processing',40),
    (gen_random_uuid_v7(),gen_random_uuid_v7(),'CryptoPayment',1,NOW(),'receipt',$1,$2,'network',999)`, merchant, token)
-		exec(`UPDATE cat_tokens SET is_active=FALSE,_deleted_at=NOW() WHERE id=$1`, token)
+		exec(`UPDATE cat_tokens SET is_active=FALSE,deletion_mark=TRUE WHERE id=$1`, token)
 		archivedAssets, err := repo.Assets(ctx)
 		require.NoError(t, err)
 		found := false

@@ -20,17 +20,16 @@ CREATE TABLE cat_vat_rates (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  CHECK (NOT exempt OR percent = 0)
 );
 COMMENT ON TABLE cat_vat_rates IS 'Ставки НДС: процент в 1/10000, «Без НДС» отличается от 0%';
 CREATE UNIQUE INDEX idx_cat_vat_rates_code ON cat_vat_rates (code)
- WHERE _deleted_at IS NULL AND code != '';
+ WHERE NOT deletion_mark AND code != '';
 CREATE INDEX idx_cat_vat_rates_keyset ON cat_vat_rates (name,id);
 CREATE UNIQUE INDEX idx_cat_vat_rates_main ON cat_vat_rates (is_main)
- WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;
+ WHERE is_main AND NOT deletion_mark;
 CREATE FUNCTION trade_clear_main_on_mark() RETURNS trigger AS $$
 BEGIN
  NEW.is_main := FALSE;
@@ -40,7 +39,6 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_cat_vat_rates_clear_main BEFORE UPDATE OF deletion_mark ON cat_vat_rates
  FOR EACH ROW WHEN (NEW.deletion_mark AND NOT OLD.deletion_mark)
  EXECUTE FUNCTION trade_clear_main_on_mark();
-CREATE TRIGGER trg_cat_vat_rates_soft_delete BEFORE UPDATE OF deletion_mark ON cat_vat_rates FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_vat_rates_updated_at BEFORE UPDATE ON cat_vat_rates FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 INSERT INTO cat_vat_rates (id, code, name, percent, exempt, is_main) VALUES
  ('01960000-0000-7000-8000-000000000101', 'VAT22', '22%', 220000, FALSE, TRUE),
@@ -64,18 +62,16 @@ CREATE TABLE cat_items (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE cat_items IS 'Номенклатура: запчасти, жидкости и аксессуары по артикулу производителя';
 CREATE UNIQUE INDEX idx_cat_items_code ON cat_items (code)
- WHERE _deleted_at IS NULL AND code != '';
+ WHERE NOT deletion_mark AND code != '';
 CREATE INDEX idx_cat_items_keyset ON cat_items (name,id);
 CREATE INDEX idx_cat_items_name_trgm ON cat_items USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_items_code_trgm ON cat_items USING gin (code gin_trgm_ops);
-CREATE INDEX idx_cat_items_article ON cat_items (article) WHERE _deleted_at IS NULL AND article != '';
-CREATE TRIGGER trg_cat_items_soft_delete BEFORE UPDATE OF deletion_mark ON cat_items FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+CREATE INDEX idx_cat_items_article ON cat_items (article) WHERE NOT deletion_mark AND article != '';
 CREATE TRIGGER trg_cat_items_updated_at BEFORE UPDATE ON cat_items FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE cat_warehouses (
@@ -88,15 +84,13 @@ CREATE TABLE cat_warehouses (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE cat_warehouses IS 'Склады: торговый зал, основной склад, склад брака, зона сервиса';
 CREATE UNIQUE INDEX idx_cat_warehouses_code ON cat_warehouses (code)
- WHERE _deleted_at IS NULL AND code != '';
+ WHERE NOT deletion_mark AND code != '';
 CREATE INDEX idx_cat_warehouses_keyset ON cat_warehouses (name,id);
-CREATE TRIGGER trg_cat_warehouses_soft_delete BEFORE UPDATE OF deletion_mark ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_warehouses_updated_at BEFORE UPDATE ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE cat_customer_order_states (
@@ -109,15 +103,13 @@ CREATE TABLE cat_customer_order_states (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE cat_customer_order_states IS 'Состояния заказов покупателей: названия магазина, каждое со статусом open / in_progress / completed / cancelled';
 CREATE UNIQUE INDEX idx_cat_customer_order_states_code ON cat_customer_order_states (code)
- WHERE _deleted_at IS NULL AND code != '';
+ WHERE NOT deletion_mark AND code != '';
 CREATE INDEX idx_cat_customer_order_states_keyset ON cat_customer_order_states (name,id);
-CREATE TRIGGER trg_cat_customer_order_states_soft_delete BEFORE UPDATE OF deletion_mark ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_customer_order_states_updated_at BEFORE UPDATE ON cat_customer_order_states FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 -- The states order_state names in Go (order_state.New, …).
 INSERT INTO cat_customer_order_states (id, code, name, status) VALUES
@@ -140,22 +132,20 @@ CREATE TABLE cat_price_types (
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE cat_price_types IS 'Виды цен: не больше одного основного в каждой валюте';
 CREATE UNIQUE INDEX idx_cat_price_types_code ON cat_price_types (code)
- WHERE _deleted_at IS NULL AND code != '';
+ WHERE NOT deletion_mark AND code != '';
 CREATE INDEX idx_cat_price_types_keyset ON cat_price_types (name,id);
 CREATE INDEX idx_cat_price_types_currency ON cat_price_types (currency_id);
 CREATE UNIQUE INDEX idx_cat_price_types_main ON cat_price_types (currency_id)
- WHERE is_main AND NOT deletion_mark AND _deleted_at IS NULL;
+ WHERE is_main AND NOT deletion_mark;
 
 CREATE TRIGGER trg_cat_price_types_clear_main BEFORE UPDATE OF deletion_mark ON cat_price_types
  FOR EACH ROW WHEN (NEW.deletion_mark AND NOT OLD.deletion_mark)
  EXECUTE FUNCTION trade_clear_main_on_mark();
-CREATE TRIGGER trg_cat_price_types_soft_delete BEFORE UPDATE OF deletion_mark ON cat_price_types FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
 CREATE TRIGGER trg_cat_price_types_updated_at BEFORE UPDATE ON cat_price_types FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE cat_contracts__trade (

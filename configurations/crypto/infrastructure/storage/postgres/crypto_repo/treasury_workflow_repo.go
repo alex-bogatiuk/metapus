@@ -40,7 +40,7 @@ func (r *TreasuryWorkflowRepo) UpsertTreasuryAddress(ctx context.Context, networ
 		)
 		ON CONFLICT (network_id, address_key) DO UPDATE
 		SET label = EXCLUDED.label, is_active = TRUE,
-		    updated_by = EXCLUDED.updated_by, updated_at = NOW(), _deleted_at = NULL
+		    updated_by = EXCLUDED.updated_by, updated_at = NOW()
 		RETURNING id
 	`, networkID, address, addressKey, label, actor).Scan(&result)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -56,7 +56,6 @@ func (r *TreasuryWorkflowRepo) ListTreasuryAddresses(ctx context.Context) ([]cry
 	rows, err := treasuryQuerier(ctx).Query(ctx, `
 		SELECT id, network_id, address, label, is_active
 		FROM reg_treasury_withdrawal_addresses
-		WHERE _deleted_at IS NULL
 		ORDER BY created_at DESC
 		LIMIT 500
 	`)
@@ -97,7 +96,7 @@ func (r *TreasuryWorkflowRepo) ValidateTreasuryWithdrawalContext(ctx context.Con
 			  AND ($5 = 'receipt_refund' OR EXISTS (
 			      SELECT 1 FROM reg_treasury_withdrawal_addresses a
 			      WHERE a.id = $3 AND a.network_id = t.network_id AND a.address_key = $4
-			        AND a.is_active = TRUE AND a._deleted_at IS NULL))
+			        AND a.is_active = TRUE))
 			  AND ($5 <> 'receipt_refund' OR EXISTS (
 			      SELECT 1 FROM doc_crypto_custody_receipts c WHERE c.id = $6 AND c.token_id = t.id))
 			  AND w.custody_merchant_id IS NULL
@@ -266,7 +265,7 @@ func (r *TreasuryWorkflowRepo) LockTreasuryWithdrawal(ctx context.Context, withd
 	err := treasuryQuerier(ctx).QueryRow(ctx, `
 		SELECT status, created_by, token_id, amount
 		FROM doc_treasury_withdrawals
-		WHERE id = $1 AND _deleted_at IS NULL
+		WHERE id = $1 AND NOT deletion_mark
 		FOR UPDATE
 	`, withdrawalID).Scan(&result.Status, &result.CreatedBy, &result.TokenID, &result.Amount)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -283,7 +282,7 @@ func (r *TreasuryWorkflowRepo) MarkTreasuryWithdrawalApproved(ctx context.Contex
 		UPDATE doc_treasury_withdrawals
 		SET status='approved', approved_by=$2, approved_at=NOW(),
 		    updated_by=$2, updated_at=NOW(), version=version+1
-		WHERE id=$1 AND status='pending_approval' AND _deleted_at IS NULL
+		WHERE id=$1 AND status='pending_approval' AND NOT deletion_mark
 	`, withdrawalID, actorID)
 	if err != nil {
 		return fmt.Errorf("approve treasury withdrawal: %w", err)
@@ -299,7 +298,7 @@ func (r *TreasuryWorkflowRepo) MarkTreasuryWithdrawalRejected(ctx context.Contex
 		UPDATE doc_treasury_withdrawals
 		SET status='rejected', rejection_reason=$2, updated_by=$3,
 		    updated_at=NOW(), version=version+1
-		WHERE id=$1 AND status IN ('pending_signature','pending_approval','approved') AND _deleted_at IS NULL
+		WHERE id=$1 AND status IN ('pending_signature','pending_approval','approved') AND NOT deletion_mark
 	`, withdrawalID, reason, actorID)
 	if err != nil {
 		return fmt.Errorf("reject treasury withdrawal: %w", err)

@@ -177,7 +177,7 @@ func (r *Repo) BuildWithdrawalIntent(ctx context.Context, tenantID string, reque
 		JOIN cat_tokens t ON t.id = wr.token_id
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
 		WHERE wr.id = $1
-		  AND wr._deleted_at IS NULL
+		  AND NOT wr.deletion_mark
 	`, requestID).Scan(
 		&merchantID,
 		&intent.TokenID,
@@ -222,7 +222,7 @@ func (r *Repo) BuildTreasuryIntent(ctx context.Context, tenantID string, withdra
 		JOIN cat_blockchain_networks n ON n.id = t.network_id
 		JOIN cat_wallets w ON w.id = tw.source_wallet_id
 		WHERE tw.id = $1
-		  AND tw._deleted_at IS NULL
+		  AND NOT tw.deletion_mark
 	`, withdrawalID).Scan(
 		&documentPurpose,
 		&intent.TokenID,
@@ -325,7 +325,7 @@ func (r *Repo) WithdrawalAddressesAfter(ctx context.Context, after cryptoapp.Wit
 		SELECT a.id, a.merchant_id, n.code, a.address, a.created_at
 		FROM reg_withdrawal_addresses a
 		JOIN cat_blockchain_networks n ON n.id = a.network_id
-		WHERE a._deleted_at IS NULL AND (a.created_at, a.id) > ($1, $2)
+		WHERE a.removed_at IS NULL AND (a.created_at, a.id) > ($1, $2)
 		ORDER BY a.created_at, a.id
 		LIMIT $3
 	`, after.CreatedAt, after.ID, limit)

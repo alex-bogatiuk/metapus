@@ -408,7 +408,7 @@ BEGIN
         merchant_id:=w.merchant_id; link:='deposit_address'; RETURN;
     END IF;
     SELECT a.merchant_id INTO merchant_id FROM reg_crypto_wallet_allocations a
-    WHERE a.wallet_id=r.wallet_id AND a._deleted_at IS NULL AND a.leased_at<=r.date
+    WHERE a.wallet_id=r.wallet_id AND a.leased_at<=r.date
       AND (a.closed_at IS NULL OR COALESCE(a.cooldown_until,a.closed_at)>=r.date)
     ORDER BY a.leased_at DESC,a.id DESC LIMIT 1;
     IF merchant_id IS NOT NULL THEN link:='invoice_allocation'; END IF;
@@ -852,7 +852,7 @@ BEGIN
         IF TG_OP='DELETE' THEN RETURN OLD; END IF;
         RETURN NEW;
     END IF;
-    IF TG_OP='DELETE' OR NEW.deletion_mark OR NEW._deleted_at IS NOT NULL
+    IF TG_OP='DELETE' OR NEW.deletion_mark
        OR (NEW.receipt_id,NEW.invoice_id,NEW.merchant_id,NEW.network_id,NEW.wallet_id,NEW.token_id,NEW.amount,
            NEW.tx_hash,NEW.event_kind,NEW.fee_fixed,NEW.fee_percent_bp,NEW.fee_min,NEW.fee_max)
           IS DISTINCT FROM (OLD.receipt_id,OLD.invoice_id,OLD.merchant_id,OLD.network_id,OLD.wallet_id,OLD.token_id,OLD.amount,
@@ -1052,7 +1052,7 @@ BEGIN
        OR (OLD.tx_hash<>'' AND OLD.tx_hash IS DISTINCT FROM NEW.tx_hash)
        OR (OLD.fee_reservation_id IS NOT NULL AND OLD.fee_reservation_id IS DISTINCT FROM NEW.fee_reservation_id)
        OR (EXISTS(SELECT 1 FROM reg_crypto_native_funding_custody_bindings WHERE funding_id=OLD.id)
-            AND (NEW.status<>'settled' OR to_jsonb(NEW)->>'_deleted_at' IS NOT NULL)) THEN
+            AND NEW.status<>'settled') THEN
         RAISE EXCEPTION 'native funding basis is frozen' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
@@ -1226,7 +1226,7 @@ BEGIN
         END IF;
         IF EXISTS(SELECT 1 FROM doc_crypto_sweeps__lines l WHERE l.document_id=OLD.id AND
             (l.tx_hash<>'' OR EXISTS(SELECT 1 FROM reg_crypto_signing_authorizations a WHERE a.basis_type='CryptoSweepAttempt' AND a.basis_id=l.line_id))) AND
-           ((NEW.token_id,NEW.hot_wallet_id,NEW.date) IS DISTINCT FROM (OLD.token_id,OLD.hot_wallet_id,OLD.date) OR NEW.deletion_mark OR NEW._deleted_at IS NOT NULL
+           ((NEW.token_id,NEW.hot_wallet_id,NEW.date) IS DISTINCT FROM (OLD.token_id,OLD.hot_wallet_id,OLD.date) OR NEW.deletion_mark
             OR NEW.posted_version>1 OR (OLD.posted AND NOT NEW.posted)) THEN
             RAISE EXCEPTION 'sweep basis is frozen after signing starts' USING ERRCODE='23514';
         END IF;
@@ -1525,7 +1525,7 @@ BEGIN
         OR EXISTS(SELECT 1 FROM reg_crypto_revenue_reservations WHERE document_id=OLD.id AND status='active')) AND
        ((NEW.token_id,NEW.source_wallet_id,NEW.dest_address,NEW.address_id,NEW.amount,NEW.date,NEW.basis_type,NEW.basis_id,NEW.created_by,NEW.approved_by,NEW.approved_at)
         IS DISTINCT FROM (OLD.token_id,OLD.source_wallet_id,OLD.dest_address,OLD.address_id,OLD.amount,OLD.date,OLD.basis_type,OLD.basis_id,OLD.created_by,OLD.approved_by,OLD.approved_at)
-        OR NEW.deletion_mark OR NEW._deleted_at IS NOT NULL OR NEW.posted_version>1 OR (OLD.posted AND NOT NEW.posted)) THEN
+        OR NEW.deletion_mark OR NEW.posted_version>1 OR (OLD.posted AND NOT NEW.posted)) THEN
         RAISE EXCEPTION 'treasury signed or reserved basis is immutable' USING ERRCODE='23514';
     END IF;
     IF OLD.settlement_status='recorded' AND (NEW.tx_hash,NEW.status,NEW.settlement_status,NEW.chain_result,NEW.network_fee,NEW.network_fee_token_id)
@@ -1800,7 +1800,7 @@ BEGIN
             OR EXISTS(SELECT 1 FROM reg_crypto_aml_withdrawal_lines WHERE withdrawal_id=c.id AND request_id=OLD.id))) THEN
             IF TG_OP='DELETE' THEN RAISE EXCEPTION 'withdrawal request history is immutable' USING ERRCODE='23514'; END IF;
             IF (NEW.merchant_id,NEW.token_id,NEW.amount,NEW.dest_address,NEW.address_id,NEW.date,NEW.posted,NEW.posted_version) IS DISTINCT FROM
-               (OLD.merchant_id,OLD.token_id,OLD.amount,OLD.dest_address,OLD.address_id,OLD.date,OLD.posted,OLD.posted_version) OR (NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id AND NOT (OLD.withdrawal_id IS NULL AND EXISTS(SELECT 1 FROM doc_crypto_withdrawals WHERE id=NEW.withdrawal_id AND basis_type='WithdrawalRequest' AND basis_id=OLD.id))) OR NEW.deletion_mark OR NEW._deleted_at IS NOT NULL THEN
+               (OLD.merchant_id,OLD.token_id,OLD.amount,OLD.dest_address,OLD.address_id,OLD.date,OLD.posted,OLD.posted_version) OR (NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id AND NOT (OLD.withdrawal_id IS NULL AND EXISTS(SELECT 1 FROM doc_crypto_withdrawals WHERE id=NEW.withdrawal_id AND basis_type='WithdrawalRequest' AND basis_id=OLD.id))) OR NEW.deletion_mark THEN
                 RAISE EXCEPTION 'withdrawal request financial basis is immutable' USING ERRCODE='23514'; END IF;
         END IF;
         IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
@@ -1809,7 +1809,7 @@ BEGIN
         RAISE EXCEPTION 'withdrawal execution history is immutable' USING ERRCODE='23514';
     END IF;
     IF (NEW.merchant_id,NEW.token_id,NEW.source_wallet_id,NEW.dest_address,NEW.amount,NEW.date,NEW.basis_type,NEW.basis_id) IS DISTINCT FROM
-       (OLD.merchant_id,OLD.token_id,OLD.source_wallet_id,OLD.dest_address,OLD.amount,OLD.date,OLD.basis_type,OLD.basis_id) OR NEW.deletion_mark OR NEW._deleted_at IS NOT NULL OR NEW.posted_version>1 OR (OLD.posted AND NOT NEW.posted) THEN
+       (OLD.merchant_id,OLD.token_id,OLD.source_wallet_id,OLD.dest_address,OLD.amount,OLD.date,OLD.basis_type,OLD.basis_id) OR NEW.deletion_mark OR NEW.posted_version>1 OR (OLD.posted AND NOT NEW.posted) THEN
         RAISE EXCEPTION 'withdrawal execution basis is immutable' USING ERRCODE='23514'; END IF;
     IF OLD.settlement_status='recorded' AND (NEW.tx_hash,NEW.status,NEW.settlement_status,NEW.chain_result,NEW.network_fee,NEW.network_fee_token_id) IS DISTINCT FROM
         (OLD.tx_hash,OLD.status,OLD.settlement_status,OLD.chain_result,OLD.network_fee,OLD.network_fee_token_id) THEN RAISE EXCEPTION 'withdrawal final outcome is immutable' USING ERRCODE='23514'; END IF;
@@ -1838,7 +1838,7 @@ BEGIN
         RAISE EXCEPTION 'merchant refund requires its reason' USING ERRCODE='23514'; END IF;
     SELECT * INTO p FROM doc_crypto_payments WHERE id=NEW.basis_id FOR UPDATE;
     IF NOT FOUND OR p.merchant_id<>NEW.merchant_id OR p.token_id<>NEW.token_id OR NOT p.posted OR p.canonicality<>'canonical'
-       OR p.status NOT IN ('confirmed','settled') OR p.deletion_mark OR p._deleted_at IS NOT NULL THEN
+       OR p.status NOT IN ('confirmed','settled') OR p.deletion_mark THEN
         RAISE EXCEPTION 'merchant refund requires a credited payment of the same merchant and token' USING ERRCODE='23514'; END IF;
     -- Net request debits: a rejected or failed refund has restored its debit.
     SELECT COALESCE(SUM(CASE WHEN m.record_type='expense' THEN m.amount ELSE -m.amount END),0) INTO committed
@@ -2240,7 +2240,7 @@ BEGIN
         IF OLD.network_fee_reservation_id IS NOT NULL AND (NEW.network_fee_reservation_id IS DISTINCT FROM OLD.network_fee_reservation_id
             OR (NEW.network_id,NEW.source_wallet_id,NEW.cost_token_id,NEW.cost_amount,NEW.tx_hash,NEW.chain_settlement_id,NEW.finalized_at,NEW.status,NEW.basis_type,NEW.basis_id,NEW.target_wallet_id,NEW.target_address,NEW.date)
                IS DISTINCT FROM (OLD.network_id,OLD.source_wallet_id,OLD.cost_token_id,OLD.cost_amount,OLD.tx_hash,OLD.chain_settlement_id,OLD.finalized_at,OLD.status,OLD.basis_type,OLD.basis_id,OLD.target_wallet_id,OLD.target_address,OLD.date)
-            OR NEW.deletion_mark OR NEW._deleted_at IS NOT NULL
+            OR NEW.deletion_mark
             OR ((NEW.posted,NEW.posted_version) IS DISTINCT FROM (OLD.posted,OLD.posted_version) AND NOT (NOT OLD.posted AND OLD.posted_version=0 AND NEW.posted AND NEW.posted_version=1))) THEN
             RAISE EXCEPTION 'recognized network operation basis and outcome are immutable' USING ERRCODE='23514'; END IF; RETURN NEW;
     END IF;
@@ -2856,7 +2856,7 @@ BEGIN
  END IF;
  IF NEW.id IS NULL OR NEW.subject_id IS NULL OR NEW.report_id IS NULL OR NEW.generation IS NULL OR NEW.generation<=0
     OR NEW.policy_version IS NULL OR btrim(NEW.policy_version)='' OR NEW.risk_class IS NULL OR NEW.risk_class NOT IN ('low','medium','high','unknown')
-    OR NEW.reason IS NULL OR btrim(NEW.reason)='' OR NEW._deleted_at IS NOT NULL THEN
+    OR NEW.reason IS NULL OR btrim(NEW.reason)='' THEN
   RAISE EXCEPTION 'AML decision requires its complete assessment' USING ERRCODE='23514';
  END IF;
  PERFORM 1 FROM reg_crypto_aml_reports r JOIN reg_crypto_aml_subjects s ON s.id=r.subject_id
@@ -3168,13 +3168,12 @@ BEGIN
    END IF;
    RETURN NULL;
   END IF;
-  IF NEW._deleted_at IS NOT NULL THEN RAISE EXCEPTION 'ingestion registration cannot start deleted' USING ERRCODE='23514'; END IF;
   NEW.registration_basis:=jsonb_build_object('height',NEW.start_height,'hash',NEW.start_hash,'timestamp',NEW.start_timestamp,'mode',NEW.mode,'decoderVersion',NEW.decoder_version,'registeredAt',clock_timestamp());
   NEW.activation_basis:=NULL;
   IF NEW.activated_at IS NOT NULL THEN NEW.activated_at:=clock_timestamp(); END IF;
  ELSE
-  IF (NEW.network_id,NEW.created_at,NEW._deleted_at,NEW.registration_basis,NEW.decoder_version)
-   IS DISTINCT FROM (OLD.network_id,OLD.created_at,OLD._deleted_at,OLD.registration_basis,OLD.decoder_version) THEN
+  IF (NEW.network_id,NEW.created_at,NEW.registration_basis,NEW.decoder_version)
+   IS DISTINCT FROM (OLD.network_id,OLD.created_at,OLD.registration_basis,OLD.decoder_version) THEN
    RAISE EXCEPTION 'ingestion registration identity is immutable' USING ERRCODE='23514';
   END IF;
   IF OLD.activated_at IS NOT NULL THEN
@@ -3208,7 +3207,7 @@ DECLARE prior sys_crypto_watch_targets%ROWTYPE;
 BEGIN
  IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'watch target first registration is immutable' USING ERRCODE='23514'; END IF;
  IF NEW.network_id IS NULL OR NEW.owner_id IS NULL OR NEW.target_kind IS NULL OR NEW.target_kind NOT IN ('address','asset')
-   OR NEW.target_key IS NULL OR NEW.target_key='' OR NEW.start_height IS NULL OR NEW.start_height<0 OR NEW.source IS NULL OR NEW.source='' OR NEW._deleted_at IS NOT NULL THEN
+   OR NEW.target_key IS NULL OR NEW.target_key='' OR NEW.start_height IS NULL OR NEW.start_height<0 OR NEW.source IS NULL OR NEW.source='' THEN
   RAISE EXCEPTION 'watch target requires its complete owner and boundary' USING ERRCODE='23514';
  END IF;
  IF NOT fn_crypto_try_lock_watch_network(NEW.network_id) THEN RAISE EXCEPTION 'watch registration is busy' USING ERRCODE='55P03'; END IF;
@@ -3645,7 +3644,6 @@ CREATE TABLE doc_crypto_custody_receipts (
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE CHECK(NOT deletion_mark),
     version INT NOT NULL DEFAULT 1 CHECK(version>0),
     attributes JSONB NOT NULL DEFAULT '{}',
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_by UUID,
@@ -3712,7 +3710,6 @@ CREATE TABLE doc_crypto_merchant_credits (
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE CHECK(NOT deletion_mark),
     version INT NOT NULL DEFAULT 1 CHECK(version>0),
     attributes JSONB NOT NULL DEFAULT '{}',
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_by UUID,
@@ -3777,7 +3774,6 @@ CREATE TABLE doc_crypto_platform_fundings (
     deletion_mark BOOLEAN NOT NULL DEFAULT FALSE CHECK(NOT deletion_mark),
     version INT NOT NULL DEFAULT 1 CHECK(version>0),
     attributes JSONB NOT NULL DEFAULT '{}',
-    _deleted_at TIMESTAMPTZ CHECK(_deleted_at IS NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_by UUID,
@@ -4024,13 +4020,13 @@ CREATE INDEX idx_network_fee_bindings_recorder ON reg_crypto_network_fee_binding
 CREATE TABLE reg_crypto_expected_transfer_requests (
  expected_effect_id UUID PRIMARY KEY REFERENCES reg_crypto_expected_chain_effects(id),
  owner_type TEXT NOT NULL,owner_id UUID NOT NULL,first_event JSONB NOT NULL,
- requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),_deleted_at TIMESTAMPTZ
+ requested_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE sys_crypto_expected_transfer_deliveries (
  expected_effect_id UUID PRIMARY KEY REFERENCES reg_crypto_expected_transfer_requests(expected_effect_id),
  next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),delivered_at TIMESTAMPTZ,attempts INT NOT NULL DEFAULT 0 CHECK(attempts>=0),
- version INT NOT NULL DEFAULT 1,_deleted_at TIMESTAMPTZ
+ version INT NOT NULL DEFAULT 1
 );
 CREATE INDEX idx_expected_transfer_delivery_due ON sys_crypto_expected_transfer_deliveries(next_attempt_at) WHERE delivered_at IS NULL;
 
@@ -4038,14 +4034,13 @@ CREATE TABLE reg_crypto_expected_transfer_routes (
  effect_id UUID PRIMARY KEY REFERENCES reg_crypto_accounting_effects(id),
  expected_effect_id UUID NOT NULL UNIQUE REFERENCES reg_crypto_expected_transfer_requests(expected_effect_id),
  first_verification_id UUID NOT NULL REFERENCES reg_crypto_transfer_verifications(id),
- owner_type TEXT NOT NULL,owner_id UUID NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- _deleted_at TIMESTAMPTZ
+ owner_type TEXT NOT NULL,owner_id UUID NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE reg_crypto_expected_transfer_evidence (
  verification_id UUID PRIMARY KEY REFERENCES reg_crypto_transfer_verifications(id),
  effect_id UUID NOT NULL REFERENCES reg_crypto_expected_transfer_routes(effect_id),
- created_at TIMESTAMPTZ NOT NULL DEFAULT now(),_deleted_at TIMESTAMPTZ
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE reg_crypto_activation_dispatches (

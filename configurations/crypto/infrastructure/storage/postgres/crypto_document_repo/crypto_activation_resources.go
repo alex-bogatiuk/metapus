@@ -68,7 +68,7 @@ func LockCryptoActivationResources(ctx context.Context, key id.ID, reserving boo
 			return err
 		}
 		var policy id.ID
-		if err := q.QueryRow(ctx, `SELECT network_id FROM sys_crypto_network_policies WHERE network_id=$1 AND _deleted_at IS NULL FOR UPDATE`, network).Scan(&policy); err != nil {
+		if err := q.QueryRow(ctx, `SELECT network_id FROM sys_crypto_network_policies WHERE network_id=$1 FOR UPDATE`, network).Scan(&policy); err != nil {
 			return err
 		}
 	}

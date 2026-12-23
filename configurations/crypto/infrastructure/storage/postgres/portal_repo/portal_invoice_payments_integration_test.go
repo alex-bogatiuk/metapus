@@ -35,7 +35,7 @@ func TestPortalInvoiceAggregatesMultiplePayments(t *testing.T) {
 	err = postgres.ReadSnapshot(ctx, func(txCtx context.Context) error {
 		q := txm.GetQuerier(txCtx)
 		var tokenID, networkID id.ID
-		err := q.QueryRow(txCtx, `SELECT id, network_id FROM cat_tokens WHERE _deleted_at IS NULL AND deletion_mark = FALSE ORDER BY created_at LIMIT 1`).Scan(&tokenID, &networkID)
+		err := q.QueryRow(txCtx, `SELECT id, network_id FROM cat_tokens WHERE deletion_mark = FALSE ORDER BY created_at LIMIT 1`).Scan(&tokenID, &networkID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			t.Skip("test database has no crypto token")
 		}

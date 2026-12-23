@@ -164,10 +164,10 @@ func newPairFixture(t *testing.T, configure ...func(*FactoryRegistry)) *pairFixt
 	f.ctx = readaccess.WithService(f.db.Context(user), postgres.NewAuthorizedReadService(factories.typedRegistry, nil))
 	_, err := f.db.Pool.Exec(f.ctx, `CREATE TABLE doc_pair(id uuid PRIMARY KEY, number text UNIQUE, date timestamptz, posted bool, posted_version int,
  basis_type text, basis_id uuid, description text, created_by uuid, updated_by uuid, created_at timestamptz, updated_at timestamptz,
- deletion_mark bool, version int, attributes jsonb, _deleted_at timestamptz,ordinary_id uuid,other_type text,other_id uuid,CHECK ((other_type IS NULL)=(other_id IS NULL)),target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
+ deletion_mark bool, version int, attributes jsonb, ordinary_id uuid,other_type text,other_id uuid,CHECK ((other_type IS NULL)=(other_id IS NULL)),target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
  CREATE TABLE doc_pair__lines(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));
  CREATE TABLE doc_pair__more_lines(LIKE doc_pair__lines INCLUDING ALL);
- CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_deleted_at timestamptz,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema())+migration.AccumulationDDL(f.scoped.Schema()))
+ CREATE TABLE cat_pair(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,target_type text,target_id uuid,CHECK ((target_type IS NULL)=(target_id IS NULL)));`+migration.AccumulationDDL(f.reg.Schema())+migration.AccumulationDDL(f.turnover.Schema())+migration.AccumulationDDL(f.scoped.Schema()))
 	require.NoError(t, err)
 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO auth_users(id,email,password_hash) VALUES ($1,'pair@test','fixture')", user.UserID)
 	require.NoError(t, err)
@@ -946,7 +946,7 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 10*time.Second)
 	defer cancel()
 	a, b := id.New(), id.New()
-	_, err := db.Pool.Exec(ctx, `CREATE TABLE cat_order_a(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT true,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_deleted_at timestamptz);
+	_, err := db.Pool.Exec(ctx, `CREATE TABLE cat_order_a(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT true,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb);
  CREATE TABLE cat_order_b(LIKE cat_order_a INCLUDING ALL);
  CREATE TABLE cat_order_a__shop(id uuid PRIMARY KEY,link_id uuid);
  CREATE TABLE cat_order_source(LIKE cat_order_a INCLUDING ALL,first_type text,first_id uuid,second_type text,second_id uuid);`)
@@ -1064,10 +1064,10 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		t.Cleanup(cancel)
 		a, b := id.New(), id.New()
 		_, err := db.Pool.Exec(ctx, `
-			CREATE TABLE cat_order_a(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT true,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_deleted_at timestamptz);
+			CREATE TABLE cat_order_a(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT true,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb);
 			CREATE TABLE cat_order_b(LIKE cat_order_a INCLUDING ALL);
 			CREATE TABLE cat_order_a__shop(id uuid PRIMARY KEY,link_id uuid);
-			CREATE TABLE doc_order_posting(id uuid PRIMARY KEY,number text UNIQUE,date timestamptz,posted bool DEFAULT false,posted_version int DEFAULT 0,description text,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb,_deleted_at timestamptz,order_a_id uuid NOT NULL,order_b_id uuid NOT NULL);
+			CREATE TABLE doc_order_posting(id uuid PRIMARY KEY,number text UNIQUE,date timestamptz,posted bool DEFAULT false,posted_version int DEFAULT 0,description text,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,deletion_mark bool DEFAULT false,version int DEFAULT 1,attributes jsonb,order_a_id uuid NOT NULL,order_b_id uuid NOT NULL);
 		`+migration.InformationDDL(reg.Schema()))
 		require.NoError(t, err)
 		for table, key := range map[string]id.ID{"cat_order_a": a, "cat_order_b": b} {
@@ -1215,7 +1215,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		recReg.Bind(register_repo.NewInformationStore())
 		information.Install(f.engine, recReg)
 		_, err := f.db.Pool.Exec(f.ctx, `
-			CREATE TABLE cat_order_b(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb,_deleted_at timestamptz);
+			CREATE TABLE cat_order_b(id uuid PRIMARY KEY,parent_id uuid,is_folder boolean default false,name text,code text,version int DEFAULT 1,deletion_mark bool DEFAULT false,created_by uuid,updated_by uuid,created_at timestamptz,updated_at timestamptz,attributes jsonb);
 			CREATE TABLE doc_pair__shop(id uuid PRIMARY KEY REFERENCES doc_pair ON DELETE CASCADE,ext_cat_id uuid);
 			CREATE TABLE doc_pair__lines__shop(line_id uuid PRIMARY KEY REFERENCES doc_pair__lines ON DELETE CASCADE,part_cat_type text,part_cat_id uuid,CHECK ((part_cat_type IS NULL)=(part_cat_id IS NULL)));
 			CREATE TABLE doc_pair__shop__notes(document_id uuid REFERENCES doc_pair ON DELETE CASCADE,line_id uuid PRIMARY KEY,line_no integer,note_cat_id uuid);

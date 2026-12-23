@@ -17,14 +17,12 @@ CREATE TABLE {{.Table}} (
  {{end}}deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
- _deleted_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX idx_{{.Table}}_{{if .Document}}number{{else}}code{{end}} ON {{.Table}} ({{if .Document}}number{{else}}code{{end}})
- WHERE _deleted_at IS NULL AND {{if .Document}}number{{else}}code{{end}} != '';
-CREATE INDEX idx_{{.Table}}_keyset ON {{.Table}} ({{if .Document}}date{{else}}name{{end}},id) WHERE _deleted_at IS NULL;
-CREATE TRIGGER trg_{{.Table}}_soft_delete BEFORE UPDATE OF deletion_mark ON {{.Table}} FOR EACH ROW EXECUTE FUNCTION soft_delete_with_timestamp();
+ WHERE NOT deletion_mark AND {{if .Document}}number{{else}}code{{end}} != '';
+CREATE INDEX idx_{{.Table}}_keyset ON {{.Table}} ({{if .Document}}date{{else}}name{{end}},id) WHERE NOT deletion_mark;
 CREATE TRIGGER trg_{{.Table}}_updated_at BEFORE UPDATE ON {{.Table}} FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 {{range .Parts}}
 -- Table part {{.Key}}: one row per line, replaced with the document.

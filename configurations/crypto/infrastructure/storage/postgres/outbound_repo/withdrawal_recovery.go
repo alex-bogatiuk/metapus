@@ -37,7 +37,7 @@ func (r *OutboundRepo) LockWithdrawalFailure(ctx context.Context, requestID id.I
 	if err := q.QueryRow(ctx, `SELECT status,posted_version,EXISTS (
 		SELECT 1 FROM doc_crypto_withdrawals cw WHERE cw.id=wr.withdrawal_id
 		AND (cw.tx_hash<>'' OR cw.status<>'created' OR cw.posted))
-		FROM doc_withdrawal_requests wr WHERE id=$1 AND _deleted_at IS NULL FOR UPDATE`, requestID).
+		FROM doc_withdrawal_requests wr WHERE id=$1 AND NOT deletion_mark FOR UPDATE`, requestID).
 		Scan(&state.Status, &state.PostedVersion, &state.HasExecutionEffect); err != nil {
 		return state, err
 	}

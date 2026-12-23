@@ -33,8 +33,8 @@ func TestOverviewReceiptsAndPendingUseCanonicalPayments(t *testing.T) {
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
 		q := txm.GetQuerier(txCtx)
 		var tokenA, tokenB, networkA, networkB id.ID
-		require.NoError(t, q.QueryRow(txCtx, `SELECT id, network_id FROM cat_tokens WHERE _deleted_at IS NULL AND deletion_mark=FALSE ORDER BY id LIMIT 1`).Scan(&tokenA, &networkA))
-		require.NoError(t, q.QueryRow(txCtx, `SELECT id, network_id FROM cat_tokens WHERE _deleted_at IS NULL AND deletion_mark=FALSE AND id<>$1 ORDER BY id LIMIT 1`, tokenA).Scan(&tokenB, &networkB))
+		require.NoError(t, q.QueryRow(txCtx, `SELECT id, network_id FROM cat_tokens WHERE deletion_mark=FALSE ORDER BY id LIMIT 1`).Scan(&tokenA, &networkA))
+		require.NoError(t, q.QueryRow(txCtx, `SELECT id, network_id FROM cat_tokens WHERE deletion_mark=FALSE AND id<>$1 ORDER BY id LIMIT 1`, tokenA).Scan(&tokenB, &networkB))
 		merchantID, otherMerchant, invoiceID := id.New(), id.New(), id.New()
 		underpaidInvoice := id.New()
 		require.NoError(t, func() error {

@@ -24,7 +24,7 @@ var _externalCoinID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 func (r *ExchangeRateRepo) Mappings(ctx context.Context, source, base id.ID) ([]er.Mapping, error) {
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var exists bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_rate_sources WHERE id=$1 AND NOT deletion_mark AND _deleted_at IS NULL)`, source).Scan(&exists); err != nil {
+	if err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cat_rate_sources WHERE id=$1 AND NOT deletion_mark)`, source).Scan(&exists); err != nil {
 		return nil, fmt.Errorf("get mapping source: %w", err)
 	}
 	if !exists {
@@ -32,7 +32,7 @@ func (r *ExchangeRateRepo) Mappings(ctx context.Context, source, base id.ID) ([]
 	}
 	rows, err := q.Query(ctx, `SELECT jsonb_build_object('currency',`+_currencyJSON+`,'baseCurrency',`+_baseJSON+`,'sourceId',m.rate_source_id,'externalId',m.external_id,'isActive',m.is_active,'version',m.version)
  FROM reg_rate_source_mappings m JOIN cat_currencies c ON c.id=m.currency_id JOIN cat_currencies b ON b.id=m.base_currency_id
- WHERE m.rate_source_id=$1 AND m.base_currency_id=$2 AND m._deleted_at IS NULL ORDER BY COALESCE(c.iso_code,c.code),c.id`, source, base)
+ WHERE m.rate_source_id=$1 AND m.base_currency_id=$2 ORDER BY COALESCE(c.iso_code,c.code),c.id`, source, base)
 	if err != nil {
 		return nil, fmt.Errorf("list mappings: %w", err)
 	}
@@ -64,7 +64,7 @@ func (r *ExchangeRateRepo) PutMapping(ctx context.Context, m er.Mapping, expecte
 	err := txm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := txm.GetQuerier(ctx)
 		var sourceType string
-		if err := q.QueryRow(ctx, `SELECT source_type FROM cat_rate_sources WHERE id=$1 AND NOT deletion_mark AND _deleted_at IS NULL AND NOT is_folder FOR SHARE`, m.SourceID).Scan(&sourceType); err != nil {
+		if err := q.QueryRow(ctx, `SELECT source_type FROM cat_rate_sources WHERE id=$1 AND NOT deletion_mark AND NOT is_folder FOR SHARE`, m.SourceID).Scan(&sourceType); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return apperror.NewNotFound("rate_source", m.SourceID)
 			}

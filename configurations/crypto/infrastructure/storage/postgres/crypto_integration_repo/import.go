@@ -126,7 +126,7 @@ func ImportConfiguration(ctx context.Context, cfg *chainconfig.File, bindings ma
 		n := cfg.Networks[code]
 		var networkID id.ID
 		var family, networkIdentifier string
-		if err := q.QueryRow(ctx, `SELECT id,chain_family,network_identifier FROM cat_blockchain_networks WHERE code=$1 AND NOT deletion_mark AND _deleted_at IS NULL`, code).Scan(&networkID, &family, &networkIdentifier); err != nil {
+		if err := q.QueryRow(ctx, `SELECT id,chain_family,network_identifier FROM cat_blockchain_networks WHERE code=$1 AND NOT deletion_mark`, code).Scan(&networkID, &family, &networkIdentifier); err != nil {
 			return report, fmt.Errorf("network %s unavailable", code)
 		}
 		networks[networkID] = n

@@ -65,7 +65,7 @@ func TestIntegrationLookups(t *testing.T) {
 	require.EqualValues(t, "lookup_alpha", provider)
 	all, err := catalog_repo.ProviderAccountIDs(ctx, "lookup_alpha")
 	require.NoError(t, err)
-	require.ElementsMatch(t, []id.ID{usable, inactive, marked}, all)
+	require.ElementsMatch(t, []id.ID{usable, inactive}, all)
 	ready, err := catalog_repo.UsableAccountIDs(ctx, "lookup_alpha")
 	require.NoError(t, err)
 	require.Equal(t, []id.ID{usable}, ready)

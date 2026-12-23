@@ -29,7 +29,6 @@ export const SYSTEM_FIELDS_SKIP = new Set([
     "updatedAt",
     "createdBy",
     "updatedBy",
-    "deletedAt",
     "postedVersion",
 ])
 

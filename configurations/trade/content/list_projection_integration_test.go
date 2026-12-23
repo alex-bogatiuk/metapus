@@ -345,14 +345,14 @@ func TestListProjectionProfile(t *testing.T) {
 	const n, runs = 120000, 56
 	f := newStockFixture(t)
 	ids := profileIDs(t, 2*n)
-	f.exec(t, `INSERT INTO cat_items(id,code,name,deletion_mark,_deleted_at,attributes)
- SELECT uid,'P-'||i,'Item '||lpad((i/4)::text,6,'0'),i%13=0,CASE WHEN i%13=0 THEN now() END,jsonb_build_object('text',repeat('x',128))
+	f.exec(t, `INSERT INTO cat_items(id,code,name,deletion_mark,attributes)
+ SELECT uid,'P-'||i,'Item '||lpad((i/4)::text,6,'0'),i%13=0,jsonb_build_object('text',repeat('x',128))
  FROM unnest($1::text[]::uuid[]) WITH ORDINALITY AS seed(uid,i)`, ids[:n])
 	f.exec(t, `INSERT INTO cat_counterparties(code,name)
  SELECT 'PARTY-'||i,'Customer '||i FROM generate_series(1,31) i`)
-	f.exec(t, `INSERT INTO doc_customer_orders(id,date,number,description,customer_id,organization_id,warehouse_id,currency_id,deletion_mark,_deleted_at,attributes,status,payer_id)
+	f.exec(t, `INSERT INTO doc_customer_orders(id,date,number,description,customer_id,organization_id,warehouse_id,currency_id,deletion_mark,attributes,status,payer_id)
  SELECT uid,timestamptz '2025-01-01 00:00+00'+(i/2)*interval '10 minutes','DOC-'||i,repeat('x',256),$2,$3,$4,$5,i%13=0,
- CASE WHEN i%13=0 THEN now() END,jsonb_build_object('i',i),CASE WHEN i%3=0 THEN 'completed' ELSE 'open' END,
+ jsonb_build_object('i',i),CASE WHEN i%3=0 THEN 'completed' ELSE 'open' END,
  CASE WHEN i%4=0 THEN party.id END
  FROM unnest($1::text[]::uuid[]) WITH ORDINALITY AS seed(uid,i)
  JOIN cat_counterparties party ON party.code='PARTY-'||(1+i%31) ORDER BY i`, ids[n:], f.supplier, f.organization, f.warehouse, f.currency)

@@ -15,7 +15,7 @@
 | **Backend** | Go 1.27, Gin, pgx, squirrel | Бизнес-логика, API, транзакции |
 | **Frontend** | Next.js 16, React 19, TypeScript, Tailwind | UI, SSR, маршрутизация |
 | **UI Kit** | shadcn/ui, Radix UI, Zustand, React Hook Form | Компоненты, стейт, формы |
-| **База данных** | PostgreSQL 16/17 (Compose: 17) | Хранение, изоляция, CDC |
+| **База данных** | PostgreSQL 16/17 (Compose: 17) | Хранение, изоляция |
 
 ---
 

@@ -12,42 +12,8 @@ SET LOCAL check_function_bodies = off;
 
 
 -- ---- Functions ----
--- CDC trigger
-CREATE OR REPLACE FUNCTION fn_doc_crypto_withdrawals_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        NEW.updated_at := NOW();
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- CDC trigger
-CREATE OR REPLACE FUNCTION fn_doc_crypto_sweeps_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        NEW.updated_at := NOW();
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
 CREATE OR REPLACE FUNCTION fn_reject_managed_withdrawal_destination() RETURNS TRIGGER AS $$
 BEGIN
-    IF NEW._deleted_at IS NOT NULL THEN
-        RETURN NEW;
-    END IF;
-
     IF EXISTS (
         SELECT 1
         FROM cat_wallets w
@@ -61,21 +27,6 @@ BEGIN
                   CONSTRAINT = 'chk_withdrawal_address_external_destination';
     END IF;
 
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- CDC trigger
-CREATE OR REPLACE FUNCTION fn_doc_withdrawal_requests_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        NEW.updated_at := NOW();
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -136,20 +87,6 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_crypto_chain_effect_evidence_immutable() RETURNS TRIGGER AS $$
 BEGIN
     RAISE EXCEPTION 'expected chain effects and matches are immutable';
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE FUNCTION fn_doc_treasury_withdrawals_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    IF TG_OP = 'UPDATE' THEN
-        NEW.updated_at := NOW();
-        IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-            NEW._deleted_at := NOW();
-        ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-            NEW._deleted_at := NULL;
-        END IF;
-    END IF;
-    RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -507,18 +444,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE OR REPLACE FUNCTION fn_crypto_network_operations_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at := NOW();
-    IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-        NEW._deleted_at := NOW();
-    ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-        NEW._deleted_at := NULL;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
 CREATE OR REPLACE FUNCTION fn_crypto_wallet_hold_owner_guard() RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP='DELETE' OR NEW.wallet_id<>OLD.wallet_id OR NEW.owner_type<>OLD.owner_type
@@ -535,30 +460,6 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION fn_reconciliation_observations_immutable() RETURNS TRIGGER AS $$
 BEGIN
     RAISE EXCEPTION 'reconciliation observations are immutable';
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE FUNCTION fn_crypto_provider_accounts_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at := NOW();
-    IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-        NEW._deleted_at := NOW();
-    ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-        NEW._deleted_at := NULL;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE FUNCTION fn_crypto_resource_rentals_cdc() RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at := NOW();
-    IF OLD.deletion_mark = FALSE AND NEW.deletion_mark = TRUE THEN
-        NEW._deleted_at := NOW();
-    ELSIF OLD.deletion_mark = TRUE AND NEW.deletion_mark = FALSE THEN
-        NEW._deleted_at := NULL;
-    END IF;
-    RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -733,10 +634,10 @@ $$ LANGUAGE plpgsql;
 CREATE FUNCTION fn_money_movement_signing_job_basis_guard() RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.basis_type='WithdrawalRequest' AND NOT EXISTS
-        (SELECT 1 FROM doc_withdrawal_requests WHERE id=NEW.basis_id AND _deleted_at IS NULL) THEN
+        (SELECT 1 FROM doc_withdrawal_requests WHERE id=NEW.basis_id AND NOT deletion_mark) THEN
         RAISE EXCEPTION 'withdrawal request signing job has no active basis';
     ELSIF NEW.basis_type='TreasuryWithdrawal' AND NOT EXISTS
-        (SELECT 1 FROM doc_treasury_withdrawals WHERE id=NEW.basis_id AND _deleted_at IS NULL) THEN
+        (SELECT 1 FROM doc_treasury_withdrawals WHERE id=NEW.basis_id AND NOT deletion_mark) THEN
         RAISE EXCEPTION 'treasury signing job has no active basis';
     END IF;
     RETURN NEW;
@@ -785,7 +686,6 @@ CREATE TABLE doc_crypto_withdrawals (
     energy_fee        NUMERIC(78,0) NOT NULL DEFAULT 0,
     net_usage         BIGINT NOT NULL DEFAULT 0,
 
-    _deleted_at       TIMESTAMPTZ,
 
     CONSTRAINT doc_crypto_withdrawals_settlement_status_check
         CHECK (settlement_status IN ('unknown','repairing','recorded','not_applicable','held'))
@@ -831,7 +731,6 @@ CREATE TABLE doc_crypto_sweeps (
     total_fee         NUMERIC(78,0) NOT NULL DEFAULT 0,
     status            TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created','signed','broadcast','confirmed','partial_failed','held')),
 
-    _deleted_at       TIMESTAMPTZ,
 
     CONSTRAINT doc_crypto_sweeps_no_internal_attempt_basis
         CHECK (basis_type <> 'CryptoSweepAttempt')
@@ -886,9 +785,11 @@ CREATE TABLE reg_withdrawal_addresses (
     label       TEXT NOT NULL DEFAULT '',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
-    UNIQUE(merchant_id, network_id, address_key)
+    removed_at  TIMESTAMPTZ
 );
+-- A removed address may be added again.
+CREATE UNIQUE INDEX uq_reg_withdrawal_addresses_active
+    ON reg_withdrawal_addresses (merchant_id, network_id, address_key) WHERE removed_at IS NULL;
 CREATE INDEX idx_reg_withdrawal_addresses_merchant ON reg_withdrawal_addresses (merchant_id);
 
 -- WITHDRAWAL REQUEST (portal → ERP approval → Vault signing)
@@ -921,7 +822,6 @@ CREATE TABLE doc_withdrawal_requests (
 	 recovery_reason TEXT NOT NULL DEFAULT '',
 	 recovery_started_at TIMESTAMPTZ,
     withdrawal_id    UUID REFERENCES doc_crypto_withdrawals(id),
-    _deleted_at      TIMESTAMPTZ,
 
     risk_class       TEXT CHECK(risk_class IN ('low','medium','high','unknown'))
 );
@@ -1063,12 +963,11 @@ CREATE TABLE reg_treasury_withdrawal_addresses (
     updated_by  UUID,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at TIMESTAMPTZ,
     UNIQUE(network_id, address_key)
 );
 CREATE INDEX idx_treasury_withdrawal_addresses_active
     ON reg_treasury_withdrawal_addresses (network_id, address_key)
-    WHERE is_active = TRUE AND _deleted_at IS NULL;
+    WHERE is_active = TRUE;
 
 CREATE TABLE doc_treasury_withdrawals (
     id                UUID PRIMARY KEY,
@@ -1117,7 +1016,6 @@ CREATE TABLE doc_treasury_withdrawals (
     energy_fee        NUMERIC(78,0) NOT NULL DEFAULT 0,
     net_usage         BIGINT NOT NULL DEFAULT 0,
 
-    _deleted_at       TIMESTAMPTZ,
 
     -- Revenue, or the refund of an unidentified receipt to its sender: suspense
     -- gives up amount+withheld_amount on approval, the payer receives amount.
@@ -1450,7 +1348,6 @@ CREATE TABLE doc_crypto_network_operations (
     chain_settlement_id   UUID,
     network_fee_reservation_id UUID UNIQUE REFERENCES reg_crypto_fee_reservations(id),
     finalized_at          TIMESTAMPTZ,
-    _deleted_at           TIMESTAMPTZ,
 
     CONSTRAINT chk_crypto_network_operation_wallets
         CHECK (source_wallet_id <> target_wallet_id),
@@ -1658,8 +1555,7 @@ CREATE TABLE cat_crypto_provider_accounts (
     created_by            UUID,
     updated_by            UUID,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    _deleted_at           TIMESTAMPTZ
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX idx_crypto_provider_accounts_code
     ON cat_crypto_provider_accounts (code) WHERE deletion_mark = FALSE;
@@ -1721,7 +1617,6 @@ CREATE TABLE doc_crypto_resource_rentals (
     claimed_by            TEXT NOT NULL DEFAULT '',
     claimed_at            TIMESTAMPTZ,
     lease_expires_at      TIMESTAMPTZ,
-    _deleted_at           TIMESTAMPTZ,
     maintenance_claim_token UUID,
 
     CONSTRAINT chk_crypto_resource_rental_refund CHECK (refund_amount <= gross_cost_amount),
@@ -1863,7 +1758,6 @@ CREATE TABLE doc_crypto_provider_balance_operations (
     rejection_reason    TEXT NOT NULL DEFAULT '',
     decision_mode       TEXT NOT NULL DEFAULT '',
     decision_policy_version INT NOT NULL DEFAULT 0,
-    _deleted_at         TIMESTAMPTZ,
     provider_observation_id UUID REFERENCES reg_crypto_provider_balance_observations(id),
     CONSTRAINT chk_crypto_provider_balance_maker_checker
         CHECK (
@@ -1886,7 +1780,7 @@ CREATE TABLE doc_crypto_provider_balance_operations (
          AND rejected_by<>'00000000-0000-0000-0000-000000000000' AND rejected_at IS NOT NULL AND btrim(rejection_reason)<>''
          AND updated_by=rejected_by AND approved_by IS NULL AND approved_at IS NULL AND approval_reason='')
     ),
-    CHECK (NOT deletion_mark AND _deleted_at IS NULL AND btrim(description)<>''),
+    CHECK (NOT deletion_mark AND btrim(description)<>''),
     -- Funding/refund/adjustment require server-verified receipt workflows.
     -- Client assertions in evidence JSON must never authorize a money movement.
     CHECK (operation_type='opening' AND record_type='receipt' AND source_wallet_id IS NULL AND tx_hash='')
@@ -2056,22 +1950,22 @@ CREATE INDEX idx_money_movement_signing_job_replays_job
 
 
 -- ---- Triggers ----
-CREATE TRIGGER trg_doc_crypto_withdrawals_cdc
+CREATE TRIGGER trg_doc_crypto_withdrawals_updated_at
     BEFORE UPDATE ON doc_crypto_withdrawals
-    FOR EACH ROW EXECUTE FUNCTION fn_doc_crypto_withdrawals_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_doc_crypto_sweeps_cdc
+CREATE TRIGGER trg_doc_crypto_sweeps_updated_at
     BEFORE UPDATE ON doc_crypto_sweeps
-    FOR EACH ROW EXECUTE FUNCTION fn_doc_crypto_sweeps_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_reject_managed_withdrawal_destination
-    BEFORE INSERT OR UPDATE OF network_id, address, address_key, _deleted_at
+    BEFORE INSERT OR UPDATE OF network_id, address, address_key, removed_at
     ON reg_withdrawal_addresses
-    FOR EACH ROW EXECUTE FUNCTION fn_reject_managed_withdrawal_destination();
+    FOR EACH ROW WHEN (NEW.removed_at IS NULL) EXECUTE FUNCTION fn_reject_managed_withdrawal_destination();
 
-CREATE TRIGGER trg_doc_withdrawal_requests_cdc
+CREATE TRIGGER trg_doc_withdrawal_requests_updated_at
     BEFORE UPDATE ON doc_withdrawal_requests
-    FOR EACH ROW EXECUTE FUNCTION fn_doc_withdrawal_requests_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_crypto_signing_auth_updated_at
     BEFORE UPDATE ON reg_crypto_signing_authorizations
@@ -2090,13 +1984,13 @@ CREATE TRIGGER trg_crypto_chain_effect_matches_immutable
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_chain_effect_evidence_immutable();
 
 CREATE TRIGGER trg_reject_managed_treasury_destination
-    BEFORE INSERT OR UPDATE OF network_id, address, address_key, _deleted_at
+    BEFORE INSERT OR UPDATE OF network_id, address, address_key
     ON reg_treasury_withdrawal_addresses
     FOR EACH ROW EXECUTE FUNCTION fn_reject_managed_withdrawal_destination();
 
-CREATE TRIGGER trg_doc_treasury_withdrawals_cdc
+CREATE TRIGGER trg_doc_treasury_withdrawals_updated_at
     BEFORE UPDATE ON doc_treasury_withdrawals
-    FOR EACH ROW EXECUTE FUNCTION fn_doc_treasury_withdrawals_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_external_outflow_evidence_guard
     BEFORE INSERT OR UPDATE OR DELETE ON reg_crypto_external_outflows
@@ -2137,9 +2031,9 @@ CREATE TRIGGER trg_crypto_custody_platform_effect_guard
     BEFORE INSERT OR UPDATE OR DELETE ON reg_crypto_platform_cost_movements
     FOR EACH ROW EXECUTE FUNCTION fn_crypto_custody_platform_effect_guard();
 
-CREATE TRIGGER trg_crypto_network_operations_cdc
+CREATE TRIGGER trg_crypto_network_operations_updated_at
     BEFORE UPDATE ON doc_crypto_network_operations
-    FOR EACH ROW EXECUTE FUNCTION fn_crypto_network_operations_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_crypto_account_activations_updated_at
     BEFORE UPDATE ON reg_crypto_account_activations
@@ -2157,13 +2051,13 @@ CREATE TRIGGER trg_external_outflow_observations_immutable
     BEFORE UPDATE OR DELETE ON reg_crypto_external_outflow_observations
     FOR EACH ROW EXECUTE FUNCTION fn_reconciliation_observations_immutable();
 
-CREATE TRIGGER trg_crypto_provider_accounts_cdc
+CREATE TRIGGER trg_crypto_provider_accounts_updated_at
     BEFORE UPDATE ON cat_crypto_provider_accounts
-    FOR EACH ROW EXECUTE FUNCTION fn_crypto_provider_accounts_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER trg_crypto_resource_rentals_cdc
+CREATE TRIGGER trg_crypto_resource_rentals_updated_at
     BEFORE UPDATE ON doc_crypto_resource_rentals
-    FOR EACH ROW EXECUTE FUNCTION fn_crypto_resource_rentals_cdc();
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TRIGGER trg_crypto_resource_allocations_updated_at
     BEFORE UPDATE ON reg_crypto_resource_allocations
@@ -2271,7 +2165,7 @@ BEGIN
  IF OLD.is_active AND NOT NEW.is_active THEN
   -- Serializes with enabling processing, which locks the network row.
   PERFORM 1 FROM sys_crypto_network_policies WHERE network_id=NEW.id FOR UPDATE;
-  IF EXISTS(SELECT 1 FROM sys_crypto_network_policies WHERE network_id=NEW.id AND enabled AND _deleted_at IS NULL) THEN
+  IF EXISTS(SELECT 1 FROM sys_crypto_network_policies WHERE network_id=NEW.id AND enabled) THEN
    RAISE EXCEPTION 'network watching cannot stop while operations processing is enabled' USING ERRCODE='23514';
   END IF;
   IF EXISTS(SELECT 1 FROM reg_crypto_signing_authorizations a WHERE a.network_id=NEW.id
@@ -2364,22 +2258,15 @@ DROP FUNCTION guard_crypto_provider_balance_operation();
 DROP FUNCTION crypto_provider_opening_admin_authority(actor uuid, lock_authority boolean);
 DROP FUNCTION guard_crypto_provider_balance_fact();
 DROP FUNCTION reject_crypto_resource_allocation_event_mutation();
-DROP FUNCTION fn_crypto_resource_rentals_cdc();
-DROP FUNCTION fn_crypto_provider_accounts_cdc();
 DROP FUNCTION fn_reconciliation_observations_immutable();
 DROP FUNCTION fn_crypto_wallet_hold_owner_guard();
-DROP FUNCTION fn_crypto_network_operations_cdc();
 DROP FUNCTION fn_crypto_custody_platform_effect_guard();
 DROP FUNCTION fn_crypto_custody_wallet_effect_guard();
 DROP FUNCTION fn_crypto_custody_adjustment_posting_effects_guard();
 DROP FUNCTION fn_external_outflow_incident_state_guard();
 DROP FUNCTION fn_external_outflow_evidence_guard();
-DROP FUNCTION fn_doc_treasury_withdrawals_cdc();
 DROP FUNCTION fn_crypto_chain_effect_evidence_immutable();
 DROP FUNCTION fn_crypto_signing_auth_identity_immutable();
 DROP FUNCTION fn_crypto_signing_auth_updated_at();
-DROP FUNCTION fn_doc_withdrawal_requests_cdc();
 DROP FUNCTION fn_reject_managed_withdrawal_destination();
-DROP FUNCTION fn_doc_crypto_sweeps_cdc();
-DROP FUNCTION fn_doc_crypto_withdrawals_cdc();
 -- +goose StatementEnd

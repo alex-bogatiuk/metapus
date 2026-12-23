@@ -63,7 +63,6 @@ func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, b
 		t = t.Elem()
 	}
 	columns := extractColumnsFromType(t)
-	d.SoftDelete = slices.Contains(columns, "_deleted_at")
 	d.HasDeletionMark = slices.Contains(columns, "deletion_mark")
 	d.HasFolder = slices.Contains(columns, "is_folder")
 	if def.Key == "user" {
@@ -161,10 +160,7 @@ func (a *authorizedReadAdapter) prepare(ctx context.Context, d readaccess.Defini
 		}
 	}
 	q := squirrel.Select(projection...).From(d.Table).OrderBy("id ASC")
-	if slices.Contains(columns, "_deleted_at") && !request.IncludeDeletionMarked {
-		q = q.Where(squirrel.Eq{"_deleted_at": nil})
-	}
-	if d.Key == "user" {
+	if d.Key == "user" || d.HasDeletionMark && !request.IncludeDeletionMarked {
 		q = q.Where(squirrel.Eq{"deletion_mark": false})
 	}
 	for _, condition := range readpolicy.ApplyConditions(request.Scope, d.Key, d.Dimensions) {

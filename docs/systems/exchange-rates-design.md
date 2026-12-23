@@ -25,7 +25,7 @@ ERP-принцип — периодический регистр сведени�
 
 Платформенная миграция `00004_platform.sql` определяет:
 
-- `reg_exchange_rates`: UUID v7, `currency_id`, `base_currency_id`, `rate_source_id`, `rate NUMERIC(38,18)`, целая положительная `multiplier`, `provider_updated_at`, `received_at`, `recorded_at`, `version`, `mapping_version`, `feed_attempt_id`, CDC-поля.
+- `reg_exchange_rates`: UUID v7, `currency_id`, `base_currency_id`, `rate_source_id`, `rate NUMERIC(38,18)`, целая положительная `multiplier`, `provider_updated_at`, `received_at`, `recorded_at`, `version`, `mapping_version`, `feed_attempt_id`.
 - `reg_rate_source_mappings`: ключ `(currency_id, base_currency_id, rate_source_id)`, внешний ID, активность и версия. Изменение — атомарные DELETE + INSERT с проверкой ожидаемой версии и событием аудита, содержащим прежние и новые значения.
 - `sys_rate_feed_state`: одна строка на источник и валюту пересчёта, срок запуска, token и срок lease, последнее завершение, последняя попытка и пригодный результат, счётчики и диагностика.
 

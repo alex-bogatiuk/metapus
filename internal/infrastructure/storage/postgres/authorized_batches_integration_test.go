@@ -134,11 +134,11 @@ func TestAuthorizedReadIDBatches(t *testing.T) {
 }
 
 type readCatalog struct {
-	ID        id.ID      `db:"id" json:"id" meta:"type:id"`
-	Name      string     `db:"name" json:"name"`
-	Code      string     `db:"code" json:"code"`
-	Preview   string     `db:"preview" json:"preview"`
-	DeletedAt *time.Time `db:"_deleted_at" json:"deletedAt"`
+	ID      id.ID  `db:"id" json:"id" meta:"type:id"`
+	Name    string `db:"name" json:"name"`
+	Code    string `db:"code" json:"code"`
+	Preview string `db:"preview" json:"preview"`
+	Marked  bool   `db:"deletion_mark" json:"deletionMark"`
 }
 
 func (v *readCatalog) GetID() id.ID { return v.ID }
@@ -152,9 +152,9 @@ func TestReferencePresentations(t *testing.T) {
 	principal := appctx.UserContext{UserID: id.New().String(), Permissions: []string{"target:read"}, Roles: []string{"admin"}}
 	ctx := db.Context(principal)
 	uid, deleted := id.New(), id.New()
-	_, err := db.Pool.Exec(ctx, "create table read_catalog(id uuid primary key,name text,code text,preview text,_deleted_at timestamptz)")
+	_, err := db.Pool.Exec(ctx, "create table read_catalog(id uuid primary key,name text,code text,preview text,deletion_mark boolean not null)")
 	require.NoError(t, err)
-	_, err = db.Pool.Exec(ctx, `insert into read_catalog values($1,'Visible','C1','policy',null),($2,'Deleted','C2','other',now())`, uid, deleted)
+	_, err = db.Pool.Exec(ctx, `insert into read_catalog values($1,'Visible','C1','policy',false),($2,'Deleted','C2','other',true)`, uid, deleted)
 	require.NoError(t, err)
 	_, err = db.Pool.Exec(ctx, `insert into auth_users(id,email,password_hash,first_name,last_name) values($1,'mail@test','unused','First','Last')`, uid)
 	require.NoError(t, err)
@@ -206,8 +206,8 @@ func TestReferencePresentations(t *testing.T) {
 		require.Equal(t, "C1", got.Get(def.TableName, uid).Code)
 		for i, q := range trace.queries {
 			require.NotContains(t, q.SQL, "preview")
-			require.Contains(t, q.SQL, "_deleted_at IS NULL")
-			require.Len(t, q.Args[0], min(n-i*readaccess.IDBatchSize, readaccess.IDBatchSize))
+			require.Contains(t, q.SQL, "deletion_mark = ")
+			require.Len(t, q.Args[len(q.Args)-1], min(n-i*readaccess.IDBatchSize, readaccess.IDBatchSize))
 		}
 	}
 	r := postgres.NewReferenceResolver()

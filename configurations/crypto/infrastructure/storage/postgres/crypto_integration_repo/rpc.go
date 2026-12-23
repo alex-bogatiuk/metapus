@@ -34,7 +34,7 @@ func LoadRPCNetwork(ctx context.Context, network crypto.NetworkRef, fallback cha
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var source string
 	var evmRaw, tronRaw, endpointsRaw []byte
-	err := q.QueryRow(ctx, `SELECT n.rpc_config_source,COALESCE(s.evm_settings,'null'::jsonb),COALESCE(s.tron_settings,'null'::jsonb),COALESCE((SELECT jsonb_agg(jsonb_build_object('poolId',e.pool_id,'id',e.id,'role',e.role,'configVersion',e.version,'providerId',e.provider_id,'trustGroup',e.trust_group,'url',e.url,'priority',e.priority,'minRequestIntervalMs',e.min_request_interval_ms,'disableKeepAlives',e.disable_keep_alives) ORDER BY e.priority,e.id) FROM sys_crypto_rpc_endpoints e WHERE e.network_id=n.id AND e.is_active AND NOT e.deletion_mark AND e._deleted_at IS NULL),'[]'::jsonb) FROM cat_blockchain_networks n LEFT JOIN sys_crypto_rpc_network_settings s ON s.network_id=n.id WHERE n.id=$1`, network.ID).Scan(&source, &evmRaw, &tronRaw, &endpointsRaw)
+	err := q.QueryRow(ctx, `SELECT n.rpc_config_source,COALESCE(s.evm_settings,'null'::jsonb),COALESCE(s.tron_settings,'null'::jsonb),COALESCE((SELECT jsonb_agg(jsonb_build_object('poolId',e.pool_id,'id',e.id,'role',e.role,'configVersion',e.version,'providerId',e.provider_id,'trustGroup',e.trust_group,'url',e.url,'priority',e.priority,'minRequestIntervalMs',e.min_request_interval_ms,'disableKeepAlives',e.disable_keep_alives) ORDER BY e.priority,e.id) FROM sys_crypto_rpc_endpoints e WHERE e.network_id=n.id AND e.is_active AND NOT e.deletion_mark),'[]'::jsonb) FROM cat_blockchain_networks n LEFT JOIN sys_crypto_rpc_network_settings s ON s.network_id=n.id WHERE n.id=$1`, network.ID).Scan(&source, &evmRaw, &tronRaw, &endpointsRaw)
 	if err != nil {
 		return chainconfig.Network{}, fmt.Errorf("load tenant RPC configuration: %w", err)
 	}
@@ -94,7 +94,7 @@ func rpcTransportAt(uid id.ID, originalURL string, now func() time.Time) func(ht
 			q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 			var pool *id.ID
 			var b transport.Binding
-			err := q.QueryRow(ctx, `SELECT url,pool_id,credential_slot,min_request_interval_ms FROM sys_crypto_rpc_endpoints WHERE id=$1 AND is_active AND NOT deletion_mark AND _deleted_at IS NULL`, uid).Scan(&b.URL, &pool, &b.Slot, &b.MinRequestIntervalMS)
+			err := q.QueryRow(ctx, `SELECT url,pool_id,credential_slot,min_request_interval_ms FROM sys_crypto_rpc_endpoints WHERE id=$1 AND is_active AND NOT deletion_mark`, uid).Scan(&b.URL, &pool, &b.Slot, &b.MinRequestIntervalMS)
 			if err != nil {
 				return b, fmt.Errorf("RPC endpoint unavailable")
 			}
@@ -145,7 +145,7 @@ type ConnectionEndpoint struct {
 
 func (r ConnectionTargets) ConnectionEndpoint(ctx context.Context, poolID id.ID) (*ConnectionEndpoint, error) {
 	var endpoint ConnectionEndpoint
-	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT e.id,e.url,e.role,n.chain_family,n.network_identifier FROM sys_crypto_rpc_endpoints e JOIN cat_blockchain_networks n ON n.id=e.network_id AND NOT n.deletion_mark AND n._deleted_at IS NULL WHERE e.pool_id=$1 AND e.is_active AND NOT e.deletion_mark AND e._deleted_at IS NULL ORDER BY e.priority,e.id LIMIT 1`, poolID).Scan(&endpoint.ID, &endpoint.URL, &endpoint.Role, &endpoint.Family, &endpoint.NetworkIdentifier)
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `SELECT e.id,e.url,e.role,n.chain_family,n.network_identifier FROM sys_crypto_rpc_endpoints e JOIN cat_blockchain_networks n ON n.id=e.network_id AND NOT n.deletion_mark WHERE e.pool_id=$1 AND e.is_active AND NOT e.deletion_mark ORDER BY e.priority,e.id LIMIT 1`, poolID).Scan(&endpoint.ID, &endpoint.URL, &endpoint.Role, &endpoint.Family, &endpoint.NetworkIdentifier)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -29,13 +29,13 @@ func (r *CheckoutPageRepo) GetCheckoutPage(ctx context.Context, publicRef string
 		       ci.expires_at,COALESCE(ci.order_id,''),COALESCE(ci.description,''),COALESCE(t.symbol,t.code,''),
 		       COALESCE(t.name,''),COALESCE(t.decimal_places,6),COALESCE(n.name,''),COALESCE(n.explorer_url,''),
 		       COALESCE(n.confirmations_needed,19),COALESCE(m.name,''),
-		       COALESCE((SELECT MAX(cp.confirmations) FROM doc_crypto_payments cp WHERE cp.invoice_id=ci.id AND cp.canonicality='canonical' AND cp.status NOT IN ('reorged','replaced','failed') AND cp.deletion_mark=FALSE AND cp._deleted_at IS NULL),0)
+		       COALESCE((SELECT MAX(cp.confirmations) FROM doc_crypto_payments cp WHERE cp.invoice_id=ci.id AND cp.canonicality='canonical' AND cp.status NOT IN ('reorged','replaced','failed') AND cp.deletion_mark=FALSE),0)
 		FROM doc_crypto_invoices ci
 		LEFT JOIN cat_wallets w ON w.id=ci.wallet_id
 		LEFT JOIN cat_tokens t ON t.id=ci.token_id
 		LEFT JOIN cat_blockchain_networks n ON n.id=t.network_id
 		LEFT JOIN cat_merchants m ON m.id=ci.merchant_id
-		WHERE ci.public_ref=$1 AND ci._deleted_at IS NULL
+		WHERE ci.public_ref=$1 AND NOT ci.deletion_mark
 	`, publicRef).Scan(&data.ID, &data.Status, &data.AcceptsPayments, &data.WalletAddress, &data.ExpectedAmount, &data.ReceivedAmount, &data.OverpaidAmount,
 		&data.ExpiresAt, &data.OrderID, &data.Description, &data.TokenSymbol, &data.TokenName, &data.DecimalPlaces,
 		&data.NetworkName, &data.ExplorerURL, &data.ConfirmationsNeeded, &data.MerchantName, &data.Confirmations)
@@ -51,10 +51,10 @@ func (r *CheckoutPageRepo) GetCheckoutStatus(ctx context.Context, publicRef stri
 		SELECT ci.status,
 		       (ci.status IN ('created','partially_paid') AND (NOT ci.single_payment OR ci.selected_payment_id IS NULL)),
 		       ci.received_amount,ci.overpaid_amount,
-		       COALESCE((SELECT MAX(cp.confirmations) FROM doc_crypto_payments cp WHERE cp.invoice_id=ci.id AND cp.canonicality='canonical' AND cp.status NOT IN ('reorged','replaced','failed') AND cp.deletion_mark=FALSE AND cp._deleted_at IS NULL),0),
+		       COALESCE((SELECT MAX(cp.confirmations) FROM doc_crypto_payments cp WHERE cp.invoice_id=ci.id AND cp.canonicality='canonical' AND cp.status NOT IN ('reorged','replaced','failed') AND cp.deletion_mark=FALSE),0),
 		       COALESCE(t.decimal_places,6)
 		FROM doc_crypto_invoices ci LEFT JOIN cat_tokens t ON t.id=ci.token_id
-		WHERE ci.public_ref=$1 AND ci._deleted_at IS NULL
+		WHERE ci.public_ref=$1 AND NOT ci.deletion_mark
 	`, publicRef).Scan(&status.Status, &status.AcceptsPayments, &status.ReceivedAmount, &status.OverpaidAmount, &status.Confirmations, &status.DecimalPlaces)
 	if err == pgx.ErrNoRows {
 		return status, apperror.NewNotFound("checkout", "reference")
@@ -71,7 +71,7 @@ func (r *CheckoutPageRepo) LockPaymentLinkForRedemption(ctx context.Context, pub
 	var link cryptoapp.RedeemablePaymentLink
 	err := checkoutQuerier(ctx).QueryRow(ctx, `
 		SELECT id,merchant_id,token_id,amount,description,max_uses,current_uses,status,ttl_minutes
-		FROM doc_payment_links WHERE public_ref=$1 AND _deleted_at IS NULL FOR UPDATE
+		FROM doc_payment_links WHERE public_ref=$1 AND NOT deletion_mark FOR UPDATE
 	`, publicRef).Scan(&link.ID, &link.MerchantID, &link.TokenID, &link.Amount, &link.Description, &link.MaxUses, &link.CurrentUses, &link.Status, &link.TTLMinutes)
 	if err == pgx.ErrNoRows {
 		return link, apperror.NewNotFound("payment_link", publicRef)
@@ -86,7 +86,7 @@ func (r *CheckoutPageRepo) MarkPaymentLinkRedeemed(ctx context.Context, linkID i
 	tag, err := checkoutQuerier(ctx).Exec(ctx, `
 		UPDATE doc_payment_links SET current_uses=current_uses+1,updated_at=NOW(),
 		status=CASE WHEN max_uses>0 AND current_uses+1>=max_uses THEN 'disabled' ELSE status END
-		WHERE id=$1 AND status='active' AND _deleted_at IS NULL AND (max_uses=0 OR current_uses<max_uses)
+		WHERE id=$1 AND status='active' AND NOT deletion_mark AND (max_uses=0 OR current_uses<max_uses)
 	`, linkID)
 	return tag.RowsAffected() == 1, err
 }

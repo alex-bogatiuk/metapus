@@ -174,7 +174,7 @@ func (r *SettingsRepo) updateSection(ctx context.Context, section string, data j
 		}
 		if rates.SourceID != nil {
 			var valid bool
-			if err := q.QueryRow(ctx, `SELECT source_type='coingecko' AND NOT deletion_mark AND _deleted_at IS NULL AND NOT is_folder FROM cat_rate_sources WHERE id=$1 FOR SHARE`, *rates.SourceID).Scan(&valid); err != nil {
+			if err := q.QueryRow(ctx, `SELECT source_type='coingecko' AND NOT deletion_mark AND NOT is_folder FROM cat_rate_sources WHERE id=$1 FOR SHARE`, *rates.SourceID).Scan(&valid); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return nil, apperror.NewValidation("Выберите существующий источник CoinGecko")
 				}

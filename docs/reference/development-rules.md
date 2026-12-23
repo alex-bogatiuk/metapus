@@ -63,7 +63,7 @@
 - **После первого production-релиза** опубликованные миграции неизменяемы в любой истории. Изменения вносятся новыми forward-only миграциями. SDK вводит период `Deprecated` на минорную версию перед удалением API. [Порядок перехода](../../db/migrations/README.md#5-baseline-до-и-после-production)
 - `make reset-db` отсутствует. Проверяйте миграции на отдельной новой тестовой БД (`Up → Down → Up`); пользовательские tenant-БД автоматически не пересоздаются. Перенос заполненного окружения выполняется явным операторским upgrade.
 - `Up` использует строгий DDL без `IF NOT EXISTS`. Таблицы называются с префиксами `cat_`/`doc_`/`reg_`/`sys_`/`auth_`, табличная часть — `<шапка>__<ключ>`.
-- Для mutable business/configuration tables применяются `version`, `_deleted_at` и предусмотренные моделью audit/CDC triggers. Append-only регистры, projections, leases и auth-state имеют отдельный контракт. Время хранится как `TIMESTAMPTZ`.
+- Для mutable business/configuration tables применяются `version`, `deletion_mark`, `created_at`, `updated_at` и триггер `updated_at`. Append-only регистры, projections, leases и auth-state имеют отдельный контракт. Время хранится как `TIMESTAMPTZ`.
 
 ## 7. Безопасность: сообщения об ошибках (CWE-209)
 

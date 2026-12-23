@@ -58,7 +58,6 @@ func (r *ChainEventInboxRepo) Upsert(ctx context.Context, ev crypto.InboundChain
 		    $24,1
 		)
 		ON CONFLICT (network_id, tx_hash, event_kind, event_index)
-		    WHERE _deleted_at IS NULL
 		DO UPDATE SET
 		    confirmations = EXCLUDED.confirmations,
 		    finality_status = EXCLUDED.finality_status,
@@ -134,7 +133,6 @@ func (r *ChainEventInboxRepo) UpdateReviewChainState(ctx context.Context, event 
 		    version=version+1
 		WHERE network_id=$1 AND tx_hash=$2 AND event_kind=$3 AND event_index=$4
 		  AND match_status='needs_review' AND match_reason IN ('additional_single_payment','retired_deposit_address')
-		  AND _deleted_at IS NULL
 	`, event.NetworkID, event.TxHash, event.EventKind, event.EventIndex,
 		event.Confirmations, string(event.Finality), canonicality)
 	if err != nil {
@@ -151,7 +149,6 @@ func (r *ChainEventInboxRepo) NextSinglePaymentReview(ctx context.Context, invoi
 		WHERE invoice_id=$1 AND match_status='needs_review'
 		  AND match_reason='additional_single_payment' AND canonicality='canonical'
 		  AND receipt_id IS NULL
-		  AND _deleted_at IS NULL
 		ORDER BY created_at,id LIMIT 1 FOR UPDATE
 	`, invoiceID)
 	if pgxscan.NotFound(err) {
@@ -212,7 +209,6 @@ func (r *ChainEventInboxRepo) ClaimReceivedForRetry(ctx context.Context, limit i
 		    WHERE match_status = $3
 		      AND (next_retry_at IS NULL OR next_retry_at <= NOW())
 		      AND retry_count < 8
-		      AND _deleted_at IS NULL
 		    ORDER BY created_at
 		    FOR UPDATE SKIP LOCKED
 		    LIMIT $1
@@ -235,7 +231,6 @@ func (r *ChainEventInboxRepo) PoisonExhaustedRetries(ctx context.Context) (int, 
 		    version = version + 1
 		WHERE match_status = $2
 		  AND retry_count >= 8
-		  AND _deleted_at IS NULL
 	`, crypto.InboxPoison, crypto.InboxReceived)
 	if err != nil {
 		return 0, fmt.Errorf("poison exhausted inbound chain events: %w", err)
@@ -260,7 +255,6 @@ func (r *ChainEventInboxRepo) ListUnmatchedForReplay(ctx context.Context, reason
 		      AND match_reason = $2
 		      AND receipt_id IS NULL
 		      AND (next_retry_at IS NULL OR next_retry_at <= NOW())
-		      AND _deleted_at IS NULL
 		    ORDER BY next_retry_at NULLS FIRST, created_at, id
 		    FOR UPDATE SKIP LOCKED
 		    LIMIT $3
@@ -295,7 +289,7 @@ func (r *ChainEventInboxRepo) ClaimReceiptCandidates(ctx context.Context, limit 
 	if _, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
 		UPDATE `+_inboundChainEventsTable+` e
 		SET match_status = $1, match_reason = $2, receipt_check_at = NULL, receipt_error = '', version = version + 1
-		WHERE e.receipt_id IS NULL AND e._deleted_at IS NULL AND e.match_status IN ('unmatched','needs_review')
+		WHERE e.receipt_id IS NULL AND e.match_status IN ('unmatched','needs_review')
 		  AND EXISTS (SELECT 1 FROM reg_crypto_wallet_fundings f
 		      WHERE f.network_id = e.network_id AND f.wallet_id = e.wallet_id AND f.token_id = e.token_id
 		        AND regexp_replace(LOWER(f.tx_hash), '^0x', '') = regexp_replace(LOWER(e.tx_hash), '^0x', '') AND f.amount = e.amount)
@@ -308,7 +302,7 @@ func (r *ChainEventInboxRepo) ClaimReceiptCandidates(ctx context.Context, limit 
 		SET receipt_check_at = NOW() + $2::interval, receipt_attempts = receipt_attempts + 1
 		WHERE id IN (
 		    SELECT id FROM `+_inboundChainEventsTable+`
-		    WHERE receipt_id IS NULL AND _deleted_at IS NULL
+		    WHERE receipt_id IS NULL
 		      AND match_status IN ('unmatched','needs_review') AND match_reason = ANY($3)
 		      AND wallet_id IS NOT NULL AND token_id IS NOT NULL
 		      AND direction IN ('incoming','') AND canonicality <> 'orphaned'
@@ -335,7 +329,7 @@ func (r *ChainEventInboxRepo) LockReceiptCandidate(ctx context.Context, rowID id
 	var row crypto.InboundChainEvent
 	err := pgxscan.Get(ctx, postgres.MustGetTxManager(ctx).GetQuerier(ctx), &row, `
 		SELECT `+_inboxColumns+` FROM `+_inboundChainEventsTable+`
-		WHERE id = $1 AND receipt_id IS NULL AND _deleted_at IS NULL
+		WHERE id = $1 AND receipt_id IS NULL
 		  AND match_status IN ('unmatched','needs_review') AND match_reason = ANY($2)
 		FOR UPDATE`, rowID, receiptEligibleReasons)
 	if pgxscan.NotFound(err) {

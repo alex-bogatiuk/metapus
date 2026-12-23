@@ -242,7 +242,7 @@ func (r *OutboundRepo) ExpireUnsignedSweepAttempts(ctx context.Context, batch cr
 		JOIN reg_crypto_signing_authorizations s ON s.basis_type=f.basis_type AND s.basis_id=f.basis_id AND s.purpose=f.purpose AND s.attempt=f.attempt
 		LEFT JOIN reg_crypto_aml_resource_cancellations c ON c.budget_id=b.id
 		WHERE b.id=ANY($1::uuid[]) AND b.status='reserved' AND s.status='failed' AND s.signed_envelope IS NULL
-		AND (c.budget_id IS NULL OR c.reason<>'signing authorization expired before transaction signing' OR c.cancelled_by<>'sweep_lifecycle' OR c._deleted_at IS NOT NULL))`, batch.Budgets).Scan(&conflict); err != nil {
+		AND (c.budget_id IS NULL OR c.reason<>'signing authorization expired before transaction signing' OR c.cancelled_by<>'sweep_lifecycle'))`, batch.Budgets).Scan(&conflict); err != nil {
 		return fmt.Errorf("check expired resource cancellation replay: %w", err)
 	}
 	if conflict {
@@ -331,7 +331,7 @@ func (r *OutboundRepo) ExpireUnsignedSweepAttempts(ctx context.Context, batch cr
 		JOIN reg_crypto_sweep_attempts a ON a.id=p.sweep_attempt_id
 		LEFT JOIN reg_crypto_aml_allocation_cancellations c ON c.allocation_id=p.id
 		WHERE p.id=ANY($2::uuid[]) AND a.status=$1 AND p.status='reserved'
-		AND (c.allocation_id IS NULL OR c.reason<>'sweep attempt expired before broadcast' OR c.cancelled_by<>'sweep_lifecycle' OR c._deleted_at IS NOT NULL))`, sweepAttemptStatusExpired, batch.Allocations).Scan(&conflict); err != nil {
+		AND (c.allocation_id IS NULL OR c.reason<>'sweep attempt expired before broadcast' OR c.cancelled_by<>'sweep_lifecycle'))`, sweepAttemptStatusExpired, batch.Allocations).Scan(&conflict); err != nil {
 		return fmt.Errorf("check expired allocation cancellation replay: %w", err)
 	}
 	if conflict {

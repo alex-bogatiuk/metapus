@@ -30,7 +30,7 @@ func (r *Runtime) Status(ctx context.Context, uid id.ID) (integrations.PoolStatu
 		s := account.String()
 		out.AccountID = &s
 	}
-	rows, err := q.Query(ctx, `SELECT a.id,a.name,a.is_active AND NOT a.deletion_mark AND a._deleted_at IS NULL,COALESCE(octet_length(a.credentials_enc)>0,false),a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),s.exhausted_until,s.throttled_until,COALESCE(s.last_error,''),COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]),a.provider FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 ORDER BY m.position`, uid)
+	rows, err := q.Query(ctx, `SELECT a.id,a.name,a.is_active AND NOT a.deletion_mark,COALESCE(octet_length(a.credentials_enc)>0,false),a.credentials_version,a.reset_day,a.reset_timezone,a.credentials_expires_at,a.manual_period_started_at,a.manual_period_version,COALESCE(s.manual_period_version,0),s.exhausted_until,s.throttled_until,COALESCE(s.last_error,''),COALESCE(s.invalid_credentials_version,-1),COALESCE(s.invalid_slots,'{}'::text[]),a.provider FROM sys_integration_pool_accounts m JOIN cat_integration_accounts a ON a.id=m.account_id LEFT JOIN sys_integration_account_state s ON s.account_id=a.id WHERE m.pool_id=$1 ORDER BY m.position`, uid)
 	if err != nil {
 		return out, err
 	}
