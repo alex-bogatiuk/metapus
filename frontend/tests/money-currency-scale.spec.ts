@@ -47,6 +47,7 @@ const goods: EntityMetadataResponse = {
     { name: "quantity", type: "number", label: "Количество", valueScale: 10000 },
     { name: "amount", type: "money", label: "Сумма", recalc: "quantity*price" },
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура" },
+    { name: "vatAmount", type: "money", label: "НДС", clearOn: ["amount"] },
   ] }],
 }
 const closing: EntityMetadataResponse = {
@@ -229,6 +230,28 @@ test("a goods receipt line keeps its unit price", async ({ page }) => {
   await expect(price).toHaveValue("125")
   await save(page).click()
   await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "125", amount: "250" }] }])
+})
+
+test("a line's VAT is typed over, emptied by hand and by a new amount", async ({ page }) => {
+  const writes = await setup(page, invoicePath)
+  const cell = (name: string) => field(page, `goods.0.${name}`).locator("input")
+  await cell("vatAmount").fill("22,54")
+  await cell("vatAmount").blur()
+  await expect(cell("vatAmount")).toHaveValue("22,54")
+  await cell("vatAmount").fill("")
+  await cell("vatAmount").blur()
+  await expect(cell("vatAmount")).toHaveValue("")
+  await cell("price").fill("")
+  await cell("price").blur()
+  await expect(cell("price"), "an ordinary number takes its value back").toHaveValue("125,00")
+  await cell("vatAmount").fill("22,53")
+  await cell("quantity").fill("3")
+  await cell("quantity").blur()
+  await expect(cell("amount")).toHaveValue("375,00")
+  await expect(cell("vatAmount")).toHaveValue("")
+  await save(page).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect((writes[0] as { goods: object[] }).goods[0]).not.toHaveProperty("vatAmount")
 })
 
 test("a line's amount follows its quantity and price, and the price follows the amount", async ({ page }) => {

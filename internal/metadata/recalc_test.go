@@ -84,3 +84,47 @@ func TestInspect_RefusesRecalcsAFormCannotWorkOut(t *testing.T) {
 		})
 	}
 }
+
+func TestInspect_ClearOn(t *testing.T) {
+	type line struct {
+		RateID string           `json:"rateId"`
+		Amount types.MinorUnits `json:"amount"`
+		Tax    types.MinorUnits `json:"tax" meta:"clearOn:amount|rateId"`
+	}
+	def := Inspect(struct {
+		Lines []line `json:"lines"`
+	}{}, "Sample", TypeDocument)
+	columns := def.TableParts[0].Columns
+	require.Nil(t, columns[1].ClearOn)
+	require.Equal(t, []string{"amount", "rateId"}, columns[2].ClearOn)
+
+	for name, tt := range map[string]struct {
+		model any
+		want  string
+	}{
+		"unknown column": {struct {
+			Lines []struct {
+				Tax types.MinorUnits `json:"tax" meta:"clearOn:amount"`
+			} `json:"lines"`
+		}{}, `Sample.lines.tax: clearOn "amount": "amount" is not a column`},
+		"itself": {struct {
+			Lines []struct {
+				Tax types.MinorUnits `json:"tax" meta:"clearOn:tax"`
+			} `json:"lines"`
+		}{}, "clears itself"},
+		"read-only": {struct {
+			Lines []struct {
+				Amount types.MinorUnits `json:"amount"`
+				Tax    types.MinorUnits `json:"tax" meta:"readOnly:true,clearOn:amount"`
+			} `json:"lines"`
+		}{}, "read-only or calculated"},
+		"header": {struct {
+			Tax types.MinorUnits `json:"tax" meta:"clearOn:amount"`
+		}{}, "for the columns of a table part"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() { require.Contains(t, recover(), tt.want) }()
+			Inspect(tt.model, "Sample", TypeDocument)
+		})
+	}
+}

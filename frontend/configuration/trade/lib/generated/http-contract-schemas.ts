@@ -776,6 +776,7 @@ export const GoodsReceiptGoodsLineRequestSchema: z.ZodType<Wire.GoodsReceiptGood
   "price": minorUnitsSchema.optional(),
   "amount": minorUnitsSchema.optional(),
   "vatRateId": z.string().nullable().optional(),
+  "vatAmount": minorUnitsSchema.optional(),
   "customerOrderId": z.string().nullable().optional(),
 }))
 
@@ -787,8 +788,8 @@ export const GoodsReceiptGoodsLineResponseSchema: z.ZodType<Wire.GoodsReceiptGoo
   "price": minorUnitsSchema,
   "amount": minorUnitsSchema,
   "vatRateId": z.string().optional(),
-  "customerOrderId": z.string().optional(),
   "vatAmount": minorUnitsSchema,
+  "customerOrderId": z.string().optional(),
   "total": minorUnitsSchema,
   "item": Platform.PostgresRefDisplaySchema.optional(),
   "vatRate": Platform.PostgresRefDisplaySchema.optional(),

@@ -63,8 +63,9 @@ type GoodsLine struct {
 	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
 	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
+	// The user may correct VATAmount to the supplier's (vat.Terms.SupplierTax).
 	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
-	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
+	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,clearOn:amount|vatRateId"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// CustomerOrderID is the order the line was bought for; it arrives
 	// reserved for that order (авторезерв).
@@ -104,10 +105,10 @@ func (e *GoodsReceipt) PricedLines() []pricing.PricedLine {
 
 // VATTerms are the fields VAT is calculated from and written to.
 func (e *GoodsReceipt) VATTerms() vat.Terms {
-	terms := vat.Terms{Organization: e.OrganizationID, Mode: &e.VATMode, Input: &e.InputVAT, DocumentTotal: &e.TotalAmount, Lines: make([]vat.Line, len(e.Goods))}
+	terms := vat.Terms{Organization: e.OrganizationID, Mode: &e.VATMode, Input: &e.InputVAT, SupplierTax: true, DocumentTotal: &e.TotalAmount, Lines: make([]vat.Line, len(e.Goods))}
 	for i := range e.Goods {
 		line := &e.Goods[i]
-		terms.Lines[i] = vat.Line{ItemID: line.ItemID, Amount: line.Amount, RateID: &line.VATRateID, VATAmount: &line.VATAmount, Total: &line.Total}
+		terms.Lines[i] = vat.Line{LineID: line.LineID, Quantity: line.Quantity, ItemID: line.ItemID, Amount: line.Amount, RateID: &line.VATRateID, VATAmount: &line.VATAmount, Total: &line.Total}
 	}
 	return terms
 }

@@ -232,13 +232,15 @@ function typeInto(input: HTMLInputElement, text: string) {
  * worked out on Enter, Tab or leaving the cell. Plain numbers apply as they
  * are typed, so the footer follows.
  */
-function NumberCellInput({ value, integer, disabled, money = null, onValue }: {
+function NumberCellInput({ value, integer, disabled, money = null, onValue, onClear }: {
     value: JsonValue | undefined
     integer: boolean
     disabled: boolean
     /** Money in a currency with this many places: shown and typed in major units. */
     money?: number | null
     onValue: (value: number) => void
+    /** For a column that may be empty; without it an emptied cell takes its value back. */
+    onClear?: () => void
 }) {
     const [draft, setDraft] = useState<string | null>(null)
     const [start, setStart] = useState<number | null>(null)
@@ -250,6 +252,7 @@ function NumberCellInput({ value, integer, disabled, money = null, onValue }: {
         setDraft(null)
         if (result !== null) onValue(result)
         else if (draft.trim()) toast.error(`Не число: «${draft.trim()}»`)
+        else if (shown) onClear?.()
     }
     return (
         <Input type="text" inputMode="decimal" autoComplete="off" value={draft ?? shown} disabled={disabled}
@@ -1134,6 +1137,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                 <NumberCellInput value={row[column.name]} disabled={disabled}
                     integer={column.type === "integer" || (column.type === "money" && (currency?.scale ?? 0) === 0)}
                     money={column.type === "money" ? currency?.scale ?? null : null}
+                    // The server works out an empty one (meta:"clearOn:…").
+                    onClear={column.clearOn?.length ? () => updateCell(index, column.name, null) : undefined}
                     // Money travels as a string of minor units; a decimal the server sent as text stays text.
                     onValue={(value) => updateCell(index, column.name, column.type === "money"
                         ? (currency ? moneyFromNumber(value, currency.scale) : String(Math.round(value)))

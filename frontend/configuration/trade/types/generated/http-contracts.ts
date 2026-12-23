@@ -773,6 +773,7 @@ export type GoodsReceiptGoodsLineRequest = {
   "price"?: MinorUnits
   "amount"?: MinorUnits
   "vatRateId"?: string | null
+  "vatAmount"?: MinorUnits
   "customerOrderId"?: string | null
 }
 
@@ -784,8 +785,8 @@ export type GoodsReceiptGoodsLineResponse = {
   "price": MinorUnits
   "amount": MinorUnits
   "vatRateId"?: string
-  "customerOrderId"?: string
   "vatAmount": MinorUnits
+  "customerOrderId"?: string
   "total": MinorUnits
   "item"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay

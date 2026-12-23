@@ -143,3 +143,68 @@ func TestApplyRefuses(t *testing.T) {
 		{item: id.New(), amount: math.MaxInt64}, {item: id.New(), amount: 1},
 	}}), "the document's total does not fit")
 }
+
+// A purchase keeps the supplier's tax when it is the calculated one rounded
+// another way, and forgets it once the line it was entered for changes.
+func TestSupplierTax(t *testing.T) {
+	t.Parallel()
+	const refused = types.MinorUnits(-1)
+	const one = types.Quantity(types.QuantityScale)
+	lineID := id.New()
+	saved := func(mode vat.Mode, rate id.ID, amount, tax types.MinorUnits) *vat.StoredLine {
+		return &vat.StoredLine{Mode: mode, RateID: &rate, Amount: amount, VATAmount: tax}
+	}
+	for _, tt := range []struct {
+		name          string
+		mode          vat.Mode
+		quantity      types.Quantity
+		rate          *id.ID
+		amount, given types.MinorUnits
+		stored        *vat.StoredLine
+		want, total   types.MinorUnits
+	}{
+		{"none given is calculated", vat.Included, one, nil, 3000, 0, nil, 541, 3000},
+		{"a kopeck less", vat.Included, 3 * one, nil, 3000, 540, nil, 540, 3000},
+		{"on top it changes what is owed", vat.OnTop, 3 * one, nil, 3006, 660, nil, 660, 3666},
+		{"a kopeck a piece", vat.Included, 3 * one, nil, 3000, 544, nil, 544, 3000},
+		{"a started piece counts", vat.Included, one + one/2, nil, 3000, 543, nil, 543, 3000},
+		{"more than that", vat.Included, 3 * one, nil, 3000, 545, nil, refused, 0},
+		{"negative", vat.Included, 1000 * one, nil, 3000, -1, nil, refused, 0},
+		{"more than the amount", vat.Included, 1000 * one, nil, 10, 11, nil, refused, 0},
+		{"a rate without a tax", vat.Included, 3 * one, &exempt, 3000, 1, nil, refused, 0},
+		{"a document without the tax", vat.None, 3 * one, nil, 3000, 540, nil, refused, 0},
+		{"saved again it stays", vat.Included, 3 * one, &standard, 3000, 540, saved(vat.Included, standard, 3000, 540), 540, 3000},
+		{"entered anew for a new amount", vat.Included, 3 * one, &standard, 6000, 1081, saved(vat.Included, standard, 3000, 540), 1081, 6000},
+		{"a new amount", vat.Included, 3 * one, &standard, 3003, 540, saved(vat.Included, standard, 3000, 540), 542, 3003},
+		{"a new rate", vat.Included, 3 * one, &reduced, 3000, 540, saved(vat.Included, standard, 3000, 540), 273, 3000},
+		{"a new mode", vat.OnTop, 3 * one, &standard, 3000, 540, saved(vat.Included, standard, 3000, 540), 660, 3660},
+		{"the tax given up", vat.None, 3 * one, &standard, 3000, 540, saved(vat.Included, standard, 3000, 540), 0, 3000},
+		{"fewer pieces for the same amount", vat.Included, one, &standard, 3000, 538, saved(vat.Included, standard, 3000, 538), 541, 3000},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			doc := &document{mode: tt.mode, lines: []line{{item: id.New(), amount: tt.amount, rate: tt.rate, tax: tt.given}}}
+			terms := doc.terms()
+			terms.SupplierTax = true
+			terms.Lines[0].LineID, terms.Lines[0].Quantity = lineID, tt.quantity
+			if tt.stored != nil {
+				terms.Stored = map[id.ID]vat.StoredLine{lineID: *tt.stored}
+			}
+			err := vat.Apply(t.Context(), policy{payer: true}, terms)
+			if tt.want == refused {
+				appErr, ok := apperror.AsAppError(err)
+				require.True(t, ok)
+				require.Equal(t, apperror.CodeValidation, appErr.Code)
+				require.Contains(t, appErr.Message, "Строка 1")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []types.MinorUnits{tt.want, tt.total, tt.total}, []types.MinorUnits{doc.lines[0].tax, doc.lines[0].total, doc.total})
+		})
+	}
+
+	// A sale has only the calculated tax.
+	doc := &document{mode: vat.Included, lines: []line{{item: id.New(), amount: 3000, tax: 540}}}
+	require.NoError(t, vat.Apply(t.Context(), policy{payer: true}, doc.terms()))
+	require.Equal(t, types.MinorUnits(541), doc.lines[0].tax)
+}

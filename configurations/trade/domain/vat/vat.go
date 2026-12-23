@@ -55,10 +55,26 @@ type Terms struct {
 	// PricesWithoutVAT makes OnTop the default mode of a VAT payer: the
 	// document's prices come from a list of prices without the tax.
 	PricesWithoutVAT bool
+	// SupplierTax keeps the tax a line comes with, when it is about the
+	// calculated one: the supplier's document rounds it its own way. A line
+	// without a tax gets the calculated one.
+	SupplierTax bool
+	// Stored are the lines as the document was saved last. A line that comes
+	// with its old tax for a new amount, rate or mode is calculated again.
+	Stored map[id.ID]StoredLine
+}
+
+// StoredLine is what the tax of a saved line stands for.
+type StoredLine struct {
+	Mode              Mode
+	RateID            *id.ID
+	Amount, VATAmount types.MinorUnits
 }
 
 // Line is a line's part of Terms. Total is what the parties owe for it.
 type Line struct {
+	LineID           id.ID          // with Terms.Stored
+	Quantity         types.Quantity // with Terms.SupplierTax
 	ItemID           id.ID
 	Amount           types.MinorUnits
 	RateID           **id.ID
@@ -171,7 +187,8 @@ func fillRates(ctx context.Context, reader Reader, lines []Line) (Rates, error) 
 }
 
 // Calculate writes the tax and the total of each line by its amount, and the
-// total of the document.
+// total of the document. With Terms.SupplierTax a line may keep the tax it
+// comes with.
 func Calculate(terms Terms, rates Rates) error {
 	if err := calculateLines(terms, rates); err != nil {
 		return err
@@ -189,8 +206,12 @@ func Calculate(terms Terms, rates Rates) error {
 
 func calculateLines(terms Terms, rates Rates) error {
 	for i, line := range terms.Lines {
+		given := *line.VATAmount
 		*line.VATAmount, *line.Total = 0, line.Amount
 		if *terms.Mode == None {
+			if terms.SupplierTax && given != 0 && !terms.follows(line, given, 0) {
+				return apperror.NewValidation(fmt.Sprintf("Строка %d: документ без НДС, очистите сумму НДС", i+1))
+			}
 			continue
 		}
 		percent, ok := rates[**line.RateID]
@@ -208,9 +229,48 @@ func calculateLines(terms Terms, rates Rates) error {
 		if err != nil {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d: сумма с НДС превышает допустимое значение", i+1))
 		}
+		if terms.SupplierTax && given != 0 && given != tax && !terms.follows(line, given, tax) {
+			if !isSupplierTax(*terms.Mode, line, given, tax) {
+				return apperror.NewValidation(fmt.Sprintf("Строка %d: НДС не соответствует сумме и ставке. Исправьте его или очистите, тогда он посчитается сам", i+1))
+			}
+			tax = given
+			if *terms.Mode == OnTop {
+				total, err := types.CheckedAddInt64(int64(line.Amount), int64(tax))
+				if err != nil {
+					return apperror.NewValidation(fmt.Sprintf("Строка %d: сумма с НДС превышает допустимое значение", i+1))
+				}
+				*line.Total = types.MinorUnits(total)
+			}
+		}
 		*line.VATAmount = tax
 	}
 	return nil
+}
+
+// follows tells whether the given tax is only the one the line was saved
+// with and what it stood for has changed: nobody entered it for the line as
+// it is now.
+func (t Terms) follows(line Line, given, tax types.MinorUnits) bool {
+	stored, ok := t.Stored[line.LineID]
+	if !ok || stored.VATAmount != given {
+		return false
+	}
+	sameRate := (stored.RateID == nil) == (*line.RateID == nil) && (stored.RateID == nil || *stored.RateID == **line.RateID)
+	return stored.Mode != *t.Mode || stored.Amount != line.Amount || !sameRate || !isSupplierTax(*t.Mode, line, given, tax)
+}
+
+// isSupplierTax tells whether the given tax can be the calculated one rounded
+// another way: a supplier that rounds the price or the tax of one piece is
+// off by up to a minor unit per piece.
+func isSupplierTax(mode Mode, line Line, given, tax types.MinorUnits) bool {
+	if given.IsNegative() || tax.IsZero() || mode == Included && given > line.Amount {
+		return false
+	}
+	pieces := line.Quantity.Int64Scaled() / types.QuantityScale
+	if line.Quantity.Int64Scaled()%types.QuantityScale > 0 {
+		pieces++
+	}
+	return max(given-tax, tax-given) <= types.MinorUnits(max(pieces, 1))
 }
 
 // ConvertPrice restates a price for a document of the mode: a list's price

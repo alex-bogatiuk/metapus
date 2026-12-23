@@ -1641,6 +1641,7 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "calc": z.string().optional(),
   "recalc": z.string().optional(),
   "recalcOn": z.string().optional(),
+  "clearOn": z.array(z.string()).optional(),
   "default": z.string().optional(),
   "writeOnly": z.boolean().optional(),
   "scale": z.number().int().optional(),

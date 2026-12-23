@@ -130,7 +130,7 @@ func register(reg *registry.Registry) {
 	}).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
-		configureVAT(s)
+		configureReceiptVAT(s)
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
@@ -186,6 +186,21 @@ func configureVAT[T any, PT interface {
 	VATTerms() vat.Terms
 }](s *domain.BaseDocumentService[PT]) {
 	apply := func(ctx context.Context, doc PT) error { return vat.Apply(ctx, vat_repo.Reader{}, doc.VATTerms()) }
+	s.GetHooks().OnBeforeCreate(apply)
+	s.GetHooks().OnBeforeUpdate(apply)
+}
+
+// configureReceiptVAT is configureVAT for a receipt, whose lines may keep the
+// supplier's tax: it tells the tax the user entered from the one saved before.
+func configureReceiptVAT(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
+	apply := func(ctx context.Context, receipt *goods_receipt.GoodsReceipt) error {
+		terms := receipt.VATTerms()
+		var err error
+		if terms.Stored, err = vat_repo.StoredReceiptLines(ctx, receipt.GetID()); err != nil {
+			return err
+		}
+		return vat.Apply(ctx, vat_repo.Reader{}, terms)
+	}
 	s.GetHooks().OnBeforeCreate(apply)
 	s.GetHooks().OnBeforeUpdate(apply)
 }

@@ -67,6 +67,33 @@ func (Reader) Percents(ctx context.Context, rates []id.ID) (map[id.ID]types.Quan
 	return percents, nil
 }
 
+// StoredReceiptLines reads what the taxes of the receipt's saved lines stand
+// for; none for a new receipt.
+func StoredReceiptLines(ctx context.Context, receipt id.ID) (map[id.ID]vat.StoredLine, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+		SELECT g.line_id, d.vat_mode, g.vat_rate_id, g.amount, g.vat_amount
+		FROM doc_goods_receipts__goods g
+		JOIN doc_goods_receipts d ON d.id = g.document_id
+		WHERE g.document_id = $1`, receipt)
+	if err != nil {
+		return nil, fmt.Errorf("read the stored receipt lines: %w", err)
+	}
+	defer rows.Close()
+	lines := map[id.ID]vat.StoredLine{}
+	for rows.Next() {
+		var lineID id.ID
+		var line vat.StoredLine
+		if err := rows.Scan(&lineID, &line.Mode, &line.RateID, &line.Amount, &line.VATAmount); err != nil {
+			return nil, fmt.Errorf("read the stored receipt lines: %w", err)
+		}
+		lines[lineID] = line
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the stored receipt lines: %w", err)
+	}
+	return lines, nil
+}
+
 // Writer implements vat_rate.Writer for the catalog's write hook.
 type Writer struct{}
 

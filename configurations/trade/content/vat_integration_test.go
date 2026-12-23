@@ -90,7 +90,8 @@ func TestVATFollowsTheOrganization(t *testing.T) {
 				}
 				return out
 			}
-			// The server counts the tax and the total: a client cannot send its own.
+			// The server counts the total, and the tax of a sale: a client cannot
+			// send its own. A purchase's tax has to be about the counted one.
 			own := f.documentBody(goods_issue.Definition, "своя сумма")
 			own["totalAmount"] = "1"
 			callDocument(t, router, f.ctx, http.MethodPost, documentPath(goods_issue.Definition), own, 400)
@@ -118,6 +119,77 @@ func TestVATFollowsTheOrganization(t *testing.T) {
 			require.Equal(t, tt.debt, f.buyerDebt(t, debtKey)-due)
 		})
 	}
+}
+
+// A receipt keeps the supplier's rounding of the tax: it goes to the debt and
+// the purchases, stays when the receipt is saved again, and is counted anew
+// for a new amount, a new mode or once it is cleared.
+func TestReceiptKeepsTheSuppliersVAT(t *testing.T) {
+	f := newStockFixture(t)
+	f.exec(t, `UPDATE cat_organizations SET vat_payer = TRUE WHERE id = $1`, f.organization)
+	router := f.vatRouter(t)
+	path := documentPath(goods_receipt.Definition)
+	body := f.documentBody(goods_receipt.Definition, "ПН-копейка")
+	body["organizationId"], body["vatMode"] = f.organization, "on_top"
+	body["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 3, "price": "1002", "amount": "3006", "vatAmount": "660"}}
+	out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
+	expect := func(tax, total string) {
+		t.Helper()
+		line := goodsLine(t, out)
+		require.Equal(t, []any{tax, total, total}, []any{line["vatAmount"], line["total"], out["totalAmount"]})
+	}
+	expect("660", "3666")
+
+	own := path + "/" + out["id"].(string)
+	debtKey := settlementKey(f.organization, f.supplier, id.Nil(), f.currency)
+	owed := f.supplierDebt(t, debtKey)
+	callDocument(t, router, f.ctx, http.MethodPost, own+"/post", nil, 200)
+	require.Equal(t, types.MinorUnits(3666), f.supplierDebt(t, debtKey)-owed)
+	bought, err := purchases.Register.Movements(f.ctx, id.MustParse(out["id"].(string)))
+	require.NoError(t, err)
+	require.Len(t, bought, 1)
+	require.Equal(t, []types.MinorUnits{3006, 660}, []types.MinorUnits{bought[0].Amount, bought[0].VATAmount})
+	out = callDocument(t, router, f.ctx, http.MethodPost, own+"/unpost", nil, 200)
+
+	// The form sends the whole line back with what the user changed.
+	save := func(change map[string]any, status int) map[string]any {
+		line := goodsLine(t, out)
+		give := map[string]any{"lineId": line["lineId"], "itemId": f.oil}
+		for _, key := range []string{"quantity", "price", "amount", "vatRateId", "vatAmount"} {
+			give[key] = line[key]
+		}
+		for key, value := range change {
+			switch {
+			case key == "vatMode":
+				body[key] = value
+			case value == nil:
+				delete(give, key)
+			default:
+				give[key] = value
+			}
+		}
+		body["version"], body["goods"] = out["version"], []map[string]any{give}
+		return callDocument(t, router, f.ctx, http.MethodPut, own, body, status)
+	}
+	out = save(nil, 200)
+	expect("660", "3666")
+	require.Contains(t, save(map[string]any{"vatAmount": "700"}, 400)["message"], "Строка 1: НДС")
+	out = save(map[string]any{"amount": "3000"}, 200)
+	expect("660", "3660")
+	out = save(map[string]any{"amount": "3006"}, 200)
+	expect("661", "3667")
+	out = save(map[string]any{"vatAmount": "660"}, 200)
+	expect("660", "3666")
+	out = save(map[string]any{"vatMode": "included"}, 200)
+	expect("542", "3006")
+	out = save(map[string]any{"vatAmount": "541"}, 200)
+	expect("541", "3006")
+	// The form leaves an emptied cell out of the line.
+	out = save(map[string]any{"vatAmount": nil}, 200)
+	expect("542", "3006")
+	out = save(map[string]any{"vatAmount": "541"}, 200)
+	out = save(map[string]any{"vatAmount": "0"}, 200)
+	expect("542", "3006")
 }
 
 // Organizations keep their goods apart at one warehouse, and an order ships

@@ -2,10 +2,21 @@ package metadata
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/formula"
 )
+
+// metaList is the names of a meta tag key separated by |, as in refs.
+func metaList(field reflect.StructField, key string) []string {
+	value := metaValue(field, key)
+	if value == "" {
+		return nil
+	}
+	return strings.Split(value, "|")
+}
 
 // checkedColumns returns the columns of a table part once it has checked their
 // recalculations. A formula the form could not work out is a mistake in the
@@ -14,6 +25,9 @@ func checkedColumns(cols []FieldDef, owner string) []FieldDef {
 	for i := range cols {
 		if err := checkRecalc(&cols[i], cols); err != nil {
 			panic(fmt.Sprintf("%s.%s: recalc %q: %v", owner, cols[i].Name, cols[i].Recalc, err))
+		}
+		if err := checkClear(&cols[i], cols); err != nil {
+			panic(fmt.Sprintf("%s.%s: clearOn %q: %v", owner, cols[i].Name, strings.Join(cols[i].ClearOn, "|"), err))
 		}
 	}
 	return cols
@@ -50,6 +64,24 @@ func checkRecalc(def *FieldDef, cols []FieldDef) error {
 	}
 	if def.RecalcOn != "" && !slices.Contains(vars, def.RecalcOn) {
 		return fmt.Errorf("recalcOn %q is not in the formula", def.RecalcOn)
+	}
+	return nil
+}
+
+func checkClear(def *FieldDef, cols []FieldDef) error {
+	if len(def.ClearOn) == 0 {
+		return nil
+	}
+	if def.ReadOnly {
+		return fmt.Errorf("the form does not fill a read-only or calculated column")
+	}
+	for _, name := range def.ClearOn {
+		if name == def.Name {
+			return fmt.Errorf("the column clears itself")
+		}
+		if !slices.ContainsFunc(cols, func(c FieldDef) bool { return c.Name == name }) {
+			return fmt.Errorf("%q is not a column of the line", name)
+		}
 	}
 	return nil
 }

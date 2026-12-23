@@ -77,6 +77,26 @@ test("editable columns follow the one the user changed", () => {
     expect(recalculate([before], [{ ...before, quantity: 5 }], (column) => column.name !== "amount"), "a column the user may not write").toEqual([line(5, "12200", "122000")])
 })
 
+test("a value that belonged to the old amount or rate is cleared", () => {
+    const columns = [
+        { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
+        { name: "price", label: "Цена", type: "money" },
+        { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
+        { name: "vatRateId", label: "Ставка", type: "reference" },
+        { name: "vatAmount", label: "НДС", type: "money", clearOn: ["amount", "vatRateId"] },
+    ] as MetadataField[]
+    const change = (before: JsonObject[], after: JsonObject[], accepts = (_: MetadataField) => true) =>
+        recalculateRows(before, after, columns, (row, index) => String(row.lineId ?? index), accepts)[0]
+    const line: JsonObject = { lineId: "a", quantity: 3, price: "1000", amount: "3000", vatRateId: "r22", vatAmount: "540" }
+    expect(change([line], [{ ...line, quantity: 4 }]), "through the amount").toEqual({ ...line, quantity: 4, amount: "4000", vatAmount: null })
+    expect(change([line], [{ ...line, vatRateId: "r10" }])).toMatchObject({ vatAmount: null })
+    expect(change([line], [{ ...line, vatAmount: "541" }]), "typed over").toMatchObject({ vatAmount: "541" })
+    expect(change([line], [{ ...line, amount: "6000", vatAmount: "1081" }]), "pasted together").toMatchObject({ vatAmount: "1081" })
+    expect(change([line], [{ ...line, note: "x" }]), "another column").toMatchObject({ vatAmount: "540" })
+    expect(change([], [{ ...line, lineId: "b" }]), "a copied line").toMatchObject({ vatAmount: "540" })
+    expect(change([line], [{ ...line, amount: "6000" }], (column) => column.name !== "vatAmount"), "not writable").toMatchObject({ vatAmount: "540" })
+})
+
 test("a header totals a table-part column, as the server does", () => {
     // Mirrors TestHeaderFormulasTotalTablePartColumns.
     expect(evaluate("sum(items.amount) + sum( services . amount ) - discount", { "items.amount": "5997", "services.amount": "1500", discount: "97" })).toBe("7400")

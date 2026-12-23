@@ -228,11 +228,18 @@ export function applyFormulas(row: JsonObject, fields: readonly MetadataField[])
  * gave it in the same change, so nothing goes round. While another number of
  * the formula is empty there is nothing to work out, and the value stays: an
  * amount typed before the quantity is not lost.
+ *
+ * Then the columns whose value belonged to the changed ones (meta:"clearOn:…")
+ * empty, and the server works them out when the document is saved.
  */
 export function recalculateRows(before: readonly JsonObject[], after: JsonObject[], columns: readonly MetadataField[],
     keyOf: (row: JsonObject, index: number) => string, accepts: (column: MetadataField) => boolean): JsonObject[] {
     const following = columns.filter((column) => column.recalc && accepts(column))
-    if (!following.length) return after
+    const clearing = columns.filter((column) => column.clearOn?.length && accepts(column))
+    if (!following.length && !clearing.length) return after
+    const numeric = new Set(columns.filter((column) => ["money", "integer", "number", "decimal"].includes(column.type)).map((column) => column.name))
+    const differs = (a: JsonObject, b: JsonObject, name: string) =>
+        numeric.has(name) ? !operand(a[name]).equals(operand(b[name])) : (a[name] ?? null) !== (b[name] ?? null)
     // A line moved or left after a removal is the same object: only edited and new ones are looked up.
     const kept = new Set(before)
     const stored = new Map(before.map((row, index) => [keyOf(row, index), row]))
@@ -248,6 +255,11 @@ export function recalculateRows(before: readonly JsonObject[], after: JsonObject
             if (formula.vars.some((name) => !changed(name) && operand(row[name]).isZero())) continue
             const result = formula.evaluate({ value: (name) => operand(row[name]), sum: () => new MoneyDecimal(0) })
             next = { ...next, [column.name]: wireNumber(result, column, row[column.name]) }
+        }
+        for (const column of clearing) {
+            // The amount may have followed the price a moment ago: next, not row.
+            if (differs(old, row, column.name) || !column.clearOn?.some((name) => differs(old, next, name))) continue
+            if ((next[column.name] ?? null) !== null) next = { ...next, [column.name]: null }
         }
         return next
     })

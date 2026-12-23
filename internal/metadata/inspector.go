@@ -98,6 +98,9 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 		if metaValue(field, "recalc") != "" || metaValue(field, "recalcOn") != "" {
 			panic(def.Name + "." + field.Name + ": recalc is for the columns of a table part")
 		}
+		if metaValue(field, "clearOn") != "" {
+			panic(def.Name + "." + field.Name + ": clearOn is for the columns of a table part")
+		}
 		label := metaLabel(field)
 		if label == "" {
 			label = guessLabel(field.Name)
@@ -194,6 +197,7 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			Calc:       metaValue(field, "calc"),
 			Recalc:     metaValue(field, "recalc"),
 			RecalcOn:   metaValue(field, "recalcOn"),
+			ClearOn:    metaList(field, "clearOn"),
 		}
 		mapFieldType(&fDef, field, owner)
 		fDef.Default = fieldDefault(&fDef, field, owner)
