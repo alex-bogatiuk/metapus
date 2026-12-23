@@ -297,7 +297,7 @@ type declaredProduct struct{ entity.Catalog }
 func (declaredProduct) EntityDefinition() entity.Definition { return productDefinition }
 
 type receiptItem struct {
-	LineID    id.ID  `db:"line_id" json:"lineId"`
+	LineID    id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo    int    `db:"line_no" json:"lineNo" meta:"label:№"`
 	ProductID id.ID  `db:"product_id" json:"productId" meta:"label:Товар,ref:goods_product" binding:"required"`
 	Quantity  int    `db:"quantity" json:"quantity" meta:"label:Количество" binding:"min=1"`
@@ -305,7 +305,7 @@ type receiptItem struct {
 }
 
 type receiptService struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo" meta:"label:№"`
 	Title  string `db:"title" json:"title" meta:"label:Услуга" binding:"required"`
 }
@@ -465,7 +465,7 @@ var calcInvoiceDefinition = entity.Definition{Kind: entity.DocumentKind, Key: "c
 	Parts: []entity.Part{{Key: "lines", Field: "lines"}}}
 
 type calcInvoiceLine struct {
-	LineID   id.ID            `db:"line_id" json:"lineId"`
+	LineID   id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
 	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`
@@ -563,7 +563,7 @@ var returnDefinition = entity.Definition{Kind: entity.DocumentKind, Key: "goods_
 	Parts: []entity.Part{{Key: "goods", Field: "items"}}}
 
 type returnItem struct {
-	LineID    id.ID `db:"line_id" json:"lineId"`
+	LineID    id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo    int   `db:"line_no" json:"lineNo" meta:"label:№"`
 	ProductID id.ID `db:"product_id" json:"productId" meta:"label:Товар,ref:goods_product" binding:"required"`
 	Quantity  int   `db:"quantity" json:"quantity" meta:"label:Количество" binding:"min=1"`

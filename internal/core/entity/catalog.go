@@ -26,7 +26,7 @@ type Catalog struct {
 	Name string `db:"name" json:"name" meta:"label:Наименование" binding:"required"`
 
 	// ParentID for hierarchical catalogs (nullable)
-	ParentID *id.ID `db:"parent_id" json:"parentId,omitempty" meta:"label:Родитель"`
+	ParentID *id.ID `db:"parent_id" json:"parentId,omitempty" meta:"label:Родитель,ref:parent"`
 
 	// IsFolder indicates if this is a group (folder) in hierarchy
 	IsFolder bool `db:"is_folder" json:"isFolder" meta:"label:Группа"`

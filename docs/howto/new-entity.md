@@ -41,7 +41,7 @@ go run ./cmd/scaffold --name vehicle --type catalog --table cat_vehicles
 
 На FK задавайте label и reference key, например `meta:"label:Сеть,ref:blockchain_network"`. `ref` должен совпадать с `ReferenceTypes()` целевой регистрации. Текущие примеры: `counterparty`, `organization`, `contract`, `currency`, `merchant`, `wallet`, `token`, `blockchain_network`.
 
-Проверьте реальные ключи в `catalog_registrations.go`: warehouse, product, unit и vat_rate в текущем реестре отсутствуют. Без `ref` generic UI не сможет корректно выбрать или показать связанный объект.
+Проверьте реальные ключи в `catalog_registrations.go`: warehouse, product, unit и vat_rate в текущем реестре отсутствуют. Поле `id.ID` или `*id.ID` без `ref` останавливает запуск с ошибкой, которая называет сущность и поле. Если идентификатор не ведёт на справочник или документ (ключ строки, запись журнала), задайте `meta:"type:id"`: в формах он показывается текстом, а в фильтрах, отчётах и поиске ссылок не участвует.
 
 `meta:"list:false"` скрывает поле из каталога колонок, но **не защищает секрет**: секретные значения исключаются из response DTO, схемы чтения и list projection.
 

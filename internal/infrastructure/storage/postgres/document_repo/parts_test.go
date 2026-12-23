@@ -14,7 +14,7 @@ import (
 
 func TestRegisterTablePartRejectsConflictingPrefixes(t *testing.T) {
 	type line struct {
-		LineID id.ID `db:"line_id" json:"lineId"`
+		LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 		LineNo int   `db:"line_no" json:"lineNo"`
 	}
 	type document struct {
@@ -49,7 +49,7 @@ func TestRegisterTablePartRejectsConflictingPrefixes(t *testing.T) {
 
 func TestStoredPartWriteErrorConfirmsForeignKeyColumn(t *testing.T) {
 	type line struct {
-		LineID id.ID `db:"line_id" json:"lineId"`
+		LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 		LineNo int   `db:"line_no" json:"lineNo"`
 		ItemID id.ID `db:"sku_code" json:"supplierSkuId"`
 	}

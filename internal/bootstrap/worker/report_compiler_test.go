@@ -23,7 +23,7 @@ import (
 
 type reportProbeItem struct {
 	entity.Catalog
-	MerchantID id.ID `db:"merchant_id" json:"merchantId"`
+	MerchantID id.ID `db:"merchant_id" json:"merchantId" meta:"type:id"`
 }
 
 func (reportProbeItem) EntityDefinition() entity.Definition { return probeCatalog }

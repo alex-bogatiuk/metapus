@@ -48,7 +48,7 @@ type {{.PascalName}} struct {
 {{range .Parts}}
 // {{$.PascalName}}{{.PascalName}}Line is a row of the {{.Key}} table part ({{.Table}}).
 type {{$.PascalName}}{{.PascalName}}Line struct {
- LineID id.ID `db:"line_id" json:"lineId"`
+ LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
  LineNo int `db:"line_no" json:"lineNo" meta:"label:№"`
 }
 {{end}}

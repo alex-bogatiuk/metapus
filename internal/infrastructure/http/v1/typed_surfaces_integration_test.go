@@ -32,7 +32,7 @@ func TestTypedRefAddOnStorage(t *testing.T) {
 		Partner entity.TypedRef `db:"partner" json:"partner" meta:"refs:pair_cat"`
 	}
 	type note struct {
-		LineID id.ID           `db:"line_id" json:"lineId"`
+		LineID id.ID           `db:"line_id" json:"lineId" meta:"type:id"`
 		LineNo int             `db:"line_no" json:"lineNo"`
 		Source entity.TypedRef `db:"source" json:"source" meta:"refs:pair_cat"`
 	}

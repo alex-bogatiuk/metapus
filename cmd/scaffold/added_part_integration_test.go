@@ -50,7 +50,7 @@ func (visitOrder) EntityDefinition() entity.Definition {
 func (*visitOrder) GetDocumentType() string { return "VisitOrder" }
 
 type visitGoods struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	ItemID *id.ID `db:"item_id" json:"itemId,omitempty" meta:"ref:ext_brand"`
 	Qty    int    `db:"qty" json:"qty" binding:"min=1"`
@@ -61,7 +61,7 @@ type visitOrderShopHeader struct {
 }
 
 type visitReason struct {
-	LineID          id.ID  `db:"line_id" json:"lineId"`
+	LineID          id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo          int    `db:"line_no" json:"lineNo"`
 	ItemID          *id.ID `db:"item_id" json:"itemId,omitempty" meta:"ref:ext_brand"`
 	SuggestedItemID *id.ID `db:"suggested_item_id" json:"suggestedItemId,omitempty" meta:"ref:ext_brand"`
@@ -79,7 +79,7 @@ func (r *visitReason) Validate(context.Context) error {
 }
 
 type visitAdvice struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	ID     string `db:"id" json:"id"`
 }

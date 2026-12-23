@@ -34,7 +34,7 @@ type CryptoProviderBalanceOperation struct {
 	documents.Origin
 	ProviderAccountID     id.ID             `db:"provider_account_id" json:"providerAccountId" meta:"label:Аккаунт провайдера,ref:crypto_provider_account"`
 	TokenID               id.ID             `db:"token_id" json:"tokenId" meta:"label:Токен,ref:token"`
-	ProviderObservationID *id.ID            `db:"provider_observation_id" json:"providerObservationId,omitempty" meta:"label:Наблюдение баланса"`
+	ProviderObservationID *id.ID            `db:"provider_observation_id" json:"providerObservationId,omitempty" meta:"label:Наблюдение баланса,type:id"`
 	SourceWalletID        *id.ID            `db:"source_wallet_id" json:"sourceWalletId,omitempty" meta:"label:Кошелёк-источник,ref:wallet"`
 	OperationType         string            `db:"operation_type" json:"operationType" meta:"label:Операция"`
 	RecordType            entity.RecordType `db:"record_type" json:"recordType" meta:"label:Направление"`

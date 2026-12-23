@@ -62,14 +62,14 @@ type CryptoSweep struct {
 
 // CryptoSweepLine represents a single pool wallet sweep.
 type CryptoSweepLine struct {
-	LineID                   id.ID                           `db:"line_id" json:"lineId"`
+	LineID                   id.ID                           `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo                   int                             `db:"line_no" json:"lineNo" meta:"label:№"`
 	WalletID                 id.ID                           `db:"wallet_id" json:"walletId" meta:"label:Кошелёк,ref:wallet"`
 	Amount                   types.RawAmount                 `db:"amount" json:"amount" meta:"label:Сумма"`
 	NetworkFee               types.RawAmount                 `db:"network_fee" json:"networkFee" meta:"label:Комиссия"`
 	TxHash                   string                          `db:"tx_hash" json:"txHash,omitempty" meta:"label:TX Hash"`
 	Confirmed                bool                            `db:"confirmed" json:"confirmed" meta:"label:Подтверждён"`
-	NetworkFeeTokenID        *id.ID                          `db:"network_fee_token_id" json:"networkFeeTokenId,omitempty"`
+	NetworkFeeTokenID        *id.ID                          `db:"network_fee_token_id" json:"networkFeeTokenId,omitempty" meta:"ref:token"`
 	SettlementStatus         outbound_settlement.Status      `db:"settlement_status" json:"settlementStatus"`
 	SettlementCheckedAt      *time.Time                      `db:"settlement_checked_at" json:"settlementCheckedAt,omitempty"`
 	SettlementError          string                          `db:"settlement_error" json:"settlementError,omitempty"`
@@ -85,8 +85,8 @@ type CryptoSweepLine struct {
 
 // CryptoSweepPlatformCostLine represents one platform-borne resource cost.
 type CryptoSweepPlatformCostLine struct {
-	NetworkID       id.ID                                 `json:"networkId"`
-	CostTokenID     id.ID                                 `json:"costTokenId"`
+	NetworkID       id.ID                                 `json:"networkId" meta:"ref:blockchain_network"`
+	CostTokenID     id.ID                                 `json:"costTokenId" meta:"ref:token"`
 	CostType        crypto_platform_cost.PlatformCostType `json:"costType"`
 	Provider        string                                `json:"provider"`
 	ExternalOrderID string                                `json:"externalOrderId"`

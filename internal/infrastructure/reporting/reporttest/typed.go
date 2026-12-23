@@ -28,15 +28,15 @@ import (
 )
 
 type payment struct {
-	ID     id.ID           `db:"id" json:"id"`
+	ID     id.ID           `db:"id" json:"id" meta:"type:id"`
 	Target entity.TypedRef `db:"target" json:"target" meta:"refs:invoice|order"`
 	Units  int64           `db:"units" json:"units"`
 }
 type bill struct {
-	ID     id.ID     `db:"id" json:"id"`
+	ID     id.ID     `db:"id" json:"id" meta:"type:id"`
 	Number string    `db:"number" json:"number"`
 	Date   time.Time `db:"date" json:"date"`
-	Org    id.ID     `db:"org" json:"org"`
+	Org    id.ID     `db:"org" json:"org" meta:"ref:organization"`
 }
 
 func (b *bill) GetID() id.ID { return b.ID }

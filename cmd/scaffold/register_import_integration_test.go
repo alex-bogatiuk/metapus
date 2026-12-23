@@ -52,7 +52,7 @@ var _supplierDef = entity.Definition{
 
 type registerImportSupplier struct {
 	entity.Catalog
-	OrganizationID id.ID `db:"organization_id" json:"organizationId"`
+	OrganizationID id.ID `db:"organization_id" json:"organizationId" meta:"ref:organization"`
 }
 
 func (registerImportSupplier) EntityDefinition() entity.Definition { return _supplierDef }

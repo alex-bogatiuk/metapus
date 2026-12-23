@@ -78,7 +78,7 @@ type CustomerOrder struct {
 // GoodsLine is a row of the goods table part (doc_customer_orders__goods).
 // Reserve is how much of Quantity the order takes from the free stock now.
 type GoodsLine struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo" meta:"label:№"`
 	// Code names the line for as long as it exists: lines move and change
 	// their numbers, shipments refer to the code (КодСтроки). Codes come from

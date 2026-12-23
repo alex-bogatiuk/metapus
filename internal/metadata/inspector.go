@@ -278,16 +278,13 @@ func mapFieldType(def *FieldDef, field reflect.StructField, owner string) {
 		actual = actual.Elem()
 	}
 
-	// Handle ID -> Reference (both id.ID and *id.ID)
+	// An identifier is a reference to a named object, unless it is tagged type:id.
 	if actual == reflect.TypeFor[id.ID]() {
-		def.Type = TypeReference
-		// First: check explicit meta:"ref:xxx" tag
-		if refKey := metaRefType(field); refKey != "" {
-			def.ReferenceType = refKey
-		} else if before, ok := strings.CutSuffix(field.Name, "ID"); ok {
-			// Fallback heuristic: e.g. "MerchantID" -> "merchant"
-			baseName := before
-			def.ReferenceType = strings.ToLower(baseName)
+		def.Type, def.ReferenceType = TypeReference, metaRefType(field)
+		// A name does not tell what the identifier points at: a guess left forms
+		// without a picker and hid the reference from the search for usages.
+		if def.ReferenceType == "" && def.Name != "-" {
+			panic(fmt.Sprintf(`%s.%s: an id.ID field needs meta:"ref:<object key>" for a reference or meta:"type:id" for a technical identifier`, owner, field.Name))
 		}
 		return
 	}

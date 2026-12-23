@@ -57,7 +57,7 @@ type GoodsReceipt struct {
 
 // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
 type GoodsLine struct {
-	LineID   id.ID            `db:"line_id" json:"lineId"`
+	LineID   id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`

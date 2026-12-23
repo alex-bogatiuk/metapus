@@ -62,7 +62,7 @@ func (d *movementOrder) RegisterMovements(_ context.Context, out *accumulation.M
 }
 
 type movementOrderLine struct {
-	LineID   id.ID          `db:"line_id" json:"lineId"`
+	LineID   id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int            `db:"line_no" json:"lineNo"`
 	ItemID   string         `db:"item_id" json:"itemId"`
 	Quantity types.Quantity `db:"quantity" json:"quantity"`
@@ -78,7 +78,7 @@ type movementOrderLineExtension struct {
 }
 
 type movementRecommendation struct {
-	LineID   id.ID          `db:"line_id" json:"lineId"`
+	LineID   id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int            `db:"line_no" json:"lineNo"`
 	ItemID   string         `db:"item_id" json:"itemId"`
 	Quantity types.Quantity `db:"quantity" json:"quantity"`

@@ -23,7 +23,7 @@ type Validatable interface {
 // This is the unified base that eliminates code duplication.
 type BaseEntity struct {
 	// ID is the primary key (UUIDv7)
-	ID id.ID `db:"id" json:"id"`
+	ID id.ID `db:"id" json:"id" meta:"type:id"`
 
 	// DeletionMark indicates soft-deleted entity
 	DeletionMark bool `db:"deletion_mark" json:"deletionMark" meta:"label:Пометка удаления"`
@@ -108,8 +108,8 @@ type BaseDocument struct {
 	// Audit fields
 	CreatedAt time.Time `db:"created_at" json:"createdAt"`
 	UpdatedAt time.Time `db:"updated_at" json:"updatedAt"`
-	CreatedBy id.ID     `db:"created_by" json:"createdBy,omitempty"`
-	UpdatedBy id.ID     `db:"updated_by" json:"updatedBy,omitempty"`
+	CreatedBy id.ID     `db:"created_by" json:"createdBy,omitempty" meta:"ref:user"`
+	UpdatedBy id.ID     `db:"updated_by" json:"updatedBy,omitempty" meta:"ref:user"`
 }
 
 // NewBaseDocument creates a new BaseDocument with generated ID and timestamps.

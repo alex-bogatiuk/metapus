@@ -297,7 +297,7 @@ var autoReceiptDefinition = entity.Definition{
 }
 
 type autoReceiptItem struct {
-	LineID    id.ID  `db:"line_id" json:"lineId"`
+	LineID    id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo    int    `db:"line_no" json:"lineNo"`
 	ProductID id.ID  `db:"product_id" json:"productId" meta:"ref:auto_probe" binding:"required"`
 	Quantity  int    `db:"quantity" json:"quantity" binding:"min=1"`
@@ -305,7 +305,7 @@ type autoReceiptItem struct {
 }
 
 type autoReceiptService struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	Title  string `db:"title" json:"title" binding:"required"`
 }
@@ -434,7 +434,7 @@ func TestAutoDocumentPartsResolveLineReferencesAndPublishLineContracts(t *testin
 
 func TestAutoDocumentPartsRejectUndeclaredLines(t *testing.T) {
 	type noLineNo struct {
-		LineID id.ID  `db:"line_id" json:"lineId"`
+		LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 		Title  string `db:"title" json:"title"`
 	}
 	type broken struct {
@@ -465,7 +465,7 @@ type ProjectionOptional struct {
 
 func TestAutoProjectionEmbeddedNil(t *testing.T) {
 	type line struct {
-		LineID id.ID `db:"line_id" json:"lineId"`
+		LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 		LineNo int   `db:"line_no" json:"lineNo"`
 		*ProjectionOptional
 	}

@@ -45,8 +45,8 @@ func (r *readTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.T
 func (*readTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 type readTarget struct {
-	ID      id.ID     `db:"id" json:"id"`
-	Org     id.ID     `db:"org" json:"org"`
+	ID      id.ID     `db:"id" json:"id" meta:"type:id"`
+	Org     id.ID     `db:"org" json:"org" meta:"ref:organization"`
 	Number  string    `db:"number" json:"number"`
 	Date    time.Time `db:"date" json:"date"`
 	Blocked bool      `db:"blocked" json:"blocked"`
@@ -134,7 +134,7 @@ func TestAuthorizedReadIDBatches(t *testing.T) {
 }
 
 type readCatalog struct {
-	ID        id.ID      `db:"id" json:"id"`
+	ID        id.ID      `db:"id" json:"id" meta:"type:id"`
 	Name      string     `db:"name" json:"name"`
 	Code      string     `db:"code" json:"code"`
 	Preview   string     `db:"preview" json:"preview"`

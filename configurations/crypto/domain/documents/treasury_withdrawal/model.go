@@ -78,7 +78,7 @@ type TreasuryWithdrawal struct {
 	TokenID                  id.ID                           `db:"token_id" json:"tokenId" meta:"label:Токен,ref:token"`
 	SourceWalletID           id.ID                           `db:"source_wallet_id" json:"sourceWalletId" meta:"label:Исходный кошелёк,ref:wallet"`
 	DestAddress              string                          `db:"dest_address" json:"destAddress" meta:"label:Адрес назначения"`
-	AddressID                id.ID                           `db:"address_id" json:"addressId" meta:"label:Адрес назначения,ref:treasury_withdrawal_address"`
+	AddressID                id.ID                           `db:"address_id" json:"addressId" meta:"label:Адрес назначения,type:id"`
 	Amount                   types.RawAmount                 `db:"amount" json:"amount" meta:"label:Сумма"`
 	NetworkFee               types.RawAmount                 `db:"network_fee" json:"networkFee" meta:"label:Комиссия сети"`
 	NetworkFeeTokenID        *id.ID                          `db:"network_fee_token_id" json:"networkFeeTokenId,omitempty" meta:"label:Токен комиссии,ref:token"`
@@ -105,8 +105,8 @@ type TreasuryWithdrawal struct {
 
 // FeeLine identifies platform-revenue balance consumed by a treasury withdrawal.
 type FeeLine struct {
-	MerchantID id.ID              `json:"merchantId"`
-	TokenID    id.ID              `json:"tokenId"`
+	MerchantID id.ID              `json:"merchantId" meta:"ref:merchant"`
+	TokenID    id.ID              `json:"tokenId" meta:"ref:token"`
 	FeeType    crypto_fee.FeeType `json:"feeType"`
 	Amount     types.RawAmount    `json:"amount"`
 }

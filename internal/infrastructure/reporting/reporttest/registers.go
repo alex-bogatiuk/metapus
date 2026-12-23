@@ -47,14 +47,14 @@ type reportOrganization struct {
 }
 
 type reportCurrency struct {
-	ID            id.ID  `db:"id" json:"id"`
+	ID            id.ID  `db:"id" json:"id" meta:"type:id"`
 	ISOCode       string `db:"iso_code" json:"isoCode"`
 	DecimalPlaces int    `db:"decimal_places" json:"decimalPlaces"`
 	Name          string `db:"name" json:"name"`
 }
 
 type reportInvoice struct {
-	ID     id.ID     `db:"id" json:"id"`
+	ID     id.ID     `db:"id" json:"id" meta:"type:id"`
 	Number string    `db:"number" json:"number"`
 	Date   time.Time `db:"date" json:"date"`
 }

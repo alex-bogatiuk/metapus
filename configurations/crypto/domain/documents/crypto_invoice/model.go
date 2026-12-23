@@ -146,7 +146,7 @@ type CryptoInvoice struct {
 	// APIKeyID is the merchant API key used to create this invoice.
 	// NULL for invoices created via the ERP admin interface (JWT user context).
 	// Audit chain: APIKeyID → cat_merchant_api_keys.CreatedByUserID → platform user.
-	APIKeyID *id.ID `db:"api_key_id" json:"apiKeyId,omitempty" meta:"label:API-ключ"`
+	APIKeyID *id.ID `db:"api_key_id" json:"apiKeyId,omitempty" meta:"label:API-ключ,type:id"`
 }
 
 // AcceptsPayments reports whether the checkout should still present its address.

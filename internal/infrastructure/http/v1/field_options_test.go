@@ -28,7 +28,7 @@ type optionReceipt struct {
 	Services []autoReceiptService `db:"-" json:"services"`
 }
 type optionLine struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	Lot    string `db:"lot_code" json:"lotCode" meta:"option:details"`
 }
@@ -95,7 +95,7 @@ type optionNonNullPartDoc struct {
 	Items []optionNonNullPartLine `db:"-" json:"items"`
 }
 type optionNonNullPartLine struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo"`
 	ItemID id.ID `db:"item_id" json:"itemId" meta:"ref:auto_probe,option:details"`
 }

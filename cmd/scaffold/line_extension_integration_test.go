@@ -39,7 +39,7 @@ func (lineOrder) EntityDefinition() entity.Definition { return _lineOrderDefinit
 func (*lineOrder) GetDocumentType() string            { return _lineOrderDefinition.Name }
 
 type lineOrderGoods struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo"`
 	Qty    int   `db:"qty" json:"qty" binding:"min=1"`
 }

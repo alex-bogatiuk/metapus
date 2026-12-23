@@ -25,7 +25,7 @@ type lineContractOrder struct {
 }
 
 type contractGoodsLine struct {
-	LineID   id.ID `db:"line_id" json:"lineId"`
+	LineID   id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int   `db:"line_no" json:"lineNo"`
 	Quantity int   `db:"quantity" json:"quantity"`
 }
@@ -128,7 +128,7 @@ func TestGeneratorPartExtension(t *testing.T) {
 }
 
 type contractOrderNote struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	Note   string `db:"note" json:"note"`
 }

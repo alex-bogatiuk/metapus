@@ -75,7 +75,7 @@ type WithdrawalRequest struct {
 	DestAddress string `db:"dest_address" json:"destAddress" meta:"label:Адрес назначения"`
 
 	// AddressID — reference to the whitelisted address
-	AddressID id.ID `db:"address_id" json:"addressId" meta:"label:Адрес из белого списка"`
+	AddressID id.ID `db:"address_id" json:"addressId" meta:"label:Адрес из белого списка,type:id"`
 
 	// Status is the current lifecycle state
 	Status Status `db:"status" json:"status" meta:"label:Статус"`

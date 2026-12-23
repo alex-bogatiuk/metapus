@@ -38,7 +38,7 @@ func init() {
 }
 
 type lotInvoice struct {
-	ID     id.ID     `db:"id" json:"id"`
+	ID     id.ID     `db:"id" json:"id" meta:"type:id"`
 	Number string    `db:"number" json:"number"`
 	Date   time.Time `db:"date" json:"date"`
 }

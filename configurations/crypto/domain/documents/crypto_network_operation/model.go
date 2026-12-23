@@ -69,8 +69,8 @@ type CryptoNetworkOperation struct {
 	CostTokenID             id.ID           `db:"cost_token_id" json:"costTokenId" meta:"label:Токен расхода,ref:token"`
 	CostAmount              types.RawAmount `db:"cost_amount" json:"costAmount" meta:"label:Сумма расхода"`
 	TxHash                  string          `db:"tx_hash" json:"txHash" meta:"label:Хеш транзакции"`
-	ChainSettlementID       *id.ID          `db:"chain_settlement_id" json:"chainSettlementId,omitempty" meta:"label:Сетевой расчёт"`
-	NetworkFeeReservationID *id.ID          `db:"network_fee_reservation_id" json:"networkFeeReservationId,omitempty"`
+	ChainSettlementID       *id.ID          `db:"chain_settlement_id" json:"chainSettlementId,omitempty" meta:"label:Сетевой расчёт,type:id"`
+	NetworkFeeReservationID *id.ID          `db:"network_fee_reservation_id" json:"networkFeeReservationId,omitempty" meta:"type:id"`
 	FinalizedAt             *time.Time      `db:"finalized_at" json:"finalizedAt,omitempty" meta:"label:Дата финальности"`
 }
 

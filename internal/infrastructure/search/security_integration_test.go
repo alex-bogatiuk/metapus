@@ -27,14 +27,14 @@ import (
 
 type testSearchItem struct {
 	entity.Catalog
-	OrganizationID *id.ID `db:"organization_id" json:"organizationId"`
+	OrganizationID *id.ID `db:"organization_id" json:"organizationId" meta:"ref:organization"`
 	Address        string `db:"address" json:"address"`
 }
 
 type testSearchDoc struct {
 	entity.Document
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount"`
-	CurrencyID  id.ID            `db:"currency_id" json:"currencyId"`
+	CurrencyID  id.ID            `db:"currency_id" json:"currencyId" meta:"ref:currency"`
 }
 
 func TestAuthorizedSupplementalReadMatrixAcrossTenants(t *testing.T) {

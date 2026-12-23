@@ -41,7 +41,7 @@ import (
 )
 
 type pairLine struct {
-	LineID id.ID           `db:"line_id" json:"lineId"`
+	LineID id.ID           `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int             `db:"line_no" json:"lineNo"`
 	Target entity.TypedRef `db:"target" json:"target" meta:"refs:pair_doc|pair_cat"`
 }
@@ -1193,7 +1193,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 			PartCat entity.TypedRef `db:"part_cat" json:"partCat" meta:"refs:pair_cat"`
 		}
 		type addedNote struct {
-			LineID    id.ID  `db:"line_id" json:"lineId"`
+			LineID    id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 			LineNo    int    `db:"line_no" json:"lineNo"`
 			NoteCatID *id.ID `db:"note_cat_id" json:"noteCatId" meta:"ref:pair_cat"`
 		}

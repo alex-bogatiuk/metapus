@@ -60,7 +60,7 @@ type CryptoPayment struct {
 	EventIndex int64 `db:"event_index" json:"eventIndex" meta:"label:Индекс события"`
 
 	EventKind      string `db:"event_kind" json:"eventKind" meta:"label:Тип события"`
-	VerificationID *id.ID `db:"verification_id" json:"verificationId,omitempty" meta:"label:Доказательство перевода"`
+	VerificationID *id.ID `db:"verification_id" json:"verificationId,omitempty" meta:"label:Доказательство перевода,type:id"`
 
 	// ReceiptID is the custody receipt this payment attributes to the merchant.
 	// The receipt owns the custody; the payment only consumes its suspense.

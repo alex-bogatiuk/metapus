@@ -47,7 +47,7 @@ func TestFieldOptionsHTTP(t *testing.T) {
 		Lot string `db:"lot" json:"lot" meta:"option:details"`
 	}
 	type note struct {
-		LineID  id.ID  `db:"line_id" json:"lineId"`
+		LineID  id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 		LineNo  int    `db:"line_no" json:"lineNo"`
 		Comment string `db:"comment" json:"comment" meta:"option:details"`
 	}

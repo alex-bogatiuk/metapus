@@ -19,7 +19,7 @@ var autoInvoiceDefinition = entity.Definition{
 }
 
 type autoInvoiceLine struct {
-	LineID   id.ID            `db:"line_id" json:"lineId"`
+	LineID   id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int              `db:"line_no" json:"lineNo"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity"`
 	Price    types.MinorUnits `db:"price" json:"price"`

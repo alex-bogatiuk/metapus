@@ -31,7 +31,7 @@ go run ./cmd/scaffold --name goods_receipt --type document --parts goods,service
 
 Создайте новую исходную goose-миграцию по [правилам миграций](../../db/migrations/README.md). Для существующей сущности меняется владеющая миграция до production; заполненное окружение обновляется отдельно оператором.
 
-Модель в `internal/domain/documents/<name>/` встраивает `entity.Document`. Этот тип содержит ID, номер/дату, audit, posted/version, basis и description, но **не OrganizationID**. Добавляйте организацию, merchant/token/wallet и другие измерения явно с FK и `meta:"ref:…"`.
+Модель в `internal/domain/documents/<name>/` встраивает `entity.Document`. Этот тип содержит ID, номер/дату, audit, posted/version, basis и description, но **не OrganizationID**. Добавляйте организацию, merchant/token/wallet и другие измерения явно с FK и `meta:"ref:…"`. У ключа строки `LineID` тег `meta:"type:id"`.
 
 Табличная часть нужна только когда она есть в бизнес-модели. Документ без строк не требует таблиц частей или товарных справочников. Колонки строки задаются тегами `db` её типа и должны совпасть с DDL таблицы части; при явной регистрации набор select/insert/update columns repository должен совпасть с моделью и DDL.
 

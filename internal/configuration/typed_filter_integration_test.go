@@ -23,7 +23,7 @@ import (
 )
 
 type filterLine struct {
-	LineID id.ID           `db:"line_id" json:"lineId"`
+	LineID id.ID           `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int             `db:"line_no" json:"lineNo"`
 	Target entity.TypedRef `db:"target" json:"target" meta:"refs:filter_doc"`
 }

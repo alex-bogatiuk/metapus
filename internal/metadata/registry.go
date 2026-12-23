@@ -39,6 +39,7 @@ const (
 	TypeDate      FieldType = "date"
 	TypeDatetime  FieldType = "datetime"
 	TypeReference FieldType = "reference"
+	TypeID        FieldType = "id"        // technical identifier: a UUID that names no catalog or document
 	TypeTypedRef  FieldType = "typed_ref" // polymorphic reference (document_type + document_id)
 	TypeEnum      FieldType = "enum"
 	TypeMoney     FieldType = "money"
@@ -380,7 +381,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 
 	// Header fields (no group)
 	for _, f := range d.Fields {
-		if skipFilterFields[f.Name] || f.WriteOnly {
+		if skipFilterFields[f.Name] || f.WriteOnly || f.Type == TypeID {
 			continue
 		}
 		meta := FilterFieldMeta{
@@ -404,7 +405,7 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 	for _, tp := range d.TableParts {
 		groupLabel := tp.Label
 		for _, col := range tp.Columns {
-			if skipFilterFields[col.Name] || col.WriteOnly || (col.Extension != nil && col.Type != TypeTypedRef) {
+			if skipFilterFields[col.Name] || col.WriteOnly || col.Type == TypeID || (col.Extension != nil && col.Type != TypeTypedRef) {
 				continue
 			}
 			meta := FilterFieldMeta{
@@ -444,7 +445,7 @@ func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
 	m.RefEntityName = entityName
 	refFields := make([]FilterFieldMeta, 0)
 	for _, f := range refDef.Fields {
-		if f.Type == TypeTypedRef || skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
+		if f.Type == TypeTypedRef || f.Type == TypeID || skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
 			continue
 		}
 		// Only include scalar fields (not references — no recursive nesting)

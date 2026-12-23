@@ -36,7 +36,7 @@ type PriceSetting struct {
 
 // PriceLine is a row of the prices table part (doc_price_settings__prices).
 type PriceLine struct {
-	LineID id.ID            `db:"line_id" json:"lineId"`
+	LineID id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	ItemID id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Price  types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`

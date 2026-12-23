@@ -16,14 +16,14 @@ import (
 // Independent sources exercise the compiler's security contract without tying
 // policy coverage to the lifecycle of any particular business document.
 type reportSecurityRow struct {
-	ID             id.ID  `db:"id" json:"id"`
+	ID             id.ID  `db:"id" json:"id" meta:"type:id"`
 	Number         string `db:"number" json:"number"`
-	OrganizationID *id.ID `db:"organization_id" json:"organizationId"`
-	CurrencyID     id.ID  `db:"currency_id" json:"currencyId"`
+	OrganizationID *id.ID `db:"organization_id" json:"organizationId" meta:"ref:organization"`
+	CurrencyID     id.ID  `db:"currency_id" json:"currencyId" meta:"ref:currency"`
 	Amount         int64  `db:"amount" json:"amount"`
 }
 type reportSecurityCurrency struct {
-	ID            id.ID  `db:"id" json:"id"`
+	ID            id.ID  `db:"id" json:"id" meta:"type:id"`
 	Code          string `db:"code" json:"code"`
 	DecimalPlaces int    `db:"decimal_places" json:"decimalPlaces"`
 }

@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -132,7 +133,7 @@ func TestToFilterMetaSkipsLineExtensionColumns(t *testing.T) {
 
 func TestToFilterMetaIncludesAddedPartReference(t *testing.T) {
 	type line struct {
-		LineID id.ID  `db:"line_id" json:"lineId"`
+		LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 		ItemID *id.ID `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item"`
 	}
 	part := InspectTablePart("visitReasons", "doc_orders__shop__visit_reasons", "Причины обращения", reflect.TypeFor[line]())
@@ -140,4 +141,49 @@ func TestToFilterMetaIncludesAddedPartReference(t *testing.T) {
 	require.Contains(t, def.ToFilterMeta(nil), FilterFieldMeta{
 		Key: "visitReasons.itemId", FieldType: "reference", Label: "Номенклатура", Group: "Причины обращения",
 	})
+}
+
+type taggedIDs struct {
+	MerchantID     id.ID  `db:"merchant_id" json:"merchantId" meta:"label:Мерчант,ref:merchant"`
+	VerificationID *id.ID `db:"verification_id" json:"verificationId" meta:"label:Проверка,type:id"`
+	HiddenID       id.ID  `db:"hidden_id" json:"-"`
+}
+
+func TestInspectTellsReferencesFromTechnicalIdentifiers(t *testing.T) {
+	def := Inspect(taggedIDs{}, "Tagged", TypeDocument)
+	if len(def.Fields) != 2 {
+		t.Fatalf("fields = %+v", def.Fields)
+	}
+	if f := def.Fields[0]; f.Type != TypeReference || f.ReferenceType != "merchant" {
+		t.Fatalf("reference = %+v", f)
+	}
+	if f := def.Fields[1]; f.Type != TypeID || f.ReferenceType != "" {
+		t.Fatalf("identifier = %+v", f)
+	}
+	if filters := def.ToFilterMeta(nil); len(filters) != 1 || filters[0].Key != "merchantId" {
+		t.Fatalf("a technical identifier is offered as a filter: %+v", filters)
+	}
+}
+
+func TestInspectRefusesAnIDFieldThatDoesNotSayWhatItIs(t *testing.T) {
+	type line struct {
+		ItemID id.ID `db:"item_id" json:"itemId"`
+	}
+	for name, model := range map[string]any{
+		"Order.CustomerID": struct {
+			CustomerID *id.ID `json:"customerId" meta:"label:Покупатель"`
+		}{},
+		"Order.goods.ItemID": struct {
+			Goods []line `json:"goods"`
+		}{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if message, _ := recover().(string); !strings.HasPrefix(message, name+": an id.ID field needs") {
+					t.Fatalf("panic = %q", message)
+				}
+			}()
+			Inspect(model, "Order", TypeDocument)
+		})
+	}
 }

@@ -53,7 +53,7 @@ type massEditParams struct {
 // massEditItem is one item of the selection. The preview answers its version;
 // Name is what the preview showed, kept for the outcome.
 type massEditItem struct {
-	ID      id.ID  `json:"id" meta:"label:Объект" binding:"required"`
+	ID      id.ID  `json:"id" meta:"label:Объект,type:id" binding:"required"`
 	Version int    `json:"version" meta:"label:Версия" binding:"min=0"`
 	Name    string `json:"name" meta:"label:Наименование" binding:"max=500"`
 }

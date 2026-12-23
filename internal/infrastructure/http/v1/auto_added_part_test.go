@@ -26,7 +26,7 @@ func (partOrder) EntityDefinition() entity.Definition {
 func (*partOrder) GetDocumentType() string { return "PartOrder" }
 
 type plainPartLine struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	Note   string `db:"note" json:"note"`
 }
@@ -157,13 +157,13 @@ func TestAddPartRejects(t *testing.T) {
 func rejectAddedLine[L any]() { AddPart[partOrder, L]("shop", "notes", "") }
 
 type badAddedRefType struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	ItemID string `db:"item_id" json:"itemId" meta:"ref:auto_probe"`
 }
 
 type badAddedColumn struct {
-	LineID   id.ID  `db:"line_id" json:"lineId"`
+	LineID   id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int    `db:"line_no" json:"lineNo"`
 	ItemName string `db:"name" json:"itemName"`
 }
@@ -173,53 +173,53 @@ type badAddedNoID struct {
 }
 
 type badAddedNoNumber struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 }
 
 type badAddedDocumentID struct {
-	LineID     id.ID `db:"line_id" json:"lineId"`
+	LineID     id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo     int   `db:"line_no" json:"lineNo"`
 	DocumentID id.ID `db:"document_id" json:"documentId"`
 }
 
 type badAddedUnknown struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	ItemID *id.ID `db:"item_id" json:"itemId" meta:"ref:unknown"`
 }
 
 type badAddedDoc struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo"`
 	ItemID id.ID `db:"item_id" json:"itemId" meta:"ref:auto_waybill"`
 }
 
 type badAddedDocAlias struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	ItemID *id.ID `db:"item_id" json:"itemId" meta:"ref:trip"`
 }
 
 type badAddedBareID struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo"`
 	ItemID id.ID `db:"item_id" json:"itemId"`
 }
 
 type badAddedRefName struct {
-	LineID id.ID `db:"line_id" json:"lineId"`
+	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo"`
 	ItemID id.ID `db:"item" json:"item" meta:"ref:vehicle"`
 }
 
 type badAddedCompound struct {
-	LineID   id.ID           `db:"line_id" json:"lineId"`
+	LineID   id.ID           `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int             `db:"line_no" json:"lineNo"`
 	Resource entity.TypedRef `db:"resource" json:"resource"`
 }
 
 type aliasAddedLine struct {
-	LineID id.ID  `db:"line_id" json:"lineId"`
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int    `db:"line_no" json:"lineNo"`
 	ItemID *id.ID `db:"item_id" json:"itemId" meta:"ref:vehicle"`
 }

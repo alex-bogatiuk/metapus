@@ -364,6 +364,7 @@ export function fieldToInput(
         case "typed_ref":
             return <CompoundReferenceField id={field.name} value={typedRefValue(value)} allowedRefTypes={field.allowedRefTypes}
                 disabled={disabled || effectiveReadOnly} onChange={ref => handleChange(ref ? { ...ref } : null)} />
+        case "id": // a technical identifier has no object to pick
         case "reference": {
             const changeReference = (id: string) => handleChange(id === "" && !field.required ? null : id)
             if (field.referenceType === "user") {

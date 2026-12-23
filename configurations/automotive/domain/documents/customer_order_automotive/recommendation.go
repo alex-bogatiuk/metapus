@@ -11,7 +11,7 @@ import (
 
 // Recommendation is a line of the add-on's recommendations part of a customer order.
 type Recommendation struct {
-	LineID      id.ID          `db:"line_id" json:"lineId"`
+	LineID      id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo      int            `db:"line_no" json:"lineNo" meta:"label:№"`
 	ItemID      *id.ID         `db:"item_id" json:"itemId,omitempty" meta:"label:Номенклатура,ref:item"`
 	Description string         `db:"description" json:"description" meta:"label:Рекомендация" binding:"max=500"`

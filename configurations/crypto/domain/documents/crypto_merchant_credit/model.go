@@ -44,9 +44,9 @@ type CryptoMerchantCredit struct {
 	FeeMax           types.RawAmount `db:"fee_max" json:"feeMax" meta:"label:Максимальная комиссия,list:false"`
 	Status           Status          `db:"status" json:"status" meta:"label:Статус"`
 	ApprovalRequired bool            `db:"approval_required" json:"approvalRequired" meta:"label:Нужно подтверждение"`
-	PreparedBy       id.ID           `db:"prepared_by" json:"preparedBy" meta:"label:Подготовил,list:false"`
+	PreparedBy       id.ID           `db:"prepared_by" json:"preparedBy" meta:"label:Подготовил,list:false,ref:user"`
 	PreparedAt       time.Time       `db:"prepared_at" json:"preparedAt" meta:"label:Подготовлено"`
-	DecidedBy        *id.ID          `db:"decided_by" json:"decidedBy,omitempty" meta:"label:Решение принял,list:false"`
+	DecidedBy        *id.ID          `db:"decided_by" json:"decidedBy,omitempty" meta:"label:Решение принял,list:false,ref:user"`
 	DecidedAt        *time.Time      `db:"decided_at" json:"decidedAt,omitempty" meta:"label:Решение принято"`
 	DecisionReason   string          `db:"decision_reason" json:"decisionReason,omitempty" meta:"label:Причина отклонения,list:false"`
 	SuspenseLineID   id.ID           `db:"suspense_line_id" json:"-"`

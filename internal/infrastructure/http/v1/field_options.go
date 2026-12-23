@@ -74,7 +74,7 @@ func (r *FactoryRegistry) bindModelOptions(bindings []options.Field, key string,
 			if part == "" && rlsCols[column] {
 				panic(fmt.Sprintf("%s.%s: a field option cannot hide an RLS dimension column", key, field.Name))
 			}
-			if field.Type == metadata.TypeReference && !field.Nullable {
+			if (field.Type == metadata.TypeReference || field.Type == metadata.TypeID) && !field.Nullable {
 				panic(fmt.Sprintf("%s.%s: a field option on a reference requires a nullable field", key, field.Name))
 			}
 			bindings = append(bindings, options.Field{Entity: key, Part: part, Name: field.Name, Column: column, Option: field.Option})
