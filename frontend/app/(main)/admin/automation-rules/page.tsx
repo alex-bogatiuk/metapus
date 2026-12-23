@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { CatalogListPage } from "@/components/shared/catalog-list-page"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import type { ListPageWindow } from "@/lib/list-window"
+import { localListPage, type LocalListValues } from "@/lib/local-list"
 
 const windowState = createTabStateKey<ListPageWindow<import("@/types/automation").AutomationRule>>("automationRules.window")
 import type { Column } from "@/components/shared/data-table"
@@ -17,6 +18,18 @@ function eventLabel(rule: AutomationRule): string {
   if (rule.triggerType === "incoming_webhook") return "Входящий webhook"
   if (rule.triggerType === "scheduled") return describeSchedule(rule.eventType.replace(/^cron:/, ""), rule.schedulePeriod)
   return rule.eventType
+}
+
+function statusLabel(rule: AutomationRule): string {
+  return rule.isActive ? "Активно" : "Отключено"
+}
+
+const LIST_VALUES: LocalListValues<AutomationRule> = {
+  name: (rule) => rule.name,
+  eventType: eventLabel,
+  reactionType: (rule) => rule.reactionType,
+  isActive: statusLabel,
+  createdAt: (rule) => Date.parse(rule.createdAt) || 0,
 }
 
 // ── Columns ─────────────────────────────────────────────────────────────
@@ -52,7 +65,7 @@ const ALL_COLUMNS: Column<AutomationRule>[] = [
     sortable: true,
     render: (item) => (
       <Badge variant={item.isActive ? "default" : "secondary"} className="text-[10px]">
-        {item.isActive ? "Активно" : "Отключено"}
+        {statusLabel(item)}
       </Badge>
     ),
   },
@@ -79,15 +92,13 @@ function AutomationRulesListPageContent() {
         windowState,
         title: "Правила автоматизации",
         entityKey: "automation_rule",
+        withoutMetadata: true,
         createHref: "/admin/automation-rules/new",
         editHref: (item) => `/admin/automation-rules/${item.id}`,
         columns: ALL_COLUMNS,
         allColumns: ALL_COLUMNS,
         defaultVisibleKeys: DEFAULT_VISIBLE_KEYS,
-        fetcher: async () => {
-          const items = await api.automation.rules.list()
-          return { items, totalCount: items.length, hasMore: false, hasPrev: false }
-        },
+        fetcher: async (params) => localListPage(await api.automation.rules.list(), params, LIST_VALUES),
         emptyMessage: "Нет правил автоматизации. Создайте первое правило.",
       }}
     />

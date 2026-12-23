@@ -82,6 +82,8 @@ interface UseEntityListPageOptions<T extends { id: string }> {
   windowState: TabStateKey<ListPageWindow<T>>
   /** Entity key for metadata & prefs (e.g. "GoodsReceipt", "currency"). */
   entityKey: string
+  /** The entity is not in the metadata registry, so it has no filter fields to ask for. */
+  withoutMetadata?: boolean
   /** API object with `list` method. */
   api: EntityListApi<T>
   /** Period field key for filter sidebar (e.g. "date"). Omit for catalogs without date filter. */
@@ -225,7 +227,7 @@ export function useEntityListPage<T extends { id: string }>(
 
   // ── Filter metadata from backend ─────────────────────────────────────
   const [metadataRetry, setMetadataRetry] = useState(0)
-  const { fieldsMeta: storedFieldsMeta, loading: fieldsMetaLoading, error: metadataError } = useEntityFiltersMeta(entityKey, metadataRetry)
+  const { fieldsMeta: storedFieldsMeta, loading: fieldsMetaLoading, error: metadataError } = useEntityFiltersMeta(options.withoutMetadata ? "" : entityKey, metadataRetry)
   const fieldsMeta = useMemo(() => options.additionalFilterFields?.length
     ? [...storedFieldsMeta, ...options.additionalFilterFields]
     : storedFieldsMeta, [storedFieldsMeta, options.additionalFilterFields])

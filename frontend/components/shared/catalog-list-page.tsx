@@ -69,6 +69,8 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   title: string
   /** Entity key for metadata-driven label resolution and filter metadata (e.g. "token"). */
   entityKey: string
+  /** The rows are not a metadata entity: they have no filter fields and no deletion marks to show. */
+  withoutMetadata?: boolean
   /** Route for creating a new entity. */
   createHref?: string
   /** Route for editing an entity. */
@@ -256,6 +258,7 @@ export function CatalogListPage<T extends { id: string }>({
     fields: tableFields,
     windowState: config.windowState,
     entityKey: config.entityKey,
+    withoutMetadata: config.withoutMetadata,
     api: { list: config.fetcher },
     periodField: config.periodField,
     limit: config.limit ?? 100,
@@ -855,11 +858,11 @@ export function CatalogListPage<T extends { id: string }>({
           </>
         }
         menuItems={[
-          {
+          ...(config.withoutMetadata ? [] : [{
             label: "Помеченные на удаление",
             checked: showDeleted,
             onClick: toggleShowDeleted,
-          },
+          }]),
           ...(canImport ? [{ label: "Загрузить из файла…", onClick: () => setImportOpen(true) }] : []),
           ...(massEditKey ? [{
             label: selectedIds.length > 0 ? `Изменить реквизиты… (${selectedIds.length})` : "Изменить реквизиты…",
