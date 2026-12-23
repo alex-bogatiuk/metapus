@@ -166,7 +166,7 @@ func (r *RoleRepo) LoadPermissions(ctx context.Context, roleID id.ID) ([]auth.Pe
 	q := r.getTxManager(ctx).GetQuerier(ctx)
 
 	query := `
-		SELECT p.id, p.code, p.name, p.description, p.resource, p.action
+		SELECT p.id, p.code, p.name, COALESCE(p.description, ''), p.resource, p.action
 		FROM auth_permissions p
 		INNER JOIN auth_role_permissions rp ON p.id = rp.permission_id
 		WHERE rp.role_id = $1
@@ -189,6 +189,9 @@ func (r *RoleRepo) LoadPermissions(ctx context.Context, roleID id.ID) ([]auth.Pe
 			return nil, fmt.Errorf("scan permission: %w", err)
 		}
 		permissions = append(permissions, perm)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read permissions: %w", err)
 	}
 
 	return permissions, nil

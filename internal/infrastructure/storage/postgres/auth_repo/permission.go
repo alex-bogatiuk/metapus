@@ -14,6 +14,8 @@ import (
 )
 
 // PermissionRepo implements auth.PermissionRepository.
+// Permissions the application declares are synced without a description
+// (migration.SyncPermissions), so every read turns the missing one into "".
 // In Database-per-Tenant, TxManager is obtained from context.
 type PermissionRepo struct{}
 
@@ -32,7 +34,7 @@ func (r *PermissionRepo) GetByCode(ctx context.Context, code string) (*auth.Perm
 	q := r.getTxManager(ctx).GetQuerier(ctx)
 
 	query := `
-		SELECT id, code, name, description, resource, action
+		SELECT id, code, name, COALESCE(description, ''), resource, action
 		FROM auth_permissions WHERE code = $1
 	`
 
@@ -56,7 +58,7 @@ func (r *PermissionRepo) List(ctx context.Context) ([]auth.Permission, error) {
 	q := r.getTxManager(ctx).GetQuerier(ctx)
 
 	query := `
-		SELECT id, code, name, description, resource, action
+		SELECT id, code, name, COALESCE(description, ''), resource, action
 		FROM auth_permissions ORDER BY resource, action
 	`
 
@@ -77,6 +79,9 @@ func (r *PermissionRepo) List(ctx context.Context) ([]auth.Permission, error) {
 			return nil, fmt.Errorf("scan permission: %w", err)
 		}
 		permissions = append(permissions, perm)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read permissions: %w", err)
 	}
 
 	return permissions, nil
