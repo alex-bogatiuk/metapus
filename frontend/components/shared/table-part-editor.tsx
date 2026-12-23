@@ -803,6 +803,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             event.stopPropagation()
         }
         if (editing) {
+            // The IME's own keys must not close the cell.
+            if (isImeComposing(event)) return
             // Keys typed before the opened cell's editor takes focus are kept
             // and typed into it, so a fast "15" does not lose its "5".
             if (event.target === event.currentTarget && event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -1282,6 +1284,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                                     if (found.length) goToCell(found[0], false)
                                                 }}
                                                 onKeyDown={(event) => {
+                                                    if (isImeComposing(event)) return
                                                     if (event.key === "Enter" || event.key === "ArrowDown" || event.key === "ArrowUp") {
                                                         event.preventDefault()
                                                         event.stopPropagation()

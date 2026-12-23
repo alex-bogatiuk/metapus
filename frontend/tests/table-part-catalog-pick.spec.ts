@@ -116,6 +116,19 @@ test("a quantity typed in the catalog sets what the document holds and keeps the
   ])
 })
 
+test("Enter that confirms an input method's candidate adds nothing from the catalog", async ({ page }) => {
+  await open(page, [])
+  await page.getByRole("button", { name: "Каталог", exact: true }).click()
+  await expect(held(page, bolt)).toHaveValue("1")
+  const search = page.getByRole("textbox", { name: "Поиск в справочнике" })
+  await search.focus()
+  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+  await expect(held(page, bolt)).toHaveValue("1")
+  // The next Enter is the user's own.
+  await search.press("Enter")
+  await expect(held(page, bolt)).toHaveValue("2")
+})
+
 test("taking back what was added gives the lines as they were", async ({ page }) => {
   const writes: UpdateGoodsIssueRequest[] = []
   await open(page, writes)

@@ -76,6 +76,7 @@ import {
   Info,
 } from "lucide-react"
 import { toast } from "sonner"
+import { isImeComposing } from "@/lib/keyboard-utils"
 import { cn } from "@/lib/utils"
 
 import { cryptoApi } from "@/configuration/crypto/lib/api"
@@ -485,7 +486,7 @@ function FeeScheduleFormDialog({
                 value={fixedFee}
                 onChange={(e) => setFixedFee(e.target.value)}
                 className="tabular-nums text-right"
-                onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                onKeyDown={(e) => e.key === "Enter" && !isImeComposing(e) && handleSubmit()}
               />
               <p className="text-[10px] text-muted-foreground mt-1">Минорные единицы</p>
             </div>
@@ -500,7 +501,7 @@ function FeeScheduleFormDialog({
                 value={percentBp}
                 onChange={(e) => setPercentBp(e.target.value)}
                 className="tabular-nums text-right"
-                onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                onKeyDown={(e) => e.key === "Enter" && !isImeComposing(e) && handleSubmit()}
               />
               <p className="text-[10px] text-muted-foreground mt-1">
                 100 б.п. = 1%
@@ -521,7 +522,7 @@ function FeeScheduleFormDialog({
                 value={minFee}
                 onChange={(e) => setMinFee(e.target.value)}
                 className="tabular-nums text-right"
-                onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                onKeyDown={(e) => e.key === "Enter" && !isImeComposing(e) && handleSubmit()}
               />
               <p className="text-[10px] text-muted-foreground mt-1">0 = нет нижней границы</p>
             </div>
@@ -535,7 +536,7 @@ function FeeScheduleFormDialog({
                 value={maxFee}
                 onChange={(e) => setMaxFee(e.target.value)}
                 className="tabular-nums text-right"
-                onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                onKeyDown={(e) => e.key === "Enter" && !isImeComposing(e) && handleSubmit()}
               />
               <p className="text-[10px] text-muted-foreground mt-1">0 = без ограничений</p>
             </div>

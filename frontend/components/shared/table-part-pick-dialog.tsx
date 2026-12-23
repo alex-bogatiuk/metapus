@@ -186,6 +186,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
     }, [highlight])
 
     const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (isImeComposing(event)) return
         const last = items.length - 1
         const step = (delta: number) => { event.preventDefault(); setHighlight((index) => Math.max(0, Math.min(last, index + delta))) }
         if (event.key === "ArrowDown") return step(1)

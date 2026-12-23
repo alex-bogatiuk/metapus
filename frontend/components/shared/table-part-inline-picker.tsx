@@ -120,6 +120,7 @@ export function TablePartInlinePicker({
     }
 
     const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (isImeComposing(event)) return
         const last = items.length - 1
         const step = (delta: number) => {
             event.preventDefault()

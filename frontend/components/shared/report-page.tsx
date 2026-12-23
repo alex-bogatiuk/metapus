@@ -24,6 +24,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import { isImeComposing } from "@/lib/keyboard-utils"
 import {
     DropdownMenu,
     DropdownMenuTrigger,
@@ -1144,7 +1145,7 @@ function VariantsDropdown({ report }: { report: UseReportPageReturn }) {
                                 placeholder="Мой вариант"
                                 value={variantName}
                                 onChange={(e) => setVariantName(e.target.value)}
-                                onKeyDown={(e) => e.key === "Enter" && handleSave()}
+                                onKeyDown={(e) => e.key === "Enter" && !isImeComposing(e) && handleSave()}
                                 autoFocus
                             />
                         </div>

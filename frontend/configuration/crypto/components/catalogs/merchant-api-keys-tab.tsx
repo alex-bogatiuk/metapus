@@ -6,6 +6,7 @@ import type { MerchantAPIKeyListItem, MerchantAPIKeyResponse, CreateMerchantAPIK
 import { API_KEY_SCOPES as SCOPE_OPTIONS, type APIKeyScope } from "@/configuration/crypto/types/merchant-api"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { isImeComposing } from "@/lib/keyboard-utils"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
@@ -335,7 +336,7 @@ function CreateAPIKeyDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Например: Production Key"
-              onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+              onKeyDown={(e) => e.key === "Enter" && !isImeComposing(e) && handleSubmit()}
             />
           </div>
 
