@@ -84,8 +84,8 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 	_, err := catalog_repo.AccountingCurrency(ctx)
 	require.Error(t, err)
 	a, b, base := id.New(), id.New(), id.New()
-	exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,version,deletion_mark,attributes)
- VALUES($1,'ZZA','A','ZZA','A',2,100,false,1,false,'{}'),($2,'ZZB','B','ZZB','B',0,1,false,1,false,'{}'),($3,'ZZC','C','ZZC','C',3,1000,true,1,false,'{}')`, a, b, base)
+	exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,is_base,version,deletion_mark,attributes)
+ VALUES($1,'ZZA','A','ZZA','A',2,false,1,false,'{}'),($2,'ZZB','B','ZZB','B',0,false,1,false,'{}'),($3,'ZZC','C','ZZC','C',3,true,1,false,'{}')`, a, b, base)
 	target, err := catalog_repo.AccountingCurrency(ctx)
 	require.NoError(t, err)
 	require.Equal(t, base, target.ID)
@@ -313,8 +313,8 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 	// 1. The database refuses a currency without an ISO code; AccountingCurrency
 	// refuses a group.
 	exec("UPDATE cat_currencies SET is_base=false WHERE is_base")
-	const insertBase = `INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,is_folder,version,deletion_mark,attributes)
-		VALUES($1,'BAD1','Негодная база',$2,'-',2,100,true,true,1,false,'{}')`
+	const insertBase = `INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,is_base,is_folder,version,deletion_mark,attributes)
+		VALUES($1,'BAD1','Негодная база',$2,'-',2,true,true,1,false,'{}')`
 	group := id.New()
 	_, err := db.Pool.Exec(baseCtx, insertBase, group, "")
 	require.ErrorContains(t, err, "chk_iso_code")
@@ -325,9 +325,9 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 
 	// Insert clean transaction & accounting currencies.
 	txCur, accCur := id.New(), id.New()
-	exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,is_folder,version,deletion_mark,attributes)
-		VALUES($1,'ZZX','Валюта X','ZZX','X',2,100,false,false,1,false,'{}'),
-		      ($2,'ZZY','Валюта Y','ZZY','Y',3,1000,true,false,1,false,'{}')`, txCur, accCur)
+	exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,is_base,is_folder,version,deletion_mark,attributes)
+		VALUES($1,'ZZX','Валюта X','ZZX','X',2,false,false,1,false,'{}'),
+		      ($2,'ZZY','Валюта Y','ZZY','Y',3,true,false,1,false,'{}')`, txCur, accCur)
 
 	// 2. #11 Currency DecimalPlaces immutability via currency.Service.Update against PostgreSQL.
 	currSvc := currency.NewService(catalog_repo.NewCurrencyRepo(), numerator.New())

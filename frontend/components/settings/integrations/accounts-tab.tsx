@@ -101,7 +101,6 @@ export function AccountsTab({ accounts, onRefresh }: AccountsTabProps) {
         const payload: UpdateAccountRequest = {
           name,
           config: cleanConfig,
-          organizationId: existing?.organizationId,
           isActive: existing?.isActive ?? true,
           version: existing?.version ?? 1,
         }

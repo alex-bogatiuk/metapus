@@ -32,30 +32,28 @@ const (
 // One Account (Bot Token) → many Channels (Chat IDs).
 // Credentials are never exposed in this model — managed via CredentialManager.
 type Account struct {
-	ID             id.ID          `json:"id"`
-	Name           string         `json:"name"`
-	AccountType    AccountType    `json:"accountType"`
-	Config         map[string]any `json:"config"`
-	OrganizationID *id.ID         `json:"organizationId,omitempty"`
-	IsActive       bool           `json:"isActive"`
-	Status         AccountStatus  `json:"status"`
-	LastError      *string        `json:"lastError,omitempty"`
-	LastSuccessAt  *time.Time     `json:"lastSuccessAt,omitempty"`
-	ChannelCount   int            `json:"channelCount"` // Denormalized count
-	DeletionMark   bool           `json:"deletionMark"`
-	Version        int            `json:"version"`
-	CreatedAt      time.Time      `json:"createdAt"`
-	UpdatedAt      time.Time      `json:"updatedAt"`
+	ID            id.ID          `json:"id"`
+	Name          string         `json:"name"`
+	AccountType   AccountType    `json:"accountType"`
+	Config        map[string]any `json:"config"`
+	IsActive      bool           `json:"isActive"`
+	Status        AccountStatus  `json:"status"`
+	LastError     *string        `json:"lastError,omitempty"`
+	LastSuccessAt *time.Time     `json:"lastSuccessAt,omitempty"`
+	ChannelCount  int            `json:"channelCount"` // Denormalized count
+	DeletionMark  bool           `json:"deletionMark"`
+	Version       int            `json:"version"`
+	CreatedAt     time.Time      `json:"createdAt"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
 }
 
 // CreateAccountRequest encapsulates data for creating a new account.
 type CreateAccountRequest struct {
-	Name           string         `json:"name"`
-	AccountType    AccountType    `json:"accountType"`
-	Config         map[string]any `json:"config"`
-	OrganizationID *id.ID         `json:"organizationId,omitempty"`
-	IsActive       bool           `json:"isActive"`
-	Credentials    string         `json:"credentials,omitempty"` // Plaintext, encrypted before storage
+	Name        string         `json:"name"`
+	AccountType AccountType    `json:"accountType"`
+	Config      map[string]any `json:"config"`
+	IsActive    bool           `json:"isActive"`
+	Credentials string         `json:"credentials,omitempty"` // Plaintext, encrypted before storage
 }
 
 // Validate checks if the CreateAccountRequest is valid.
@@ -80,11 +78,10 @@ func (r *CreateAccountRequest) Validate(_ context.Context) error {
 
 // UpdateAccountRequest encapsulates data for updating an existing account.
 type UpdateAccountRequest struct {
-	Name           string         `json:"name"`
-	Config         map[string]any `json:"config"`
-	OrganizationID *id.ID         `json:"organizationId,omitempty"`
-	IsActive       bool           `json:"isActive"`
-	Version        int            `json:"version"` // Optimistic Locking
+	Name     string         `json:"name"`
+	Config   map[string]any `json:"config"`
+	IsActive bool           `json:"isActive"`
+	Version  int            `json:"version"` // Optimistic Locking
 }
 
 // Validate checks if the UpdateAccountRequest is valid.

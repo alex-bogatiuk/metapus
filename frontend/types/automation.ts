@@ -13,7 +13,6 @@ export interface AutomationAccount {
   name: string
   accountType: AccountType
   config: JsonObject
-  organizationId: string | null
   isActive: boolean
   status: AccountStatus
   lastError: string | null
@@ -29,7 +28,6 @@ export interface CreateAccountRequest {
   name: string
   accountType: AccountType
   config: JsonObject
-  organizationId?: string | null
   isActive: boolean
   credentials?: string
 }
@@ -37,7 +35,6 @@ export interface CreateAccountRequest {
 export interface UpdateAccountRequest {
   name: string
   config: JsonObject
-  organizationId?: string | null
   isActive: boolean
   version: number
 }
@@ -116,7 +113,6 @@ export interface CreateRuleRequest {
   priority: number
   maxRetries: number
   cooldownSeconds: number
-  organizationId?: string | null
   isActive: boolean
   subscribers: SubscriberInput[]
   reportConfig?: ReportActionInput | null

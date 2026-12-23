@@ -186,16 +186,15 @@ func seedDemoData(ctx context.Context, pool *postgres.Pool, log *logger.Logger, 
 
 	// 2. Seed Currencies
 	currencies := []struct {
-		name            string
-		isoCode         string
-		symbol          string
-		decimalPlaces   int
-		minorMultiplier int64
-		isBase          bool
+		name          string
+		isoCode       string
+		symbol        string
+		decimalPlaces int
+		isBase        bool
 	}{
-		{"Российский рубль", "RUB", "₽", 2, 100, true},
-		{"Доллар США", "USD", "$", 2, 100, false},
-		{"Евро", "EUR", "€", 2, 100, false},
+		{"Российский рубль", "RUB", "₽", 2, true},
+		{"Доллар США", "USD", "$", 2, false},
+		{"Евро", "EUR", "€", 2, false},
 	}
 
 	currencyIDs := make(map[string]id.ID)
@@ -203,7 +202,7 @@ func seedDemoData(ctx context.Context, pool *postgres.Pool, log *logger.Logger, 
 	for _, c := range currencies {
 		currID, err := demoseed.EnsureCurrency(ctx, pool, demoseed.Currency{
 			ISOCode: c.isoCode, Name: c.name, Symbol: c.symbol,
-			DecimalPlaces: c.decimalPlaces, MinorMultiplier: c.minorMultiplier, IsBase: c.isBase,
+			DecimalPlaces: c.decimalPlaces, IsBase: c.isBase,
 		})
 		if err != nil {
 			log.Warnw("failed to seed currency", "name", c.name, "error", err)

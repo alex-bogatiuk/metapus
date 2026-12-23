@@ -79,7 +79,7 @@ func newStockFixtureFor(t *testing.T, cfg configuration.Configuration) *stockFix
 	}{
 		{`INSERT INTO cat_organizations (id, code, name, is_default) VALUES ($1, 'ORG-A', 'Организация А', TRUE)`, []any{f.organization}},
 		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'SUP-1', 'Дистрибьютор')`, []any{f.supplier}},
-		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{f.currency}},
+		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2)`, []any{f.currency}},
 		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{f.warehouse}},
 		{`INSERT INTO cat_items (id, code, name, article, unit) VALUES ($1, 'IT-1', 'Масло 5W-30', '152648', 'шт.'), ($2, 'IT-2', 'Колодки', '0 986 494 524', 'комплект')`, []any{f.oil, f.pads}},
 	} {

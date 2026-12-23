@@ -37,7 +37,7 @@ async function setup(page: Page) {
       if (method === "POST") return json(route, { id: ids.token }, 201)
       if (path.includes("automation-accounts")) {
         const original = fixtures.find(item => path.endsWith(item.id))
-        return json(route, { ...original, ...body, organizationId: undefined, version: 4 })
+        return json(route, { ...original, ...body, version: 4 })
       }
       return json(route, { ...existingChannel, ...body, version: 3 })
     }

@@ -28,7 +28,7 @@ func scanAccount(row pgx.Row) (*automations.Account, error) {
 	var configBytes []byte
 	err := row.Scan(
 		&a.ID, &a.Name, &a.AccountType, &configBytes,
-		&a.OrganizationID, &a.IsActive, &a.Status,
+		&a.IsActive, &a.Status,
 		&a.LastError, &a.LastSuccessAt,
 		&a.DeletionMark, &a.Version, &a.CreatedAt, &a.UpdatedAt,
 	)
@@ -41,7 +41,7 @@ func scanAccount(row pgx.Row) (*automations.Account, error) {
 	return &a, nil
 }
 
-const accountSelectCols = `id, name, account_type, config, organization_id, is_active, status, last_error, last_success_at, deletion_mark, version, created_at, updated_at`
+const accountSelectCols = `id, name, account_type, config, is_active, status, last_error, last_success_at, deletion_mark, version, created_at, updated_at`
 
 // List returns all non-deleted automation accounts.
 func (r *AutomationAccountRepo) List(ctx context.Context) ([]automations.Account, error) {
@@ -68,7 +68,7 @@ func (r *AutomationAccountRepo) List(ctx context.Context) ([]automations.Account
 		var configBytes []byte
 		err := rows.Scan(
 			&a.ID, &a.Name, &a.AccountType, &configBytes,
-			&a.OrganizationID, &a.IsActive, &a.Status,
+			&a.IsActive, &a.Status,
 			&a.LastError, &a.LastSuccessAt,
 			&a.DeletionMark, &a.Version, &a.CreatedAt, &a.UpdatedAt,
 			&a.ChannelCount,
@@ -135,13 +135,13 @@ func (r *AutomationAccountRepo) Create(ctx context.Context, req automations.Crea
 
 	query := fmt.Sprintf(`
 		INSERT INTO sys_automation_accounts (
-			name, account_type, config, organization_id, is_active, credentials_enc
-		) VALUES ($1, $2, $3, $4, $5, $6)
+			name, account_type, config, is_active, credentials_enc
+		) VALUES ($1, $2, $3, $4, $5)
 		RETURNING %s
 	`, accountSelectCols)
 
 	a, err := scanAccount(q.QueryRow(ctx, query,
-		req.Name, req.AccountType, configBytes, req.OrganizationID, req.IsActive, credEnc,
+		req.Name, req.AccountType, configBytes, req.IsActive, credEnc,
 	))
 	if err != nil {
 		if IsUniqueViolation(err) {
@@ -165,13 +165,13 @@ func (r *AutomationAccountRepo) Update(ctx context.Context, accountID id.ID, req
 
 	query := fmt.Sprintf(`
 		UPDATE sys_automation_accounts
-		SET name = $1, config = $2, organization_id = $3, is_active = $4, version = version + 1
-		WHERE id = $5 AND version = $6 AND deletion_mark = FALSE
+		SET name = $1, config = $2, is_active = $3, version = version + 1
+		WHERE id = $4 AND version = $5 AND deletion_mark = FALSE
 		RETURNING %s
 	`, accountSelectCols)
 
 	a, err := scanAccount(q.QueryRow(ctx, query,
-		req.Name, configBytes, req.OrganizationID, req.IsActive,
+		req.Name, configBytes, req.IsActive,
 		accountID, req.Version,
 	))
 	if err != nil {

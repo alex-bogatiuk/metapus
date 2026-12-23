@@ -69,8 +69,8 @@ func (f *stockFixture) addContract(t *testing.T, counterparty id.ID, kind string
 func (f *stockFixture) addCurrency(t *testing.T) id.ID {
 	t.Helper()
 	currency := id.New()
-	f.exec(t, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier)
-		VALUES ($1, 'USD', 'Доллар', 'USD', '$', 2, 100)`, currency)
+	f.exec(t, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places)
+		VALUES ($1, 'USD', 'Доллар', 'USD', '$', 2)`, currency)
 	return currency
 }
 

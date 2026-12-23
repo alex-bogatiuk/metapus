@@ -45,12 +45,6 @@ const NUMBER_FORMATS: { value: NumberFormat; label: string; example: string }[] 
   { value: "none", label: "Без разделителя", example: "1234567,89" },
 ]
 
-const LANGUAGES = [
-  { value: "ru", label: "Русский" },
-  { value: "en", label: "English" },
-  { value: "kk", label: "Қазақша" },
-]
-
 // ── Field components ────────────────────────────────────────────────────
 
 interface SelectFieldProps {
@@ -171,16 +165,9 @@ export function PreferencesContent() {
 
       <Separator />
 
-      {/* Language & Formats */}
+      {/* Formats */}
       <div className="space-y-4">
-        <h3 className="text-sm font-semibold text-foreground">Язык и форматы</h3>
-
-        <SelectField
-          label="Язык интерфейса"
-          value={ui.language ?? "ru"}
-          onValueChange={(v) => update("language", v)}
-          options={LANGUAGES}
-        />
+        <h3 className="text-sm font-semibold text-foreground">Форматы</h3>
 
         <div className="grid grid-cols-[1fr_200px] items-start gap-4">
           <div>
@@ -264,20 +251,6 @@ export function PreferencesContent() {
           description="Клик выбирает ячейку, двойной клик, Enter или F2 открывают её для правки. Строки выделяются стрелками с Shift и Ctrl+A, Del удаляет, Ins добавляет, F9 копирует строку"
           checked={ui.tablePartCellMode ?? false}
           onCheckedChange={(v) => update("tablePartCellMode", v)}
-        />
-
-        <SwitchField
-          label="Всплывающие подсказки"
-          description="Показывать tooltip при наведении на элементы"
-          checked={ui.showTooltips ?? true}
-          onCheckedChange={(v) => update("showTooltips", v)}
-        />
-
-        <SwitchField
-          label="Боковая панель свёрнута"
-          description="Сворачивать меню навигации по умолчанию"
-          checked={ui.sidebarCollapsed ?? false}
-          onCheckedChange={(v) => update("sidebarCollapsed", v)}
         />
       </div>
 

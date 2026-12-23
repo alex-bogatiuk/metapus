@@ -7,6 +7,7 @@ import { useOptionsStore } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { useTabStateStore } from "@/stores/useTabStateStore"
+import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import dynamic from "next/dynamic"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
@@ -90,13 +91,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Rehydrate persisted tabs (must happen client-side to avoid hydration mismatch)
   useEffect(() => { useTabsStore.persist.rehydrate() }, [])
 
+  // The panel stays as the user left it, on every device they sign in from.
+  const sidebarCollapsed = useUserPrefsStore((s) => s.interface.sidebarCollapsed ?? false)
+  const setSidebarOpen = useCallback((open: boolean) => {
+    useUserPrefsStore.getState().updateInterface({ sidebarCollapsed: !open })
+  }, [])
+
   // ── Keyboard shortcuts: Help Dialog (Ctrl+/) ──────────────────────────
   const [helpOpen, setHelpOpen] = useState(false)
   const openHelp = useCallback(() => setHelpOpen(true), [])
   useShortcut("general.help", "mod+/", "Горячие клавиши", "general", openHelp)
 
   return (
-    <SidebarProvider>
+    <SidebarProvider open={!sidebarCollapsed} onOpenChange={setSidebarOpen}>
       {/* First in tab order: keyboard users skip the sidebar and the tab bar. */}
       <a
         href="#main-content"

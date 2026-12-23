@@ -17,10 +17,8 @@ export type NumberFormat = "space" | "comma" | "none"
 
 export interface InterfacePrefs {
   theme?: ThemeMode
-  language?: string
   dateFormat?: DateFormat
   numberFormat?: NumberFormat
-  showTooltips?: boolean
   compactMode?: boolean
   sidebarCollapsed?: boolean
   /** Table parts work like 1C: a click selects a cell, a double click, Enter or F2 edits it. */

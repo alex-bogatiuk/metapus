@@ -229,10 +229,7 @@ Metapus
 | Основная | `IsDefault` / `isDefault` | Булево | — |
 | Руководитель | `Director` / `director` | Строка; допускает null в модели | — |
 | Главный бухгалтер | `Accountant` / `accountant` | Строка; допускает null в модели | — |
-| Логотип | `LogoURL` / `logoUrl` | Строка; допускает null в модели | — |
-| Система налогообложения | `TaxSystem` / `taxSystem` | Перечисление `organization.TaxSystem` | — |
 | Плательщик НДС | `VatPayer` / `vatPayer` | Булево | — |
-| Начало фискального года | `FiscalYearStart` / `fiscalYearStart` | Строка | — |
 
 ### Валюты — `currency`
 
@@ -244,7 +241,6 @@ Metapus
 | Цифровой код ISO (3 цифры) | `ISONumericCode` / `isoNumericCode` | Строка; допускает null в модели | — |
 | Символ | `Symbol` / `symbol` | Строка; допускает null в модели | — |
 | Знаков после запятой | `DecimalPlaces` / `decimalPlaces` | Целое число | — |
-| Множитель минимальных единиц | `MinorMultiplier` | Целое число | Внутреннее поле; JSON скрыт |
 | Базовая | `IsBase` / `isBase` | Булево | — |
 | Страна | `Country` / `country` | Строка; допускает null в модели | — |
 
@@ -1148,7 +1144,6 @@ Deferred constraints проверяют полный набор receipt/custody/
 | `counterparty.CounterpartyType` | `customer`, `supplier`, `both`, `other` | [model.go](../internal/domain/catalogs/counterparty/model.go) |
 | `counterparty.LegalForm` | `individual`, `sole_trader`, `company`, `government` | [model.go](../internal/domain/catalogs/counterparty/model.go) |
 | `merchant.KYBStatus` | `pending`, `approved`, `rejected` | [model.go](../configurations/crypto/domain/catalogs/merchant/model.go) |
-| `organization.TaxSystem` | `osno`, `usn_income`, `usn_income_expense`, `envd`, `patent` | [model.go](../internal/domain/catalogs/organization/model.go) |
 | `rate_source.SourceType` | `coingecko`, `manual` | [model.go](../internal/domain/catalogs/rate_source/model.go) |
 | `token.TokenStandard` | `native`, `TRC-20`, `ERC-20`, `BEP-20`, `SPL`, `Jetton` | [model.go](../configurations/crypto/domain/catalogs/token/model.go) |
 | `wallet.AllocationMode` | `transient`, `persistent` | [model.go](../configurations/crypto/domain/catalogs/wallet/model.go) |

@@ -12,7 +12,6 @@ import type {
 // ── Form State ──────────────────────────────────────────────────────────
 
 export interface RuleFormState {
-  organizationId?: string
   reportExtraFilters?: JsonObject
   id?: string
   name: string
@@ -200,7 +199,6 @@ function resolveEventType(s: RuleFormState): string {
 
 export function mapRuleToCreate(s: RuleFormState): CreateRuleRequest {
   const base: CreateRuleRequest = {
-    organizationId: s.organizationId,
     name: s.name,
     description: s.description || undefined,
     triggerType: s.triggerType,
@@ -287,7 +285,6 @@ export function mapRuleFromResponse(r: AutomationRule): RuleFormState {
     version: r.version,
     subscribers: entries,
     // Report config fields
-    organizationId: r.organizationId ?? undefined,
     reportExtraFilters: rc?.extraFilters,
     reportDatasetKey: rc?.datasetKey || "",
     reportVariantId: rc?.variantId || "",

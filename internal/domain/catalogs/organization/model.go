@@ -7,17 +7,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 )
 
-// TaxSystem represents supported tax regimes.
-type TaxSystem string
-
-const (
-	TaxSystemOSNO             TaxSystem = "osno"
-	TaxSystemUSNIncome        TaxSystem = "usn_income"
-	TaxSystemUSNIncomeExpense TaxSystem = "usn_income_expense"
-	TaxSystemENVD             TaxSystem = "envd"
-	TaxSystemPatent           TaxSystem = "patent"
-)
-
 // Organization represents a legal entity or business unit.
 type Organization struct {
 	entity.Catalog
@@ -42,34 +31,22 @@ type Organization struct {
 	// ── Responsible persons ─────────────────────────────────────────────
 	Director   *string `db:"director" json:"director,omitempty" meta:"label:Руководитель,group:Ответственные"`
 	Accountant *string `db:"accountant" json:"accountant,omitempty" meta:"label:Главный бухгалтер,group:Ответственные"`
-	LogoURL    *string `db:"logo_url" json:"logoUrl,omitempty" meta:"label:Логотип,group:Ответственные"`
 
 	// ── Accounting policy ───────────────────────────────────────────────
-	TaxSystem       TaxSystem `db:"tax_system" json:"taxSystem" meta:"label:Система налогообложения,group:Учётная политика"`
-	VatPayer        bool      `db:"vat_payer" json:"vatPayer" meta:"label:Плательщик НДС,group:Учётная политика"`
-	FiscalYearStart string    `db:"fiscal_year_start" json:"fiscalYearStart" meta:"label:Начало фискального года,group:Учётная политика"`
+	VatPayer bool `db:"vat_payer" json:"vatPayer" meta:"label:Плательщик НДС,group:Учётная политика"`
 }
 
 // NewOrganization creates a new Organization with required fields.
 func NewOrganization(code, name string) *Organization {
 	return &Organization{
-		Catalog:         entity.NewCatalog(code, name),
-		TaxSystem:       TaxSystemOSNO,
-		FiscalYearStart: "01-01",
+		Catalog: entity.NewCatalog(code, name),
 	}
 }
 
-// normalize applies the accounting-policy defaults to an organization saved
-// without them and stores empty optional requisites as absent.
+// normalize stores empty optional requisites as absent.
 func (o *Organization) normalize() {
-	if o.TaxSystem == "" {
-		o.TaxSystem = TaxSystemOSNO
-	}
-	if o.FiscalYearStart == "" {
-		o.FiscalYearStart = "01-01"
-	}
 	for _, field := range []**string{&o.FullName, &o.INN, &o.KPP, &o.OGRN, &o.LegalAddress, &o.ActualAddress,
-		&o.Phone, &o.Email, &o.Website, &o.Director, &o.Accountant, &o.LogoURL} {
+		&o.Phone, &o.Email, &o.Website, &o.Director, &o.Accountant} {
 		if *field != nil && **field == "" {
 			*field = nil
 		}

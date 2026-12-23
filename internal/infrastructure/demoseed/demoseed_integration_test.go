@@ -22,13 +22,13 @@ func TestDemoSeedIsIdempotent(t *testing.T) {
 	pool := &postgres.Pool{Pool: tenant.Pool}
 	log := logger.Default()
 
-	usd := demoseed.Currency{ISOCode: "USD", Name: "Доллар США", Symbol: "$", DecimalPlaces: 2, MinorMultiplier: 100}
+	usd := demoseed.Currency{ISOCode: "USD", Name: "Доллар США", Symbol: "$", DecimalPlaces: 2}
 	usdID, err := demoseed.EnsureCurrency(ctx, pool, usd)
 	require.NoError(t, err)
 	again, err := demoseed.EnsureCurrency(ctx, pool, usd)
 	require.NoError(t, err)
 	require.Equal(t, usdID, again)
-	btcID, err := demoseed.EnsureCurrency(ctx, pool, demoseed.Currency{ISOCode: "BTC", Name: "Bitcoin", Symbol: "₿", DecimalPlaces: 8, MinorMultiplier: 100000000})
+	btcID, err := demoseed.EnsureCurrency(ctx, pool, demoseed.Currency{ISOCode: "BTC", Name: "Bitcoin", Symbol: "₿", DecimalPlaces: 8})
 	require.NoError(t, err)
 
 	sourceID := id.New()

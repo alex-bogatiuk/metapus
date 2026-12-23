@@ -314,8 +314,7 @@ func mapFieldType(def *FieldDef, field reflect.StructField, owner string) {
 	}
 	if actual == minorUnitsType {
 		def.Type = TypeMoney
-		// No static ValueScale — MinorUnits scale depends on the document's currency
-		// (cat_currencies.minor_multiplier). Resolved dynamically at SQL level.
+		// No static ValueScale: the scale is the decimal places of the row's currency.
 		return
 	}
 	if actual == rawAmountType {

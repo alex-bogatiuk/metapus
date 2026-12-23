@@ -5,7 +5,7 @@ import * as wire from "@/lib/generated/http-contract-schemas"
 const accountType = z.enum(["telegram", "email", "webhook", "rocketchat", "slack"])
 export const automationAccountSchema = wire.AutomationAccountResponseSchema.transform((value): AutomationAccount => ({
   ...value, accountType: accountType.parse(value.accountType), status: z.enum(["active", "error", "disabled"]).parse(value.status),
-  organizationId: value.organizationId ?? null, lastError: value.lastError ?? null, lastSuccessAt: value.lastSuccessAt ?? null,
+  lastError: value.lastError ?? null, lastSuccessAt: value.lastSuccessAt ?? null,
 }))
 export const automationChannelSchema = wire.AutomationChannelResponseSchema.transform((value): AutomationChannel => ({
   ...value, accountType: value.accountType === undefined ? undefined : accountType.parse(value.accountType),
@@ -24,7 +24,6 @@ const ruleFields = z.object({
   triggerType: z.enum(["entity_event", "scheduled", "incoming_webhook"]),
   reactionType: z.enum(["notify", "webhook_call", "generate_report"]),
   messageFormat: z.enum(["text", "markdown", "html"]),
-  organizationId: z.uuid().optional(),
   subscribers: z.array(z.object({
     id: z.uuid(), ruleId: z.uuid(), subscriberType: subscriberTypeSchema,
     channelId: z.uuid().optional(), userId: z.uuid().optional(),
@@ -50,7 +49,6 @@ export const automationRuleSchema = ruleResponse.transform(value => ({
   ...value,
   description: value.description ?? null,
   conditionCel: value.conditionCel ?? null,
-  organizationId: value.organizationId ?? null,
   notifSeverity: value.notifSeverity ?? "info",
   lastExecutedAt: value.lastExecutedAt ?? null,
   webhookTokenIssuedAt: value.webhookTokenIssuedAt ?? null,

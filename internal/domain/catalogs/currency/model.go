@@ -4,7 +4,6 @@ package currency
 
 import (
 	"context"
-	"math"
 	"regexp"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -26,9 +25,6 @@ type Currency struct {
 
 	// DecimalPlaces is the number of decimal places
 	DecimalPlaces int `db:"decimal_places" json:"decimalPlaces" meta:"label:Знаков после запятой"`
-
-	// MinorMultiplier is calculated as 10^DecimalPlaces, never entered in a form.
-	MinorMultiplier int64 `db:"minor_multiplier" json:"-"`
 
 	// IsBase indicates if this is the base (accounting) currency
 	IsBase bool `db:"is_base" json:"isBase" meta:"label:Базовая"`
@@ -99,10 +95,4 @@ func isValidISOCode(code *string) bool {
 		return false
 	}
 	return _isoCodeRegex.MatchString(*code)
-}
-
-func (c *Currency) Normalize() {
-	if c.DecimalPlaces >= 0 && c.DecimalPlaces <= 9 {
-		c.MinorMultiplier = int64(math.Pow10(c.DecimalPlaces))
-	}
 }

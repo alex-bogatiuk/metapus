@@ -47,8 +47,8 @@ func TestDashboardReadModels(t *testing.T) {
 		// The token is priced in a currency marked for deletion: its code still shows.
 		var currency string
 		require.NoError(t, q.QueryRow(ctx, `SELECT gen_random_uuid_v7()::text`).Scan(&currency))
-		exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,version,deletion_mark,attributes)
-   VALUES($1,'DSHB','Dashboard test','DSHB','D',2,100,FALSE,1,TRUE,'{}')`, currency)
+		exec(`INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,is_base,version,deletion_mark,attributes)
+   VALUES($1,'DSHB','Dashboard test','DSHB','D',2,FALSE,1,TRUE,'{}')`, currency)
 		exec(`UPDATE cat_tokens SET currency_id=$2 WHERE id=$1`, token, currency)
 		exec(`UPDATE cat_tokens SET is_active=TRUE WHERE id=$1`, token)
 		exec(`UPDATE cat_wallets SET is_active=TRUE,deletion_mark=FALSE,_deleted_at=NULL`)

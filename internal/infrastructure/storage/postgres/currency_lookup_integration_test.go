@@ -28,8 +28,8 @@ func TestCurrencyCodesKeepMarkedCurrencies(t *testing.T) {
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := txm.GetQuerier(ctx)
 		active, marked, missing := id.New(), id.New(), id.New()
-		_, err := q.Exec(ctx, `INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,minor_multiplier,is_base,version,deletion_mark,attributes)
-			VALUES($1,'ZZA','Active test','ZZA','A',2,100,FALSE,1,FALSE,'{}'),($2,'ZZM','Marked test','ZZM','M',2,100,FALSE,1,TRUE,'{}')`, active, marked)
+		_, err := q.Exec(ctx, `INSERT INTO cat_currencies(id,code,name,iso_code,symbol,decimal_places,is_base,version,deletion_mark,attributes)
+			VALUES($1,'ZZA','Active test','ZZA','A',2,FALSE,1,FALSE,'{}'),($2,'ZZM','Marked test','ZZM','M',2,FALSE,1,TRUE,'{}')`, active, marked)
 		require.NoError(t, err)
 
 		codes, err := CurrencyCodes(ctx, []id.ID{active, marked, missing, active})

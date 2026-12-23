@@ -7,7 +7,6 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
-	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 func TestCurrencyNumericCodeValidation(t *testing.T) {
@@ -33,14 +32,10 @@ func TestCurrencyNumericCodeValidation(t *testing.T) {
 			curr.DecimalPlaces = 6
 			curr.ISONumericCode = tt.code
 
-			curr.Normalize()
 			err := curr.Validate(context.Background())
 			if tt.valid {
 				if err != nil {
 					t.Fatalf("valid currency rejected: %v", err)
-				}
-				if curr.MinorMultiplier != 1_000_000 {
-					t.Fatalf("minor multiplier = %d, want 1000000", curr.MinorMultiplier)
 				}
 				return
 			}
@@ -52,14 +47,5 @@ func TestCurrencyNumericCodeValidation(t *testing.T) {
 				t.Fatalf("unexpected validation response: %+v", appErr)
 			}
 		})
-	}
-}
-
-func TestCurrencyFormExcludesCalculatedMultiplier(t *testing.T) {
-	def := metadata.Inspect(currency.Currency{}, "Currency", metadata.TypeCatalog)
-	for _, field := range def.Fields {
-		if field.Name == "minorMultiplier" {
-			t.Fatal("calculated minor multiplier must not be exposed as a form field")
-		}
 	}
 }

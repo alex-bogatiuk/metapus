@@ -80,7 +80,6 @@ CREATE TABLE sys_automation_accounts (
     -- rocketchat: personal access token
     credentials_enc   BYTEA,
 
-    organization_id   UUID          REFERENCES cat_organizations(id) ON DELETE SET NULL,
     is_active         BOOLEAN       NOT NULL DEFAULT TRUE,
     status            VARCHAR(20)   NOT NULL DEFAULT 'active',
     last_error        TEXT,
@@ -205,7 +204,6 @@ CREATE TABLE sys_automation_rules (
     priority           INT           NOT NULL DEFAULT 0,
     max_retries        INT           NOT NULL DEFAULT 3,
     cooldown_seconds   INT           NOT NULL DEFAULT 0,
-    organization_id    UUID          REFERENCES cat_organizations(id) ON DELETE CASCADE,
     is_active          BOOLEAN       NOT NULL DEFAULT TRUE,
 
     -- STATS (updated atomically by Engine)
@@ -230,10 +228,6 @@ CREATE TABLE sys_automation_rules (
 CREATE INDEX idx_sys_auto_rules_event_type
     ON sys_automation_rules(event_type)
     WHERE is_active = TRUE AND deletion_mark = FALSE;
--- GIN index for array matching: 'crypto_invoice' = ANY(target_entities)
-CREATE INDEX idx_sys_auto_rules_target_entities
-    ON sys_automation_rules USING GIN(target_entities)
-    WHERE is_active = TRUE AND deletion_mark = FALSE;
 -- Scheduled rules lookup
 CREATE INDEX idx_sys_auto_rules_trigger_type
     ON sys_automation_rules(trigger_type)
@@ -244,13 +238,12 @@ COMMENT ON COLUMN sys_automation_rules.target_entities IS 'Array of entity keys.
 COMMENT ON COLUMN sys_automation_rules.condition_cel IS 'CEL expression returning boolean. If null/empty → always true';
 
 -- Persisted cursors are initialized at first activation. Existing history is
--- never replayed on the first rollout. Policy can be set per rule: latest/all/skip.
+-- never replayed on the first rollout. After an outage a rule runs once.
 CREATE TABLE sys_automation_schedules (
  rule_id UUID PRIMARY KEY REFERENCES sys_automation_rules(id) ON DELETE CASCADE,
  expression TEXT NOT NULL,
  -- NULL: the period of the rule is over.
  next_run_at TIMESTAMPTZ,
- catch_up_policy TEXT NOT NULL DEFAULT 'latest' CHECK(catch_up_policy IN ('latest','all','skip')),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
  _txid BIGINT NOT NULL DEFAULT txid_current(),
  _deleted_at TIMESTAMPTZ

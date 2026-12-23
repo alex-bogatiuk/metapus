@@ -213,68 +213,58 @@ func TestWorkerReliabilityScheduledRunPersistence(t *testing.T) {
 	parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 	schedule, err := parser.Parse("0 * * * * *")
 	require.NoError(t, err)
-	for _, policy := range []string{"latest", "all", "skip"} {
-		t.Run(policy, func(t *testing.T) {
-			rule := automations.Rule{ID: id.New(), Name: "Reliability", EventType: "cron:0 * * * * *", MaxRetries: 2}
-			_, err := pool.Exec(ctx, `INSERT INTO sys_automation_rules(id,name,trigger_type,event_type) VALUES($1,$2,'scheduled',$3)`, rule.ID, rule.Name, rule.EventType)
-			require.NoError(t, err)
-			defer func() {
-				_, _ = pool.Exec(context.Background(), `DELETE FROM sys_automation_rules WHERE id=$1`, rule.ID)
-			}()
-			now := time.Now().UTC().Truncate(time.Minute)
-			first := now.Add(-3 * time.Minute)
-			_, err = pool.Exec(ctx, `INSERT INTO sys_automation_schedules(rule_id,expression,next_run_at,catch_up_policy) VALUES($1,$2,$3,$4)`, rule.ID, rule.EventType, first, policy)
-			require.NoError(t, err)
-			repo := NewAutomationRunRepo()
-			var wg sync.WaitGroup
-			errorsCh := make(chan error, 2)
-			for range 2 {
-				wg.Go(func() { errorsCh <- repo.EnqueueDue(ctx, rule, schedule, now.Add(10*time.Second)) })
-			}
-			wg.Wait()
-			close(errorsCh)
-			for err := range errorsCh {
-				require.NoError(t, err)
-			}
-			var count int
-			require.NoError(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM sys_automation_runs WHERE rule_id=$1`, rule.ID).Scan(&count))
-			want := map[string]int{"latest": 1, "all": 4, "skip": 0}[policy]
-			require.Equal(t, want, count)
-			if want == 0 {
-				return
-			}
-			claimed := make(chan []automations.ScheduledRun, 2)
-			errorsCh = make(chan error, 2)
-			for range 2 {
-				wg.Go(func() { runs, err := repo.Claim(ctx, 1); claimed <- runs; errorsCh <- err })
-			}
-			wg.Wait()
-			close(claimed)
-			close(errorsCh)
-			for err := range errorsCh {
-				require.NoError(t, err)
-			}
-			var runs []automations.ScheduledRun
-			for result := range claimed {
-				runs = append(runs, result...)
-			}
-			require.Len(t, runs, 1, "replicas share one execution slot per rule")
-			old := runs[0]
-			if policy == "latest" {
-				require.True(t, old.ScheduledFor.Equal(now))
-			}
-			_, err = pool.Exec(ctx, `UPDATE sys_automation_runs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE id=$1`, old.ID)
-			require.NoError(t, err)
-			reclaimed, err := repo.Claim(ctx, 1)
-			require.NoError(t, err)
-			require.Len(t, reclaimed, 1)
-			require.Equal(t, old.ID, reclaimed[0].ID)
-			require.NotEqual(t, old.ClaimToken, reclaimed[0].ClaimToken)
-			require.ErrorIs(t, repo.Renew(ctx, old), workerjob.ErrLeaseLost)
-			require.ErrorIs(t, repo.Finish(ctx, old, "succeeded", nil), workerjob.ErrLeaseLost)
-			require.NoError(t, repo.Finish(ctx, reclaimed[0], "succeeded", nil))
-		})
+	rule := automations.Rule{ID: id.New(), Name: "Reliability", EventType: "cron:0 * * * * *", MaxRetries: 2}
+	_, err = pool.Exec(ctx, `INSERT INTO sys_automation_rules(id,name,trigger_type,event_type) VALUES($1,$2,'scheduled',$3)`, rule.ID, rule.Name, rule.EventType)
+	require.NoError(t, err)
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sys_automation_rules WHERE id=$1`, rule.ID)
+	}()
+	now := time.Now().UTC().Truncate(time.Minute)
+	first := now.Add(-3 * time.Minute)
+	_, err = pool.Exec(ctx, `INSERT INTO sys_automation_schedules(rule_id,expression,next_run_at) VALUES($1,$2,$3)`, rule.ID, rule.EventType, first)
+	require.NoError(t, err)
+	repo := NewAutomationRunRepo()
+	var wg sync.WaitGroup
+	errorsCh := make(chan error, 2)
+	for range 2 {
+		wg.Go(func() { errorsCh <- repo.EnqueueDue(ctx, rule, schedule, now.Add(10*time.Second)) })
 	}
+	wg.Wait()
+	close(errorsCh)
+	for err := range errorsCh {
+		require.NoError(t, err)
+	}
+	var count int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT COUNT(*) FROM sys_automation_runs WHERE rule_id=$1`, rule.ID).Scan(&count))
+	require.Equal(t, 1, count, "four missed occurrences give one run")
+	claimed := make(chan []automations.ScheduledRun, 2)
+	errorsCh = make(chan error, 2)
+	for range 2 {
+		wg.Go(func() { runs, err := repo.Claim(ctx, 1); claimed <- runs; errorsCh <- err })
+	}
+	wg.Wait()
+	close(claimed)
+	close(errorsCh)
+	for err := range errorsCh {
+		require.NoError(t, err)
+	}
+	var runs []automations.ScheduledRun
+	for result := range claimed {
+		runs = append(runs, result...)
+	}
+	require.Len(t, runs, 1, "replicas share one execution slot per rule")
+	old := runs[0]
+	require.True(t, old.ScheduledFor.Equal(now), "the last missed one")
+	_, err = pool.Exec(ctx, `UPDATE sys_automation_runs SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE id=$1`, old.ID)
+	require.NoError(t, err)
+	reclaimed, err := repo.Claim(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, reclaimed, 1)
+	require.Equal(t, old.ID, reclaimed[0].ID)
+	require.NotEqual(t, old.ClaimToken, reclaimed[0].ClaimToken)
+	require.ErrorIs(t, repo.Renew(ctx, old), workerjob.ErrLeaseLost)
+	require.ErrorIs(t, repo.Finish(ctx, old, "succeeded", nil), workerjob.ErrLeaseLost)
+	require.NoError(t, repo.Finish(ctx, reclaimed[0], "succeeded", nil))
 }
 
 func TestWorkerReliabilityScheduleFollowsTheTimeZone(t *testing.T) {

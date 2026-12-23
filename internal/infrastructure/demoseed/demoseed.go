@@ -23,12 +23,11 @@ import (
 
 // Currency is a demo currency; its code is its ISO code.
 type Currency struct {
-	ISOCode         string
-	Name            string
-	Symbol          string
-	DecimalPlaces   int
-	MinorMultiplier int64
-	IsBase          bool
+	ISOCode       string
+	Name          string
+	Symbol        string
+	DecimalPlaces int
+	IsBase        bool
 }
 
 // EnsureCurrency adds the currency unless one with its code exists, and
@@ -38,12 +37,12 @@ func EnsureCurrency(ctx context.Context, pool *postgres.Pool, c Currency) (id.ID
 	tag, err := pool.Exec(ctx, `
 		INSERT INTO cat_currencies (
 			id, code, name, iso_code, symbol,
-			decimal_places, minor_multiplier, is_base,
+			decimal_places, is_base,
 			version, deletion_mark, attributes
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, false, '{}')
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 1, false, '{}')
 		ON CONFLICT (code) WHERE deletion_mark = FALSE DO NOTHING
-	`, currencyID, c.ISOCode, c.Name, c.ISOCode, c.Symbol, c.DecimalPlaces, c.MinorMultiplier, c.IsBase)
+	`, currencyID, c.ISOCode, c.Name, c.ISOCode, c.Symbol, c.DecimalPlaces, c.IsBase)
 	if err != nil {
 		return id.Nil(), fmt.Errorf("seed currency %s: %w", c.ISOCode, err)
 	}

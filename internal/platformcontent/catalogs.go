@@ -39,15 +39,6 @@ func init() {
 		{Value: "other", Label: "Прочее"},
 	})
 
-	// Organization Tax Systems
-	metadata.RegisterEnum[organization.TaxSystem]([]metadata.EnumValue{
-		{Value: "osno", Label: "ОСНО"},
-		{Value: "usn_income", Label: "УСН (доходы)"},
-		{Value: "usn_income_expense", Label: "УСН (доходы − расходы)"},
-		{Value: "envd", Label: "ЕНВД"},
-		{Value: "patent", Label: "Патент"},
-	})
-
 	// Rate Source Types
 	metadata.RegisterEnum[rate_source.SourceType]([]metadata.EnumValue{
 		{Value: "coingecko", Label: "CoinGecko"},

@@ -44,7 +44,6 @@ type Rule struct {
 	Priority             int                 `json:"priority"`
 	MaxRetries           int                 `json:"maxRetries"`
 	CooldownSecs         int                 `json:"cooldownSeconds"`
-	OrganizationID       *id.ID              `json:"organizationId,omitempty"`
 	IsActive             bool                `json:"isActive"`
 	ExecutionCount       int                 `json:"executionCount"`
 	ErrorCount           int                 `json:"errorCount"`
@@ -76,7 +75,6 @@ type CreateRuleRequest struct {
 	Priority       int                 `json:"priority"`
 	MaxRetries     int                 `json:"maxRetries"`
 	CooldownSecs   int                 `json:"cooldownSeconds"`
-	OrganizationID *id.ID              `json:"organizationId,omitempty"`
 	IsActive       bool                `json:"isActive"`
 	Subscribers    []SubscriberInput   `json:"subscribers"`
 }
@@ -165,7 +163,6 @@ type UpdateRuleRequest struct {
 	Priority       int                 `json:"priority"`
 	MaxRetries     int                 `json:"maxRetries"`
 	CooldownSecs   int                 `json:"cooldownSeconds"`
-	OrganizationID *id.ID              `json:"organizationId,omitempty"`
 	IsActive       bool                `json:"isActive"`
 	Version        int                 `json:"version"` // Optimistic Locking
 	Subscribers    []SubscriberInput   `json:"subscribers"`

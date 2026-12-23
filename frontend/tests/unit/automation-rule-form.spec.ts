@@ -46,7 +46,6 @@ test("switching to incoming webhook gives the same form state as reading the sav
       ...mapRuleToCreate({ ...INITIAL_RULE_STATE, name: "Report", description: "Test rule" }),
       id: ids.wallet, triggerType, eventType, targetEntities: ["document"], reactionType,
       conditionCel: triggerType === "scheduled" ? undefined : "doc.totalAmount > 100",
-      organizationId: ids.merchant,
       reportConfig: { extraFilters: { ids: [ids.token], active: true }, executorUserId: ids.user, datasetKey: "journal", variantId: ids.token, periodType: "custom_days", customDays: 31, timezone: "UTC", includeEmptyReport: true },
       subscribers: [
         { id: ids.token, ruleId: ids.wallet, subscriberType: "channel", channelId: ids.address, channelName: "Test channel", deliveryMethod: "push", idx: 1 },
@@ -57,7 +56,6 @@ test("switching to incoming webhook gives the same form state as reading the sav
     })
     const initial = mapRuleFromResponse(source)
     const unchanged = mapRuleToUpdate(initial)
-    expect(unchanged.organizationId).toBe(ids.merchant)
     if (reactionType === "generate_report") {
       expect(unchanged.reportConfig?.extraFilters).toEqual({ ids: [ids.token], active: true })
       expect(unchanged.reportConfig).not.toHaveProperty("executorUserId")

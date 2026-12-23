@@ -64,7 +64,6 @@ export type AutomationAccountResponse = {
   "name": string
   "accountType": string
   "config": Record<string, JsonValue>
-  "organizationId"?: string
   "isActive": boolean
   "status": string
   "lastError"?: string
@@ -170,7 +169,6 @@ export type AutomationRuleResponse = {
   "priority": number
   "maxRetries": number
   "cooldownSeconds": number
-  "organizationId"?: string
   "isActive": boolean
   "executionCount": number
   "errorCount": number
@@ -492,7 +490,6 @@ export type CreateAutomationAccountRequest = {
   "name"?: string
   "accountType"?: string
   "config"?: Record<string, JsonValue>
-  "organizationId"?: string | null
   "isActive"?: boolean
   "credentials"?: string
 }
@@ -520,7 +517,6 @@ export type CreateAutomationRuleRequest = {
   "priority"?: number
   "maxRetries"?: number
   "cooldownSeconds"?: number
-  "organizationId"?: string | null
   "isActive"?: boolean
   "subscribers"?: Array<AutomationsSubscriberInputInput>
 }
@@ -620,10 +616,7 @@ export type CreateOrganizationRequest = {
   "isDefault"?: boolean
   "director"?: string | null
   "accountant"?: string | null
-  "logoUrl"?: string | null
-  "taxSystem"?: string
   "vatPayer"?: boolean
-  "fiscalYearStart"?: string
 }
 
 export type CreatePolicyRuleRequest = {
@@ -1783,10 +1776,7 @@ export type OrganizationListRow = {
   "isDefault"?: boolean
   "director"?: string
   "accountant"?: string
-  "logoUrl"?: string
-  "taxSystem"?: string
   "vatPayer"?: boolean
-  "fiscalYearStart"?: string
 }
 
 export type OrganizationResponse = {
@@ -1808,10 +1798,7 @@ export type OrganizationResponse = {
   "isDefault": boolean
   "director"?: string
   "accountant"?: string
-  "logoUrl"?: string
-  "taxSystem": string
   "vatPayer": boolean
-  "fiscalYearStart": string
 }
 
 export type PermissionCodesResponse = {
@@ -2454,7 +2441,6 @@ export type TokenResponse = {
 export type UpdateAutomationAccountRequest = {
   "name"?: string
   "config"?: Record<string, JsonValue>
-  "organizationId"?: string | null
   "isActive"?: boolean
   "version"?: number
 }
@@ -2487,7 +2473,6 @@ export type UpdateAutomationRuleRequest = {
   "priority"?: number
   "maxRetries"?: number
   "cooldownSeconds"?: number
-  "organizationId"?: string | null
   "isActive"?: boolean
   "version"?: number
   "subscribers"?: Array<AutomationsSubscriberInputInput>
@@ -2575,10 +2560,8 @@ export type UpdateIntegrationPoolRequest = {
 
 export type UpdateInterfacePreferencesRequest = {
   "theme"?: string
-  "language"?: string
   "dateFormat"?: string
   "numberFormat"?: string
-  "showTooltips"?: boolean | null
   "compactMode"?: boolean | null
   "sidebarCollapsed"?: boolean | null
   "tablePartCellMode"?: boolean | null
@@ -2616,10 +2599,7 @@ export type UpdateOrganizationRequest = {
   "isDefault"?: boolean
   "director"?: string | null
   "accountant"?: string | null
-  "logoUrl"?: string | null
-  "taxSystem"?: string
   "vatPayer"?: boolean
-  "fiscalYearStart"?: string
   "version": number
 }
 
@@ -2727,10 +2707,8 @@ export type UserResponse = {
 
 export type UserprefInterfacePrefs = {
   "theme"?: string
-  "language"?: string
   "dateFormat"?: string
   "numberFormat"?: string
-  "showTooltips"?: boolean
   "compactMode"?: boolean
   "sidebarCollapsed"?: boolean
   "tablePartCellMode"?: boolean

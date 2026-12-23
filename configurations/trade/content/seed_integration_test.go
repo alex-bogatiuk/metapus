@@ -120,8 +120,8 @@ func TestSeedMakesAMainPriceType(t *testing.T) {
 			env := configuration.SeedEnv{Demo: tt.giveDemo, Pool: &postgres.Pool{Pool: db.Pool}, Logger: logger.Default()}
 			rub := id.New()
 			if tt.giveRUB {
-				_, err := db.Pool.Exec(ctx, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier)
-					VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, rub)
+				_, err := db.Pool.Exec(ctx, `INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places)
+					VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2)`, rub)
 				require.NoError(t, err)
 				env.Currencies = map[string]id.ID{"RUB": rub}
 			}

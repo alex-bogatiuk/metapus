@@ -14,10 +14,8 @@ import (
 // All fields are optional (omitempty) — partial updates are supported.
 type InterfacePrefs struct {
 	Theme            string `json:"theme,omitempty"` // "light"|"dark"|"system"
-	Language         string `json:"language,omitempty"`
 	DateFormat       string `json:"dateFormat,omitempty"`
 	NumberFormat     string `json:"numberFormat,omitempty"`
-	ShowTooltips     *bool  `json:"showTooltips,omitempty"`
 	CompactMode      *bool  `json:"compactMode,omitempty"`
 	SidebarCollapsed *bool  `json:"sidebarCollapsed,omitempty"`
 	// Table parts work like 1C: a click selects a cell, a double click,

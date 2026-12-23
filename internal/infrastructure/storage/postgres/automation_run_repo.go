@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -33,10 +32,10 @@ func (r *AutomationRunRepo) EnqueueDue(ctx context.Context, rule automations.Rul
  VALUES($1,$2,$3) ON CONFLICT(rule_id) DO NOTHING`, rule.ID, expression, initial); err != nil {
 			return err
 		}
-		var previous, policy string
+		var previous string
 		var next, disabledAt *time.Time
-		if err := q.QueryRow(txCtx, `SELECT expression,next_run_at,catch_up_policy,_deleted_at
- FROM sys_automation_schedules WHERE rule_id=$1 FOR UPDATE`, rule.ID).Scan(&previous, &next, &policy, &disabledAt); err != nil {
+		if err := q.QueryRow(txCtx, `SELECT expression,next_run_at,_deleted_at
+ FROM sys_automation_schedules WHERE rule_id=$1 FOR UPDATE`, rule.ID).Scan(&previous, &next, &disabledAt); err != nil {
 			return err
 		}
 		if previous != expression || disabledAt != nil {
@@ -52,37 +51,15 @@ func (r *AutomationRunRepo) EnqueueDue(ctx context.Context, rule automations.Rul
 			_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET next_run_at=$2,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, initial)
 			return err
 		}
-		var due []time.Time
-		// The stored occurrence may be of the schedule as it was before.
-		first := schedule.Next(next.Add(-time.Second))
-		next = initial
-		if !first.IsZero() && !first.After(now) {
-			switch policy {
-			case "skip":
-				// A live callback is on time within the scheduler's one-second tick.
-				if now.Sub(first) < 2*time.Second {
-					due = append(due, first)
-				}
-			case "latest":
-				due = append(due, automations.LatestDue(schedule, first, now))
-			case "all":
-				at := first
-				for len(due) < 100 && !at.IsZero() && !at.After(now) {
-					due = append(due, at)
-					at = schedule.Next(at)
-				}
-				next = occurrence(at)
-			default:
-				return fmt.Errorf("unknown schedule catch-up policy %q", policy)
-			}
-		}
-		for _, scheduledFor := range due {
+		// The stored occurrence may be of the schedule as it was before. After an
+		// outage the rule runs once, for the last occurrence it missed.
+		if first := schedule.Next(next.Add(-time.Second)); !first.IsZero() && !first.After(now) {
 			if _, err := q.Exec(txCtx, `INSERT INTO sys_automation_runs(rule_id,expression,scheduled_for,max_attempts)
- VALUES($1,$2,$3,$4) ON CONFLICT(rule_id,scheduled_for) DO NOTHING`, rule.ID, expression, scheduledFor, max(1, rule.MaxRetries+1)); err != nil {
+ VALUES($1,$2,$3,$4) ON CONFLICT(rule_id,scheduled_for) DO NOTHING`, rule.ID, expression, automations.LatestDue(schedule, first, now), max(1, rule.MaxRetries+1)); err != nil {
 				return err
 			}
 		}
-		_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET next_run_at=$2,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, next)
+		_, err := q.Exec(txCtx, `UPDATE sys_automation_schedules SET next_run_at=$2,updated_at=clock_timestamp() WHERE rule_id=$1`, rule.ID, initial)
 		return err
 	})
 }

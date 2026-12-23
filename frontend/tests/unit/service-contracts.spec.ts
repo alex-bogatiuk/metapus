@@ -13,7 +13,7 @@ test("automation boundaries normalize omitted nullable fields and reject invalid
     channelCount: 0, deletionMark: false, version: 1, createdAt: "2026-09-20T00:00:00Z", updatedAt: "2026-09-20T00:00:00Z",
   }
   globalThis.fetch = async () => Response.json(account)
-  expect(await api.automation.accounts.get(ids.token)).toMatchObject({ organizationId: null, lastError: null, lastSuccessAt: null, isActive: false })
+  expect(await api.automation.accounts.get(ids.token)).toMatchObject({ lastError: null, lastSuccessAt: null, isActive: false })
   globalThis.fetch = async () => Response.json({ ...account, accountType: "misspelled" })
   await expect(api.automation.accounts.get(ids.token)).rejects.toThrow()
   globalThis.fetch = async () => Response.json({ ...account, channelCount: "0" })

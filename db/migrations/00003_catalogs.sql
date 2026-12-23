@@ -36,7 +36,6 @@ CREATE TABLE cat_currencies (
     iso_numeric_code  VARCHAR(3),
     symbol            VARCHAR(10) NOT NULL,
     decimal_places    INT         NOT NULL DEFAULT 2,
-    minor_multiplier  BIGINT      NOT NULL DEFAULT 100,
     is_base           BOOLEAN     NOT NULL DEFAULT FALSE,
     country           VARCHAR(100),
 
@@ -91,12 +90,9 @@ CREATE TABLE cat_organizations (
     -- Responsible persons (moved from sys_settings.organization)
     director         VARCHAR(255),
     accountant       VARCHAR(255),
-    logo_url         TEXT,
 
     -- Accounting policy (moved from sys_settings.accounting)
-    tax_system            VARCHAR(50)  NOT NULL DEFAULT 'osno',
-    vat_payer             BOOLEAN      NOT NULL DEFAULT FALSE,
-    fiscal_year_start     VARCHAR(10)  NOT NULL DEFAULT '01-01'
+    vat_payer        BOOLEAN NOT NULL DEFAULT FALSE
 );
 -- Unique indexes
 CREATE UNIQUE INDEX idx_org_code ON cat_organizations (code) WHERE deletion_mark = FALSE;

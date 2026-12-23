@@ -5,9 +5,9 @@ import { readDashboardLayout } from "@/lib/dashboard-layout"
 import type { InterfacePrefs, UserPreferencesResponse } from "@/types/user-prefs"
 
 export const interfacePrefsSchema: z.ZodType<InterfacePrefs> = z.object({
-  theme: z.enum(["light", "dark", "system"]).optional(), language: z.string().optional(),
+  theme: z.enum(["light", "dark", "system"]).optional(),
   dateFormat: z.enum(["dd.MM.yyyy", "yyyy-MM-dd", "MM/dd/yyyy"]).optional(),
-  numberFormat: z.enum(["space", "comma", "none"]).optional(), showTooltips: z.boolean().optional(),
+  numberFormat: z.enum(["space", "comma", "none"]).optional(),
   compactMode: z.boolean().optional(), sidebarCollapsed: z.boolean().optional(),
   tablePartCellMode: z.boolean().optional(),
   showDeletedEntities: z.record(z.string(), z.boolean()).optional(),

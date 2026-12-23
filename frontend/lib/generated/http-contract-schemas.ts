@@ -68,7 +68,6 @@ export const AutomationAccountResponseSchema: z.ZodType<Wire.AutomationAccountRe
   "name": z.string(),
   "accountType": z.string(),
   "config": z.record(z.string(), jsonValueSchema),
-  "organizationId": z.string().optional(),
   "isActive": z.boolean(),
   "status": z.string(),
   "lastError": z.string().optional(),
@@ -174,7 +173,6 @@ export const AutomationRuleResponseSchema: z.ZodType<Wire.AutomationRuleResponse
   "priority": z.number().int(),
   "maxRetries": z.number().int(),
   "cooldownSeconds": z.number().int(),
-  "organizationId": z.string().optional(),
   "isActive": z.boolean(),
   "executionCount": z.number().int(),
   "errorCount": z.number().int(),
@@ -496,7 +494,6 @@ export const CreateAutomationAccountRequestSchema: z.ZodType<Wire.CreateAutomati
   "name": z.string().optional(),
   "accountType": z.string().optional(),
   "config": z.record(z.string(), jsonValueSchema).optional(),
-  "organizationId": z.string().nullable().optional(),
   "isActive": z.boolean().optional(),
   "credentials": z.string().optional(),
 }))
@@ -524,7 +521,6 @@ export const CreateAutomationRuleRequestSchema: z.ZodType<Wire.CreateAutomationR
   "priority": z.number().int().optional(),
   "maxRetries": z.number().int().optional(),
   "cooldownSeconds": z.number().int().optional(),
-  "organizationId": z.string().nullable().optional(),
   "isActive": z.boolean().optional(),
   "subscribers": z.array(AutomationsSubscriberInputInputSchema).optional(),
 }))
@@ -624,10 +620,7 @@ export const CreateOrganizationRequestSchema: z.ZodType<Wire.CreateOrganizationR
   "isDefault": z.boolean().optional(),
   "director": z.string().nullable().optional(),
   "accountant": z.string().nullable().optional(),
-  "logoUrl": z.string().nullable().optional(),
-  "taxSystem": z.string().optional(),
   "vatPayer": z.boolean().optional(),
-  "fiscalYearStart": z.string().optional(),
 }))
 
 export const CreatePolicyRuleRequestSchema: z.ZodType<Wire.CreatePolicyRuleRequest> = z.lazy(() => z.strictObject({
@@ -1787,10 +1780,7 @@ export const OrganizationListRowSchema: z.ZodType<Wire.OrganizationListRow> = z.
   "isDefault": z.boolean().optional(),
   "director": z.string().optional(),
   "accountant": z.string().optional(),
-  "logoUrl": z.string().optional(),
-  "taxSystem": z.string().optional(),
   "vatPayer": z.boolean().optional(),
-  "fiscalYearStart": z.string().optional(),
 }))
 
 export const OrganizationResponseSchema: z.ZodType<Wire.OrganizationResponse> = z.lazy(() => z.object({
@@ -1812,10 +1802,7 @@ export const OrganizationResponseSchema: z.ZodType<Wire.OrganizationResponse> = 
   "isDefault": z.boolean(),
   "director": z.string().optional(),
   "accountant": z.string().optional(),
-  "logoUrl": z.string().optional(),
-  "taxSystem": z.string(),
   "vatPayer": z.boolean(),
-  "fiscalYearStart": z.string(),
 }))
 
 export const PermissionCodesResponseSchema: z.ZodType<Wire.PermissionCodesResponse> = z.lazy(() => z.object({
@@ -2458,7 +2445,6 @@ export const TokenResponseSchema: z.ZodType<Wire.TokenResponse> = z.lazy(() => z
 export const UpdateAutomationAccountRequestSchema: z.ZodType<Wire.UpdateAutomationAccountRequest> = z.lazy(() => z.strictObject({
   "name": z.string().optional(),
   "config": z.record(z.string(), jsonValueSchema).optional(),
-  "organizationId": z.string().nullable().optional(),
   "isActive": z.boolean().optional(),
   "version": z.number().int().optional(),
 }))
@@ -2491,7 +2477,6 @@ export const UpdateAutomationRuleRequestSchema: z.ZodType<Wire.UpdateAutomationR
   "priority": z.number().int().optional(),
   "maxRetries": z.number().int().optional(),
   "cooldownSeconds": z.number().int().optional(),
-  "organizationId": z.string().nullable().optional(),
   "isActive": z.boolean().optional(),
   "version": z.number().int().optional(),
   "subscribers": z.array(AutomationsSubscriberInputInputSchema).optional(),
@@ -2579,10 +2564,8 @@ export const UpdateIntegrationPoolRequestSchema: z.ZodType<Wire.UpdateIntegratio
 
 export const UpdateInterfacePreferencesRequestSchema: z.ZodType<Wire.UpdateInterfacePreferencesRequest> = z.lazy(() => z.strictObject({
   "theme": z.string().optional(),
-  "language": z.string().optional(),
   "dateFormat": z.string().optional(),
   "numberFormat": z.string().optional(),
-  "showTooltips": z.boolean().nullable().optional(),
   "compactMode": z.boolean().nullable().optional(),
   "sidebarCollapsed": z.boolean().nullable().optional(),
   "tablePartCellMode": z.boolean().nullable().optional(),
@@ -2620,10 +2603,7 @@ export const UpdateOrganizationRequestSchema: z.ZodType<Wire.UpdateOrganizationR
   "isDefault": z.boolean().optional(),
   "director": z.string().nullable().optional(),
   "accountant": z.string().nullable().optional(),
-  "logoUrl": z.string().nullable().optional(),
-  "taxSystem": z.string().optional(),
   "vatPayer": z.boolean().optional(),
-  "fiscalYearStart": z.string().optional(),
   "version": z.number().int(),
 }))
 
@@ -2731,10 +2711,8 @@ export const UserResponseSchema: z.ZodType<Wire.UserResponse> = z.lazy(() => z.o
 
 export const UserprefInterfacePrefsSchema: z.ZodType<Wire.UserprefInterfacePrefs> = z.lazy(() => z.object({
   "theme": z.string().optional(),
-  "language": z.string().optional(),
   "dateFormat": z.string().optional(),
   "numberFormat": z.string().optional(),
-  "showTooltips": z.boolean().optional(),
   "compactMode": z.boolean().optional(),
   "sidebarCollapsed": z.boolean().optional(),
   "tablePartCellMode": z.boolean().optional(),

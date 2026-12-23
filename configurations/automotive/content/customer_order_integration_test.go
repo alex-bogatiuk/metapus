@@ -113,7 +113,7 @@ func seedCustomerOrderRefs(t *testing.T, db *sdktest.Tenant) (id.ID, id.ID, id.I
 	}{
 		{`INSERT INTO cat_organizations (id, code, name, is_default) VALUES ($1, 'ORG-1', 'Организация', TRUE)`, []any{id.New()}},
 		{`INSERT INTO cat_counterparties (id, code, name) VALUES ($1, 'CU-1', 'Иванов')`, []any{customer}},
-		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, minor_multiplier) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2, 100)`, []any{currency}},
+		{`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places) VALUES ($1, 'RUB', 'Рубль', 'RUB', '₽', 2)`, []any{currency}},
 		{`INSERT INTO cat_warehouses (id, code, name) VALUES ($1, 'WH-1', 'Основной склад')`, []any{warehouse}},
 		{`INSERT INTO cat_items (id, code, name, article, unit) VALUES ($1, 'IT-1', 'Масло 5W-30', '152648', 'шт.')`, []any{oil}},
 	} {

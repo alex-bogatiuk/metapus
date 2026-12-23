@@ -102,7 +102,6 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 					require.Equal(t, []any{tc.want}, args)
 					require.Contains(t, sql, "= $1")
 					require.NotContains(t, sql, "ROUND")
-					require.NotContains(t, sql, "minor_multiplier")
 					require.NotContains(t, sql, "DATE")
 				}
 			}

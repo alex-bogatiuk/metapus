@@ -39,24 +39,23 @@ func seedCryptoCurrencies(ctx context.Context, env configuration.SeedEnv) map[st
 		currencyIDs[code] = currencyID
 	}
 	currencies := []struct {
-		name            string
-		isoCode         string
-		symbol          string
-		decimalPlaces   int
-		minorMultiplier int64
-		coinGeckoID     string
+		name          string
+		isoCode       string
+		symbol        string
+		decimalPlaces int
+		coinGeckoID   string
 	}{
-		{"Tether (USDT)", "USDT", "₮", 6, 1000000, "tether"},
-		{"TRON", "TRX", "TRX", 6, 1000000, ""},
-		{"Bitcoin", "BTC", "₿", 8, 100000000, "bitcoin"},
-		{"Ethereum", "ETH", "Ξ", 18, 1000000000000000000, "ethereum"},
+		{"Tether (USDT)", "USDT", "₮", 6, "tether"},
+		{"TRON", "TRX", "TRX", 6, ""},
+		{"Bitcoin", "BTC", "₿", 8, "bitcoin"},
+		{"Ethereum", "ETH", "Ξ", 18, "ethereum"},
 	}
 	usdID, hasUSD := currencyIDs["USD"]
 	coinGeckoID, hasCoinGecko := env.RateSources["coingecko"]
 	for _, c := range currencies {
 		currID, err := demoseed.EnsureCurrency(ctx, pool, demoseed.Currency{
 			ISOCode: c.isoCode, Name: c.name, Symbol: c.symbol,
-			DecimalPlaces: c.decimalPlaces, MinorMultiplier: c.minorMultiplier,
+			DecimalPlaces: c.decimalPlaces,
 		})
 		if err != nil {
 			log.Warnw("failed to seed currency", "name", c.name, "error", err)
