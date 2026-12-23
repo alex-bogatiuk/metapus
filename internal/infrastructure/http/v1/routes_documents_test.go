@@ -39,7 +39,7 @@ func TestDocumentRoutesBuildTheDefaultEngine(t *testing.T) {
 			}}}
 			registry := NewFactoryRegistry()
 			registry.RegisterDocument(registration)
-			registerDocumentRoutes(gin.New().Group("/"), cfg, registry, metadata.NewRegistry(), nil)
+			registerDocumentRoutes(gin.New().Group("/"), cfg, registry, BuildReadRegistry(registry), nil)
 
 			require.NotNil(t, registration.deps.PostingEngine)
 			require.Len(t, registration.deps.MovementProviders, len(tt.give))
@@ -67,7 +67,7 @@ func TestDocumentRoutesInstallRegistryBeforePostingModules(t *testing.T) {
 		})
 		return []entity.MovementProvider{moduleProvider}
 	})}}
-	registerDocumentRoutes(gin.New().Group("/"), cfg, reg, metadata.NewRegistry(), nil)
+	registerDocumentRoutes(gin.New().Group("/"), cfg, reg, BuildReadRegistry(reg), nil)
 	require.Equal(t, []entity.MovementProvider{moduleProvider, info}, registration.deps.MovementProviders)
 }
 

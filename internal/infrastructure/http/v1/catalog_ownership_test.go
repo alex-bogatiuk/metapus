@@ -167,7 +167,7 @@ func TestSubordinateMetadata(t *testing.T) {
 		require.Contains(t, contract, `"ownerId": string`, name)
 	}
 
-	router, meta := gin.New(), metadata.NewRegistry()
+	router, meta := gin.New(), BuildReadRegistry(reg)
 	registerCatalogRoutes(router.Group(""), RouterConfig{}, reg, meta, nil)
 	registerMetaRoutes(router.Group(""), meta)
 	get := func(path string) []byte {

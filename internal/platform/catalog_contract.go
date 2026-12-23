@@ -67,11 +67,3 @@ type SearchFields struct {
 	// Empty string means no subtitle.
 	SubtitleCol string
 }
-
-// SearchFieldsProvider allows a factory to declare which DB columns
-// participate in global search. If not implemented, defaults apply:
-//   - Catalogs: search by name + code, title = name, subtitle = code
-//   - Documents: search by number, title = number, no subtitle
-type SearchFieldsProvider interface {
-	SearchableFields() SearchFields
-}

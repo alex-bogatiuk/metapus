@@ -117,3 +117,31 @@ func TestEveryServedDatasetDeclaresAFieldTree(t *testing.T) {
 		})
 	}
 }
+
+type captureMetadata struct{ registry *metadata.Registry }
+
+func (c *captureMetadata) RegisterRoutes(rc v1.RouteContext) { c.registry = rc.Metadata }
+
+// The worker reads entities as the server describes them: the server adds only
+// what its routes serve.
+func TestTheWorkerReadsTheServedMetadata(t *testing.T) {
+	for _, cfg := range configurations() {
+		t.Run(cfg.Name(), func(t *testing.T) {
+			factories := composeServingStack(cfg)
+			served := &captureMetadata{}
+			routerConfig := v1test.RouterConfig(factories)
+			routerConfig.MFARepo = auth_repo.NewMFARepo()
+			routerConfig.RouteModules = append(routerConfig.RouteModules, served)
+			v1.NewRouter(routerConfig)
+
+			worker := v1.BuildReadRegistry(factories)
+			require.Len(t, worker.List(), len(served.registry.List()))
+			for _, want := range served.registry.List() {
+				got, ok := worker.Get(want.Name)
+				require.True(t, ok, want.Name)
+				want.RefEndpoints, want.Capabilities = nil, nil
+				require.Equal(t, want, got, want.Name)
+			}
+		})
+	}
+}

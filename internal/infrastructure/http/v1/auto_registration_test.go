@@ -282,11 +282,8 @@ func TestAutoCatalogOptionsShapeItsRegistration(t *testing.T) {
 		})
 	require.Equal(t, []string{"supplier", "customer"}, reg.ReferenceTypes())
 	require.Equal(t, "Пробы", permissionEntityLabel(reg))
-	fields, ok := searchableFields(reg)
-	require.True(t, ok)
-	require.Equal(t, []string{"name", "plate"}, fields.SearchCols)
-	_, ok = searchableFields(Catalog[autoProbe](metadata.Presentation{}))
-	require.False(t, ok, "a catalog without Search keeps the default name/code search")
+	require.Equal(t, []string{"name", "plate"}, reg.searchFields().SearchCols)
+	require.Nil(t, Catalog[autoProbe](metadata.Presentation{}).searchFields(), "a catalog without Search keeps the default name/code search")
 	reg.Build(CatalogDeps{BaseHandler: handlers.NewBaseHandler()})
 	require.True(t, built, "Build uses the entity's own service")
 }

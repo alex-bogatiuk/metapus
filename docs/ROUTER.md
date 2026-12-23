@@ -27,7 +27,7 @@
 | [systems/automation-engine.md](systems/automation-engine.md) | Движок автоматизации, события, правила | automation, engine, rules, events |
 | [systems/core-layer.md](systems/core-layer.md) | Базовые примитивы, BaseEntity, BaseCatalog | core, entity, base, catalog, document |
 | [systems/crud-pipeline.md](systems/crud-pipeline.md) | Generic CRUD pipeline, обработка запросов | crud, generic, pipeline, factory, handler |
-| [systems/command-palette.md](systems/command-palette.md) | Command Palette (Ctrl+K), навигация, калькулятор, глобальный поиск по данным | command palette, ctrl+k, search, calculator, actions, global search, data search, SearchFieldsProvider, RLS |
+| [systems/command-palette.md](systems/command-palette.md) | Command Palette (Ctrl+K), навигация, калькулятор, глобальный поиск по данным | command palette, ctrl+k, search, calculator, actions, global search, data search, поля поиска, RLS |
 | [systems/configuration-layers.md](systems/configuration-layers.md) | Слои приложения: платформа, базовая конфигурация, надстройка; стек, версии, импорты, миграции | layers, base configuration, add-on, addon, надстройка, базовая конфигурация, trade, automotive, автобизнес |
 | [systems/crypto-processing.md](systems/crypto-processing.md) | Приём платежей, учёт, свипы, вывод, AML и границы подписания | crypto, watcher, invoice, custody, receipt, settlement, sweep, withdrawal, AML, Vault, webhook |
 | [systems/dashboard-widgets.md](systems/dashboard-widgets.md) | Дашборды, виджеты, layout пользователя | dashboard, widgets, UI, preferences |

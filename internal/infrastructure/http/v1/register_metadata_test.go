@@ -82,11 +82,6 @@ func TestServerRegistryHasAccumulationRegisters(t *testing.T) {
 		require.Empty(t, def.RoutePrefix, "a register has no list of its own")
 	}
 	check(BuildReadRegistry(reg))
-
-	gin.SetMode(gin.TestMode)
-	server := metadata.NewRegistry()
-	registerRegisterRoutes(gin.New().Group("/api"), RouterConfig{}, reg, server)
-	check(server)
 }
 
 type registerProfiles struct {

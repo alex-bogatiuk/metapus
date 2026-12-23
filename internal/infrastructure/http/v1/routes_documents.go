@@ -5,7 +5,6 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
-	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
@@ -17,7 +16,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
-	"github.com/alex-bogatiuk/metapus/internal/platform"
 )
 
 // registerDocumentRoutes registers document endpoints via the Abstract Factory registry.
@@ -85,40 +83,21 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		SettingsRepo:        postgres.NewSettingsRepo(),
 	}
 
-	// Build refEndpoints from catalog factories for document metadata
-	refEndpoints := map[string]string{
-		"parent": "",
-	}
-	for _, factory := range factoryReg.Catalogs() {
-		if rp, ok := factory.(platform.ReferenceProvider); ok {
-			for _, refType := range rp.ReferenceTypes() {
-				refEndpoints[refType] = "/catalog/" + factory.RoutePrefix()
-			}
-		}
-	}
-
-	// Iterate over registered document factories
-	factoryReg.checkBasisRules()
+	refEndpoints := factoryReg.refEndpoints()
 	for _, factory := range factoryReg.Documents() {
 		handler := factory.Build(deps)
 		caps := documentCapabilitiesForStandardRegistration(factory, handler)
 		RegisterDocumentRoutes(docsGroup.Group("/"+factory.RoutePrefix()), handler, factory.Permission(), caps)
-		registerDocumentMetadata(factory, factoryReg, reg, refEndpoints, caps)
+		bindRoutes(reg, factory.EntityName(), refEndpoints, &caps)
 		if def, ok := reg.Get(factory.EntityName()); ok {
 			labels[factory.EntityDefinition().Key] = def.Presentation.Singular
-		}
-		if basedOn := factoryReg.basedOnMetadata(factory.EntityDefinition().Key); len(basedOn) > 0 {
-			if def, ok := reg.Get(factory.EntityName()); ok {
-				def.CreateBasedOn = basedOn
-				reg.Register(def)
-			}
 		}
 	}
 
 	for _, factory := range factoryReg.CustomDocuments() {
 		factory.RegisterRoutes(docsGroup.Group("/"+factory.RoutePrefix()), deps)
 		caps := documentCapabilitiesForCustomRegistration(factory)
-		registerDocumentMetadata(factory, factoryReg, reg, refEndpoints, caps)
+		bindRoutes(reg, factory.EntityName(), refEndpoints, &caps)
 		if def, ok := reg.Get(factory.EntityName()); ok {
 			labels[factory.EntityDefinition().Key] = def.Presentation.Singular
 		}
@@ -157,64 +136,12 @@ func documentActions(factory documentMetadataRegistration) []metadata.EntityActi
 	return nil
 }
 
-func registerDocumentMetadata(factory documentMetadataRegistration, factories *FactoryRegistry, reg *metadata.Registry, refEndpoints map[string]string, caps metadata.DocumentCapabilities) {
-	// Auto-register metadata (optional: Inspectable, Presentable)
-	var def metadata.EntityDef
-	if insp, ok := factory.(platform.Inspectable); ok {
-		def = metadata.Inspect(insp.EntityStruct(), factory.EntityName(), metadata.TypeDocument)
-	} else {
-		def = metadata.EntityDef{Name: factory.EntityName(), Type: metadata.TypeDocument}
-	}
-	if pres, ok := factory.(platform.Presentable); ok {
-		def.Presentation = pres.EntityPresentation()
-	}
-	identity := factory.EntityDefinition()
-	def.Key = identity.Key
-	def.Option = entityOptionKey(factory)
-	def.ReadPermission = identity.Permission() + ":read"
-	def.RoutePrefix = identity.Route
-	def.Capabilities = &caps
-	def.Actions = documentActions(factory)
-	def.TableName = identity.Table
-	bindMovementSources(&def, factory)
-	def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
-	metadata.MustBindParts(&def, identity)
-	appendExtensionMetadata(&def, factory)
-	def.RestoresSequence = identity.Sequence.Restores
-	if err := metadata.BindStatuses(&def, identity, func(action string) string { return domain.StatusPermission(identity, action) }); err != nil {
-		panic(err)
-	}
-
-	def.SetRefEndpoints(refEndpoints)
-	def.RLSDimensions = identity.RLSDimensions
-	if rls, ok := factory.(platform.RLSProvider); ok {
-		def.RLSDimensions = rls.RLSDimensions()
-	}
-	if insp, ok := factory.(platform.Inspectable); ok && len(def.RLSDimensions) > 0 {
-		mustValidateRLSDimensions(factory.EntityName(), insp.EntityStruct(), def.RLSDimensions)
-	}
-	if sf, ok := factory.(platform.SearchFieldsProvider); ok {
-		fields := sf.SearchableFields()
-		def.SearchColumns = &metadata.SearchColumns{
-			SearchCols:  fields.SearchCols,
-			TitleCol:    fields.TitleCol,
-			SubtitleCol: fields.SubtitleCol,
-		}
-	}
-	def.ResolveTypedRefs(factories.refNames)
-	reg.Register(def)
-}
-
 // registerRegisterRoutes registers accumulation register endpoints via the factory registry.
-func registerRegisterRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, metadataReg *metadata.Registry) {
+func registerRegisterRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry) {
 	registers := rg.Group("/registers")
 	for _, reg := range factoryReg.Registers() {
-		if readable, ok := reg.(ReadMetadataRegistration); ok {
-			metadataReg.Register(InspectReadMetadata(readable, metadata.TypeRegister))
-		}
 		reg.RegisterRoutes(registers.Group("/"+reg.RoutePrefix()), cfg)
 	}
-	registerAccumulationMetadata(factoryReg, metadataReg)
 }
 
 // registerReportRoutes registers report endpoints via the factory registry.

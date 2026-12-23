@@ -192,9 +192,7 @@ func TestLineExtensionMetadata(t *testing.T) {
 	reg := receiptPartRegistry()
 	doc := Document[autoReceipt](metadata.Presentation{})
 	reg.RegisterDocument(doc)
-	meta := metadata.NewRegistry()
-	registerDocumentMetadata(doc, reg, meta, nil, autoDocumentCapabilities)
-	def, ok := meta.Get(autoReceiptDefinition.Name)
+	def, ok := BuildReadRegistry(reg).Get(autoReceiptDefinition.Name)
 	require.True(t, ok)
 	part := def.TableParts[0]
 	require.Equal(t, "items", part.Name)

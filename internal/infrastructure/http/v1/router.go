@@ -25,14 +25,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
-	_ "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/diagnostics"
+	_ "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/jsoncodec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
-	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -172,8 +171,10 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 
 	inFlight := diagnostics.NewInFlightTracker()
 
-	// Build metadata registry from factories (auto-registration)
-	reg := metadata.NewRegistry()
+	// Entity metadata; mounting the routes adds what they serve.
+	factoryReg.checkExtensionTargets()
+	factoryReg.checkBasisRules()
+	reg := BuildReadRegistry(factoryReg)
 
 	// API v1
 	var moduleContext RouteContext
@@ -206,10 +207,9 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		})
 		protected := v1.Group("", protectedChain...)
 
-		// Register entity routes (also populates metadata registry)
 		registerCatalogRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
 		prints := registerDocumentRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
-		registerRegisterRoutes(protected, cfg, factoryReg, reg)
+		registerRegisterRoutes(protected, cfg, factoryReg)
 		RegisterProcessingRoutes(protected, factoryReg, cfg.MFARepo, eventLogRepo)
 		reportCompiler := registerReportRoutes(protected, cfg, factoryReg, reg)
 		registerMetaRoutes(protected, reg)
@@ -237,7 +237,6 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 			authenticated: authenticated, protected: protectedChain}
 
 		// Global data search (Ctrl+K) — available to all authenticated users.
-		// Must be registered after entity routes so metadata.Registry is populated.
 		searchSvc := search.NewService(reg, reads, optionService)
 		searchHandler := handlers.NewGlobalSearchHandler(searchSvc)
 		protected.GET("/search", searchHandler.Search)

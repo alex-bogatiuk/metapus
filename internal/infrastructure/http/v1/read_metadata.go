@@ -21,22 +21,36 @@ type ReadMetadataRegistration interface {
 	RoutePrefix() string
 }
 
-// InspectReadMetadata is shared by HTTP and scheduled reports. In particular,
-// permission and RLS dimensions always come from the same factory registration.
-func InspectReadMetadata(factory ReadMetadataRegistration, kind metadata.EntityType) metadata.EntityDef {
+// describeEntity is the metadata of one registered entity, the same for the
+// server, the worker and reports. Only what exists once routes are mounted, a
+// document's capabilities and the endpoints of references, is added by the
+// server (bindRoutes).
+func describeEntity(factory ReadMetadataRegistration, kind metadata.EntityType, factories *FactoryRegistry) metadata.EntityDef {
 	def := metadata.EntityDef{Name: factory.EntityName(), Type: kind}
-	if inspector, ok := factory.(platform.Inspectable); ok {
-		def = metadata.Inspect(inspector.EntityStruct(), factory.EntityName(), kind)
+	inspectable, inspected := factory.(platform.Inspectable)
+	if inspected {
+		def = metadata.Inspect(inspectable.EntityStruct(), factory.EntityName(), kind)
 	}
+	bindMovementSources(&def, factory)
 	if provider, ok := factory.(entity.DefinitionProvider); ok {
 		identity := provider.EntityDefinition()
 		def.Key = identity.Key
 		def.ReadPermission = identity.Permission() + ":read"
 		def.RoutePrefix = identity.Route
 		def.TableName = identity.Table
+		def.Option = entityOptionKey(factory)
 		def.RLSDimensions = maps.Clone(identity.RLSDimensions)
 		metadata.MustBindParts(&def, identity)
+		metadata.BindCode(&def, identity)
 		metadata.BindHierarchy(&def, identity)
+		if kind == metadata.TypeCatalog {
+			bindCatalogOwnerMetadata(&def, identity, factories)
+		}
+		appendExtensionMetadata(&def, factory)
+		markMassEdit(&def, factory)
+		if kind == metadata.TypeDocument {
+			describeDocument(&def, factory, identity, factories)
+		}
 	} else if kind == metadata.TypeRegister {
 		def.Key = deriveEntityKey(factory.Permission())
 		def.ReadPermission = factory.Permission() + ":read"
@@ -51,14 +65,62 @@ func InspectReadMetadata(factory ReadMetadataRegistration, kind metadata.EntityT
 	if rls, ok := factory.(platform.RLSProvider); ok {
 		def.RLSDimensions = rls.RLSDimensions()
 	}
-	if inspector, ok := factory.(platform.Inspectable); ok && len(def.RLSDimensions) > 0 {
-		mustValidateRLSDimensions(factory.EntityName(), inspector.EntityStruct(), def.RLSDimensions)
+	if inspected && len(def.RLSDimensions) > 0 {
+		mustValidateRLSDimensions(factory.EntityName(), inspectable.EntityStruct(), def.RLSDimensions)
 	}
 	if pres, ok := factory.(platform.Presentable); ok {
 		def.Presentation = pres.EntityPresentation()
 	}
-	bindMovementSources(&def, factory)
+	if auto, ok := factory.(autoSearchable); ok {
+		if fields := auto.searchFields(); fields != nil {
+			def.SearchColumns = &metadata.SearchColumns{SearchCols: fields.SearchCols, TitleCol: fields.TitleCol, SubtitleCol: fields.SubtitleCol}
+		}
+	}
+	def.ResolveTypedRefs(factories.refNames)
 	return def
+}
+
+func describeDocument(def *metadata.EntityDef, factory ReadMetadataRegistration, identity entity.Definition, factories *FactoryRegistry) {
+	def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
+	if provider, ok := factory.(DocumentActionsProvider); ok {
+		def.Actions = provider.DocumentActions()
+	}
+	def.RestoresSequence = identity.Sequence.Restores
+	if err := metadata.BindStatuses(def, identity, func(action string) string { return domain.StatusPermission(identity, action) }); err != nil {
+		panic(err)
+	}
+	def.CreateBasedOn = factories.basedOnMetadata(def.Key)
+}
+
+// bindRoutes adds to an entity's metadata what the mounted routes serve.
+func bindRoutes(reg *metadata.Registry, entityName string, refEndpoints map[string]string, caps *metadata.DocumentCapabilities) {
+	def, ok := reg.Get(entityName)
+	if !ok {
+		panic("metadata of a mounted entity is missing: " + entityName)
+	}
+	def.SetRefEndpoints(refEndpoints)
+	def.Capabilities = caps
+	reg.Register(def)
+}
+
+// refEndpoints maps a reference type to the endpoint that lists its catalog.
+func (r *FactoryRegistry) refEndpoints() map[string]string {
+	endpoints := map[string]string{
+		"parent": "", // parent is self-referencing, skip
+	}
+	for _, factory := range r.catalogs {
+		if rp, ok := factory.(platform.ReferenceProvider); ok {
+			for _, refType := range rp.ReferenceTypes() {
+				endpoints[refType] = "/catalog/" + factory.RoutePrefix()
+			}
+		}
+	}
+	for _, factory := range r.catalogs {
+		if owner := factory.EntityDefinition().Owner; owner != "" {
+			endpoints[owner] = "/catalog/" + r.catalogByKey(owner).RoutePrefix()
+		}
+	}
+	return endpoints
 }
 
 func bindMovementSources(def *metadata.EntityDef, factory ReadMetadataRegistration) {
@@ -102,20 +164,12 @@ func collectStructDBColumns(t reflect.Type, out map[string]bool) {
 	}
 }
 
+// BuildReadRegistry describes every registered entity and register. The server
+// adds to it what its routes serve; the worker and reports read it as it is.
 func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 	registry := metadata.NewRegistry()
 	register := func(factory ReadMetadataRegistration, kind metadata.EntityType) {
-		def := InspectReadMetadata(factory, kind)
-		if kind == metadata.TypeCatalog {
-			catalog := factory.(CatalogRegistration)
-			bindCatalogOwnerMetadata(&def, catalog.EntityDefinition(), factories)
-		}
-		if kind == metadata.TypeDocument {
-			def.AddOnMovementSources = factories.addOnMovementColumns(def.Key, def.MovementSources)
-		}
-		appendExtensionMetadata(&def, factory)
-		def.ResolveTypedRefs(factories.refNames)
-		registry.Register(def)
+		registry.Register(describeEntity(factory, kind, factories))
 		if refs, ok := factory.(platform.ReferenceProvider); ok {
 			for _, ref := range refs.ReferenceTypes() {
 				registry.RegisterReferenceMapping(ref, factory.EntityName())
@@ -149,8 +203,12 @@ func (r *FactoryRegistry) ResolveMetadata() {
 	labels := map[string]string{}
 	tables := map[string]string{}
 	hasRefs := false
-	var models []ReadMetadataRegistration
-	add := func(f ReadMetadataRegistration) {
+	type model struct {
+		ReadMetadataRegistration
+		kind metadata.EntityType
+	}
+	var models []model
+	add := func(f ReadMetadataRegistration, kind metadata.EntityType) {
 		d := f.(entity.DefinitionProvider).EntityDefinition()
 		r.refNames[d.Key] = f.EntityName()
 		allRefNames[d.Key] = f.EntityName()
@@ -158,19 +216,19 @@ func (r *FactoryRegistry) ResolveMetadata() {
 		if pres, ok := f.(platform.Presentable); ok {
 			labels[d.Name] = pres.EntityPresentation().Singular
 		}
-		models = append(models, f)
+		models = append(models, model{f, kind})
 	}
 	for _, f := range r.catalogs {
-		add(f)
+		add(f, metadata.TypeCatalog)
 	}
 	for _, f := range r.documents {
-		add(f)
+		add(f, metadata.TypeDocument)
 	}
 	for _, f := range r.customDocuments {
-		add(f)
+		add(f, metadata.TypeDocument)
 	}
 	for _, f := range models {
-		if rp, ok := f.(platform.ReferenceProvider); ok {
+		if rp, ok := f.ReadMetadataRegistration.(platform.ReferenceProvider); ok {
 			for _, alias := range rp.ReferenceTypes() {
 				if _, taken := allRefNames[alias]; !taken {
 					allRefNames[alias] = f.EntityName()
@@ -179,25 +237,14 @@ func (r *FactoryRegistry) ResolveMetadata() {
 		}
 	}
 	for _, f := range models {
-		if inspector, ok := f.(platform.Inspectable); ok {
-			identity := f.(entity.DefinitionProvider).EntityDefinition()
-			d := metadata.Inspect(inspector.EntityStruct(), f.EntityName(), metadata.TypeDocument)
-			d.TableName = identity.Table
-			d.RLSDimensions = maps.Clone(identity.RLSDimensions)
-			if rls, ok := f.(platform.RLSProvider); ok {
-				d.RLSDimensions = rls.RLSDimensions()
-			}
-			metadata.MustBindParts(&d, identity)
-			appendExtensionMetadata(&d, f)
-			d.ResolveTypedRefs(r.refNames)
-			fields = r.bindModelOptions(fields, identity.Key, d)
-			for _, field := range d.Fields {
+		d := describeEntity(f.ReadMetadataRegistration, f.kind, r)
+		fields = r.bindModelOptions(fields, d.Key, d)
+		for _, field := range d.Fields {
+			hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
+		}
+		for _, part := range d.TableParts {
+			for _, field := range part.Columns {
 				hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
-			}
-			for _, part := range d.TableParts {
-				for _, field := range part.Columns {
-					hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
-				}
 			}
 		}
 	}

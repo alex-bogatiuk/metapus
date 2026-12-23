@@ -17,9 +17,8 @@ type KeyedRegisterRoute interface {
 }
 
 // registerAccumulationMetadata adds every declarative accumulation register
-// to the read registry. The HTTP router and BuildReadRegistry both call it,
-// so the server, the worker and the tests read the same registers. A key
-// that already names an entity is a mistake of the description.
+// to the read registry. A key that already names an entity is a mistake of
+// the description.
 func registerAccumulationMetadata(factories *FactoryRegistry, registry *metadata.Registry) {
 	documents := factories.documentNames()
 	for _, reg := range factories.accumulation {

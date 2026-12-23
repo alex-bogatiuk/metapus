@@ -940,7 +940,7 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 	}]("shop", "Shop"))
 	ResolvePoints(factories)
 	factories.ResolveMetadata()
-	httpReg := metadata.NewRegistry()
+	httpReg := BuildReadRegistry(factories)
 	registerCatalogRoutes(gin.New().Group("/api"), RouterConfig{Numerator: numerator.New()}, factories, httpReg, nil)
 	db := testsupport.NewSecurityTenants(t)[0]
 	ctx, cancel := context.WithTimeout(db.Context(appctx.UserContext{IsAdmin: true}), 10*time.Second)
@@ -1056,7 +1056,7 @@ func TestTypedRefRegisterLockOrder(t *testing.T) {
 		if mode == information.Recorder {
 			information.Install(engine, reg)
 		}
-		httpReg := metadata.NewRegistry()
+		httpReg := BuildReadRegistry(factories)
 		registerCatalogRoutes(gin.New().Group("/api"), RouterConfig{Numerator: numerator.New()}, factories, httpReg, nil)
 		_ = docAuto.Build(DocumentDeps{BaseHandler: handlers.NewBaseHandler(), PostingEngine: engine, Numerator: numerator.New()})
 		db := testsupport.NewSecurityTenants(t)[0]

@@ -106,7 +106,7 @@ func TestEntityOptionMustBeDeclared(t *testing.T) {
 	require.PanicsWithValue(t, `entity "auto_waybill": cannot set option "optional" after registration`, func() { unboundOption.Option(opt) })
 
 	group := gin.New().Group("/api/v1")
-	meta := metadata.NewRegistry()
+	meta := BuildReadRegistry(reg)
 	registerCatalogRoutes(group, RouterConfig{}, reg, meta, nil)
 	registerDocumentRoutes(group, RouterConfig{}, reg, meta, nil)
 	catalogMeta, ok := meta.Get(catalog.EntityName())

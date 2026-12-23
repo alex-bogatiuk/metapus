@@ -91,7 +91,7 @@ func TestCatalogHierarchyMetadata(t *testing.T) {
 	reg.RegisterExtension(Extend[hierarchyProbe, probeRegion]("regions", "Регионы"))
 	reg.RegisterExtension(Extend[itemsProbe, probeRegion]("regions", "Регионы"))
 	ResolvePoints(reg)
-	router, meta := gin.New(), metadata.NewRegistry()
+	router, meta := gin.New(), BuildReadRegistry(reg)
 	registerCatalogRoutes(router.Group(""), RouterConfig{}, reg, meta, nil)
 	registerMetaRoutes(router.Group(""), meta)
 	get := func(path string, into any) {

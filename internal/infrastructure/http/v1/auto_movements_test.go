@@ -408,30 +408,27 @@ func TestAddOnRegisterMovementPoliciesFollowDocumentOwnership(t *testing.T) {
 				Columns:      []entity.MovementColumnDef{{Key: "code"}, {Key: "merged"}, {Key: "note"}},
 				Data:         map[string]any{"code": "C", "merged": "M", "note": "N"},
 			}}}
-			server := metadata.NewRegistry()
-			registerDocumentMetadata(doc, reg, server, nil, doc.DocumentCapabilities())
-			for _, meta := range []*metadata.Registry{BuildReadRegistry(reg), server} {
-				service := postgres.NewAuthorizedReadService(meta, nil)
-				docKey := doc.EntityDefinition().Key
-				ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
-				fields := []string{"*"}
-				if tt.hide != "" {
-					fields = append(fields, tt.hide)
-				}
-				ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{docKey + ":read": {AllowedFields: fields}})
-				snapshot := func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
-				rows, err := service.ReadMovements(ctx, docKey, id.New(), snapshot, func(context.Context, id.ID) error { return nil }, providers, nil)
-				require.NoError(t, err)
-				if tt.want == nil {
-					require.Empty(t, rows)
-					continue
-				}
-				require.Len(t, rows, 1)
-				require.Equal(t, tt.want, rows[0].Data)
-				require.Len(t, rows[0].Columns, len(tt.want))
-				for _, column := range rows[0].Columns {
-					require.Contains(t, tt.want, column.Key)
-				}
+			meta := BuildReadRegistry(reg)
+			service := postgres.NewAuthorizedReadService(meta, nil)
+			docKey := doc.EntityDefinition().Key
+			ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
+			fields := []string{"*"}
+			if tt.hide != "" {
+				fields = append(fields, tt.hide)
+			}
+			ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{docKey + ":read": {AllowedFields: fields}})
+			snapshot := func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+			rows, err := service.ReadMovements(ctx, docKey, id.New(), snapshot, func(context.Context, id.ID) error { return nil }, providers, nil)
+			require.NoError(t, err)
+			if tt.want == nil {
+				require.Empty(t, rows)
+				return
+			}
+			require.Len(t, rows, 1)
+			require.Equal(t, tt.want, rows[0].Data)
+			require.Len(t, rows[0].Columns, len(tt.want))
+			for _, column := range rows[0].Columns {
+				require.Contains(t, tt.want, column.Key)
 			}
 		})
 	}

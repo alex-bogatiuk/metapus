@@ -184,7 +184,7 @@ internal/infrastructure/search/service.go  — Глобальный поиск �
 internal/infrastructure/search/preview.go  — Preview через ReadOne, ReadMoney и AuthorizedPreviewData
 internal/infrastructure/http/v1/handlers/global_search.go — GET /api/v1/search handler
 internal/infrastructure/http/v1/handlers/entity_preview.go — GET /api/v1/search/preview handler
-internal/platform/catalog_contract.go      — SearchFieldsProvider, RLSProvider интерфейсы
+internal/platform/catalog_contract.go      — SearchFields, RLSProvider
 internal/metadata/registry.go → SearchColumns — Конфигурация поисковых полей в EntityDef
 internal/metadata/inspector.go             — Inspect(): preview:true/false meta-теги, PreviewFieldDef
 ```
@@ -203,7 +203,7 @@ internal/metadata/inspector.go             — Inspect(): preview:true/false met
 | `scrollbar-thin` CSS утилита | Стилизованный скроллбар вместо нативного, согласованный с shadcn design tokens |
 | Префикс `>` для data search | Разделение intent: навигация/калькулятор — без нагрузки на API; поиск по данным — только по явному запросу пользователя |
 | Authorized reads | Поиск и preview используют общую проверку строк/полей и не формируют presentation из запрещённых данных |
-| Metadata-driven search fields | Каждая фабрика декларирует свои searchable-поля через `SearchFieldsProvider`. Без реализации — дефолт (name+code / number) |
+| Metadata-driven search fields | Справочник объявляет поля поиска методом `.Search(...)`. Без объявления — дефолт (name+code / number) |
 | Conditional `<CommandEmpty>` | cmdk не видит `forceMount`-группы при подсчёте результатов — «Ничего не найдено» скрывается когда есть серверные результаты или идёт загрузка |
 | Desktop-only preview (≥1024px) | ERP — десктопный инструмент. Preview — бонус для больших экранов. Паттерн macOS Spotlight |
 | `dialogClassName` для Command Dialog | Динамическое расширение диалога до 820px при активации preview, без CSS hacks |
@@ -248,10 +248,10 @@ Headers: Authorization: Bearer <token>, X-Tenant-ID: <uuid>
 
 `search.Service` перебирает зарегистрированные searchable entities и вызывает общий `readaccess.Service`, который применяет permission, RLS, FLS и CEL **до** формирования title/subtitle/URL. Поисковые поля берутся из metadata; лимит на сущность ограничен десятью. Прежний standalone UNION ALL с товарами/складами не описывает действующий путь.
 
-### Расширение поисковых полей (SearchFieldsProvider)
+### Расширение поисковых полей
 
 По умолчанию все справочники ищутся по `name` + `code`, документы — по `number`.
-Чтобы добавить свои поля, декларативная регистрация вызывает `.Search(...)`, а явная фабрика реализует интерфейс `platform.SearchFieldsProvider`:
+Чтобы добавить свои поля справочнику, вызовите при регистрации `.Search(...)`:
 
 ```go
 // internal/platformcontent/catalogs.go
@@ -271,7 +271,7 @@ v1.Catalog[counterparty.Counterparty](presentation).
 | `TitleCol` | `string` | Колонка для заголовка в результатах |
 | `SubtitleCol` | `string` | Колонка для подзаголовка (пустая строка = нет) |
 
-Если интерфейс не реализован, применяются дефолты по типу сущности.
+Без `.Search(...)` применяются дефолты по типу сущности. У документов поля поиска не настраиваются.
 
 ### RLS-безопасность
 

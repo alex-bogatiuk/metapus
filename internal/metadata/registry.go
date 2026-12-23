@@ -207,7 +207,7 @@ type EntityDef struct {
 
 	// SearchColumns configures which DB columns are searchable in global search.
 	// If nil, defaults are used: catalogs → name+code, documents → number.
-	// Populated via platform.SearchFieldsProvider during factory registration.
+	// Set by the Search declaration of a catalog.
 	SearchColumns *SearchColumns `json:"-"`
 
 	// Register describes a declarative accumulation register (Type ==
