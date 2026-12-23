@@ -222,7 +222,7 @@ function SettingsPageContent() {
       </div>
 
       {/* Right content area */}
-      <ScrollArea fitWidth data-material="workspace" className="min-h-0 w-full flex-1">
+      <ScrollArea fitWidth className="min-h-0 w-full flex-1">
         <div className="mx-auto max-w-4xl px-6 py-6">
           {activeOptions ? (
             <>
