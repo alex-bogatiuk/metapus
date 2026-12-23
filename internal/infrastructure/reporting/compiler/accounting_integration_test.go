@@ -3,9 +3,11 @@
 package compiler_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,13 +15,17 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/currency"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
@@ -37,6 +43,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/tempfile_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -452,36 +459,35 @@ func TestAccountingCurrencyGuardsPostingReadAndImport(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, recRows)
 
-	// 5. registerimport file import into an independent information register with accounting.Unit.
-	jobs := register_repo.NewImportJobs(postgres.NewEventLogRepo(), postgres.NewNotificationRepo(), impInfo)
-	impSvc := registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
-		postgres.ImportCatalogLookup(meta), []information.Declared{impInfo})
+	// 5. A file loaded into an independent information register with accounting.Unit.
+	files := tempfile.New(tempfile_repo.Store{})
 	csvData := []byte("Код;Валюта учёта;Себестоимость\nIMP-1;ZZY;150500\n")
 	sum := sha256.Sum256(csvData)
 	sha := hex.EncodeToString(sum[:])
-	upload, err := impSvc.Create(baseCtx, "acc_imp_prices", "prices.csv", int64(len(csvData)), sha)
+	upload, err := files.Create(baseCtx, "prices.csv", int64(len(csvData)), sha)
 	require.NoError(t, err)
-	require.NoError(t, impSvc.Put(baseCtx, upload.ID, 0, csvData, sha))
-	require.NoError(t, impSvc.Start(baseCtx, upload.ID, registerimport.Options{
-		Mode: registerimport.Upsert,
-		Mapping: map[string]string{
-			"Код":           "code",
-			"Валюта учёта":  "accounting_currency_id",
-			"Себестоимость": "cost",
-		},
-	}))
-	worker := registerimport.Worker{
-		Service:  impSvc,
-		Attempts: jobs,
-		Open:     importing.OpenRegisterFile,
+	require.NoError(t, files.Put(baseCtx, upload.FileID, 0, csvData, sha))
+	loader := registerimport.Loader{
+		Registers: []information.Declared{impInfo}, Catalog: postgres.ImportCatalogLookup(meta),
+		Location: postgres.TenantLocation, Open: importing.OpenTemporary,
 		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 			return register_repo.NewImportStage(ctx, plan, reads)
 		},
-		Principal: func(ctx context.Context, _ id.ID) (context.Context, error) { return baseCtx, nil },
+		Rebind: func(ctx context.Context) (context.Context, error) { return ctx, nil },
 	}
-	worked, err := worker.RunOne(baseCtx)
-	require.NoError(t, err)
-	require.True(t, worked)
+	definition := loader.Definition()
+	load := definition.Commands[slices.IndexFunc(definition.Commands, func(c processing.Command[registerimport.Params]) bool { return c.Key == "load" })]
+	require.NoError(t, tenant.ContextTxManager{}.RunInTransaction(baseCtx, func(ctx context.Context) error {
+		result, err := load.Background(ctx, operation.Run[registerimport.Params]{
+			Options: registerimport.Params{Register: "acc_imp_prices", File: upload.FileID, Mode: registerimport.Upsert, Columns: []registerimport.FileColumn{
+				{Header: "Код", Column: "code"}, {Header: "Валюта учёта", Column: "accounting_currency_id"}, {Header: "Себестоимость", Column: "cost"},
+			}},
+			File:    bytes.NewReader(csvData),
+			Advance: func(func(*operation.Progress)) {},
+		})
+		require.Contains(t, result.Message, "записано 1, удалено 0")
+		return err
+	}))
 
 	imported, err := impInfo.Records(baseCtx, nil, time.Time{}, time.Time{})
 	require.NoError(t, err)

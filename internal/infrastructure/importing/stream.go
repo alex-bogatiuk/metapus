@@ -17,7 +17,6 @@ import (
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding/charmap"
 
-	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 )
 
@@ -27,9 +26,9 @@ type stream struct {
 	close  func() error
 }
 
-// OpenRegisterFile inspects the verified stream before opening a fresh
+// openSheet inspects the verified stream before opening a fresh
 // stream of the immutable parts for parsing.
-func OpenRegisterFile(ctx context.Context, name string, source io.Reader, reopen func() (io.Reader, error)) (registerimport.File, error) {
+func openSheet(ctx context.Context, name string, source io.Reader, reopen func() (io.Reader, error)) (Sheet, error) {
 	if strings.EqualFold(filepath.Ext(name), ".xlsx") {
 		if err := validateWorkbook(ctx, source); err != nil {
 			return nil, err
@@ -51,9 +50,9 @@ func OpenRegisterFile(ctx context.Context, name string, source io.Reader, reopen
 	return openDelimited(bufio.NewReader(source), legacy)
 }
 
-// OpenRegisterPreview only needs a prefix of a CSV. The worker verifies
-// the checksum and discovers the full file's encoding when it executes.
-func OpenRegisterPreview(_ context.Context, name string, source io.Reader) (registerimport.File, error) {
+// openPreview only needs a prefix of a CSV. The run that reads the whole file
+// verifies its checksum and discovers its encoding.
+func openPreview(name string, source io.Reader) (Sheet, error) {
 	if strings.EqualFold(filepath.Ext(name), ".xlsx") {
 		data, err := io.ReadAll(source)
 		if err != nil {
@@ -102,7 +101,7 @@ func detectCSVEncoding(reader *bufio.Reader) (bool, error) {
 	}
 }
 
-func openDelimited(reader *bufio.Reader, legacy bool) (registerimport.File, error) {
+func openDelimited(reader *bufio.Reader, legacy bool) (Sheet, error) {
 	if bom, _ := reader.Peek(3); bytes.Equal(bom, []byte("\xef\xbb\xbf")) {
 		_, _ = reader.Discard(3)
 	}
@@ -133,7 +132,7 @@ func openDelimited(reader *bufio.Reader, legacy bool) (registerimport.File, erro
 
 // openWorkbook gives Excelize a temporary directory of its own: Excelize
 // leaves the files of large parts behind when it fails to open a book.
-func openWorkbook(source io.Reader) (registerimport.File, error) {
+func openWorkbook(source io.Reader) (Sheet, error) {
 	tmp, err := os.MkdirTemp("", "metapus-xlsx-")
 	if err != nil {
 		return nil, err
@@ -145,7 +144,7 @@ func openWorkbook(source io.Reader) (registerimport.File, error) {
 	return file, err
 }
 
-func openWorkbookIn(source io.Reader, tmp string) (registerimport.File, error) {
+func openWorkbookIn(source io.Reader, tmp string) (Sheet, error) {
 	book, err := excelize.OpenReader(source, excelize.Options{
 		UnzipSizeLimit:    _registerUnzipLimit,
 		UnzipXMLSizeLimit: MaxUnzipXMLBytes,
@@ -186,7 +185,7 @@ func openWorkbookIn(source io.Reader, tmp string) (registerimport.File, error) {
 	})
 }
 
-func openRows(next func() (int, []string, error), closeFile func() error) (registerimport.File, error) {
+func openRows(next func() (int, []string, error), closeFile func() error) (Sheet, error) {
 	s := &stream{next: next, close: closeFile}
 	_, header, err := s.Next()
 	if err == io.EOF {

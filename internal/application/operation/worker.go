@@ -1,9 +1,11 @@
 package operation
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -22,13 +24,11 @@ import (
 type AttemptTicks func() (publish, renew <-chan time.Time, stop func())
 
 type Worker[P, R any] struct {
-	Attempts       Attempts[P, R]
-	Transaction    Transaction
-	Execute        func(context.Context, Job[P, R], *Attempt[P, R]) (Outcome[R], error)
-	MonitorTicks   AttemptTicks
-	AttemptClock   AttemptClock
-	InitialPhase   string
-	FailureMessage string
+	Attempts     Attempts[P, R]
+	Transaction  Transaction
+	Execute      func(context.Context, Job[P, R], *Attempt[P, R]) error
+	MonitorTicks AttemptTicks
+	AttemptClock AttemptClock
 }
 
 func (w *Worker[P, R]) Run(ctx context.Context, ready func(bool)) error {
@@ -122,9 +122,8 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	monitorCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	progress := &Attempt[P, R]{
-		progress: Progress{Phase: w.InitialPhase, Rows: job.Progress.Rows, Applied: job.Progress.Applied, ErrorCount: job.Progress.ErrorCount},
-		ctx:      ctx, attempt: job, store: w.Attempts,
-		lease: lease,
+		progress: Progress{Phase: string(Running), Rows: job.Progress.Rows, Applied: job.Progress.Applied, ErrorCount: job.Progress.ErrorCount},
+		attempt:  job, store: w.Attempts, lease: lease,
 	}
 	ticks := w.MonitorTicks
 	if ticks == nil {
@@ -143,8 +142,10 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	progress.stop = stopMonitor
 	progress.transaction = w.Transaction
 	progress.checkpoint = job.Checkpoint
-	out, err := w.run(ctx, job, progress)
+	err := w.run(ctx, job, progress)
 	stopMonitor()
+
+	var out Outcome[R]
 
 	switch {
 	case parent.Err() != nil:
@@ -166,18 +167,21 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 	case err != nil:
 		var issues *RowErrors
 		if errors.As(err, &issues) {
-			out = Outcome[R]{Status: Failed, Code: "ROW_ERRORS", Message: "Ошибки при обработке строк", Errors: issues.Rows[:min(len(issues.Rows), MaxErrors)]}
-			progress.Advance(func(p *Progress) { p.ErrorCount += int64(len(issues.Rows)) })
+			out = Outcome[R]{Status: Failed, Code: "ROW_ERRORS", Message: cmp.Or(issues.Message, "Ошибки при обработке строк"),
+				Errors: issues.Rows[:min(len(issues.Rows), MaxErrors)]}
+			progress.Advance(func(p *Progress) {
+				if p.ErrorCount += int64(len(issues.Rows)); issues.Count > 0 {
+					p.ErrorCount = issues.Count
+				}
+			})
 		} else {
-			out = w.failed(err)
+			out = failed[R](err)
 		}
 		if out.Code == apperror.CodeInternal {
 			logger.Error(ctx, "operation failed", "queue", job.Key, "operation_id", job.ID, "error", err)
 		}
 	case progress.completed:
 		return nil
-	case out.Status == Checked || out.Status == Failed:
-		// Validation outcomes are persisted after the data transaction rolled back.
 	default:
 		return fmt.Errorf("operation attempt returned no outcome")
 	}
@@ -194,19 +198,15 @@ func (w *Worker[P, R]) execute(parent context.Context, job Job[P, R], clock Atte
 // run turns a panic of the executor into a failure of its own job. The
 // transactions it left open have rolled back by then. An error passed to panic
 // is a defect and not a reason to repeat the attempt: Protect does not wrap it.
-func (w *Worker[P, R]) run(ctx context.Context, job Job[P, R], p *Attempt[P, R]) (out Outcome[R], err error) {
-	err = workerjob.Protect(ctx, func(ctx context.Context) error {
-		out, err = w.Execute(ctx, job, p)
-		return err
-	})
-	return out, err
+func (w *Worker[P, R]) run(ctx context.Context, job Job[P, R], p *Attempt[P, R]) error {
+	return workerjob.Protect(ctx, func(ctx context.Context) error { return w.Execute(ctx, job, p) })
 }
 
-func (w *Worker[P, R]) failed(err error) Outcome[R] {
+func failed[R any](err error) Outcome[R] {
 	if app, ok := apperror.PublicRowError(err); ok {
 		return Outcome[R]{Status: Failed, Code: app.Code, Message: app.Message}
 	}
-	return Outcome[R]{Status: Failed, Code: apperror.CodeInternal, Message: w.FailureMessage}
+	return Outcome[R]{Status: Failed, Code: apperror.CodeInternal, Message: "Не удалось выполнить операцию"}
 }
 
 type Attempt[P, R any] struct {
@@ -216,7 +216,6 @@ type Attempt[P, R any] struct {
 	// batch stages what the running CommitBatch reports until it commits.
 	batch       *Batch
 	bytes       atomic.Int64
-	ctx         context.Context
 	attempt     Job[P, R]
 	store       Attempts[P, R]
 	stop        func()
@@ -289,7 +288,7 @@ func (p *Attempt[P, R]) observationError(ctx context.Context, operation string, 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	logger.Warn(ctx, "operation observation failed", "operation", operation, "register", p.attempt.Key, "error", err)
+	logger.Warn(ctx, "operation observation failed", "operation", operation, "queue", p.attempt.Key, "error", err)
 	return nil
 }
 
@@ -342,9 +341,18 @@ func (p *Attempt[P, R]) monitor(ctx context.Context, ticks AttemptTicks) error {
 	}
 }
 
-// Publish reports progress over a separate connection without borrowing a data transaction.
-func (p *Attempt[P, R]) Publish() error   { return p.publish(p.ctx) }
-func (p *Attempt[P, R]) AddBytes(n int64) { p.bytes.Add(n) }
+// metered counts what is read of the operation's file.
+func (p *Attempt[P, R]) metered(source io.Reader) io.Reader {
+	return readerFunc(func(dst []byte) (int, error) {
+		n, err := source.Read(dst)
+		p.bytes.Add(int64(n))
+		return n, err
+	})
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(dst []byte) (int, error) { return f(dst) }
 
 // Complete must be the last write in the same transaction as the business result.
 // A stale or cancelled attempt cannot commit its effects.

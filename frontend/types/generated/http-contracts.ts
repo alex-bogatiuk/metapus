@@ -1321,8 +1321,6 @@ export type ImportRowError = {
   "message": string
 }
 
-export type ImportableRegistersResponse = Array<RegisterimportRegister>
-
 export type IntegrationAccountCursorResponse = {
   "items": Array<IntegrationAccountResponse>
   "nextCursor"?: string
@@ -1931,6 +1929,8 @@ export type ProcessingJobResponse = {
   "status": string
   "progress": OperationProgress
   "checkpoint": number
+  "fileName": string
+  "fileSize": number
   "result": ProcessingResultResponse
   "errorCode": string
   "errorMessage": string
@@ -1942,6 +1942,7 @@ export type ProcessingJobSummary = {
   "authorId": string
   "authorName": string
   "status": string
+  "fileName": string
   "progress": OperationProgress
   "message": string
   "createdAt": string
@@ -2052,53 +2053,6 @@ export type RebuildRegisterBalancesResponse = {
   "deletedRows": number
 }
 
-export type RegisterImportErrorsResponse = Array<OperationRowError>
-
-export type RegisterImportFieldsResponse = {
-  "periodicity": string
-  "columns": Array<RegisterimportField>
-}
-
-export type RegisterImportListResponse = Array<RegisterImportResponse>
-
-export type RegisterImportPreviewResponse = {
-  "headers": Array<string>
-  "mapping": Record<string, string>
-  "rows": Array<Array<string>>
-}
-
-export type RegisterImportResponse = {
-  "id": string
-  "register": string
-  "author": string
-  "status": string
-  "mode": string
-  "run": number
-  "failures": number
-  "createdAt": string
-  "lastActivityAt": string
-  "queuedAt": string | null
-  "startedAt": string | null
-  "finishedAt": string | null
-  "phase": string
-  "bytesRead": number
-  "rows": number
-  "applied": number
-  "errorCount": number
-  "written": number
-  "deleted": number
-  "wouldWrite": number
-  "wouldDelete": number
-  "fileName"?: string
-  "fileSize"?: number
-  "mapping"?: Record<string, string>
-  "scope"?: Record<string, string>
-  "period"?: string
-  "dryRun"?: boolean
-  "errorCode"?: string
-  "errorMessage"?: string
-}
-
 export type RegisterIntegrityCheckResponse = {
   "registers": Array<AccumulationIntegrityReport>
 }
@@ -2108,23 +2062,6 @@ export type RegisterRequest = {
   "password": string
   "firstName"?: string
   "lastName"?: string
-}
-
-export type RegisterimportField = {
-  "column": string
-  "label": string
-  "type": string
-  "dimension": boolean
-  "required": boolean
-  "refKey"?: string
-  "refTable"?: string
-  "currency"?: string
-}
-
-export type RegisterimportRegister = {
-  "key": string
-  "label": string
-  "periodicity": string
 }
 
 export type RelatedDocumentsResponse = {
@@ -2324,14 +2261,6 @@ export type SettingsPeriodLockSettings = {
 
 export type SettingsPeriodLockSettingsInput = {
   "date"?: string
-}
-
-export type StartRegisterImportRequest = {
-  "mapping": Record<string, string>
-  "mode": string
-  "scope"?: Record<string, string>
-  "period"?: string
-  "dryRun"?: boolean
 }
 
 export type StatusResponse = {

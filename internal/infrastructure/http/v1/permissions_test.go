@@ -150,10 +150,12 @@ func TestRegisterImportPermissions(t *testing.T) {
 		Key: "file_register", Table: "reg_file_register", Label: "Прайсы",
 		Mode: information.Independent, Periodicity: information.Day, Import: true,
 	}))
+	ResolvePoints(registry)
 	permissions := registry.Permissions()
-	require.Len(t, permissions, 1)
-	require.Equal(t, "register:file_register:import", permissions[0].Code)
-	require.Equal(t, "Прайсы: загрузка", permissions[0].Name)
-	require.Equal(t, "file_register", permissions[0].Resource)
-	require.Equal(t, "import", permissions[0].Action)
+	require.Len(t, permissions, 2)
+	require.Equal(t, "processing:load_register:run", permissions[0].Code)
+	require.Equal(t, "register:file_register:import", permissions[1].Code)
+	require.Equal(t, "Прайсы: загрузка", permissions[1].Name)
+	require.Equal(t, "file_register", permissions[1].Resource)
+	require.Equal(t, "import", permissions[1].Action)
 }

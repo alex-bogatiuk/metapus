@@ -9,10 +9,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"maps"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,8 +22,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -29,7 +34,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
-	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
+	domainregisters "github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -37,10 +42,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/operation_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -90,10 +93,10 @@ type registerImportFixture struct {
 	admin                                     context.Context
 	author, org, otherOrg, supplier, currency id.ID
 	profile                                   id.ID
-	jobs                                      *register_repo.ImportJobs
-	newService                                func(registerimport.Jobs) *registerimport.Service
-	service                                   *registerimport.Service
-	worker                                    registerimport.Worker
+	jobs                                      *operation_repo.Jobs[json.RawMessage, processing.Result]
+	queues                                    map[string]*processing.Queue
+	newWorker                                 func() *importWorker
+	worker                                    *importWorker
 	offer                                     *information.Register[importOffer]
 	rate                                      *information.Register[importRate]
 	tick                                      *information.Register[importTick]
@@ -125,8 +128,10 @@ func newRegisterImportFixture(t *testing.T) *registerImportFixture {
 	for _, register := range []information.Declared{f.offer, f.rate, f.tick, f.index, f.posted, f.plain, f.fk} {
 		factories.RegisterInformation(register)
 	}
+	v1.ResolvePoints(factories)
 	f.tenants = testsupport.NewSecurityTenants(t, migration.WithPermissions(factories.Permissions()))
 	author := appctx.UserContext{UserID: f.author.String(), Permissions: []string{
+		"processing:load_register:run",
 		"register:sub_offer:import", "register:sub_rate:import", "register:sub_tick:import", "register:sub_index:import", "catalog:sub_supplier:read",
 	}}
 	otherID, adminID, role := id.New(), id.New(), id.New()
@@ -173,22 +178,16 @@ func newRegisterImportFixture(t *testing.T) *registerImportFixture {
 	t.Cleanup(engine.Stop)
 	reads := postgres.NewAuthorizedReadService(reg, engine)
 	f.admin = readaccess.WithService(f.admin, reads)
-	f.jobs = register_repo.NewImportJobs(postgres.NewEventLogRepo(), postgres.NewNotificationRepo(), factories.InformationRegisters()...)
-	f.newService = func(jobs registerimport.Jobs) *registerimport.Service {
-		return registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
-			postgres.ImportCatalogLookup(reg), factories.InformationRegisters())
+	f.jobs = importJobs("load")
+	f.queues = map[string]*processing.Queue{}
+	for code, queue := range v1.ProcessingQueues(factories, func(ctx context.Context) (context.Context, error) { return ctx, nil }) {
+		f.queues[code[strings.LastIndex(code, ".")+1:]] = queue
 	}
-	f.service = f.newService(f.jobs)
-	f.worker = registerimport.Worker{
-		Service: f.service, Attempts: f.jobs, Open: importing.OpenRegisterFile,
-		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
-			return register_repo.NewImportStage(ctx, plan, reads)
-		},
-		Principal: readaccess.NewPrincipalLoader(auth_repo.NewUserRepo(), security_repo.NewProfileRepo()).ContextFor,
-	}
+	f.newWorker = func() *importWorker { return newImportWorker(t, factories, reads) }
+	f.worker = f.newWorker()
 	f.router = gin.New()
 	f.router.Use(middleware.ErrorHandler())
-	v1.RegisterInformationImportRoutes(f.router.Group(""), factories, reg)
+	v1.RegisterProcessingRoutes(f.router.Group(""), factories, nil, nil)
 	f.deleter = postgres.NewMarkedObjectsRepo(reg, nil, factories.InformationRegisters()...)
 	marked := handlers.NewMarkedObjectsHandler(f.deleter)
 	f.router.POST("/system/marked-objects/plan", marked.Plan)
@@ -229,12 +228,15 @@ func (f *registerImportFixture) request(ctx context.Context, method, path, body 
 	return result
 }
 
-func registerPath(key string) string { return "/registers/information/" + key }
-func importPath(uid id.ID) string    { return "/register-imports/" + uid.String() }
+const loadPath = "/processings/" + registerimport.Key
 
-func (f *registerImportFixture) create(key, name string, size int64, hash string) dto.FileUploadResponse {
+func jobPath(command string, uid id.ID) string {
+	return loadPath + "/commands/" + command + "/jobs/" + uid.String()
+}
+
+func (f *registerImportFixture) create(name string, size int64, hash string) dto.FileUploadResponse {
 	f.t.Helper()
-	result := f.call(f.ctx, "POST", registerPath(key)+"/imports", dto.CreateFileRequest{FileName: name, Size: size, SHA256: hash}, 201)
+	result := f.call(f.ctx, "POST", loadPath+"/files", dto.CreateFileRequest{FileName: name, Size: size, SHA256: hash}, 201)
 	var upload dto.FileUploadResponse
 	require.NoError(f.t, json.Unmarshal(result.Body.Bytes(), &upload))
 	return upload
@@ -242,14 +244,14 @@ func (f *registerImportFixture) create(key, name string, size int64, hash string
 
 func (f *registerImportFixture) put(uid id.ID, n int, data []byte, hash string, want int) {
 	f.t.Helper()
-	f.call(f.ctx, "PUT", importPath(uid)+"/chunks/"+strconv.Itoa(n), dto.PutFileChunkRequest{
+	f.call(f.ctx, "PUT", loadPath+"/files/"+uid.String()+"/chunks/"+strconv.Itoa(n), dto.PutFileChunkRequest{
 		Content: base64.StdEncoding.EncodeToString(data), SHA256: hash,
 	}, want)
 }
 
-func (f *registerImportFixture) upload(key, name string, data []byte) id.ID {
+func (f *registerImportFixture) upload(name string, data []byte) id.ID {
 	f.t.Helper()
-	upload := f.create(key, name, int64(len(data)), importHash(data))
+	upload := f.create(name, int64(len(data)), importHash(data))
 	for n, start := 0, 0; start < len(data); n, start = n+1, start+upload.ChunkSize {
 		chunk := data[start:min(len(data), start+upload.ChunkSize)]
 		f.put(upload.ID, n, chunk, importHash(chunk), 204)
@@ -257,14 +259,70 @@ func (f *registerImportFixture) upload(key, name string, data []byte) id.ID {
 	return upload.ID
 }
 
-func (f *registerImportFixture) queue(key, name string, data []byte, options registerimport.Options) id.ID {
-	f.t.Helper()
-	uid := f.upload(key, name, data)
-	f.call(f.ctx, "POST", importPath(uid)+"/start", options, 202)
-	return uid
+// loadOptions are the parameters of a load by name of column.
+type loadOptions struct {
+	Mapping, Scope map[string]string
+	Mode, Period   string
+	DryRun         bool
 }
 
-func (f *registerImportFixture) run(uid id.ID, status registerimport.Status) registerimport.Job {
+func (o loadOptions) command() string {
+	if o.DryRun {
+		return "check"
+	}
+	return "load"
+}
+
+func (o loadOptions) params(register string, file id.ID) registerimport.Params {
+	p := registerimport.Params{Register: register, File: file, Mode: o.Mode, Period: o.Period,
+		Columns: []registerimport.FileColumn{}, Scope: []registerimport.ScopeColumn{}}
+	for _, header := range slices.Sorted(maps.Keys(o.Mapping)) {
+		p.Columns = append(p.Columns, registerimport.FileColumn{Header: header, Column: o.Mapping[header]})
+	}
+	for _, column := range slices.Sorted(maps.Keys(o.Scope)) {
+		p.Scope = append(p.Scope, registerimport.ScopeColumn{Column: column, Value: o.Scope[column]})
+	}
+	return p
+}
+
+// submit runs the command with an idempotency key of its own.
+func (f *registerImportFixture) submit(ctx context.Context, key, register string, file id.ID, options loadOptions, want int) *httptest.ResponseRecorder {
+	f.t.Helper()
+	raw, err := json.Marshal(options.params(register, file))
+	require.NoError(f.t, err)
+	result := httptest.NewRecorder()
+	request := httptest.NewRequestWithContext(ctx, "POST", loadPath+"/commands/"+options.command()+"/run", bytes.NewReader(raw))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", key)
+	f.router.ServeHTTP(result, request)
+	require.Equal(f.t, want, result.Code, result.Body.String())
+	return result
+}
+
+func (f *registerImportFixture) start(register string, file id.ID, options loadOptions) id.ID {
+	f.t.Helper()
+	return f.jobID(f.submit(f.ctx, id.New().String(), register, file, options, 202))
+}
+
+func (f *registerImportFixture) refuse(register string, file id.ID, options loadOptions, status int) string {
+	f.t.Helper()
+	return f.submit(f.ctx, id.New().String(), register, file, options, status).Body.String()
+}
+
+func (f *registerImportFixture) jobID(response *httptest.ResponseRecorder) id.ID {
+	f.t.Helper()
+	var out processing.Response
+	require.NoError(f.t, json.Unmarshal(response.Body.Bytes(), &out))
+	require.NotNil(f.t, out.JobID)
+	return *out.JobID
+}
+
+func (f *registerImportFixture) queue(register, name string, data []byte, options loadOptions) id.ID {
+	f.t.Helper()
+	return f.start(register, f.upload(name, data), options)
+}
+
+func (f *registerImportFixture) run(uid id.ID, status operation.Status) importJob {
 	f.t.Helper()
 	worked, err := f.worker.RunOne(f.ctx)
 	require.NoError(f.t, err)
@@ -274,17 +332,37 @@ func (f *registerImportFixture) run(uid id.ID, status registerimport.Status) reg
 	return job
 }
 
-func (f *registerImportFixture) job(uid id.ID) registerimport.Job {
+func (f *registerImportFixture) command(uid id.ID) string {
 	f.t.Helper()
-	job, err := f.jobs.Get(f.ctx, uid, false)
+	var kind string
+	require.NoError(f.t, f.tenants[0].Pool.QueryRow(f.ctx, "SELECT kind FROM sys_operations WHERE id=$1", uid).Scan(&kind))
+	return kind[strings.LastIndex(kind, ".")+1:]
+}
+
+func (f *registerImportFixture) job(uid id.ID) importJob {
+	f.t.Helper()
+	job, err := importJobs(f.command(uid)).Get(f.ctx, uid, false)
 	require.NoError(f.t, err)
 	return job
 }
 
-func (f *registerImportFixture) status(uid id.ID) dto.RegisterImportResponse {
+func (f *registerImportFixture) result(job importJob) registerimport.Result {
 	f.t.Helper()
-	response := f.call(f.ctx, "GET", importPath(uid), nil, 200)
-	var view dto.RegisterImportResponse
+	var result registerimport.Result
+	require.NoError(f.t, json.Unmarshal(job.Result.Data, &result))
+	return result
+}
+
+// attempts counts how many times the job was claimed.
+func (f *registerImportFixture) attempts(uid id.ID) int64 {
+	f.t.Helper()
+	return f.scalar("SELECT run FROM sys_operations WHERE id=$1", uid)
+}
+
+func (f *registerImportFixture) status(uid id.ID) processing.Job {
+	f.t.Helper()
+	response := f.call(f.ctx, "GET", jobPath(f.command(uid), uid), nil, 200)
+	var view processing.Job
 	require.NoError(f.t, json.Unmarshal(response.Body.Bytes(), &view))
 	return view
 }
@@ -296,13 +374,15 @@ func (f *registerImportFixture) scalar(statement string, args ...any) int64 {
 	return count
 }
 
-func (f *registerImportFixture) chunks(uid id.ID) int64 {
+// held tells whether the job still holds its file. A finished one returns it
+// to the author, who may start another command with it.
+func (f *registerImportFixture) held(uid id.ID) bool {
 	f.t.Helper()
-	return f.scalar("SELECT count(*) FROM sys_temporary_file_chunks WHERE file_id=$1", uid)
+	return f.scalar("SELECT count(*) FROM sys_temporary_files WHERE operation_id=$1", uid) > 0
 }
 
-func offerMapping() registerimport.Options {
-	return registerimport.Options{Mode: registerimport.Upsert, Mapping: map[string]string{
+func offerMapping() loadOptions {
+	return loadOptions{Mode: registerimport.Upsert, Mapping: map[string]string{
 		"Поставщик": "supplier_id", "Артикул": "article", "Цена": "price", "Валюта": "currency_id", "Количество": "quantity", "Признак": "flag",
 	}}
 }
@@ -323,66 +403,97 @@ func (f *registerImportFixture) offerAt(article string) importOffer {
 	return row
 }
 
+func (f *registerImportFixture) preview(ctx context.Context, command string, params registerimport.Params, want int) *httptest.ResponseRecorder {
+	f.t.Helper()
+	return f.call(ctx, "POST", loadPath+"/commands/"+command+"/preview", params, want)
+}
+
+func previewData[T any](t *testing.T, response *httptest.ResponseRecorder) T {
+	t.Helper()
+	var result processing.Result
+	var data T
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+	require.NoError(t, json.Unmarshal(result.Data, &data))
+	return data
+}
+
+func (f *registerImportFixture) without(permissions ...string) context.Context {
+	user := *appctx.GetUser(f.ctx)
+	user.Permissions = slices.DeleteFunc(slices.Clone(user.Permissions), func(code string) bool { return slices.Contains(permissions, code) })
+	return appctx.WithUser(f.ctx, &user)
+}
+
 func TestRegisterImportUpload(t *testing.T) {
-	t.Run("serialization", testRegisterImportUploadSerialization)
 	t.Run("document_reference", testRegisterImportDocumentReference)
 	t.Run("chunks", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
-		data := append(offerCSV("SUP;one;1;CUR;2;да\n"), bytes.Repeat([]byte{'\n'}, registerimport.ChunkSize)...)
-		upload := f.create("sub_offer", "offers.csv", int64(len(data)), importHash(data))
+		data := append(offerCSV("SUP;one;1;CUR;2;да\n"), bytes.Repeat([]byte{'\n'}, tempfile.ChunkSize)...)
+		upload := f.create("offers.csv", int64(len(data)), importHash(data))
 		require.Equal(t, 2, upload.Chunks)
-		require.Equal(t, registerimport.ChunkSize, upload.ChunkSize)
+		require.Equal(t, tempfile.ChunkSize, upload.ChunkSize)
 		first, last := data[:upload.ChunkSize], data[upload.ChunkSize:]
-		without := appctx.WithUser(f.ctx, &appctx.UserContext{UserID: f.author.String()})
-		for _, operator := range []context.Context{without, f.other} {
-			f.call(operator, "PUT", importPath(upload.ID)+"/chunks/1", dto.PutFileChunkRequest{
-				Content: base64.StdEncoding.EncodeToString(last), SHA256: importHash(last),
-			}, 403)
-			f.call(operator, "POST", importPath(upload.ID)+"/start", offerMapping(), 403)
-		}
+		chunk := dto.PutFileChunkRequest{Content: base64.StdEncoding.EncodeToString(last), SHA256: importHash(last)}
+		path := loadPath + "/files/" + upload.ID.String() + "/chunks/"
+		f.call(f.without("processing:load_register:run"), "PUT", path+"1", chunk, 403)
+		f.call(f.other, "PUT", path+"1", chunk, 404)
+		f.submit(f.without("processing:load_register:run"), "run", "sub_offer", upload.ID, offerMapping(), 403)
+		f.submit(f.without("register:sub_offer:import"), "import", "sub_offer", upload.ID, offerMapping(), 403)
 
 		f.put(upload.ID, 2, last, importHash(last), 422)
 		f.put(upload.ID, 0, last, importHash(last), 422)
 		f.put(upload.ID, 0, first, importHash(last), 422)
 		f.put(upload.ID, 1, last, importHash(last), 204)
-		f.call(f.ctx, "POST", importPath(upload.ID)+"/start", offerMapping(), 422)
+		require.Contains(t, f.refuse("sub_offer", upload.ID, offerMapping(), 400), "Загружены не все части файла")
 		f.put(upload.ID, 0, first, importHash(first), 204)
 		f.put(upload.ID, 0, first, importHash(first), 204)
-		f.call(f.ctx, "POST", importPath(upload.ID)+"/start", offerMapping(), 202)
-		f.put(upload.ID, 0, first, importHash(first), 409)
-		f.run(upload.ID, registerimport.Completed)
-		require.Zero(t, f.chunks(upload.ID))
+		f.submit(f.other, "other", "sub_offer", upload.ID, offerMapping(), 404)
+		uid := f.start("sub_offer", upload.ID, offerMapping())
+		require.True(t, f.held(uid))
+		f.put(upload.ID, 0, first, importHash(first), 404)
+		f.refuse("sub_offer", upload.ID, offerMapping(), 404)
+		job := f.run(uid, operation.Completed)
+		require.Equal(t, "«Регистр sub_offer», offers.csv: записано 1, удалено 0", job.Result.Message)
+		require.False(t, f.held(uid))
 		require.Equal(t, int64(1), f.offerCount())
+		view := f.status(uid)
+		require.Equal(t, "offers.csv", view.FileName)
+		require.EqualValues(t, len(data), view.FileSize)
 
-		for _, limit := range []struct {
-			name string
-			size int64
-		}{
-			{"large.csv", registerimport.MaxFileSize + 1}, {"large.xlsx", registerimport.MaxWorkbookSize + 1},
-		} {
-			f.call(f.ctx, "POST", registerPath("sub_offer")+"/imports", dto.CreateFileRequest{
-				FileName: limit.name, Size: limit.size, SHA256: importHash(nil)}, 422)
-		}
-		f.request(f.ctx, "POST", registerPath("sub_offer")+"/imports", `{"fileName":"f.csv","extra":1}`, 400)
-		f.call(appctx.WithUser(f.ctx, &appctx.UserContext{UserID: f.author.String()}), "GET", importPath(upload.ID), nil, 403)
-		f.call(f.other, "POST", importPath(upload.ID)+"/cancel", nil, 403)
+		f.call(f.ctx, "POST", loadPath+"/files", dto.CreateFileRequest{
+			FileName: "large.csv", Size: tempfile.MaxSize + 1, SHA256: importHash(nil)}, 422)
+		f.request(f.ctx, "POST", loadPath+"/files", `{"fileName":"f.csv","extra":1}`, 400)
+		f.call(f.without("processing:load_register:run"), "GET", jobPath("load", uid), nil, 403)
+		f.call(f.other, "GET", jobPath("load", uid), nil, 404)
+		f.call(f.other, "POST", jobPath("load", uid)+"/cancel", nil, 404)
+	})
+	t.Run("workbook_limit", func(t *testing.T) {
+		f := newRegisterImportFixture(t)
+		upload := f.create("large.xlsx", importing.MaxWorkbookSize+1, importHash(nil))
+		params := registerimport.Params{Register: "sub_offer", File: upload.ID}
+		require.Contains(t, f.preview(f.ctx, "columns", params, 400).Body.String(), "сохраните его в CSV")
+		upload = f.create("prices.pdf", 1, importHash(nil))
+		params.File = upload.ID
+		f.preview(f.ctx, "columns", params, 400)
 	})
 	t.Run("fields_preview", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
-		result := f.call(f.other, "GET", registerPath("sub_offer")+"/import/fields", nil, 200)
-		var fields registerimport.Fields
-		require.NoError(t, json.Unmarshal(result.Body.Bytes(), &fields))
-		require.Equal(t, information.NonPeriodic, fields.Periodicity)
-		require.Equal(t, []registerimport.Field{
-			{Column: "supplier_id", Label: "Поставщик", Type: registers.FieldRef, Dimension: true, Required: true, RefKey: "sub_supplier", RefTable: "cat_sub_suppliers"},
-			{Column: "article", Label: "Артикул", Type: registers.FieldText, Dimension: true, Required: true},
-			{Column: "price", Label: "Цена", Type: registers.FieldAmount, Currency: "currency_id"},
-			{Column: "currency_id", Label: "Валюта", Type: registers.FieldRef, Required: true, RefKey: "sub_supplier", RefTable: "cat_sub_suppliers"},
-			{Column: "quantity", Label: "Количество", Type: registers.FieldQuantity},
-			{Column: "flag", Label: "Признак", Type: registers.FieldFlag},
-		}, fields.Columns)
-		require.Contains(t, f.call(f.ctx, "GET", registerPath("sub_rate")+"/import/fields", nil, 200).Body.String(), `"periodicity":"day"`)
-		f.call(appctx.WithUser(f.ctx, &appctx.UserContext{UserID: f.author.String()}), "GET", registerPath("sub_offer")+"/import/fields", nil, 403)
+		registers := previewData[[]registerimport.Register](t, f.preview(f.other, "registers", registerimport.Params{}, 200))
+		// Sorted by label; sub_posted, sub_plain and sub_fk are not importable.
+		require.Equal(t, []string{"sub_index", "sub_offer", "sub_rate", "sub_tick"},
+			[]string{registers[0].Key, registers[1].Key, registers[2].Key, registers[3].Key})
+		require.Len(t, registers, 4)
+		require.Equal(t, registerimport.Register{Key: "sub_offer", Label: "Регистр sub_offer", Periodicity: information.NonPeriodic, Columns: []registerimport.Field{
+			{Column: "supplier_id", Label: "Поставщик", Type: domainregisters.FieldRef, Dimension: true, Required: true, RefKey: "sub_supplier"},
+			{Column: "article", Label: "Артикул", Type: domainregisters.FieldText, Dimension: true, Required: true},
+			{Column: "price", Label: "Цена", Type: domainregisters.FieldAmount, Currency: "currency_id"},
+			{Column: "currency_id", Label: "Валюта", Type: domainregisters.FieldRef, Required: true, RefKey: "sub_supplier"},
+			{Column: "quantity", Label: "Количество", Type: domainregisters.FieldQuantity},
+			{Column: "flag", Label: "Признак", Type: domainregisters.FieldFlag},
+		}}, registers[1])
+		require.Equal(t, information.Day, registers[2].Periodicity)
+		require.Len(t, previewData[[]registerimport.Register](t, f.preview(f.without("register:sub_offer:import"), "registers", registerimport.Params{}, 200)), 3)
+		f.preview(f.without("processing:load_register:run"), "registers", registerimport.Params{}, 403)
+
 		var csv strings.Builder
 		expected := make([][]string, 0, 11)
 		for n := 1; n <= 11; n++ {
@@ -392,18 +503,20 @@ func TestRegisterImportUpload(t *testing.T) {
 			csv.WriteString(strings.Join(row, ";") + "\n")
 		}
 		data := offerCSV(csv.String())
-		uid := f.upload("sub_offer", "preview.csv", data)
-		f.call(f.other, "POST", importPath(uid)+"/preview", nil, 403)
-		result = f.call(f.ctx, "POST", importPath(uid)+"/preview", nil, 200)
-		var preview registerimport.Preview
-		require.NoError(t, json.Unmarshal(result.Body.Bytes(), &preview))
-		require.Equal(t, []string{"Поставщик", "Артикул", "Цена", "Валюта", "Количество", "Признак"}, preview.Headers)
-		require.Equal(t, offerMapping().Mapping, preview.Mapping)
-		require.Equal(t, expected[:10], preview.Rows)
+		file := f.upload("preview.csv", data)
+		params := registerimport.Params{Register: "sub_offer", File: file}
+		f.preview(f.other, "columns", params, 400)
+		f.preview(f.without("register:sub_offer:import"), "columns", params, 403)
+		f.preview(f.ctx, "columns", registerimport.Params{File: file}, 400)
+		sample := previewData[registerimport.Sample](t, f.preview(f.ctx, "columns", params, 200))
+		require.Equal(t, []string{"Поставщик", "Артикул", "Цена", "Валюта", "Количество", "Признак"}, sample.Headers)
+		require.ElementsMatch(t, offerMapping().params("sub_offer", file).Columns, sample.Columns)
+		require.Equal(t, expected[:10], sample.Rows)
+		f.refuse("sub_offer", id.Nil(), offerMapping(), 400)
 		changed := bytes.ReplaceAll(data, []byte(";x1;"), []byte(";y1;"))
-		f.put(uid, 0, changed, importHash(changed), 204)
-		f.call(f.ctx, "POST", importPath(uid)+"/start", offerMapping(), 202)
-		require.Equal(t, "FILE_HASH_MISMATCH", f.run(uid, registerimport.Failed).ErrorCode)
+		f.put(file, 0, changed, importHash(changed), 204)
+		uid := f.start("sub_offer", file, offerMapping())
+		require.Equal(t, "FILE_HASH_MISMATCH", f.run(uid, operation.Failed).ErrorCode)
 		require.Zero(t, f.offerCount())
 	})
 }
@@ -424,14 +537,14 @@ func TestRegisterImportRun(t *testing.T) {
 			fmt.Fprintf(&text, "sup;%06d;%d;cur;1,5;да\n", i, i+1)
 		}
 		data := offerCSV(text.String())
-		require.Greater(t, len(data), registerimport.ChunkSize)
+		require.Greater(t, len(data), tempfile.ChunkSize)
 		uid := f.queue("sub_offer", "offers.csv", data, offerMapping())
 		// Stop the encoding pass between the first two chunks and publish
 		// from the monitor: progress must already count the bytes read.
-		ticks := controlImportTicks(&f.worker)
+		ticks := controlImportTicks(f.worker)
 		published := make(chan struct{}, 1)
-		f.worker.Attempts = importAttemptProbe{Attempts: f.jobs,
-			publish: func(ctx context.Context, job registerimport.Job, p registerimport.Progress) (bool, error) {
+		f.worker.Attempts = importAttemptProbe{Attempts: f.worker.Attempts,
+			publish: func(ctx context.Context, job importJob, p operation.Progress) (bool, error) {
 				ok, err := f.jobs.Publish(ctx, job, p)
 				select {
 				case published <- struct{}{}:
@@ -439,61 +552,59 @@ func TestRegisterImportRun(t *testing.T) {
 				}
 				return ok, err
 			}}
-		var firstPass sync.Once
-		f.worker.Service = f.newService(importChunkProbe{Jobs: f.jobs, chunk: func(n int) {
-			if n != 1 {
-				return
+		publish := func() processing.Job {
+			select {
+			case <-published:
+			default:
 			}
-			firstPass.Do(func() {
-				select {
-				case <-published:
-				default:
+			ticks.publish <- time.Now()
+			receiveImport(t, published)
+			return f.status(uid)
+		}
+		open := f.worker.loader.Open
+		f.worker.loader.Open = func(ctx context.Context, file id.ID, source io.Reader) (tempfile.File, tempfile.Sheet, error) {
+			read, paused := 0, false
+			return open(ctx, file, importReader(func(dst []byte) (int, error) {
+				if read == tempfile.ChunkSize && !paused {
+					paused = true
+					p := publish().Progress
+					require.EqualValues(t, tempfile.ChunkSize, p.Bytes)
+					require.Zero(t, p.Rows)
 				}
-				ticks.publish <- time.Now()
-				receiveImport(t, published)
-				p := f.status(uid).Progress
-				require.EqualValues(t, registerimport.ChunkSize, p.Bytes)
-				require.Less(t, p.Bytes, int64(len(data)))
-				require.Equal(t, "reading", p.Phase)
-				require.Zero(t, p.Rows)
-			})
-		}})
-		var previous registerimport.Progress
+				n, err := source.Read(dst)
+				read += n
+				return n, err
+			}))
+		}
+		var previous operation.Progress
 		snapshots := 0
 		phases := make(map[string]bool)
-		f.worker.Barrier = func(_ context.Context, _ registerimport.Job, point string) error {
+		f.worker.Barrier = func(_ context.Context, _ importJob, point string) error {
 			switch point {
-			case registerimport.AfterBatch, registerimport.AfterResolve, registerimport.BeforeApply:
-				job := f.status(uid)
-				require.Equal(t, 1, job.Run)
-				p := job.Progress
+			case afterBatch, afterResolve, beforeApply:
+				require.EqualValues(t, 1, f.attempts(uid))
+				p := publish().Progress
 				require.GreaterOrEqual(t, p.Rows, previous.Rows)
-				require.GreaterOrEqual(t, p.Bytes, previous.Bytes)
 				require.GreaterOrEqual(t, p.Applied, previous.Applied)
-				require.GreaterOrEqual(t, p.ErrorCount, previous.ErrorCount)
-				require.Positive(t, p.Bytes)
-				require.Positive(t, p.Rows)
-				if p.Phase == "applying" {
-					require.Positive(t, p.Applied)
-				}
+				require.EqualValues(t, len(data), p.Bytes)
 				phases[p.Phase] = true
 				previous = p
 				snapshots++
 			}
 			return nil
 		}
-		job := f.run(uid, registerimport.Completed)
-		require.EqualValues(t, rows, job.Result.Written)
+		job := f.run(uid, operation.Completed)
+		require.EqualValues(t, rows, f.result(job).Written)
 		require.EqualValues(t, rows, job.Progress.Rows)
 		require.EqualValues(t, rows, job.Progress.Applied)
 		require.EqualValues(t, len(data), job.Progress.Bytes)
-		require.Equal(t, map[string]bool{"reading": true, "resolving": true, "checking": true, "applying": true}, phases)
+		require.Equal(t, map[string]bool{"Чтение файла": true, "Поиск ссылок": true, "Запись": true}, phases)
 		require.Greater(t, snapshots, 20)
 		require.EqualValues(t, rows+1, f.offerCount())
 		require.EqualValues(t, rows, f.scalar(`SELECT count(*) FROM reg_sub_offer WHERE supplier_id=$1 AND currency_id=$2
 			AND quantity=15000 AND flag AND article<>'other' AND article=lpad((price-1)::text,6,'0') AND price BETWEEN 1 AND $3`, f.supplier, f.currency, rows))
 		require.Equal(t, importOffer{Supplier: f.supplier, Article: "other", Price: 5, Currency: f.currency}, f.offerAt("other"))
-		require.EqualValues(t, 1, f.scalar("SELECT count(*) FROM sys_event_log WHERE event_type='register_import.finished' AND entity_id=$1", uid))
+		require.EqualValues(t, 1, f.scalar("SELECT count(*) FROM sys_event_log WHERE event_type='processing.finished' AND details->>'queue'='sub_offer' AND entity_id=$1", uid))
 	})
 	t.Run("xlsx", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
@@ -510,7 +621,7 @@ func TestRegisterImportRun(t *testing.T) {
 		data, err := book.WriteToBuffer()
 		require.NoError(t, err)
 		uid := f.queue("sub_offer", "offers.xlsx", data.Bytes(), offerMapping())
-		require.EqualValues(t, count, f.run(uid, registerimport.Completed).Result.Written)
+		require.EqualValues(t, count, f.result(f.run(uid, operation.Completed)).Written)
 		require.EqualValues(t, count, f.offerCount())
 		require.EqualValues(t, count, f.scalar(`SELECT count(*) FROM reg_sub_offer WHERE supplier_id=$1 AND currency_id=$2
 			AND quantity=20000 AND flag AND article=lpad((price-1)::text,5,'0') AND price BETWEEN 1 AND $3`, f.supplier, f.currency, count))
@@ -555,24 +666,156 @@ func testRegisterImportDocumentReference(t *testing.T) {
 	require.NotEmpty(t, table)
 	f.router = gin.New()
 	f.router.Use(middleware.ErrorHandler())
-	v1.RegisterInformationImportRoutes(f.router.Group(""), factories, registry)
+	v1.ResolvePoints(factories)
+	v1.RegisterProcessingRoutes(f.router.Group(""), factories, nil, nil)
 	f.ctx = f.admin
-	fields := f.call(f.ctx, "GET", registerPath(register.Key())+"/import/fields", nil, 200)
-	require.NotContains(t, fields.Body.String(), table)
-	uid := f.upload(register.Key(), "document.csv", []byte("Документ\n"+id.New().String()+"\n"))
-	response := f.call(f.ctx, "POST", importPath(uid)+"/start", registerimport.Options{
+	require.NotContains(t, f.preview(f.ctx, "registers", registerimport.Params{}, 200).Body.String(), table)
+	file := f.upload("document.csv", []byte("Документ\n"+id.New().String()+"\n"))
+	require.Contains(t, f.refuse(register.Key(), file, loadOptions{
 		Mode: registerimport.Upsert, Mapping: map[string]string{"Документ": "document_id"},
-	}, 422)
-	require.Contains(t, response.Body.String(), "Ссылка регистра должна вести на справочник")
-	require.Equal(t, registerimport.Uploading, f.job(uid).Status)
+	}, 422), "Ссылка регистра должна вести на справочник")
+	require.Zero(t, f.scalar("SELECT count(*) FROM sys_operations"))
 }
 
-type importChunkProbe struct {
-	registerimport.Jobs
-	chunk func(n int)
+type importReader func([]byte) (int, error)
+
+func (r importReader) Read(dst []byte) (int, error) { return r(dst) }
+
+type importJob = operation.Job[json.RawMessage, processing.Result]
+
+func importJobs(command string) *operation_repo.Jobs[json.RawMessage, processing.Result] {
+	return &operation_repo.Jobs[json.RawMessage, processing.Result]{Kind: "sdk.processing." + registerimport.Key + "." + command, KeepFile: true}
 }
 
-func (p importChunkProbe) Chunk(ctx context.Context, uid id.ID, n int) ([]byte, error) {
-	p.chunk(n)
-	return p.Jobs.Chunk(ctx, uid, n)
+// Milestones of an attempt, observed through its stage and its storage.
+const (
+	afterBatch   = "after_batch"
+	afterResolve = "after_resolve"
+	beforeApply  = "before_apply"
+	beforeFinish = "before_finish"
+	afterFinish  = "after_finish"
+)
+
+// importWorker executes loads, and checks when there are none. It declares the
+// processing over a loader of its own, so that a test may replace its parts.
+type importWorker struct {
+	*operation.Worker[json.RawMessage, processing.Result]
+	check  *operation.Worker[json.RawMessage, processing.Result]
+	loader *registerimport.Loader
+	// Barrier observes a milestone inside the attempt.
+	Barrier func(context.Context, importJob, string) error
+}
+
+type importJobKey struct{}
+
+func newImportWorker(t *testing.T, factories *v1.FactoryRegistry, reads *readaccess.Service) *importWorker {
+	t.Helper()
+	w := &importWorker{loader: factories.RegisterLoader()}
+	open := w.loader.Stage
+	w.loader.Stage = func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
+		stage, err := open(ctx, plan)
+		return barrierStage{Stage: stage, reach: w.reach}, err
+	}
+	registry := processing.NewRegistry(func(any) *processing.Violation { return nil })
+	registry.Register(w.loader.Definition())
+	bind := func(ctx context.Context) (context.Context, error) { return readaccess.WithService(ctx, reads), nil }
+	outcomes := processing.Outcomes{Events: postgres.NewEventLogRepo(), Notices: postgres.NewNotificationRepo()}
+	for _, action := range registry.Actions() {
+		if !action.Background() {
+			continue
+		}
+		worker := operation_repo.NewQueue(action.Operation(bind, outcomes)).Worker()
+		execute := worker.Execute
+		worker.Execute = func(ctx context.Context, job importJob, p *operation.Attempt[json.RawMessage, processing.Result]) error {
+			return execute(context.WithValue(ctx, importJobKey{}, job), job, p)
+		}
+		worker.Attempts = barrierAttempts{Attempts: worker.Attempts, reach: w.reach}
+		if action.Info.Key == "load" {
+			w.Worker = worker
+		} else {
+			w.check = worker
+		}
+	}
+	return w
+}
+
+func (w *importWorker) reach(ctx context.Context, point string) error {
+	if w.Barrier != nil {
+		job, _ := ctx.Value(importJobKey{}).(importJob)
+		if err := w.Barrier(ctx, job, point); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func (w *importWorker) RunOne(ctx context.Context) (bool, error) {
+	if worked, err := w.Worker.RunOne(ctx); worked || err != nil {
+		return worked, err
+	}
+	w.check.MonitorTicks, w.check.AttemptClock = w.MonitorTicks, w.AttemptClock
+	return w.check.RunOne(ctx)
+}
+
+type barrierAttempts struct {
+	operation.Attempts[json.RawMessage, processing.Result]
+	reach func(context.Context, string) error
+}
+
+func (a barrierAttempts) Finish(ctx context.Context, job importJob, out operation.Outcome[processing.Result]) (bool, error) {
+	ok, err := a.Attempts.Finish(ctx, job, out)
+	if err != nil || !ok || out.Status != operation.Completed {
+		return ok, err
+	}
+	return ok, a.reach(ctx, afterFinish)
+}
+
+type barrierStage struct {
+	registerimport.Stage
+	reach func(context.Context, string) error
+}
+
+func (s barrierStage) Copy(ctx context.Context, rows []registerimport.Row, issues []operation.RowError) error {
+	if err := s.Stage.Copy(ctx, rows, issues); err != nil {
+		return err
+	}
+	return s.reach(ctx, afterBatch)
+}
+
+func (s barrierStage) Resolve(ctx context.Context, checkpoint func() error) error {
+	if err := s.Stage.Resolve(ctx, checkpoint); err != nil {
+		return err
+	}
+	return s.reach(ctx, afterResolve)
+}
+
+func (s barrierStage) Forecast(ctx context.Context) (registerimport.Result, error) {
+	if err := s.reach(ctx, beforeApply); err != nil {
+		return registerimport.Result{}, err
+	}
+	result, err := s.Stage.Forecast(ctx)
+	if err != nil {
+		return result, err
+	}
+	return result, s.reach(ctx, beforeFinish)
+}
+
+func (s barrierStage) Lock(ctx context.Context) error {
+	if err := s.reach(ctx, beforeApply); err != nil {
+		return err
+	}
+	return s.Stage.Lock(ctx)
+}
+
+func (s barrierStage) Apply(ctx context.Context, size int, progress func(int64) error) (registerimport.Result, error) {
+	result, err := s.Stage.Apply(ctx, size, func(written int64) error {
+		if err := progress(written); err != nil {
+			return err
+		}
+		return s.reach(ctx, afterBatch)
+	})
+	if err != nil {
+		return result, err
+	}
+	return result, s.reach(ctx, beforeFinish)
 }

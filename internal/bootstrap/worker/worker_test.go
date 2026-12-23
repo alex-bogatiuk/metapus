@@ -43,10 +43,10 @@ func TestWorkerJobsSplitTheComponents(t *testing.T) {
 	if got := names(JobsConfiguration); !slices.Equal(got, []string{"processing.change_catalog.run", "crypto_processing"}) {
 		t.Fatalf("configuration only: %v", got)
 	}
-	if got := names(JobsPlatform); len(got) != 1 || got[0] != "register-import" {
+	if got := names(JobsPlatform); len(got) != 0 {
 		t.Fatalf("platform only: %v", got)
 	}
-	if got := names(JobsAll); len(got) != 3 {
+	if got := names(JobsAll); len(got) != 2 {
 		t.Fatalf("everything: %v", got)
 	}
 }

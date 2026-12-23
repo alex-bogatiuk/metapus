@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbassets "github.com/alex-bogatiuk/metapus/db"
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
@@ -20,90 +22,61 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
 )
 
+// The author sees own loads, an administrator everyone's, others none.
 func TestRegisterImportVisibility(t *testing.T) {
 	f := newRegisterImportFixture(t)
-	otherProfile := id.New()
-	f.exec("INSERT INTO auth_security_profiles(id,code,name,description) VALUES ($1,'other_operator','Other','')", otherProfile)
-	f.exec("INSERT INTO auth_user_security_profiles(user_id,profile_id) VALUES ($1,$2)", appctx.GetUserID(f.other), otherProfile)
-	f.exec(`INSERT INTO auth_security_profile_dimensions(profile_id,entity_name,dimension_name,allowed_ids)
-		VALUES ($1,'sub_supplier','organization',$2)`, otherProfile, []string{f.otherOrg.String()})
-	otherID, err := id.Parse(appctx.GetUserID(f.other))
-	require.NoError(t, err)
-	principal, err := f.worker.Principal(f.other, otherID)
-	require.NoError(t, err)
 	uid := f.queue("sub_offer", "private-supplier-name.csv", offerCSV("SUP;one;bad;CUR;2;да\n"), replaceOptions())
-	f.run(uid, registerimport.Failed)
-	listPath := registerPath("sub_offer") + "/imports"
-	shared := map[string]bool{}
-	for _, key := range []string{
-		"id", "register", "author", "status", "mode", "run", "failures", "createdAt", "lastActivityAt", "queuedAt", "startedAt", "finishedAt",
-		"phase", "bytesRead", "rows", "applied", "errorCount", "written", "deleted", "wouldWrite", "wouldDelete",
-	} {
-		shared[key] = true
+	f.run(uid, operation.Failed)
+	path := jobPath("load", uid)
+	for _, ctx := range []context.Context{f.ctx, f.admin} {
+		var view processing.Job
+		require.NoError(t, json.Unmarshal(f.call(ctx, "GET", path, nil, 200).Body.Bytes(), &view))
+		require.Equal(t, "private-supplier-name.csv", view.FileName)
+		var list []processing.JobSummary
+		require.NoError(t, json.Unmarshal(f.call(ctx, "GET", loadPath+"/jobs", nil, 200).Body.Bytes(), &list))
+		require.Len(t, list, 1)
+		require.Equal(t, view.FileName, list[0].FileName)
+		require.Equal(t, "«Регистр sub_offer», private-supplier-name.csv: в файле есть ошибки", list[0].Message)
+		f.call(ctx, "GET", path+"/errors", nil, 200)
+		var params registerimport.Params
+		require.NoError(t, json.Unmarshal(f.call(ctx, "GET", path+"/parameters", nil, 200).Body.Bytes(), &params))
+		require.Equal(t, []registerimport.ScopeColumn{{Column: "supplier_id", Value: "SUP"}}, params.Scope)
 	}
-	check := func(ctx context.Context, detailed bool) {
-		t.Helper()
-		status := f.call(ctx, "GET", importPath(uid), nil, 200)
-		list := f.call(ctx, "GET", listPath, nil, 200)
-		var view map[string]json.RawMessage
-		require.NoError(t, json.Unmarshal(status.Body.Bytes(), &view))
-		require.JSONEq(t, "["+status.Body.String()+"]", list.Body.String())
-		if detailed {
-			for _, key := range []string{"fileName", "fileSize", "mapping", "scope", "period", "dryRun", "errorCode", "errorMessage"} {
-				require.Contains(t, view, key)
-			}
-			require.JSONEq(t, `"private-supplier-name.csv"`, string(view["fileName"]))
-			require.JSONEq(t, `{"supplier_id":"SUP"}`, string(view["scope"]))
-			f.call(ctx, "GET", importPath(uid)+"/errors", nil, 200)
-			return
-		}
-		keys := make(map[string]bool, len(view))
-		for key := range view {
-			keys[key] = true
-		}
-		require.Equal(t, shared, keys)
-		f.call(ctx, "GET", importPath(uid)+"/errors", nil, 403)
+	require.JSONEq(t, "[]", f.call(f.other, "GET", loadPath+"/jobs", nil, 200).Body.String())
+	for _, detail := range []string{"", "/errors", "/parameters"} {
+		f.call(f.other, "GET", path+detail, nil, 404)
 	}
-	check(principal, false)
-	check(f.ctx, true)
-	check(f.admin, true)
 	var details []byte
 	require.NoError(t, f.tenants[0].Pool.QueryRow(f.ctx, `SELECT details FROM sys_event_log
-		WHERE event_type='register_import.finished' AND entity_id=$1`, uid).Scan(&details))
-	require.JSONEq(t, `{"register":"sub_offer","status":"failed"}`, string(details))
+		WHERE event_type='processing.finished' AND entity_id=$1`, uid).Scan(&details))
+	require.JSONEq(t, `{"processing":"load_register","command":"load","queue":"sub_offer","status":"failed","applied":0,"errors":1,"errorCode":"ROW_ERRORS"}`, string(details))
 }
 
 func TestRegisterImportCleanup(t *testing.T) {
 	f := newRegisterImportFixture(t)
-	data := offerCSV("SUP;one;1;CUR;2;да\n")
-	expired := f.upload("sub_offer", "expire.csv", data)
-	f.exec("UPDATE sys_operations SET last_activity_at=clock_timestamp()-interval '25 hours' WHERE id=$1", expired)
-	recent := f.upload("sub_offer", "recent.csv", data)
-	f.exec(`UPDATE sys_operations SET created_at=clock_timestamp()-interval '25 hours',
-		last_activity_at=clock_timestamp()-interval '1 hour' WHERE id=$1`, recent)
-	old := f.queuedOffer(1)
-	f.cancel(old, 204)
+	recent, old := f.queuedOffer(1), f.queuedOffer(2)
+	for _, uid := range []id.ID{recent, old} {
+		f.cancel(uid, 204)
+	}
+	f.exec("UPDATE sys_operations SET finished_at=clock_timestamp()-interval '89 days' WHERE id=$1", recent)
 	f.exec("UPDATE sys_operations SET finished_at=clock_timestamp()-interval '91 days' WHERE id=$1", old)
 	require.NoError(t, f.jobs.Cleanup(f.ctx))
-	require.Equal(t, registerimport.Expired, f.job(expired).Status)
-	require.Zero(t, f.chunks(expired))
-	require.Equal(t, registerimport.Uploading, f.job(recent).Status)
-	require.EqualValues(t, 1, f.chunks(recent))
-	f.call(f.ctx, "GET", importPath(old), nil, 404)
+	f.call(f.ctx, "GET", jobPath("load", recent), nil, 200)
+	f.call(f.ctx, "GET", jobPath("load", old), nil, 404)
 }
 
 func TestRegisterImportTenants(t *testing.T) {
 	f := newRegisterImportFixture(t)
 	uid := f.queuedOffer(5)
 	other := f.tenants[1].Context(*appctx.GetUser(f.ctx))
-	f.call(other, "GET", importPath(uid), nil, 404)
-	response := f.call(other, "GET", registerPath("sub_offer")+"/imports", nil, 200)
+	f.call(other, "GET", jobPath("load", uid), nil, 404)
+	response := f.call(other, "GET", loadPath+"/jobs", nil, 200)
 	require.JSONEq(t, "[]", response.Body.String())
 	worked, err := f.worker.RunOne(other)
 	require.NoError(t, err)
 	require.False(t, worked)
-	require.Equal(t, registerimport.Queued, f.job(uid).Status)
-	f.run(uid, registerimport.Completed)
+	require.Equal(t, operation.Queued, f.job(uid).Status)
+	f.run(uid, operation.Completed)
 	var rows int
 	require.NoError(t, f.tenants[1].Pool.QueryRow(other, "SELECT count(*) FROM reg_sub_offer").Scan(&rows))
 	require.Zero(t, rows)
@@ -147,20 +120,18 @@ func TestRegisterImportErrorPrivacy(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			uid := f.queuedOffer(29)
-			f.worker.Stage = func(context.Context, registerimport.Plan) (registerimport.Stage, error) {
+			f.worker.loader.Stage = func(context.Context, registerimport.Plan) (registerimport.Stage, error) {
 				return nil, tt.give
 			}
-			f.run(uid, registerimport.Failed)
+			f.run(uid, operation.Failed)
 			wantCode, wantMessage := tt.wantCode, tt.wantMessage
 			if wantCode == "" {
-				wantCode, wantMessage = apperror.CodeInternal, "Не удалось выполнить загрузку"
+				wantCode, wantMessage = apperror.CodeInternal, "Не удалось выполнить операцию"
 			}
 			view := f.status(uid)
-			require.NotNil(t, view.ErrorCode)
-			require.NotNil(t, view.ErrorMessage)
-			require.Equal(t, wantCode, *view.ErrorCode)
-			require.Equal(t, wantMessage, *view.ErrorMessage)
-			journal := f.call(f.ctx, "GET", registerPath("sub_offer")+"/imports?limit=1", nil, 200)
+			require.Equal(t, wantCode, view.ErrorCode)
+			require.Equal(t, wantMessage, view.ErrorMessage)
+			journal := f.call(f.ctx, "GET", loadPath+"/jobs?limit=1", nil, 200)
 			require.NotContains(t, journal.Body.String(), detail)
 			require.Contains(t, journal.Body.String(), wantMessage)
 			require.Zero(t, f.offerCount())
@@ -177,8 +148,8 @@ func TestRegisterImportClaimContinuesAfterRecovery(t *testing.T) {
 	f.cancel(expired, 204)
 	f.expireLease(expired)
 	next := f.queuedOffer(29)
-	f.run(next, registerimport.Completed)
-	require.Equal(t, registerimport.Cancelled, f.job(expired).Status)
-	require.Zero(t, f.chunks(expired))
+	f.run(next, operation.Completed)
+	require.Equal(t, operation.Cancelled, f.job(expired).Status)
+	require.False(t, f.held(expired))
 	require.EqualValues(t, 29, f.offerAt("one").Price)
 }

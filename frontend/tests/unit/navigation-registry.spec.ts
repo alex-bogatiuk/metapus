@@ -18,7 +18,7 @@ test("a contribution extends groups, inserts groups and links at their anchors",
       },
       { section: "Новый раздел", icon: Star, groups: [{ label: "Г", items: [{ entityKey: "probe_section", fallback: "Р" }] }] },
     ],
-    systemLinks: [{ title: "Проба", url: "/probe", icon: Star, before: "/registers/imports" }],
+    systemLinks: [{ title: "Проба", url: "/probe", icon: Star, before: "/admin/maintenance" }],
     commands: [{ id: "nav:probe", label: "Проба", url: "/probe", keywords: "проба", section: "navigate" }],
   })
   const { sections, systemLinks } = getNavigation()
@@ -31,7 +31,7 @@ test("a contribution extends groups, inserts groups and links at their anchors",
   expect(catalogs.groups.find(g => g.label === "Интеграции")?.items.at(-1)?.entityKey).toBe("probe_last")
   expect(sections.at(-1)?.title).toBe("Новый раздел")
   const links = systemLinks.map(l => l.url)
-  expect(links.indexOf("/probe")).toBe(links.indexOf("/registers/imports") - 1)
+  expect(links.indexOf("/probe")).toBe(links.indexOf("/admin/maintenance") - 1)
   const command = getStaticNavItems().find(i => i.id === "nav:probe")
   expect(command?.icon).toBeDefined()
 })

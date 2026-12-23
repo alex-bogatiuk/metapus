@@ -7,8 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
-	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
@@ -35,49 +34,31 @@ func (f *registerImportFixture) notices() []importNotice {
 	return notices
 }
 
-func TestRegisterImportRegisters(t *testing.T) {
-	f := newRegisterImportFixture(t)
-	var registers []registerimport.Register
-	require.NoError(t, json.Unmarshal(f.call(f.ctx, "GET", "/registers/information", nil, 200).Body.Bytes(), &registers))
-	keys := make([]string, 0, len(registers))
-	for _, register := range registers {
-		keys = append(keys, register.Key)
-	}
-	// Sorted by label; sub_posted and sub_plain are not importable, sub_fk
-	// is importable for nobody here.
-	require.Equal(t, []string{"sub_index", "sub_offer", "sub_rate", "sub_tick"}, keys)
-	require.Equal(t, registerimport.Register{Key: "sub_offer", Label: "Регистр sub_offer", Periodicity: "none"}, registers[1])
-	require.Equal(t, "day", string(registers[2].Periodicity))
-
-	var none []registerimport.Register
-	withoutRights := f.tenants[0].Context(appctx.UserContext{UserID: id.New().String()})
-	require.NoError(t, json.Unmarshal(f.call(withoutRights, "GET", "/registers/information", nil, 200).Body.Bytes(), &none))
-	require.Empty(t, none)
-}
-
 func TestRegisterImportNotices(t *testing.T) {
 	f := newRegisterImportFixture(t)
-	link := func(uid id.ID) string { return "/registers/imports/" + uid.String() }
+	link := func(uid id.ID) string {
+		return loadPath + "?command=" + f.command(uid) + "&job=" + uid.String()
+	}
 
 	done := f.queuedOffer(12)
-	f.run(done, registerimport.Completed)
+	f.run(done, operation.Completed)
 
 	dry := offerMapping()
 	dry.DryRun = true
 	checked := f.queue("sub_offer", "dry.csv", offerCSV("SUP;one;5;CUR;2;да\nSUP;two;6;CUR;2;да\n"), dry)
-	f.run(checked, registerimport.Checked)
+	f.run(checked, operation.Completed)
 
 	bad := f.queue("sub_offer", "bad.csv", offerCSV("SUP;x;не число;CUR;2;да\nSUP;y;7;CUR;много;да\n"), offerMapping())
-	f.run(bad, registerimport.Failed)
+	f.run(bad, operation.Failed)
 
 	cancelled := f.queuedOffer(14)
 	f.cancel(cancelled, 204)
-	require.Equal(t, registerimport.Cancelled, f.job(cancelled).Status)
+	require.Equal(t, operation.Cancelled, f.job(cancelled).Status)
 
 	require.Equal(t, []importNotice{
-		{"Загрузка завершена", "«Регистр sub_offer», offers.csv: записано 1, удалено 0", "success", link(done)},
-		{"Проверка файла завершена", "«Регистр sub_offer», dry.csv: будет записано 2, удалено 0", "info", link(checked)},
-		{"Загрузка не выполнена", "«Регистр sub_offer», bad.csv: В файле есть ошибки, ошибок: 2", "error", link(bad)},
+		{"Обработка завершена", "«Загрузка регистров сведений» — Загрузить: «Регистр sub_offer», offers.csv: записано 1, удалено 0", "success", link(done)},
+		{"Обработка завершена", "«Загрузка регистров сведений» — Проверить: «Регистр sub_offer», dry.csv: будет записано 2, удалено 0", "success", link(checked)},
+		{"Обработка не выполнена", "«Загрузка регистров сведений» — Загрузить: «Регистр sub_offer», bad.csv: в файле есть ошибки, ошибок: 2", "error", link(bad)},
 	}, f.notices())
 }
 

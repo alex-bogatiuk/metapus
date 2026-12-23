@@ -23,7 +23,7 @@ func TestProcessingWorkerSelection(t *testing.T) {
 				}},
 			}})
 	})
-	for jobs, want := range map[Jobs][]string{JobsPlatform: {"register-import"}, JobsConfiguration: {"processing.change_catalog.run", "processing.stock.apply"}, JobsAll: {"register-import", "processing.change_catalog.run", "processing.stock.apply"}} {
+	for jobs, want := range map[Jobs][]string{JobsPlatform: nil, JobsConfiguration: {"processing.change_catalog.run", "processing.stock.apply"}, JobsAll: {"processing.change_catalog.run", "processing.stock.apply"}} {
 		w := MultiTenantWorker{Jobs: jobs, factories: factories}
 		var got []string
 		for _, c := range w.tenantComponents(nil, configuration.TenantWorker{}) {

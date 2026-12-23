@@ -5,7 +5,10 @@ import Link from "next/link"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { MassEditOutcomes } from "@/components/shared/mass-edit-form"
+import { RegisterLoadOutcome } from "@/components/shared/register-load-form"
+import { formatBytes } from "@/lib/file-upload"
 import { MASS_EDIT_KEY } from "@/lib/mass-edit"
+import { REGISTER_LOAD_KEY } from "@/lib/register-load"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
 import { processingOutcome, type ProcessingOutcomeProps } from "@/lib/processing-forms"
 import { isActiveJob, jobStatusLabel } from "@/lib/processing-jobs"
@@ -34,7 +37,7 @@ function JobErrors({ meta, command, id, count }: Pick<JobProps, "meta" | "comman
 
 export function JobPanel(props: JobProps) {
     const { meta, command, id, disabled, execute } = props
-    const Outcome = processingOutcome(meta.key)
+    const Outcome = processingOutcome(meta.key) ?? (meta.key === REGISTER_LOAD_KEY ? RegisterLoadOutcome : undefined)
     const [cancelling, setCancelling] = useState(false)
     const [errorText, setErrorText] = useState("")
     const { data, error, mutate } = useSWR(["processing-job", meta.key, command.key, id],
@@ -60,7 +63,10 @@ export function JobPanel(props: JobProps) {
             <h2 className="font-medium" role="status">{command.label} — {jobStatusLabel(status)}</h2>
             {/* A phase the processing names itself; the queue's own ones are the status above. */}
             {isActiveJob(status) && progress.phase && jobStatusLabel(progress.phase) === progress.phase && <p>{progress.phase}</p>}
-            {progress.bytesRead > 0 && <p className="text-sm">Прочитано байт {progress.bytesRead}</p>}
+            {data.fileName && <p className="text-sm">Файл {data.fileName}{data.fileSize ? `, ${formatBytes(data.fileSize)}` : ""}</p>}
+            {isActiveJob(status) && progress.bytesRead > 0 && <p className="text-sm tabular-nums">
+                Прочитано {formatBytes(progress.bytesRead)}{data.fileSize ? ` из ${formatBytes(data.fileSize)}` : ""}
+            </p>}
             <p className="text-sm">Строк обработано {progress.rows} · Применено {progress.applied} · Ошибок {progress.errorCount}</p>
             {command.mode === "batched" && isActiveJob(status) && <p>При отмене уже применённые изменения сохранятся.</p>}
             {data.errorMessage && <p role="alert" className="text-destructive">{data.errorMessage}</p>}

@@ -12,8 +12,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
 )
 
 func pausedImportTicks() (<-chan time.Time, <-chan time.Time, func()) {
@@ -22,7 +24,7 @@ func pausedImportTicks() (<-chan time.Time, <-chan time.Time, func()) {
 
 type importTicks struct{ publish, renew chan time.Time }
 
-func controlImportTicks(worker *registerimport.Worker) importTicks {
+func controlImportTicks(worker *importWorker) importTicks {
 	ticks := importTicks{publish: make(chan time.Time, 1), renew: make(chan time.Time, 1)}
 	worker.MonitorTicks = func() (<-chan time.Time, <-chan time.Time, func()) {
 		return ticks.publish, ticks.renew, func() {}
@@ -31,20 +33,20 @@ func controlImportTicks(worker *registerimport.Worker) importTicks {
 }
 
 type importAttemptProbe struct {
-	registerimport.Attempts
+	operation.Attempts[json.RawMessage, processing.Result]
 	finish  func(importFinish)
-	publish func(context.Context, registerimport.Job, registerimport.Progress) (bool, error)
-	renew   func(context.Context, registerimport.Job) (registerimport.Status, error)
+	publish func(context.Context, importJob, operation.Progress) (bool, error)
+	renew   func(context.Context, importJob) (operation.Status, error)
 }
 
 type importFinish struct {
 	token   id.ID
-	outcome registerimport.Status
+	outcome operation.Status
 	updated bool
 	err     error
 }
 
-func (p importAttemptProbe) Finish(ctx context.Context, job registerimport.Job, outcome registerimport.Outcome) (bool, error) {
+func (p importAttemptProbe) Finish(ctx context.Context, job importJob, outcome operation.Outcome[processing.Result]) (bool, error) {
 	updated, err := p.Attempts.Finish(ctx, job, outcome)
 	if p.finish != nil {
 		p.finish(importFinish{token: job.Token, outcome: outcome.Status, updated: updated, err: err})
@@ -52,21 +54,21 @@ func (p importAttemptProbe) Finish(ctx context.Context, job registerimport.Job, 
 	return updated, err
 }
 
-func (p importAttemptProbe) Publish(ctx context.Context, job registerimport.Job, progress registerimport.Progress) (bool, error) {
+func (p importAttemptProbe) Publish(ctx context.Context, job importJob, progress operation.Progress) (bool, error) {
 	if p.publish != nil {
 		return p.publish(ctx, job, progress)
 	}
 	return p.Attempts.Publish(ctx, job, progress)
 }
 
-func (p importAttemptProbe) Renew(ctx context.Context, job registerimport.Job) (registerimport.Status, error) {
+func (p importAttemptProbe) Renew(ctx context.Context, job importJob) (operation.Status, error) {
 	if p.renew != nil {
 		return p.renew(ctx, job)
 	}
 	return p.Attempts.Renew(ctx, job)
 }
 
-func observeImportFinishes(worker *registerimport.Worker) <-chan importFinish {
+func observeImportFinishes(worker *importWorker) <-chan importFinish {
 	observed := make(chan importFinish, 4)
 	worker.Attempts = importAttemptProbe{Attempts: worker.Attempts, finish: func(f importFinish) { observed <- f }}
 	return observed
@@ -83,22 +85,22 @@ func TestRegisterImportMonitor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newRegisterImportFixture(t)
 			uid := f.queuedOffer(29)
-			ticks := controlImportTicks(&f.worker)
-			barrier := f.barrier(&f.worker, registerimport.BeforeApply)
+			ticks := controlImportTicks(f.worker)
+			barrier := f.barrier(f.worker, beforeApply)
 			temporary := errors.New("fixture transient database error")
 			published := make(chan error, 1)
 			renewals := make(chan error, 2)
 			var failPublish, failRenew atomic.Bool
 			f.worker.Attempts = importAttemptProbe{
-				Attempts: f.jobs,
-				publish: func(ctx context.Context, job registerimport.Job, p registerimport.Progress) (bool, error) {
+				Attempts: f.worker.Attempts,
+				publish: func(ctx context.Context, job importJob, p operation.Progress) (bool, error) {
 					if failPublish.Swap(false) {
 						published <- temporary
 						return false, temporary
 					}
 					return f.jobs.Publish(ctx, job, p)
 				},
-				renew: func(ctx context.Context, job registerimport.Job) (registerimport.Status, error) {
+				renew: func(ctx context.Context, job importJob) (operation.Status, error) {
 					if failRenew.Swap(false) {
 						renewals <- temporary
 						return "", temporary
@@ -120,8 +122,8 @@ func TestRegisterImportMonitor(t *testing.T) {
 				ticks.renew <- time.Now()
 				require.NoError(t, receiveImport(t, renewals))
 				require.NoError(t, receiveImport(t, finished))
-				require.Equal(t, registerimport.Cancelled, f.job(uid).Status)
-				require.Zero(t, f.chunks(uid))
+				require.Equal(t, operation.Cancelled, f.job(uid).Status)
+				require.False(t, f.held(uid))
 				require.Zero(t, f.offerCount())
 				return
 			}
@@ -135,8 +137,8 @@ func TestRegisterImportMonitor(t *testing.T) {
 			barrier.open()
 			require.NoError(t, receiveImport(t, finished))
 			job := f.job(uid)
-			require.Equal(t, registerimport.Completed, job.Status)
-			require.Equal(t, 1, job.Run)
+			require.Equal(t, operation.Completed, job.Status)
+			require.EqualValues(t, 1, f.attempts(uid))
 			require.Zero(t, job.Failures)
 			require.EqualValues(t, 29, f.offerAt("one").Price)
 		})
@@ -179,8 +181,8 @@ func (c *manualAttemptClock) fire() {
 func TestRegisterImportLeaseOutage(t *testing.T) {
 	f := newRegisterImportFixture(t)
 	uid := f.queuedOffer(41)
-	workerB := f.worker
-	ticks := controlImportTicks(&f.worker)
+	workerB := f.newWorker()
+	ticks := controlImportTicks(f.worker)
 	clock := &manualAttemptClock{now: time.Now(), armed: make(chan time.Duration, 4)}
 	f.worker.AttemptClock = clock
 	outage := errors.New("fixture database outage")
@@ -188,21 +190,21 @@ func TestRegisterImportLeaseOutage(t *testing.T) {
 	renewed := make(chan struct{}, 1)
 	finishes := make(chan importFinish, 4)
 	f.worker.Attempts = importAttemptProbe{
-		Attempts: f.jobs,
-		publish: func(context.Context, registerimport.Job, registerimport.Progress) (bool, error) {
+		Attempts: f.worker.Attempts,
+		publish: func(context.Context, importJob, operation.Progress) (bool, error) {
 			publishes.Add(1)
 			return false, outage
 		},
-		renew: func(context.Context, registerimport.Job) (registerimport.Status, error) {
+		renew: func(context.Context, importJob) (operation.Status, error) {
 			renewals.Add(1)
 			renewed <- struct{}{}
 			return "", outage
 		},
 		finish: func(finish importFinish) { finishes <- finish },
 	}
-	barrier := f.barrier(&f.worker, registerimport.BeforeFinish)
+	barrier := f.barrier(f.worker, beforeFinish)
 	finished := runImportAsync(f.ctx, f.worker)
-	require.Equal(t, registerimport.LeaseDuration, receiveImport(t, clock.armed))
+	require.Equal(t, operation.LeaseDuration, receiveImport(t, clock.armed))
 	first := receiveImport(t, barrier.at)
 	require.Equal(t, uid, first.ID)
 	require.Positive(t, f.scalar(`SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND granted
@@ -212,7 +214,7 @@ func TestRegisterImportLeaseOutage(t *testing.T) {
 	receiveImport(t, renewed)
 	ticks.publish <- time.Now() // retries the renewal, then publishes
 	receiveImport(t, renewed)
-	require.Positive(t, publishes.Load())
+	require.Eventually(t, func() bool { return publishes.Load() > 0 }, 5*time.Second, time.Millisecond)
 	clock.fire()
 
 	require.NoError(t, receiveImport(t, finished))
@@ -223,16 +225,16 @@ func TestRegisterImportLeaseOutage(t *testing.T) {
 		AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`))
 	require.NoError(t, f.offer.Set(f.ctx, f.offerRecord("other", 5)))
 	job := f.job(uid)
-	require.Equal(t, registerimport.Running, job.Status)
+	require.Equal(t, operation.Running, job.Status)
 	require.Equal(t, first.Token, job.Token)
-	require.Equal(t, 1, job.Run)
+	require.EqualValues(t, 1, f.attempts(uid))
 	require.Zero(t, job.Failures)
 
 	f.expireLease(uid)
 	require.NoError(t, receiveImport(t, runImportAsync(f.ctx, workerB)))
 	job = f.job(uid)
-	require.Equal(t, registerimport.Completed, job.Status)
-	require.Equal(t, 2, job.Run)
+	require.Equal(t, operation.Completed, job.Status)
+	require.EqualValues(t, 2, f.attempts(uid))
 	require.Equal(t, 1, job.Failures)
 	require.EqualValues(t, 41, f.offerAt("one").Price)
 	require.EqualValues(t, 5, f.offerAt("other").Price)

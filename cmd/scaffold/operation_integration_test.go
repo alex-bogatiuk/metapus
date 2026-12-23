@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"io"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,14 +21,18 @@ import (
 
 func TestRegisterImportIdempotentStart(t *testing.T) {
 	f := newRegisterImportFixture(t)
-	uid := f.queuedOffer(10)
-	require.NoError(t, f.service.Start(f.ctx, uid, offerMapping()))
+	file := f.upload("offers.csv", offerCSV("SUP;one;10;CUR;2;да\n"))
+	start := func(ctx context.Context, options loadOptions, want int) *httptest.ResponseRecorder {
+		return f.submit(ctx, "start", "sub_offer", file, options, want)
+	}
+	uid := f.jobID(start(f.ctx, offerMapping(), 202))
+	require.Equal(t, uid, f.jobID(start(f.ctx, offerMapping(), 202)))
 	changed := offerMapping()
-	changed.DryRun = true
-	require.Equal(t, 409, apperror.GetHTTPStatus(f.service.Start(f.ctx, uid, changed)))
-	require.Error(t, f.service.Start(f.other, uid, offerMapping()))
-	f.run(uid, "completed")
-	require.NoError(t, f.service.Start(f.ctx, uid, offerMapping()))
+	delete(changed.Mapping, "Признак")
+	start(f.ctx, changed, 409)
+	start(f.other, offerMapping(), 404)
+	f.run(uid, operation.Completed)
+	require.Equal(t, uid, f.jobID(start(f.ctx, offerMapping(), 202)))
 	worked, err := f.worker.RunOne(f.ctx)
 	require.NoError(t, err)
 	require.False(t, worked)

@@ -8,37 +8,34 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/tempfile_repo"
 )
 
-// Sheet is a spreadsheet (XLSX, CSV) read row by row: Header is its first
-// filled row, Next answers io.EOF after the last one. Every row has as many
-// cells as the header, trimmed. Close it when done.
-type Sheet = registerimport.File
+// Names of the spreadsheet types for the code that reads one.
+type (
+	Sheet       = tempfile.Sheet
+	SheetSample = tempfile.SheetSample
+)
 
-// SheetSample is the header of a spreadsheet with its first rows.
-type SheetSample struct {
-	Name    string
-	Headers []string
-	Rows    [][]string
-}
+// MaxWorkbookSize is the largest XLSX file; a CSV may take tempfile.MaxSize.
+const MaxWorkbookSize = 100 << 20
 
 // OpenTemporary reads a temporary file of the current user as a spreadsheet,
-// inside a transaction of the caller. In a background run the platform checks
-// the checksum of the file before it commits.
-func OpenTemporary(ctx context.Context, uid id.ID) (tempfile.File, Sheet, error) {
+// inside a transaction of the caller. source is the same file from its
+// beginning: the Run.File of a background command, whose reading the platform
+// counts and whose checksum it verifies before the run commits. The first pass
+// over the file takes source to its end, the second one parses the rows.
+func OpenTemporary(ctx context.Context, uid id.ID, source io.Reader) (tempfile.File, Sheet, error) {
 	store := tempfile_repo.Store{}
 	file, err := findSheet(ctx, store, uid)
 	if err != nil {
 		return file, nil, err
 	}
 	open := func() (io.Reader, error) { return tempfile.Reader(ctx, store, file), nil }
-	source, _ := open()
-	sheet, err := OpenRegisterFile(ctx, file.Name, source, open)
+	sheet, err := openSheet(ctx, file.Name, source, open)
 	return file, sheet, err
 }
 
@@ -50,7 +47,7 @@ func SampleTemporary(ctx context.Context, uid id.ID, limit int) (SheetSample, er
 	if err != nil {
 		return SheetSample{}, err
 	}
-	sheet, err := OpenRegisterPreview(ctx, file.Name, tempfile.Reader(ctx, store, file))
+	sheet, err := openPreview(file.Name, tempfile.Reader(ctx, store, file))
 	if err != nil {
 		return SheetSample{}, err
 	}
@@ -83,7 +80,7 @@ func findSheet(ctx context.Context, store tempfile_repo.Store, uid id.ID) (tempf
 	}
 	switch strings.ToLower(filepath.Ext(file.Name)) {
 	case ".xlsx":
-		if file.Size > registerimport.MaxWorkbookSize {
+		if file.Size > MaxWorkbookSize {
 			return file, apperror.NewValidation("Файл XLSX больше 100 МБ: сохраните его в CSV")
 		}
 	case ".csv", ".txt":

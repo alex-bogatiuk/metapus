@@ -4,11 +4,15 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 )
 
 func processingContracts() []Contract {
 	return []Contract{
 		Request[json.RawMessage]("ProcessingParametersRequest"),
+		Request[dto.CreateFileRequest]("CreateFileRequest"),
+		Request[dto.PutFileChunkRequest]("PutFileChunkRequest"),
+		Response[dto.FileUploadResponse]("FileUploadResponse"),
 		Response[[]processing.Summary]("ProcessingListResponse"),
 		Response[processing.Metadata]("ProcessingMetadataResponse"),
 		Response[[]processing.Metadata]("ProcessingTreeResponse"),

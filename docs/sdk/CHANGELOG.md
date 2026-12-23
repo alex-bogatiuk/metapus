@@ -16,8 +16,13 @@
 - **Несовместимо:** контекст без `security.DataScope` не открывает записей: `CatalogService`, `BaseDocumentService` и сервис чтения возвращают `FORBIDDEN`, раньше были видны все. `security.NewDataScopeFromContext` удалён. HTTP, воркер и `postgres.ConnectTenant` задают права сами, [остальной код](../systems/auth-security.md#rls-row-level-security) — через `security.WithDataScope` или новый `security.WithSystemScope`.
 - `security.DataScope` открыт как тип: конфигурация ограничивает записи маршрутов со своей политикой.
 - **Несовместимо:** у `metadata.EntityActionDef` нет `RequiresSystemAdmin` и `Confirmation`, у `EntityActionUI` — `ToolbarMenu`: ни одно действие их не задавало. Кто может выполнить действие, решает `Permission`.
+- **Несовместимо:** `importing.OpenTemporary` принимает источник третьим аргументом. Фоновая команда передаёт `run.File`.
+- **Несовместимо:** [загрузка регистров сведений из файла](../systems/data-import.md#регистры-сведений-из-файла) стала обработкой `load_register`. Маршруты `/register-imports` и `/registers/information` и страница `/registers/imports` удалены. Кроме `register:<key>:import` пользователю нужно право `processing:load_register:run`: добавьте его ролям, которые загружают регистры.
+- Итог и журнал фонового запуска обработки называют файл: `fileName` и `fileSize`.
+- Событие `processing.finished` содержит ключ очереди `queue`.
+- `operation.RowErrors` принимает общее число ошибок `Count` и свой текст `Message`, `operation.State` — имя и размер файла.
 - Типы полей регистров накопления и сведений стали общими: `accumulation.FieldType` и `information.FieldType` — один тип. Вместо `FieldType.SQLType` — `Field.PhysicalColumns`.
-- Колонки убраны из миграций `00003` и `00004`, поэтому базы разработчиков нужно пересоздать.
+- Изменены миграции `00003`, `00004` и `00011`, поэтому базы разработчиков нужно пересоздать.
 - Все конфигурации объявляют SDK 14.0.0.
 
 ## 13.2.0 — 2026-12-23

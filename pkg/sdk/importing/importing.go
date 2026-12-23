@@ -5,6 +5,7 @@ package importing
 
 import (
 	"context"
+	"io"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
@@ -19,9 +20,10 @@ type (
 )
 
 // OpenTemporary reads a temporary file of the current user, inside a
-// transaction; close the sheet when done.
-func OpenTemporary(ctx context.Context, uid id.ID) (tempfile.File, Sheet, error) {
-	return core.OpenTemporary(ctx, uid)
+// transaction; close the sheet when done. source is the Run.File of the
+// background command that reads it.
+func OpenTemporary(ctx context.Context, uid id.ID, source io.Reader) (tempfile.File, Sheet, error) {
+	return core.OpenTemporary(ctx, uid, source)
 }
 
 // SampleTemporary reads the header and up to limit first rows for a preview.

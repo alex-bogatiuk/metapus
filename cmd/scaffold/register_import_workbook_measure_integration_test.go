@@ -14,9 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
 )
 
@@ -94,7 +94,7 @@ func uploadMeasuredWorkbook(t *testing.T, f *registerImportFixture) (id.ID, int,
 	for _, part := range []string{_firstSheetPart, "xl/sharedStrings.xml"} {
 		require.Greater(t, sizes[part], uint64(importing.MaxUnzipXMLBytes))
 	}
-	return f.upload("sub_offer", "memory.xlsx", data), len(data), sizes
+	return f.upload("memory.xlsx", data), len(data), sizes
 }
 
 // Run preview and worker in separate go test processes so the RSS peak
@@ -103,25 +103,24 @@ func TestMeasureRegisterImportWorkbookRSS(t *testing.T) {
 	for _, name := range []string{"preview", "worker"} {
 		t.Run(name, func(t *testing.T) {
 			f := newRegisterImportFixture(t)
-			uid, size, sizes := uploadMeasuredWorkbook(t, f)
+			file, size, sizes := uploadMeasuredWorkbook(t, f)
+			var uid id.ID
 			if name == "worker" {
-				f.call(f.ctx, "POST", importPath(uid)+"/start", offerMapping(), 202)
+				uid = f.start("sub_offer", file, offerMapping())
 			}
 			runtime.GC()
 			before := importPeakRSS(t)
 			start := time.Now()
 			switch name {
 			case "preview":
-				response := f.call(f.ctx, "POST", importPath(uid)+"/preview", nil, 200)
-				var result registerimport.Preview
-				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+				result := previewData[registerimport.Sample](t, f.preview(f.ctx, "columns", registerimport.Params{Register: "sub_offer", File: file}, 200))
 				require.Len(t, result.Rows, 10)
 				for i, row := range result.Rows {
 					require.Equal(t, measuredWorkbookArticle(i), row[1])
 				}
 			case "worker":
-				job := f.run(uid, registerimport.Completed)
-				require.EqualValues(t, _measureWorkbookRows, job.Result.Written)
+				job := f.run(uid, operation.Completed)
+				require.EqualValues(t, _measureWorkbookRows, f.result(job).Written)
 			}
 			elapsed := time.Since(start)
 			peak := importPeakRSS(t)

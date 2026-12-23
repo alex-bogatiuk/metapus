@@ -3,32 +3,32 @@ package registerimport
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
-func (s *Service) fields(schema *information.Schema) Fields {
-	fields := Fields{Periodicity: schema.Periodicity, Columns: make([]Field, 0, len(schema.Columns()))}
+func (l *Loader) fields(schema *information.Schema) []Field {
+	fields := make([]Field, 0, len(schema.Columns()))
 	if schema.Periodic() {
-		fields.Columns = append(fields.Columns, Field{Column: "period", Label: "Период", Type: "period", Required: true})
+		fields = append(fields, Field{Column: "period", Label: "Период", Type: "period", Required: true})
 	}
 	for i, field := range slices.Concat(schema.Dimensions, schema.Resources) {
 		dimension := i < len(schema.Dimensions)
 		var table string
 		if field.Type == registers.FieldRef {
-			if catalog, ok := s.catalog(field.Ref); ok {
+			if catalog, ok := l.Catalog(field.Ref); ok {
 				table = catalog
 			}
 		}
-		fields.Columns = append(fields.Columns, Field{
+		fields = append(fields, Field{
 			Column: field.Column, Label: field.Label, Type: field.Type, Dimension: dimension,
 			Required: dimension || field.Type == registers.FieldRef, RefKey: field.Ref, RefTable: table, Currency: field.Currency,
 		})
@@ -36,61 +36,56 @@ func (s *Service) fields(schema *information.Schema) Fields {
 	return fields
 }
 
-func suggest(headers []string, fields []Field) map[string]string {
-	mapping := make(map[string]string)
-	used := make(map[string]bool)
-	for _, header := range headers {
-		for _, field := range fields {
-			if strings.EqualFold(field.Column, header) && !used[field.Column] {
-				mapping[header] = field.Column
-				used[field.Column] = true
-				break
+// suggest finds the fields named by the headers: by column, then by label.
+func suggest(headers []string, fields []Field) []FileColumn {
+	columns := make([]FileColumn, 0, len(headers))
+	for _, name := range []func(Field) string{
+		func(f Field) string { return f.Column },
+		func(f Field) string { return f.Label },
+	} {
+		for _, header := range headers {
+			for _, field := range fields {
+				if strings.EqualFold(name(field), header) &&
+					!slices.ContainsFunc(columns, func(c FileColumn) bool { return c.Header == header || c.Column == field.Column }) {
+					columns = append(columns, FileColumn{Header: header, Column: field.Column})
+				}
 			}
 		}
 	}
-	for _, header := range headers {
-		if _, ok := mapping[header]; ok {
-			continue
-		}
-		for _, field := range fields {
-			if strings.EqualFold(field.Label, header) && !used[field.Column] {
-				mapping[header] = field.Column
-				used[field.Column] = true
-				break
-			}
-		}
-	}
-	return mapping
+	return columns
 }
 
-func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
-	schema, err := s.schema(ctx, job.Key)
+// plan checks the parameters against the register and the user's rights.
+func (l *Loader) plan(ctx context.Context, p Params) (Plan, error) {
+	schema, err := l.schema(ctx, p.Register)
 	if err != nil {
 		return Plan{}, err
 	}
-	opt := job.Options
-	plan := Plan{Schema: schema, Fields: s.fields(schema).Columns, Mode: opt.Mode, Scope: opt.Scope, Mapping: opt.Mapping}
-	if opt.Mapping == nil || (opt.Mode != Replace && opt.Mode != Upsert) {
-		return Plan{}, invalid("Нужны сопоставление колонок и режим загрузки")
+	plan := Plan{Schema: schema, Fields: l.fields(schema), Mode: p.Mode,
+		Scope: make(map[string]string, len(p.Scope)), Mapping: make(map[string]string, len(p.Columns))}
+	if p.Mode != Replace && p.Mode != Upsert {
+		return Plan{}, invalid("Выберите режим загрузки")
 	}
-	if opt.Mode == Replace {
+	if p.Mode == Replace {
 		if len(schema.Dimensions) == 0 {
 			return Plan{}, invalid("Замещение требует регистра с измерениями")
 		}
-		if len(opt.Scope) == 0 {
+		if len(p.Scope) == 0 {
 			return Plan{}, invalid("Укажите измерения области замещения")
 		}
 	}
-	if opt.Mode == Upsert && len(opt.Scope) > 0 {
-		return Plan{}, invalid("Область замещения допустима только для replace")
+	if p.Mode == Upsert && len(p.Scope) > 0 {
+		return Plan{}, invalid("Область указывают только для замещения")
 	}
-	for col, value := range opt.Scope {
-		if !schema.IsDimension(col) || strings.TrimSpace(value) == "" || strings.ContainsRune(value, 0) {
+	for _, scope := range p.Scope {
+		if _, repeated := plan.Scope[scope.Column]; repeated || !schema.IsDimension(scope.Column) ||
+			strings.TrimSpace(scope.Value) == "" || strings.ContainsRune(scope.Value, 0) {
 			return Plan{}, invalid("Область замещения должна содержать значения измерений")
 		}
+		plan.Scope[scope.Column] = scope.Value
 	}
 	for _, field := range schema.Dimensions {
-		text, ok := opt.Scope[field.Column]
+		text, ok := plan.Scope[field.Column]
 		if field.Type != registers.FieldDate || !ok {
 			continue
 		}
@@ -99,41 +94,42 @@ func (s *Service) plan(ctx context.Context, job Job) (Plan, error) {
 			return Plan{}, invalid("Недопустимая дата в области замещения")
 		}
 		// The stage writes the scope as it is, so a day goes there in ISO.
-		plan.Scope = maps.Clone(plan.Scope)
 		plan.Scope[field.Column] = day.Format(time.DateOnly)
 	}
 	if schema.Periodic() {
-		if plan.Location, err = s.jobs.Location(ctx); err != nil {
+		if plan.Location, err = l.Location(ctx); err != nil {
 			return Plan{}, err
 		}
 	}
-	if opt.Period != "" {
-		plan.Period, err = parsePeriod(schema, opt.Period, plan.Location)
+	if p.Period != "" {
+		plan.Period, err = parsePeriod(schema, p.Period, plan.Location)
 		if err != nil {
 			return Plan{}, invalid("Недопустимый период загрузки")
 		}
 	}
-	if schema.Periodic() && opt.Mode == Replace && plan.Period.IsZero() {
+	if schema.Periodic() && p.Mode == Replace && plan.Period.IsZero() {
 		return Plan{}, invalid("Для замещения нужен период")
 	}
 	known := make(map[string]bool, len(plan.Fields))
-	mapped := make(map[string]bool, len(opt.Mapping))
+	mapped := make(map[string]bool, len(p.Columns))
 	for _, field := range plan.Fields {
 		known[field.Column] = true
 		if field.Type == registers.FieldRef && field.RefTable == "" {
 			return Plan{}, invalid("Ссылка регистра должна вести на справочник")
 		}
 	}
-	for header, col := range opt.Mapping {
-		if strings.TrimSpace(header) == "" || !known[col] || mapped[col] {
+	for _, column := range p.Columns {
+		if _, repeated := plan.Mapping[column.Header]; repeated || strings.TrimSpace(column.Header) == "" ||
+			!known[column.Column] || mapped[column.Column] {
 			return Plan{}, invalid("Недопустимое сопоставление колонок")
 		}
-		mapped[col] = true
+		plan.Mapping[column.Header] = column.Column
+		mapped[column.Column] = true
 	}
 	for _, field := range plan.Fields {
 		hasFixedPeriod := field.Column == "period" && !plan.Period.IsZero()
-		if field.Required && !mapped[field.Column] && opt.Scope[field.Column] == "" && !hasFixedPeriod {
-			return Plan{}, invalid("Не сопоставлена обязательная колонка " + field.Column)
+		if field.Required && !mapped[field.Column] && plan.Scope[field.Column] == "" && !hasFixedPeriod {
+			return Plan{}, invalid("Не сопоставлена обязательная колонка «" + field.Label + "»")
 		}
 	}
 	return plan, nil
@@ -175,9 +171,9 @@ func (p Plan) positions(header []string) ([]int, error) {
 	return positions, nil
 }
 
-func (p Plan) parseRow(line int, cells []string, positions []int) (Row, []RowError) {
+func (p Plan) parseRow(line int, cells []string, positions []int) (Row, []operation.RowError) {
 	row := Row{Line: line, Values: make([]any, len(p.Fields))}
-	var rowErrors []RowError
+	var rowErrors []operation.RowError
 	for i, field := range p.Fields {
 		text := ""
 		if pos := positions[i]; pos >= 0 {
@@ -196,7 +192,7 @@ func (p Plan) parseRow(line int, cells []string, positions []int) (Row, []RowErr
 			}
 		}
 		if message != "" {
-			rowErrors = append(rowErrors, RowError{Line: line, Column: field.Column, Code: apperror.CodeValidation, Message: message})
+			rowErrors = append(rowErrors, operation.RowError{Line: line, Column: field.Column, Code: apperror.CodeValidation, Message: message})
 			continue
 		}
 		row.Values[i] = value

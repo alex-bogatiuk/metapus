@@ -1,14 +1,16 @@
 /**
  * Sending a file to the server in parts with their checksums, for every
- * screen that hands a file to a background job: the loading of a register and
- * the file parameter of a processing.
+ * screen that hands a file to a background job, and what the browser checks
+ * before that. The server checks the same and more; these checks only spare
+ * the user a long upload.
  */
 
 import { ApiError } from "@/lib/api/core"
 import { Sha256, sha256Hex } from "@/lib/api/sha256"
-import { chunkRange } from "@/lib/register-import"
 import type { CreateFileRequest, FileUploadResponse, PutFileChunkRequest } from "@/types/generated/http-contracts"
 
+export const MAX_FILE_SIZE = 1 << 30
+export const MAX_WORKBOOK_SIZE = 100 << 20
 const HASH_PART = 8 << 20
 const FAILED = "Не удалось передать файл"
 
@@ -22,6 +24,28 @@ export interface Transfer {
     label: string
     done: number
     total: number
+}
+
+/** Why the file cannot be loaded, or undefined when it can be sent. */
+export function fileProblem(name: string, size: number): string | undefined {
+    const extension = name.slice(name.lastIndexOf(".")).toLowerCase()
+    if (![".xlsx", ".csv", ".txt"].includes(extension)) return "Загрузить можно файл XLSX или CSV"
+    if (size <= 0) return "Файл пустой"
+    if (extension === ".xlsx" && size > MAX_WORKBOOK_SIZE) return "Файл XLSX больше 100 МБ: сохраните его в CSV"
+    if (size > MAX_FILE_SIZE) return "Файл больше 1 ГБ"
+    return undefined
+}
+
+/** The bytes of the file's n-th chunk. */
+export function chunkRange(size: number, chunkSize: number, n: number): [number, number] {
+    return [n * chunkSize, Math.min(size, (n + 1) * chunkSize)]
+}
+
+export function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} Б`
+    if (bytes < 1 << 20) return `${(bytes / 1024).toFixed(1)} КБ`
+    if (bytes < 1 << 30) return `${(bytes / (1 << 20)).toFixed(1)} МБ`
+    return `${(bytes / (1 << 30)).toFixed(2)} ГБ`
 }
 
 /** The blob's content in base64, as the chunk routes take it. */

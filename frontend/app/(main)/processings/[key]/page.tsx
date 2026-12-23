@@ -8,12 +8,14 @@ import { Button } from "@/components/ui/button"
 import { fieldToInput } from "@/components/shared/auto-form"
 import { FileInput } from "@/components/shared/file-input"
 import { MassEditForm } from "@/components/shared/mass-edit-form"
+import { RegisterLoadForm } from "@/components/shared/register-load-form"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { useTabState } from "@/hooks/useTabState"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
 import { processingForm, processingValuesKey, type ProcessingFormProps } from "@/lib/processing-forms"
 import { MASS_EDIT_KEY } from "@/lib/mass-edit"
+import { REGISTER_LOAD_KEY } from "@/lib/register-load"
 import { withFieldDefaults } from "@/lib/field-defaults"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
@@ -23,6 +25,9 @@ import { useTabsStore } from "@/stores/useTabsStore"
 import { JobList } from "./job-list"
 import { JobPanel } from "./job-panel"
 import { ResultPage } from "./result-page"
+
+/** The platform's own processings with a form of their own. */
+const platformForms = new Map([[MASS_EDIT_KEY, MassEditForm], [REGISTER_LOAD_KEY, RegisterLoadForm]])
 
 type Outcome = { error: string } | { preview: boolean; result: ProcessingResultResponse }
 
@@ -105,7 +110,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
     const [request, setRequest] = useTabState(requestKey, null)
     const pending = request !== null
     const output = outcome && "result" in outcome ? outcome : undefined
-    const Form = processingForm(meta.key) ?? (meta.key === MASS_EDIT_KEY ? MassEditForm : StandardForm)
+    const Form = processingForm(meta.key) ?? platformForms.get(meta.key) ?? StandardForm
     const execute = async (name: string, preview = false, input = values) => {
         if (pending || !meta.commands.some(c => c.key === name && (!preview || c.preview))) return
         const own = Symbol(name)

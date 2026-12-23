@@ -199,7 +199,7 @@ func read(ctx context.Context, run operation.Run[core.Params]) (*loading, error)
 
 // stage copies the lines of the file to the staging table.
 func (l *loading) stage(ctx context.Context, run operation.Run[core.Params], places int) error {
-	file, sheet, err := importing.OpenTemporary(ctx, l.params.File)
+	file, sheet, err := importing.OpenTemporary(ctx, l.params.File, run.File)
 	if err != nil {
 		return err
 	}

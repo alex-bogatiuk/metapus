@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	dbassets "github.com/alex-bogatiuk/metapus/db"
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
@@ -33,12 +35,9 @@ import (
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/security_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/operation_repo"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/testsupport"
 )
 
@@ -50,7 +49,104 @@ type importComponentRow struct {
 	Value    string     `db:"value" register:"resource"`
 }
 
-func TestRegisterImportComponent(t *testing.T) {
+const (
+	loadPath      = "/processings/load_register"
+	loadComponent = "processing.load_register.load"
+)
+
+// loadClient drives the processing over HTTP as its form does.
+type loadClient struct {
+	t      *testing.T
+	ctx    context.Context
+	router *gin.Engine
+}
+
+func newLoadClient(t *testing.T, ctx context.Context, factories *v1.FactoryRegistry) loadClient {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+		bound, err := factories.FieldOptions().Bind(c.Request.Context())
+		if err != nil {
+			_ = c.Error(err)
+			c.Abort()
+			return
+		}
+		c.Request = c.Request.WithContext(bound)
+	})
+	v1.RegisterProcessingRoutes(router.Group(""), factories, nil, nil)
+	return loadClient{t: t, ctx: ctx, router: router}
+}
+
+func (c loadClient) request(method, path string, body any) *httptest.ResponseRecorder {
+	c.t.Helper()
+	payload, err := json.Marshal(body)
+	require.NoError(c.t, err)
+	req := httptest.NewRequestWithContext(c.ctx, method, path, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", id.New().String())
+	response := httptest.NewRecorder()
+	c.router.ServeHTTP(response, req)
+	return response
+}
+
+func (c loadClient) upload(name string, data []byte) id.ID {
+	c.t.Helper()
+	hash := sha256.Sum256(data)
+	sha := hex.EncodeToString(hash[:])
+	response := c.request(http.MethodPost, loadPath+"/files", dto.CreateFileRequest{FileName: name, Size: int64(len(data)), SHA256: sha})
+	require.Equal(c.t, http.StatusCreated, response.Code, response.Body.String())
+	var upload dto.FileUploadResponse
+	require.NoError(c.t, json.Unmarshal(response.Body.Bytes(), &upload))
+	response = c.request(http.MethodPut, loadPath+"/files/"+upload.ID.String()+"/chunks/0",
+		dto.PutFileChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
+	require.Equal(c.t, http.StatusNoContent, response.Code, response.Body.String())
+	return upload.ID
+}
+
+func (c loadClient) start(params registerimport.Params) *httptest.ResponseRecorder {
+	c.t.Helper()
+	return c.request(http.MethodPost, loadPath+"/commands/load/run", params)
+}
+
+func (c loadClient) queue(params registerimport.Params) id.ID {
+	c.t.Helper()
+	response := c.start(params)
+	require.Equal(c.t, http.StatusAccepted, response.Code, response.Body.String())
+	var out processing.Response
+	require.NoError(c.t, json.Unmarshal(response.Body.Bytes(), &out))
+	return *out.JobID
+}
+
+func (c loadClient) job(uid id.ID) processing.Job {
+	c.t.Helper()
+	response := c.request(http.MethodGet, loadPath+"/commands/load/jobs/"+uid.String(), nil)
+	require.Equal(c.t, http.StatusOK, response.Code, response.Body.String())
+	var job processing.Job
+	require.NoError(c.t, json.Unmarshal(response.Body.Bytes(), &job))
+	return job
+}
+
+func (c loadClient) wait(uid id.ID, status operation.Status) processing.Job {
+	c.t.Helper()
+	require.Eventually(c.t, func() bool { return c.job(uid).Status == status }, 8*time.Second, 25*time.Millisecond)
+	return c.job(uid)
+}
+
+func loadWorker(t *testing.T, factories *v1.FactoryRegistry, policies *security.PolicyEngine) configuration.Component {
+	t.Helper()
+	worker := MultiTenantWorker{factories: factories}
+	components := worker.tenantComponents(policies, configuration.TenantWorker{})
+	names := make([]string, len(components))
+	for i, component := range components {
+		require.True(t, component.Supervised)
+		names[i] = component.Name
+	}
+	require.Equal(t, []string{"processing.change_catalog.run", "processing.load_register.check", loadComponent}, names)
+	return components[2]
+}
+
+func TestRegisterLoadComponent(t *testing.T) {
 	register := information.New[importComponentRow](information.Definition{
 		Key: "probe_component", Table: "reg_probe_component", Label: "Проверка загрузки",
 		Mode: information.Independent, Periodicity: information.NonPeriodic, Import: true,
@@ -73,12 +169,7 @@ func TestRegisterImportComponent(t *testing.T) {
 	policies, err := security.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
-	worker := MultiTenantWorker{factories: factories}
-	components := worker.tenantComponents(policies, configuration.TenantWorker{})
-	require.Len(t, components, 2, "and the platform's bulk change of catalogs")
-	component := components[0]
-	require.Equal(t, "register-import", component.Name)
-	require.True(t, component.Supervised)
+	component := loadWorker(t, factories, policies)
 
 	database := stdlib.OpenDBFromPool(db.Pool)
 	defer func() { _ = database.Close() }()
@@ -94,40 +185,18 @@ func TestRegisterImportComponent(t *testing.T) {
 	_, err = migrations.ApplyVersion(ctx, 11, true)
 	require.NoError(t, err)
 
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.Use(middleware.ErrorHandler())
-	v1.RegisterInformationImportRoutes(router.Group("/api/v1"), factories, v1.BuildReadRegistry(factories))
-	request := func(method, path string, body any) *httptest.ResponseRecorder {
-		t.Helper()
-		payload, err := json.Marshal(body)
-		require.NoError(t, err)
-		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		return response
-	}
+	client := newLoadClient(t, ctx, factories)
 	replaced := types.NewDate(2026, time.June, 1)
 	other := importComponentRow{Currency: currency, Received: types.NewDate(2026, time.June, 2), Value: "Другой день"}
 	require.NoError(t, register.Set(ctx, importComponentRow{Currency: id.New(), Received: replaced, Value: "Прежняя"}))
 	require.NoError(t, register.Set(ctx, other))
-	data := []byte("Валюта;Проверено;Значение\nTST;2026-05-31;Проверка\n")
-	hash := sha256.Sum256(data)
-	sha := hex.EncodeToString(hash[:])
-	response := request(http.MethodPost, "/api/v1/registers/information/probe_component/imports",
-		dto.CreateFileRequest{FileName: "probe.csv", Size: int64(len(data)), SHA256: sha})
-	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
-	var upload dto.FileUploadResponse
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &upload))
-	path := "/api/v1/register-imports/" + upload.ID.String()
-	response = request(http.MethodPut, path+"/chunks/0", dto.PutFileChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
-	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
-	response = request(http.MethodPost, path+"/start", registerimport.Options{
-		Mode: registerimport.Replace, Scope: map[string]string{"received": "01.06.2026"},
-		Mapping: map[string]string{"Валюта": "currency_id", "Проверено": "checked", "Значение": "value"},
+	uid := client.queue(registerimport.Params{
+		Register: register.Key(), File: client.upload("probe.csv", []byte("Валюта;Проверено;Значение\nTST;2026-05-31;Проверка\n")),
+		Mode: registerimport.Replace, Scope: []registerimport.ScopeColumn{{Column: "received", Value: "01.06.2026"}},
+		Columns: []registerimport.FileColumn{
+			{Header: "Валюта", Column: "currency_id"}, {Header: "Проверено", Column: "checked"}, {Header: "Значение", Column: "value"},
+		},
 	})
-	require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 	run, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan error, 1)
@@ -136,18 +205,11 @@ func TestRegisterImportComponent(t *testing.T) {
 	case ok := <-ready:
 		require.True(t, ok)
 	case err := <-done:
-		t.Fatalf("register-import stopped before readiness: %v", err)
+		t.Fatalf("the component stopped before readiness: %v", err)
 	case <-time.After(5 * time.Second):
-		t.Fatal("register-import readiness was not reported")
+		t.Fatal("the readiness was not reported")
 	}
-	require.Eventually(t, func() bool {
-		result := request(http.MethodGet, path, nil)
-		if result.Code != http.StatusOK {
-			return false
-		}
-		var status dto.RegisterImportResponse
-		return json.Unmarshal(result.Body.Bytes(), &status) == nil && status.Status == registerimport.Completed && status.Written == 1
-	}, 8*time.Second, 25*time.Millisecond)
+	require.Equal(t, "«Проверка загрузки», probe.csv: записано 1, удалено 1", client.wait(uid, operation.Completed).Result.Message)
 	records, err := register.Records(ctx, nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []importComponentRow{
@@ -158,7 +220,7 @@ func TestRegisterImportComponent(t *testing.T) {
 	case err := <-done:
 		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
-		t.Fatal("register-import did not stop")
+		t.Fatal("the component did not stop")
 	}
 	require.False(t, <-ready)
 }
@@ -170,7 +232,7 @@ type importOptionRow struct {
 	Value    string `db:"value" register:"resource"`
 }
 
-func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
+func TestRegisterLoadComponentRejectsDisabledOption(t *testing.T) {
 	register := information.New[importOptionRow](information.Definition{
 		Key: "probe_opt_import", Table: "reg_probe_opt_import", Label: "Проверка опций загрузки",
 		Mode: information.Independent, Periodicity: information.NonPeriodic, Import: true,
@@ -200,60 +262,13 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
-		bound, err := factories.FieldOptions().Bind(c.Request.Context())
-		if err != nil {
-			_ = c.Error(err)
-			c.Abort()
-			return
+	client := newLoadClient(t, ctx, factories)
+	upload := func() registerimport.Params {
+		t.Helper()
+		return registerimport.Params{
+			Register: register.Key(), File: client.upload("opt.csv", []byte("Валюта;Партия;Значение\nTST;L1;Проверка\n")), Mode: registerimport.Upsert,
+			Columns: []registerimport.FileColumn{{Header: "Валюта", Column: "currency_id"}, {Header: "Партия", Column: "lot"}, {Header: "Значение", Column: "value"}},
 		}
-		c.Request = c.Request.WithContext(bound)
-	})
-	v1.RegisterInformationImportRoutes(router.Group("/api/v1"), factories, v1.BuildReadRegistry(factories))
-
-	request := func(method, path string, body any) *httptest.ResponseRecorder {
-		t.Helper()
-		payload, err := json.Marshal(body)
-		require.NoError(t, err)
-		req := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, req)
-		return response
-	}
-
-	data := []byte("Валюта;Партия;Значение\nTST;L1;Проверка\n")
-	hash := sha256.Sum256(data)
-	sha := hex.EncodeToString(hash[:])
-	create := func() *httptest.ResponseRecorder {
-		return request(http.MethodPost, "/api/v1/registers/information/probe_opt_import/imports",
-			dto.CreateFileRequest{FileName: "opt.csv", Size: int64(len(data)), SHA256: sha})
-	}
-	uploadFile := func() string {
-		t.Helper()
-		resp := create()
-		require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
-		var upload dto.FileUploadResponse
-		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &upload))
-		path := "/api/v1/register-imports/" + upload.ID.String()
-		resp = request(http.MethodPut, path+"/chunks/0", dto.PutFileChunkRequest{Content: base64.StdEncoding.EncodeToString(data), SHA256: sha})
-		require.Equal(t, http.StatusNoContent, resp.Code, resp.Body.String())
-		return path
-	}
-	start := func(path string) *httptest.ResponseRecorder {
-		return request(http.MethodPost, path+"/start", registerimport.Options{
-			Mode:    registerimport.Upsert,
-			Mapping: map[string]string{"Валюта": "currency_id", "Партия": "lot", "Значение": "value"},
-		})
-	}
-	queueJob := func() string {
-		t.Helper()
-		path := uploadFile()
-		resp := start(path)
-		require.Equal(t, http.StatusAccepted, resp.Code, resp.Body.String())
-		return path
 	}
 	requireHiddenDimension := func(resp *httptest.ResponseRecorder) {
 		t.Helper()
@@ -267,29 +282,21 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 
 	// Case 1: option disabled after job is queued, before worker executes it.
 	setOption(true)
-	queuedPath := queueJob()
-	uploadedPath := uploadFile()
+	queued := client.queue(upload())
+	uploaded := upload()
 	setOption(false)
-	// While the option is off, HTTP refuses both a new upload and the start of
-	// a file uploaded before.
-	requireHiddenDimension(create())
-	requireHiddenDimension(start(uploadedPath))
+	// While the option is off, HTTP refuses the columns and the start of a file
+	// uploaded before.
+	requireHiddenDimension(client.request(http.MethodPost, loadPath+"/commands/columns/preview", uploaded))
+	requireHiddenDimension(client.start(uploaded))
 
-	w := MultiTenantWorker{factories: factories}
-	component := w.registerImportComponent(policies)
+	component := loadWorker(t, factories, policies)
 	ready := make(chan bool, 2)
 	run, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- component.Run(run, func(ok bool) { ready <- ok }) }()
 	require.True(t, <-ready)
-	require.Eventually(t, func() bool {
-		resp := request(http.MethodGet, queuedPath, nil)
-		if resp.Code != http.StatusOK {
-			return false
-		}
-		var status dto.RegisterImportResponse
-		return json.Unmarshal(resp.Body.Bytes(), &status) == nil && status.Status == registerimport.Failed && status.ErrorCode != nil && *status.ErrorCode == "VALIDATION_ERROR"
-	}, 8*time.Second, 25*time.Millisecond)
+	require.Equal(t, "VALIDATION_ERROR", client.wait(queued, operation.Failed).ErrorCode)
 	stop()
 	require.NoError(t, <-done)
 
@@ -297,43 +304,43 @@ func TestRegisterImportComponentRejectsDisabledOption(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, rows)
 
-	// Case 2: option disabled mid-flight at BeforeApply barrier (after plan & stage check, before Lock/Apply).
+	// Case 2: option disabled after the stage check, right before the lock.
 	setOption(true)
-	midFlightPath := queueJob()
-	registry := v1.BuildReadRegistry(factories)
-	reads := postgres.NewAuthorizedReadService(registry, policies)
-	principals := readaccess.NewPrincipalLoader(auth_repo.NewUserRepo(), security_repo.NewProfileRepo())
-	jobs := register_repo.NewImportJobs(postgres.NewEventLogRepo(), postgres.NewNotificationRepo(), factories.InformationRegisters()...)
-	executor := registerimport.Worker{
-		Service: registerimport.NewService(jobs, register_repo.ImportTransaction, importing.OpenRegisterPreview,
-			postgres.ImportCatalogLookup(registry), factories.InformationRegisters()),
-		Attempts: jobs,
-		Open:     importing.OpenRegisterFile,
-		Stage: func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
-			return register_repo.NewImportStage(ctx, plan, reads)
-		},
-		Principal:    principals.ContextFor,
-		FieldOptions: factories.FieldOptions(),
-		Barrier: func(_ context.Context, _ registerimport.Job, point string) error {
-			if point == registerimport.BeforeApply {
-				setOption(false)
-			}
-			return nil
-		},
+	midFlight := client.queue(upload())
+	reads := postgres.NewAuthorizedReadService(v1.BuildReadRegistry(factories), policies)
+	loader := factories.RegisterLoader()
+	open := loader.Stage
+	loader.Stage = func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
+		stage, err := open(ctx, plan)
+		return stageBeforeLock{Stage: stage, before: func() { setOption(false) }}, err
 	}
-	worked, err := executor.RunOne(ctx)
+	registry := processing.NewRegistry(func(any) *processing.Violation { return nil })
+	registry.Register(loader.Definition())
+	action, err := registry.Lookup(ctx, registerimport.Key, "load")
+	require.NoError(t, err)
+	bind := func(ctx context.Context) (context.Context, error) {
+		return factories.FieldOptions().Rebind(readaccess.WithService(ctx, reads))
+	}
+	worked, err := operation_repo.NewQueue(action.Operation(bind, processing.Outcomes{
+		Events: postgres.NewEventLogRepo(), Notices: postgres.NewNotificationRepo(),
+	})).RunOne(ctx)
 	require.NoError(t, err)
 	require.True(t, worked)
-
-	resp := request(http.MethodGet, midFlightPath, nil)
-	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-	var status dto.RegisterImportResponse
-	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &status))
-	require.Equal(t, registerimport.Failed, status.Status)
-	require.NotNil(t, status.ErrorCode)
-	require.Equal(t, "VALIDATION_ERROR", *status.ErrorCode)
+	job := client.job(midFlight)
+	require.Equal(t, operation.Failed, job.Status)
+	require.Equal(t, "VALIDATION_ERROR", job.ErrorCode)
 
 	rows, err = register.Records(ctx, nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
 	require.Empty(t, rows)
+}
+
+type stageBeforeLock struct {
+	registerimport.Stage
+	before func()
+}
+
+func (s stageBeforeLock) Lock(ctx context.Context) error {
+	s.before()
+	return s.Stage.Lock(ctx)
 }

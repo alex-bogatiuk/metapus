@@ -13,7 +13,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
-const _activeStatuses = "('queued','running','cancel_requested')"
+const (
+	_activeStatuses = "('queued','running','cancel_requested')"
+
+	// The outcome of an operation whose attempts were cut short three times.
+	_interruptedCode    = "OPERATION_INTERRUPTED"
+	_interruptedMessage = "Операция прерывалась трижды"
+)
 
 func (r *Jobs[P, R]) Claim(ctx context.Context) (operation.Job[P, R], bool, error) {
 	for {
@@ -46,21 +52,21 @@ func (r *Jobs[P, R]) claimNext(ctx context.Context) (job operation.Job[P, R], cl
 			return err
 		}
 		if job.Status == operation.CancelRequested {
-			return r.expireOrCancel(ctx, job, operation.Cancelled)
+			return r.cancelled(ctx, job)
 		}
 		token := id.New()
 		job, err = scanJob[P, R](db(ctx).QueryRow(ctx, `UPDATE sys_operations SET
 			failures=failures+(status='running')::int, run=run+1,
 			status='running', claim_token=$2, lease_until=clock_timestamp()+make_interval(secs => $3),
-			started_at=clock_timestamp(), retry_at=NULL, phase=$4, bytes_read=0,
+			started_at=clock_timestamp(), retry_at=NULL, phase='running', bytes_read=0,
 			rows=saved_rows, applied=saved_applied, error_count=saved_error_count
-			WHERE id=$1 RETURNING `+_jobColumns, job.ID, token, operation.LeaseDuration.Seconds(), r.FirstPhase))
+			WHERE id=$1 RETURNING `+_jobColumns, job.ID, token, operation.LeaseDuration.Seconds()))
 		if err != nil {
 			return err
 		}
 		if job.Failures >= 3 {
 			_, err = r.Finish(ctx, job, operation.Outcome[R]{Status: operation.Failed,
-				Code: r.InterruptedCode, Message: r.InterruptedMessage})
+				Code: _interruptedCode, Message: _interruptedMessage})
 			return err
 		}
 		claimed = true
@@ -113,14 +119,14 @@ func (r *Jobs[P, R]) Finish(ctx context.Context, job operation.Job[P, R], out op
 		RETURNING `+_jobColumns, job.ID, job.Token, out.Status, boolInt(out.Interrupted),
 		out.Progress.Phase, out.Progress.Bytes, out.Progress.Rows, out.Progress.Applied,
 		raw,
-		out.Progress.ErrorCount, out.Code, out.Message, out.Backoff, out.Shutdown, r.InterruptedCode, r.InterruptedMessage))
+		out.Progress.ErrorCount, out.Code, out.Message, out.Backoff, out.Shutdown, _interruptedCode, _interruptedMessage))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil || finished.Status == operation.Queued {
 		return err == nil, err
 	}
-	return true, r.terminal(ctx, finished, finished.Status, out.Errors)
+	return true, r.terminal(ctx, finished, out.Errors)
 }
 
 func boolInt(value bool) int {
@@ -148,30 +154,10 @@ func (r *Jobs[P, R]) Cleanup(ctx context.Context) error {
 		return err
 	}
 	for {
-		var processed int
-		err := transaction(ctx, func(ctx context.Context) error {
-			rows, err := db(ctx).Query(ctx, "SELECT "+_jobColumns+` FROM sys_operations
-				WHERE kind=$1 AND status='uploading' AND last_activity_at < clock_timestamp()-interval '24 hours'
-				ORDER BY last_activity_at LIMIT 100 FOR UPDATE SKIP LOCKED`, r.Kind)
-			if err != nil {
-				return err
-			}
-			expired, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (operation.Job[P, R], error) { return scanJob[P, R](row) })
-			if err != nil {
-				return err
-			}
-			for _, job := range expired {
-				if err := r.expireOrCancel(ctx, job, operation.Expired); err != nil {
-					return err
-				}
-			}
-			tag, err := db(ctx).Exec(ctx, `DELETE FROM sys_operations WHERE id IN (
-				SELECT id FROM sys_operations WHERE kind=$1 AND finished_at < clock_timestamp()-interval '90 days'
-				ORDER BY finished_at LIMIT 100 FOR UPDATE SKIP LOCKED)`, r.Kind)
-			processed = len(expired) + int(tag.RowsAffected())
-			return err
-		})
-		if err != nil || processed == 0 {
+		tag, err := db(ctx).Exec(ctx, `DELETE FROM sys_operations WHERE id IN (
+			SELECT id FROM sys_operations WHERE kind=$1 AND finished_at < clock_timestamp()-interval '90 days'
+			ORDER BY finished_at LIMIT 100 FOR UPDATE SKIP LOCKED)`, r.Kind)
+		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
 	}

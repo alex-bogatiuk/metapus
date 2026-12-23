@@ -11,7 +11,6 @@ import {
   BarChart3,
   BookOpen,
   FileText,
-  FileUp,
   Gauge,
   Plus,
   Printer,
@@ -19,7 +18,7 @@ import {
   Settings,
   ShieldCheck,
 } from "lucide-react"
-import { EVENT_LOG_READ, REGISTER_IMPORT_ANY, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
+import { EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -145,7 +144,6 @@ const platformNavigation: Navigation = {
     { title: "Задачи воркера", url: "/admin/worker-jobs", icon: Activity, permission: WORKER_JOB_READ },
     { title: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, permission: SYSTEM_ADMIN },
     { title: "Шаблоны печатных форм", url: "/admin/print-templates", icon: Printer, permission: SYSTEM_ADMIN },
-    { title: "Загрузка регистров", url: "/registers/imports", icon: FileUp, permission: REGISTER_IMPORT_ANY },
   ],
   commands: [
     // Navigate
@@ -168,7 +166,6 @@ const platformNavigation: Navigation = {
     { id: "sys:worker-jobs", label: "Задачи воркера", url: "/admin/worker-jobs", keywords: "задачи воркер worker jobs фоновые background", section: "system", permission: WORKER_JOB_READ },
     { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", icon: Gauge, keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:print-templates", label: "Шаблоны печатных форм", url: "/admin/print-templates", icon: Printer, keywords: "печать печатные формы шаблоны накладная счёт html pdf print templates", section: "system", permission: SYSTEM_ADMIN },
-    { id: "sys:register-imports", label: "Загрузка регистров", url: "/registers/imports", keywords: "загрузка регистров сведений импорт файл csv xlsx register import", section: "system", permission: REGISTER_IMPORT_ANY },
   ],
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/importing"
@@ -102,10 +103,10 @@ func testRegisterImportTruncatedWorkbook(t *testing.T) {
 		copyWorkbookPart(t, io.Discard, part)
 	}
 	uid := f.queue("sub_offer", "truncated.xlsx", truncated, replaceOptions())
-	failed := f.run(uid, registerimport.Failed)
+	failed := f.run(uid, operation.Failed)
 	require.Equal(t, apperror.CodeValidation, failed.ErrorCode)
 	require.Equal(t, "Файл не читается как XLSX", failed.ErrorMessage)
-	require.Empty(t, failed.Result)
+	require.Empty(t, failed.Result.Data)
 	after, err := f.offer.Records(f.ctx, nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -129,19 +130,18 @@ func testRegisterImportWorkbookUnzipLimit(t *testing.T) {
 			require.NoError(t, err)
 		}
 	})
-	require.Less(t, len(oversized), registerimport.MaxWorkbookSize)
-	input := f.upload("sub_offer", "too-large.xlsx", oversized)
+	require.Less(t, len(oversized), importing.MaxWorkbookSize)
+	file := f.upload("too-large.xlsx", oversized)
 	// Excelize writes a large worksheet part to a temporary file before it
 	// reaches the limit and keeps the file when it fails.
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	response := f.call(f.ctx, "POST", importPath(input)+"/preview", nil, 400)
+	response := f.preview(f.ctx, "columns", registerimport.Params{Register: "sub_offer", File: file}, 400)
 	require.Contains(t, response.Body.String(), "Файл не читается как XLSX")
 	entries, err := os.ReadDir(tmp)
 	require.NoError(t, err)
 	require.Empty(t, entries)
-	f.call(f.ctx, "POST", importPath(input)+"/start", offerMapping(), 202)
-	job := f.run(input, registerimport.Failed)
+	job := f.run(f.start("sub_offer", file, offerMapping()), operation.Failed)
 	entries, err = os.ReadDir(tmp)
 	require.NoError(t, err)
 	require.Empty(t, entries)
@@ -186,10 +186,10 @@ func testRegisterImportCorruptSharedStrings(t *testing.T) {
 		require.NoError(t, err)
 	}, nil)
 	uid := f.queue("sub_offer", "shared.xlsx", corrupt, replaceOptions())
-	failed := f.run(uid, registerimport.Failed)
+	failed := f.run(uid, operation.Failed)
 	require.Equal(t, apperror.CodeValidation, failed.ErrorCode)
 	require.Equal(t, "Файл не читается как XLSX", failed.ErrorMessage)
-	require.Empty(t, failed.Result)
+	require.Empty(t, failed.Result.Data)
 	after, err := f.offer.Records(f.ctx, nil, time.Time{}, time.Time{})
 	require.NoError(t, err)
 	require.Equal(t, before, after)

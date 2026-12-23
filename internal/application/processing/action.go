@@ -125,11 +125,14 @@ type Job struct {
 	Status       operation.Status   `json:"status"`
 	Progress     operation.Progress `json:"progress"`
 	Checkpoint   int64              `json:"checkpoint"`
+	FileName     string             `json:"fileName"`
+	FileSize     int64              `json:"fileSize"`
 	Result       Result             `json:"result"`
 	ErrorCode    string             `json:"errorCode"`
 	ErrorMessage string             `json:"errorMessage"`
 }
 
 func JobView(s operation.State[Result]) Job {
-	return Job{ID: s.ID, Status: s.Status, Progress: s.Progress, Checkpoint: s.Checkpoint, Result: s.Result, ErrorCode: s.ErrorCode, ErrorMessage: s.ErrorMessage}
+	return Job{ID: s.ID, Status: s.Status, Progress: s.Progress, Checkpoint: s.Checkpoint, FileName: s.FileName, FileSize: s.FileSize,
+		Result: s.Result, ErrorCode: s.ErrorCode, ErrorMessage: s.ErrorMessage}
 }

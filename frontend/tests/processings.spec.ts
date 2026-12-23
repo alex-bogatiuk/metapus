@@ -26,7 +26,7 @@ async function setup(page: Page) {
         if (path === "/processings") return json(route, [item])
         if (path === item.url) return json(route, meta)
         if (path === `${item.url}/jobs`) return json(route, cancelled ? [
-            { id, command: "apply", authorId: id, authorName: "", status: "cancelled", message: "",
+            { id, command: "apply", authorId: id, authorName: "", status: "cancelled", fileName: "", message: "",
                 progress: { phase: "", rows: 4, applied: 3, bytesRead: 0, errorCount: 1 }, createdAt: "2026-12-22T10:00:00Z", finishedAt: "2026-12-22T10:01:00Z" },
         ] : [])
         if (path.endsWith("/check/preview")) return json(route, { message: "Совпадений нет" })
@@ -37,7 +37,7 @@ async function setup(page: Page) {
             return route.fulfill({ status: 204 })
         }
         if (path.endsWith("/jobs/" + id)) return json(route, {
-            id, status: cancelled ? "cancelled" : "running", checkpoint: 3, errorCode: "", errorMessage: "",
+            id, status: cancelled ? "cancelled" : "running", checkpoint: 3, fileName: "", fileSize: 0, errorCode: "", errorMessage: "",
             progress: { phase: "", rows: 4, applied: 3, bytesRead: 0, errorCount: 1 }, result: { message: "" },
         })
         if (path.endsWith("/errors")) return json(route, [{ seq: 1, line: 4, column: "Артикул", code: "missing", message: "Нет артикула" }])

@@ -11,27 +11,29 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
 )
 
 type importBarrier struct {
-	at      chan registerimport.Job
+	at      chan importJob
 	resume  chan struct{}
 	release sync.Once
 }
 
-func (f *registerImportFixture) barrier(worker *registerimport.Worker, point string) *importBarrier {
-	b := &importBarrier{at: make(chan registerimport.Job, 1), resume: make(chan struct{})}
+func (f *registerImportFixture) barrier(worker *importWorker, point string) *importBarrier {
+	b := &importBarrier{at: make(chan importJob, 1), resume: make(chan struct{})}
 	f.t.Cleanup(b.open)
 	var once sync.Once
-	worker.Barrier = func(ctx context.Context, job registerimport.Job, position string) error {
+	worker.Barrier = func(ctx context.Context, job importJob, position string) error {
 		if position == point {
 			once.Do(func() {
 				b.at <- job
@@ -60,7 +62,7 @@ func receiveImport[T any](t *testing.T, events <-chan T) T {
 	}
 }
 
-func runImportAsync(ctx context.Context, worker registerimport.Worker) <-chan error {
+func runImportAsync(ctx context.Context, worker *importWorker) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		worked, err := worker.RunOne(ctx)
@@ -79,7 +81,7 @@ func (f *registerImportFixture) queuedOffer(price int) id.ID {
 
 func (f *registerImportFixture) cancel(uid id.ID, want int) {
 	f.t.Helper()
-	f.call(f.ctx, "POST", importPath(uid)+"/cancel", nil, want)
+	f.call(f.ctx, "POST", jobPath(f.command(uid), uid)+"/cancel", nil, want)
 }
 
 func (f *registerImportFixture) offerRecord(article string, price types.MinorUnits) importOffer {
@@ -97,7 +99,7 @@ func testRegisterImportDryRun(t *testing.T) {
 	opts := replaceOptions()
 	opts.DryRun = true
 	uid := f.queue("sub_offer", "dry.csv", offerCSV("SUP;keep;100;CUR;3;да\nSUP;second;200;CUR;3;да\n"), opts)
-	barrier := f.barrier(&f.worker, registerimport.BeforeFinish)
+	barrier := f.barrier(f.worker, beforeFinish)
 	finished := runImportAsync(f.ctx, f.worker)
 	receiveImport(t, barrier.at)
 	during := make(chan error, 1)
@@ -106,8 +108,8 @@ func testRegisterImportDryRun(t *testing.T) {
 	barrier.open()
 	require.NoError(t, receiveImport(t, finished))
 	job := f.job(uid)
-	require.Equal(t, registerimport.Checked, job.Status)
-	require.Equal(t, registerimport.Result{WouldWrite: 2, WouldDelete: 1}, job.Result)
+	require.Equal(t, operation.Completed, job.Status)
+	require.Equal(t, registerimport.Result{WouldWrite: 2, WouldDelete: 1}, f.result(job))
 	require.EqualValues(t, 19, f.offerAt("keep").Price)
 	require.EqualValues(t, 9, f.offerAt("obsolete").Price)
 	require.EqualValues(t, 23, f.offerAt("outside").Price)
@@ -115,15 +117,13 @@ func testRegisterImportDryRun(t *testing.T) {
 }
 
 func TestRegisterImportCancel(t *testing.T) {
-	t.Run("uploading_and_queued", func(t *testing.T) {
+	t.Run("queued", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
-		first := f.upload("sub_offer", "cancel.csv", offerCSV("SUP;x;1;CUR;1;да\n"))
-		second := f.queuedOffer(2)
-		for _, uid := range []id.ID{first, second} {
-			require.Positive(t, f.chunks(uid))
+		for _, uid := range []id.ID{f.queuedOffer(1), f.queuedOffer(2)} {
+			require.True(t, f.held(uid))
 			f.cancel(uid, 204)
-			require.Equal(t, registerimport.Cancelled, f.job(uid).Status)
-			require.Zero(t, f.chunks(uid))
+			require.Equal(t, operation.Cancelled, f.job(uid).Status)
+			require.False(t, f.held(uid))
 			f.cancel(uid, 409)
 		}
 		worked, err := f.worker.RunOne(f.ctx)
@@ -135,9 +135,9 @@ func TestRegisterImportCancel(t *testing.T) {
 		name, point string
 		dry         bool
 	}{
-		{"reading", registerimport.AfterBatch, false},
-		{"before_final_update", registerimport.BeforeFinish, false},
-		{"dry_run", registerimport.BeforeFinish, true},
+		{"reading", afterBatch, false},
+		{"before_final_update", beforeFinish, false},
+		{"dry_run", beforeFinish, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newRegisterImportFixture(t)
@@ -145,53 +145,52 @@ func TestRegisterImportCancel(t *testing.T) {
 			opts.DryRun = tt.dry
 			uid := f.queue("sub_offer", "cancel.csv", offerCSV("SUP;one;1;CUR;1;да\n"), opts)
 			f.worker.MonitorTicks = pausedImportTicks
-			finishes := observeImportFinishes(&f.worker)
-			barrier := f.barrier(&f.worker, tt.point)
+			finishes := observeImportFinishes(f.worker)
+			barrier := f.barrier(f.worker, tt.point)
 			finished := runImportAsync(f.ctx, f.worker)
 			attempt := receiveImport(t, barrier.at)
 			var lease time.Time
 			require.NoError(t, f.tenants[0].Pool.QueryRow(f.ctx, "SELECT lease_until FROM sys_operations WHERE id=$1", uid).Scan(&lease))
 			require.Zero(t, f.offerCount())
 			f.cancel(uid, 204)
-			require.Equal(t, registerimport.CancelRequested, f.job(uid).Status)
+			require.Equal(t, operation.CancelRequested, f.job(uid).Status)
 			barrier.open()
 			if tt.name == "before_final_update" {
 				final := receiveImport(t, finishes)
 				require.Equal(t, attempt.Token, final.token)
-				require.Equal(t, registerimport.Completed, final.outcome)
+				require.Equal(t, operation.Completed, final.outcome)
 				require.False(t, final.updated)
 				require.NoError(t, final.err)
 			}
 			require.NoError(t, receiveImport(t, finished))
 			job := f.job(uid)
-			require.Equal(t, registerimport.Cancelled, job.Status)
-			require.NotNil(t, job.FinishedAt)
-			require.True(t, job.FinishedAt.Before(lease))
+			require.Equal(t, operation.Cancelled, job.Status)
+			require.EqualValues(t, 1, f.scalar("SELECT count(*) FROM sys_operations WHERE id=$1 AND finished_at < $2", uid, lease))
 			require.Zero(t, f.offerCount())
-			require.Zero(t, f.chunks(uid))
+			require.False(t, f.held(uid))
 			require.Empty(t, job.Result)
 		})
 	}
 	t.Run("after_final_update", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
 		uid := f.queuedOffer(33)
-		barrier := f.barrier(&f.worker, registerimport.AfterFinish)
+		barrier := f.barrier(f.worker, afterFinish)
 		finished := runImportAsync(f.ctx, f.worker)
 		receiveImport(t, barrier.at)
 		cancelled := make(chan error, 1)
-		go func() { cancelled <- f.service.Cancel(f.ctx, uid) }()
+		go func() { cancelled <- f.queues["load"].Cancel(f.ctx, uid) }()
 		f.waitForLock("FOR UPDATE")
 		barrier.open()
 		require.NoError(t, receiveImport(t, finished))
 		require.Equal(t, 409, apperror.GetHTTPStatus(receiveImport(t, cancelled)))
-		require.Equal(t, registerimport.Completed, f.job(uid).Status)
+		require.Equal(t, operation.Completed, f.job(uid).Status)
 		require.EqualValues(t, 33, f.offerAt("one").Price)
-		require.Zero(t, f.chunks(uid))
+		require.False(t, f.held(uid))
 	})
 	t.Run("stopped_executor", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
 		uid := f.queuedOffer(1)
-		barrier := f.barrier(&f.worker, registerimport.BeforeApply)
+		barrier := f.barrier(f.worker, beforeApply)
 		ctx, stop := context.WithCancel(f.ctx)
 		defer stop()
 		finished := runImportAsync(ctx, f.worker)
@@ -199,13 +198,13 @@ func TestRegisterImportCancel(t *testing.T) {
 		f.cancel(uid, 204)
 		stop()
 		require.NoError(t, receiveImport(t, finished))
-		require.Equal(t, registerimport.CancelRequested, f.job(uid).Status)
-		require.Positive(t, f.chunks(uid))
+		require.Equal(t, operation.CancelRequested, f.job(uid).Status)
+		require.True(t, f.held(uid))
 		f.expireLease(uid)
 		_, err := f.worker.RunOne(f.ctx)
 		require.NoError(t, err)
-		require.Equal(t, registerimport.Cancelled, f.job(uid).Status)
-		require.Zero(t, f.chunks(uid))
+		require.Equal(t, operation.Cancelled, f.job(uid).Status)
+		require.False(t, f.held(uid))
 		require.Zero(t, f.offerCount())
 	})
 }
@@ -215,9 +214,10 @@ func TestRegisterImportLease(t *testing.T) {
 		f := newRegisterImportFixture(t)
 		uid := f.queuedOffer(7)
 		f.worker.MonitorTicks = pausedImportTicks
-		workerB := f.worker
-		barrierA := f.barrier(&f.worker, registerimport.BeforeApply)
-		barrierB := f.barrier(&workerB, registerimport.BeforeApply)
+		workerB := f.newWorker()
+		workerB.MonitorTicks = pausedImportTicks
+		barrierA := f.barrier(f.worker, beforeApply)
+		barrierB := f.barrier(workerB, beforeApply)
 		finishedA := runImportAsync(f.ctx, f.worker)
 		first := receiveImport(t, barrierA.at)
 		f.expireLease(uid)
@@ -226,15 +226,15 @@ func TestRegisterImportLease(t *testing.T) {
 		second := receiveImport(t, barrierB.at)
 		require.Equal(t, uid, second.ID)
 		require.NotEqual(t, first.Token, second.Token)
-		require.Equal(t, registerimport.Running, f.job(uid).Status)
-		require.Equal(t, 2, second.Run)
+		require.Equal(t, operation.Running, f.job(uid).Status)
+		require.EqualValues(t, 2, f.attempts(uid))
 		require.Equal(t, 1, second.Failures)
 		assertStaleImportTransitions(t, f, first)
 		require.Equal(t, second.Token, f.job(uid).Token)
 		barrierB.open()
 		require.NoError(t, receiveImport(t, finishedB))
 		job := f.job(uid)
-		require.Equal(t, registerimport.Completed, job.Status)
+		require.Equal(t, operation.Completed, job.Status)
 		require.NoError(t, f.offer.Set(f.ctx, f.offerRecord("one", 89)))
 		barrierA.open()
 		require.NoError(t, receiveImport(t, finishedA))
@@ -245,53 +245,55 @@ func TestRegisterImportLease(t *testing.T) {
 	t.Run("late_renewal", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
 		uid := f.queuedOffer(3)
-		ticks := controlImportTicks(&f.worker)
+		ticks := controlImportTicks(f.worker)
 		observed := make(chan error, 1)
-		f.worker.Attempts = importAttemptProbe{Attempts: f.jobs, renew: func(ctx context.Context, job registerimport.Job) (registerimport.Status, error) {
+		f.worker.Attempts = importAttemptProbe{Attempts: f.worker.Attempts, renew: func(ctx context.Context, job importJob) (operation.Status, error) {
 			status, err := f.jobs.Renew(ctx, job)
 			observed <- err
 			return status, err
 		}}
-		barrier := f.barrier(&f.worker, registerimport.BeforeApply)
+		barrier := f.barrier(f.worker, beforeApply)
 		finished := runImportAsync(f.ctx, f.worker)
 		first := receiveImport(t, barrier.at)
 		require.Equal(t, uid, first.ID)
 		f.expireLease(uid)
 		ticks.renew <- time.Now()
-		require.ErrorIs(t, receiveImport(t, observed), registerimport.ErrOwnership)
+		require.ErrorIs(t, receiveImport(t, observed), operation.ErrOwnership)
 		// The monitor itself releases a barrier waiting on context cancellation.
 		require.NoError(t, receiveImport(t, finished))
 		require.Zero(t, f.offerCount())
 		job := f.job(uid)
-		require.Equal(t, 1, job.Run)
-		require.Equal(t, registerimport.Running, job.Status)
+		require.EqualValues(t, 1, f.attempts(uid))
+		require.Equal(t, operation.Running, job.Status)
 		f.worker.Barrier = nil
-		require.Equal(t, 2, f.run(uid, registerimport.Completed).Run)
+		f.run(uid, operation.Completed)
+		require.EqualValues(t, 2, f.attempts(uid))
 	})
 	t.Run("takeover_under_lock", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
 		uid := f.queuedOffer(7)
 		f.worker.MonitorTicks = pausedImportTicks
-		workerB := f.worker
-		finishes := observeImportFinishes(&f.worker)
-		barrier := f.barrier(&f.worker, registerimport.BeforeFinish)
+		workerB := f.newWorker()
+		workerB.MonitorTicks = pausedImportTicks
+		finishes := observeImportFinishes(f.worker)
+		barrier := f.barrier(f.worker, beforeFinish)
 		finishedA := runImportAsync(f.ctx, f.worker)
 		first := receiveImport(t, barrier.at)
 		f.expireLease(uid)
 		finishedB := runImportAsync(f.ctx, workerB)
 		f.waitForLock("pg_advisory_xact_lock(")
-		require.Equal(t, 2, f.job(uid).Run)
+		require.EqualValues(t, 2, f.attempts(uid))
 		require.Zero(t, f.offerCount())
 		barrier.open()
 		final := receiveImport(t, finishes)
 		require.Equal(t, first.Token, final.token)
-		require.Equal(t, registerimport.Completed, final.outcome)
+		require.Equal(t, operation.Completed, final.outcome)
 		require.False(t, final.updated)
 		require.NoError(t, final.err)
 		require.NoError(t, receiveImport(t, finishedA))
 		require.NoError(t, receiveImport(t, finishedB))
 		job := f.job(uid)
-		require.Equal(t, registerimport.Completed, job.Status)
+		require.Equal(t, operation.Completed, job.Status)
 		require.Equal(t, 1, job.Failures)
 		require.EqualValues(t, 7, f.offerAt("one").Price)
 		require.EqualValues(t, 1, f.scalar("SELECT count(*) FROM sys_event_log WHERE entity_id=$1", uid))
@@ -303,7 +305,7 @@ func TestRegisterImportLease(t *testing.T) {
 			job, ok, err := f.jobs.Claim(f.ctx)
 			require.NoError(t, err)
 			require.True(t, ok)
-			require.Equal(t, i+1, job.Run)
+			require.EqualValues(t, i+1, f.attempts(uid))
 			require.Equal(t, i, job.Failures)
 			f.expireLease(uid)
 		}
@@ -311,25 +313,25 @@ func TestRegisterImportLease(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, worked)
 		job := f.job(uid)
-		require.Equal(t, registerimport.Failed, job.Status)
+		require.Equal(t, operation.Failed, job.Status)
 		require.Equal(t, 3, job.Failures)
 		require.Zero(t, f.offerCount())
-		require.Zero(t, f.chunks(uid))
+		require.False(t, f.held(uid))
 	})
 }
 
-func assertStaleImportTransitions(t *testing.T, f *registerImportFixture, job registerimport.Job) {
+func assertStaleImportTransitions(t *testing.T, f *registerImportFixture, job importJob) {
 	t.Helper()
 	_, err := f.jobs.Renew(f.ctx, job)
-	require.ErrorIs(t, err, registerimport.ErrOwnership)
-	ok, err := f.jobs.Publish(f.ctx, job, registerimport.Progress{Rows: 123})
+	require.ErrorIs(t, err, operation.ErrOwnership)
+	ok, err := f.jobs.Publish(f.ctx, job, operation.Progress{Rows: 123})
 	require.NoError(t, err)
 	require.False(t, ok)
-	for _, outcome := range []registerimport.Status{
-		registerimport.Queued, registerimport.Failed, registerimport.Checked, registerimport.Completed, registerimport.Cancelled,
+	for _, outcome := range []operation.Status{
+		operation.Queued, operation.Failed, operation.Completed, operation.Cancelled,
 	} {
-		require.NoError(t, register_repo.ImportTransaction(f.ctx, func(ctx context.Context) error {
-			ok, err := f.jobs.Finish(ctx, job, registerimport.Outcome{Status: outcome})
+		require.NoError(t, tenant.ContextTxManager{}.RunInTransaction(f.ctx, func(ctx context.Context) error {
+			ok, err := f.jobs.Finish(ctx, job, operation.Outcome[processing.Result]{Status: outcome})
 			require.NoError(t, err)
 			require.False(t, ok, outcome)
 			return nil
@@ -344,85 +346,26 @@ func TestRegisterImportPermissionRevoked(t *testing.T) {
 		f.exec(`DELETE FROM auth_role_permissions rp USING auth_permissions p
 			WHERE rp.permission_id=p.id AND p.code='register:sub_offer:import' AND rp.role_id IN
 			(SELECT id FROM auth_roles WHERE code='operator')`)
-		require.Equal(t, "FORBIDDEN", f.run(uid, registerimport.Failed).ErrorCode)
+		require.Equal(t, "FORBIDDEN", f.run(uid, operation.Failed).ErrorCode)
 		require.Zero(t, f.offerCount())
 	})
 	t.Run("organization_change", func(t *testing.T) {
 		f := newRegisterImportFixture(t)
 		uid := f.queuedOffer(7)
-		f.worker.Barrier = func(_ context.Context, _ registerimport.Job, point string) error {
-			if point == registerimport.BeforeApply {
+		f.worker.Barrier = func(_ context.Context, _ importJob, point string) error {
+			if point == beforeApply {
 				f.exec("UPDATE cat_sub_suppliers SET organization_id=$2 WHERE id=$1", f.supplier, f.otherOrg)
 			}
 			return nil
 		}
-		f.run(uid, registerimport.Failed)
+		f.run(uid, operation.Failed)
 		issues := f.errors(uid, 0, 10)
 		require.Len(t, issues, 1)
-		require.Equal(t, "supplier_id", issues[0].Column)
+		require.Equal(t, "Поставщик", issues[0].Column)
 		require.Equal(t, 2, issues[0].Line)
 		require.Equal(t, "REFERENCE_NOT_FOUND", issues[0].Code)
 		require.Zero(t, f.offerCount())
 	})
-}
-
-// heldImportPut pauses the real Service.Put after its job read. The
-// underlying repository owns all SQL, including the lock under test.
-type heldImportPut struct {
-	registerimport.Jobs
-	entered chan<- struct{}
-	resume  <-chan struct{}
-}
-
-func (r heldImportPut) Put(ctx context.Context, uid id.ID, n int, hash, data []byte) error {
-	close(r.entered)
-	select {
-	case <-r.resume:
-		return r.Jobs.Put(ctx, uid, n, hash, data)
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func testRegisterImportUploadSerialization(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		expire bool
-	}{
-		{"put_and_start", false}, {"put_and_cleanup", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newRegisterImportFixture(t)
-			data := offerCSV("SUP;one;1;CUR;1;да\n")
-			upload := f.create("sub_offer", "serialize.csv", int64(len(data)), importHash(data))
-			f.exec("UPDATE sys_operations SET last_activity_at=clock_timestamp()-interval '25 hours' WHERE id=$1", upload.ID)
-			locked := make(chan struct{})
-			release := make(chan struct{})
-			released := sync.OnceFunc(func() { close(release) })
-			defer released()
-			put := make(chan error, 1)
-			service := f.newService(heldImportPut{Jobs: f.jobs, entered: locked, resume: release})
-			go func() { put <- service.Put(f.ctx, upload.ID, 0, data, importHash(data)) }()
-			receiveImport(t, locked)
-			if tt.expire {
-				require.NoError(t, f.jobs.Cleanup(f.ctx))
-				require.Equal(t, registerimport.Uploading, f.job(upload.ID).Status)
-				released()
-				require.NoError(t, receiveImport(t, put))
-				require.NoError(t, f.jobs.Cleanup(f.ctx))
-				require.Equal(t, registerimport.Uploading, f.job(upload.ID).Status)
-				require.EqualValues(t, 1, f.chunks(upload.ID))
-				return
-			}
-			started := make(chan error, 1)
-			go func() { started <- f.service.Start(f.ctx, upload.ID, offerMapping()) }()
-			f.waitForLock("FOR UPDATE")
-			released()
-			require.NoError(t, receiveImport(t, put))
-			require.NoError(t, receiveImport(t, started))
-			f.run(upload.ID, registerimport.Completed)
-		})
-	}
 }
 
 func TestRegisterImportReferences(t *testing.T) {

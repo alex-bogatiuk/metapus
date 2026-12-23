@@ -21,15 +21,12 @@ var (
 type Status string
 
 const (
-	Uploading       Status = "uploading"
 	Queued          Status = "queued"
 	Running         Status = "running"
 	CancelRequested Status = "cancel_requested"
-	Checked         Status = "checked"
 	Completed       Status = "completed"
 	Failed          Status = "failed"
 	Cancelled       Status = "cancelled"
-	Expired         Status = "expired"
 )
 
 type Progress struct {
@@ -45,22 +42,16 @@ type Job[P, R any] struct {
 	Key    string
 	Author id.ID
 	tempfile.File
-	Checkpoint     int64
-	Status         Status
-	Options        P
-	Progress       Progress
-	Result         R
-	Run            int
-	Failures       int
-	Token          id.ID
-	CancelledBy    *id.ID
-	CreatedAt      time.Time
-	LastActivityAt time.Time
-	QueuedAt       *time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	ErrorCode      string
-	ErrorMessage   string
+	Checkpoint   int64
+	Status       Status
+	Options      P
+	Progress     Progress
+	Result       R
+	Failures     int
+	Token        id.ID
+	CancelledBy  *id.ID
+	ErrorCode    string
+	ErrorMessage string
 }
 
 // MaxErrors bounds the journal of one operation. Progress.ErrorCount counts every error.
@@ -68,7 +59,14 @@ const MaxErrors = 1000
 
 // RowErrors returned from Execute rolls back the current transaction.
 // Supply only public diagnostics. To record an error and carry on, use Run.Report.
-type RowErrors struct{ Rows []RowError }
+type RowErrors struct {
+	Rows []RowError
+	// Count is the number of all errors of the operation, when Rows is only
+	// their beginning or some of them have been counted already.
+	Count int64
+	// Message says what failed; empty is a general text.
+	Message string
+}
 
 func (*RowErrors) Error() string { return "operation row errors" }
 

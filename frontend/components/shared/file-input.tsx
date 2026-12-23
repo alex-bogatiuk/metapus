@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { FileUp, Loader2 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
-import { uploadErrorMessage, uploadFile, type FileTarget, type Transfer } from "@/lib/file-upload"
-import { fileProblem, formatBytes } from "@/lib/register-import"
+import { fileProblem, formatBytes, uploadErrorMessage, uploadFile, type FileTarget, type Transfer } from "@/lib/file-upload"
 
 interface FilePickerProps {
     id?: string
@@ -16,7 +15,7 @@ interface FilePickerProps {
 }
 
 /** The place a file is chosen in, with the progress of sending it. */
-export function FilePicker({ id, label, fileName, transfer, disabled, onChoose }: FilePickerProps) {
+function FilePicker({ id, label, fileName, transfer, disabled, onChoose }: FilePickerProps) {
     const percent = transfer && transfer.total > 0 ? Math.round((transfer.done / transfer.total) * 100) : 0
     return (
         <div className="space-y-2">

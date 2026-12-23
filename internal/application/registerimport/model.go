@@ -1,74 +1,60 @@
-// Package registerimport owns the upload and execution lifecycle for information registers.
+// Package registerimport loads the records of information registers from a
+// file: it is the platform's processing "load_register".
 package registerimport
 
 import (
 	"context"
-	"io"
 	"time"
 
-	"github.com/alex-bogatiuk/metapus/internal/application/command"
 	"github.com/alex-bogatiuk/metapus/internal/application/operation"
-	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 )
 
 const (
-	Kind            = "register_import"
-	ChunkSize       = tempfile.ChunkSize
-	MaxFileSize     = tempfile.MaxSize
-	MaxWorkbookSize = 100 << 20
-	BatchSize       = 10_000
-	LeaseDuration   = operation.LeaseDuration
-	MaxErrors       = operation.MaxErrors
-)
+	// Key names the processing and its form.
+	Key = "load_register"
 
-type Status = operation.Status
+	BatchSize = 10_000
 
-const (
-	Uploading       = operation.Uploading
-	Queued          = operation.Queued
-	Running         = operation.Running
-	CancelRequested = operation.CancelRequested
-	Checked         = operation.Checked
-	Completed       = operation.Completed
-	Failed          = operation.Failed
-	Cancelled       = operation.Cancelled
-	Expired         = operation.Expired
-)
-
-const (
 	Upsert  = "upsert"
 	Replace = "replace"
 )
 
-var (
-	ErrOwnership  = operation.ErrOwnership
-	ErrWriterBusy = operation.ErrBusy
-)
-
+// Permission lets the user load the register, in addition to the permission
+// of the processing.
 func Permission(key string) string { return "register:" + key + ":import" }
 
-type Options struct {
-	Mapping map[string]string `json:"mapping" binding:"required"`
-	Mode    string            `json:"mode" binding:"required"`
-	Scope   map[string]string `json:"scope,omitzero"`
-	Period  string            `json:"period,omitzero"`
-	DryRun  bool              `json:"dryRun,omitzero"`
+// Params are the parameters of every command of the processing.
+type Params struct {
+	Register string        `json:"register" meta:"label:Регистр" binding:"max=200"`
+	File     id.ID         `json:"file" meta:"label:Файл,type:file"`
+	Columns  []FileColumn  `json:"columns" meta:"label:Колонки файла" binding:"max=1000"`
+	Mode     string        `json:"mode" meta:"label:Режим" binding:"omitempty,oneof=upsert replace"`
+	Scope    []ScopeColumn `json:"scope" meta:"label:Область замещения" binding:"max=1000"`
+	Period   string        `json:"period" meta:"label:Период" binding:"max=50"`
 }
 
-type Progress = operation.Progress
+// FileColumn says which column of the register a column of the file fills.
+type FileColumn struct {
+	Header string `json:"header" meta:"label:Колонка файла" binding:"required"`
+	Column string `json:"column" meta:"label:Реквизит регистра" binding:"required"`
+}
 
+// ScopeColumn is a dimension with the value it has in all the replaced records.
+type ScopeColumn struct {
+	Column string `json:"column" meta:"label:Измерение" binding:"required"`
+	Value  string `json:"value" meta:"label:Значение" binding:"required"`
+}
+
+// Result counts what a load has written, or what a check would write.
 type Result struct {
-	Written     int64 `json:"written"`
-	Deleted     int64 `json:"deleted"`
-	WouldWrite  int64 `json:"wouldWrite"`
-	WouldDelete int64 `json:"wouldDelete"`
+	Written     int64 `json:"written,omitzero"`
+	Deleted     int64 `json:"deleted,omitzero"`
+	WouldWrite  int64 `json:"wouldWrite,omitzero"`
+	WouldDelete int64 `json:"wouldDelete,omitzero"`
 }
-
-type Job = operation.Job[Options, Result]
-type RowError = operation.RowError
 
 type Field struct {
 	Column    string              `json:"column"`
@@ -77,64 +63,33 @@ type Field struct {
 	Dimension bool                `json:"dimension"`
 	Required  bool                `json:"required"`
 	RefKey    string              `json:"refKey,omitempty"`
-	RefTable  string              `json:"refTable,omitempty"`
+	RefTable  string              `json:"-"`
 	Currency  string              `json:"currency,omitempty"`
 }
 
-// Register is an importable register as the user sees it.
+// Register is an importable register as the form shows it.
 type Register struct {
 	Key         string                  `json:"key"`
 	Label       string                  `json:"label"`
 	Periodicity information.Periodicity `json:"periodicity"`
-}
-
-type Fields struct {
-	Periodicity information.Periodicity `json:"periodicity"`
 	Columns     []Field                 `json:"columns"`
 }
 
-type Preview struct {
-	Headers []string          `json:"headers"`
-	Mapping map[string]string `json:"mapping"`
-	Rows    [][]string        `json:"rows"`
+// Sample is the beginning of a file with the columns recognized by their headers.
+type Sample struct {
+	Headers []string     `json:"headers"`
+	Rows    [][]string   `json:"rows"`
+	Columns []FileColumn `json:"columns"`
 }
 
-// File is a sequential reader already positioned after its header.
-type File interface {
-	Header() []string
-	Next() (line int, cells []string, err error)
-	Close() error
-}
-
-type OpenFile func(ctx context.Context, name string, source io.Reader) (File, error)
-
-// OpenUpload may reopen the immutable parts after inspecting the first stream.
-type OpenUpload func(ctx context.Context, name string, source io.Reader, reopen func() (io.Reader, error)) (File, error)
-
+// CatalogLookup answers the table of the catalog a reference leads to.
 type CatalogLookup func(key string) (table string, ok bool)
 
-type Transaction = operation.Transaction
-
-type Jobs interface {
-	Commands() *command.Executor
-	// Location is the tenant's time zone, in which a file's periods are.
-	Location(ctx context.Context) (*time.Location, error)
-	Create(context.Context, Job) error
-	Get(ctx context.Context, uid id.ID, lock bool) (Job, error)
-	List(ctx context.Context, key string, offset, limit uint64) ([]Job, error)
-	Errors(ctx context.Context, uid id.ID, after, limit int) ([]RowError, error)
-	tempfile.Store
-	Start(context.Context, Job) error
-	Cancel(ctx context.Context, job Job, by id.ID) error
-}
-
-type Attempts = operation.Attempts[Options, Result]
-type Outcome = operation.Outcome[Result]
-
 type Plan struct {
-	Schema  *information.Schema
-	Fields  []Field
-	Mode    string
+	Schema *information.Schema
+	Fields []Field
+	Mode   string
+	// Scope and Mapping are by column of the register and by header of the file.
 	Scope   map[string]string
 	Period  time.Time
 	Mapping map[string]string
@@ -149,10 +104,12 @@ type Row struct {
 
 // Stage lives inside one transaction and returns a bounded error sample.
 type Stage interface {
-	Copy(context.Context, []Row, []RowError) error
+	// Copy adds rows and the errors found in them, by column of the register.
+	Copy(context.Context, []Row, []operation.RowError) error
 	Resolve(context.Context, func() error) error
 	Check(context.Context) error
-	Errors(ctx context.Context, filePositions []int) (int64, []RowError, error)
+	// Errors names the fields by their labels.
+	Errors(ctx context.Context, filePositions []int) (int64, []operation.RowError, error)
 	Forecast(context.Context) (Result, error)
 	Lock(context.Context) error
 	Recheck(context.Context, func() error) error

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
@@ -131,7 +132,7 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
 		}()
 		f.waitForLock("pg_advisory_xact_lock_shared")
 	}
-	open := f.worker.Stage
+	open := f.worker.loader.Stage
 	phases := make(map[string]time.Duration)
 	baseline := importPeakRSS(t)
 	last, name := time.Now(), "reading"
@@ -139,7 +140,7 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
 		phases[name] = time.Since(last)
 		last, name = time.Now(), next
 	}
-	f.worker.Stage = func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
+	f.worker.loader.Stage = func(ctx context.Context, plan registerimport.Plan) (registerimport.Stage, error) {
 		stage, err := open(ctx, plan)
 		return measuredImportStage{Stage: stage, phase: phase, onLocked: onLocked}, err
 	}
@@ -153,10 +154,10 @@ func TestMeasureRegisterImportReplaceMillion(t *testing.T) {
 	require.True(t, worked)
 	phase("finished")
 	job := f.job(uid)
-	require.Equal(t, registerimport.Completed, job.Status, job.ErrorCode+" "+job.ErrorMessage)
+	require.Equal(t, operation.Completed, job.Status, job.ErrorCode+" "+job.ErrorMessage)
 	writerResult := receiveImport(t, written)
-	require.EqualValues(t, count, job.Result.Written)
-	require.EqualValues(t, count/2, job.Result.Deleted)
+	require.EqualValues(t, count, f.result(job).Written)
+	require.EqualValues(t, count/2, f.result(job).Deleted)
 	require.EqualValues(t, 10_000, f.scalar("SELECT count(DISTINCT currency_id) FROM reg_sub_offer WHERE article <> 'parallel'"))
 	status := 200
 	if writerResult.err != nil {

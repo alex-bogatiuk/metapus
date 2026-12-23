@@ -19,6 +19,7 @@ type RecentJob struct {
 	Kind       string
 	Author     id.ID
 	Status     operation.Status
+	FileName   string
 	Progress   operation.Progress
 	Message    string
 	CreatedAt  time.Time
@@ -32,7 +33,7 @@ func Recent(ctx context.Context, kinds []string, author *id.ID, offset, limit in
 	for i, kind := range kinds {
 		stored[i] = _sdkKind + kind
 	}
-	rows, err := db(ctx).Query(ctx, `SELECT id, kind, author_id, status, phase, bytes_read, rows, applied, error_count,
+	rows, err := db(ctx).Query(ctx, `SELECT id, kind, author_id, status, coalesce(file_info->>'Name', ''), phase, bytes_read, rows, applied, error_count,
 			coalesce(nullif(error_message, ''), result->>'message', ''), created_at, finished_at
 		FROM sys_operations WHERE kind = ANY($1) AND ($2::uuid IS NULL OR author_id = $2)
 		ORDER BY created_at DESC, id DESC OFFSET $3 LIMIT $4`, stored, author, offset, limit)
@@ -41,7 +42,7 @@ func Recent(ctx context.Context, kinds []string, author *id.ID, offset, limit in
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (RecentJob, error) {
 		var job RecentJob
-		err := row.Scan(&job.ID, &job.Kind, &job.Author, &job.Status, &job.Progress.Phase, &job.Progress.Bytes, &job.Progress.Rows,
+		err := row.Scan(&job.ID, &job.Kind, &job.Author, &job.Status, &job.FileName, &job.Progress.Phase, &job.Progress.Bytes, &job.Progress.Rows,
 			&job.Progress.Applied, &job.Progress.ErrorCount, &job.Message, &job.CreatedAt, &job.FinishedAt)
 		job.Kind = strings.TrimPrefix(job.Kind, _sdkKind)
 		return job, err

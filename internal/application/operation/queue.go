@@ -60,13 +60,17 @@ type State[R any] struct {
 	Result       R
 	ErrorCode    string
 	ErrorMessage string
+	// FileName and FileSize describe the file the operation reads, if any.
+	FileName string
+	FileSize int64
 	// CancelledBy is the user who requested the cancellation, if any.
 	CancelledBy *id.ID
 }
 
 func (j Job[P, R]) State() State[R] {
 	return State[R]{ID: j.ID, Author: j.Author, Key: j.Key, Status: j.Status, Progress: j.Progress,
-		Checkpoint: j.Checkpoint, Result: j.Result, ErrorCode: j.ErrorCode, ErrorMessage: j.ErrorMessage, CancelledBy: j.CancelledBy}
+		Checkpoint: j.Checkpoint, Result: j.Result, ErrorCode: j.ErrorCode, ErrorMessage: j.ErrorMessage,
+		FileName: j.Name, FileSize: j.Size, CancelledBy: j.CancelledBy}
 }
 
 // Run is valid only during Execute. In batched mode CommitBatch writes a
@@ -90,8 +94,8 @@ type Repository[P, R any] interface {
 	Attempts[P, R]
 	tempfile.Repository
 	Commands() *command.Executor
-	Create(context.Context, Job[P, R]) error
-	Start(context.Context, Job[P, R]) error
+	// Enqueue stores a new job at the end of its queue and takes over its file.
+	Enqueue(context.Context, Job[P, R]) error
 	Get(context.Context, id.ID, bool) (Job[P, R], error)
 	Cancel(ctx context.Context, job Job[P, R], by id.ID) error
 	Errors(context.Context, id.ID, int, int) ([]RowError, error)
@@ -143,10 +147,7 @@ func (q *Queue[P, R]) Enqueue(ctx context.Context, key string, request Request[P
 			}
 			job.File = file
 		}
-		if err := q.repo.Create(tx, job); err != nil {
-			return id.ID{}, err
-		}
-		return job.ID, q.repo.Start(tx, job)
+		return job.ID, q.repo.Enqueue(tx, job)
 	})
 }
 
@@ -213,24 +214,26 @@ func (q *Queue[P, R]) Cancel(ctx context.Context, uid id.ID) error {
 	})
 }
 
-func (q *Queue[P, R]) worker() *Worker[P, R] {
+// Worker executes the queue. Run and RunOne use it as it is; a test of the
+// attempts' life cycle replaces its clock, ticks or storage.
+func (q *Queue[P, R]) Worker() *Worker[P, R] {
 	return &Worker[P, R]{Attempts: q.repo, Transaction: tenant.ContextTxManager{}.RunInTransaction,
-		Execute: q.execute, InitialPhase: "running", FailureMessage: "Не удалось выполнить операцию"}
+		Execute: q.execute}
 }
 
 func (q *Queue[P, R]) Run(ctx context.Context, ready func(bool)) error {
-	return q.worker().Run(ctx, ready)
+	return q.Worker().Run(ctx, ready)
 }
 
-func (q *Queue[P, R]) RunOne(ctx context.Context) (bool, error) { return q.worker().RunOne(ctx) }
+func (q *Queue[P, R]) RunOne(ctx context.Context) (bool, error) { return q.Worker().RunOne(ctx) }
 
-func (q *Queue[P, R]) execute(ctx context.Context, job Job[P, R], p *Attempt[P, R]) (Outcome[R], error) {
+func (q *Queue[P, R]) execute(ctx context.Context, job Job[P, R], p *Attempt[P, R]) error {
 	principal, err := q.principal(ctx, job.Author)
 	if err != nil {
-		return Outcome[R]{}, err
+		return err
 	}
 	if err := q.definition.Authorize(principal, Start, job.Key); err != nil {
-		return Outcome[R]{}, err
+		return err
 	}
 	run := Run[P]{ID: job.ID, Key: job.Key, Options: job.Options, Checkpoint: job.Checkpoint, Advance: p.Advance, Report: p.Report}
 	if q.definition.Mode == Batched {
@@ -244,13 +247,13 @@ func (q *Queue[P, R]) execute(ctx context.Context, job Job[P, R], p *Attempt[P, 
 	}
 	if q.definition.Mode != Atomic {
 		if err := execute(principal); err != nil {
-			return Outcome[R]{}, err
+			return err
 		}
 	}
-	err = tenant.ContextTxManager{}.RunInTransaction(principal, func(tx context.Context) error {
+	return tenant.ContextTxManager{}.RunInTransaction(principal, func(tx context.Context) error {
 		if q.definition.Mode == Atomic && !id.IsNil(job.FileID) {
 			if err := tempfile.ReadVerified(tx, q.repo, job.File, func(reader io.Reader) error {
-				run.File = reader
+				run.File = p.metered(reader)
 				return execute(tx)
 			}); err != nil {
 				return err
@@ -262,5 +265,4 @@ func (q *Queue[P, R]) execute(ctx context.Context, job Job[P, R], p *Attempt[P, 
 		}
 		return p.Complete(tx, result)
 	})
-	return Outcome[R]{}, err
 }

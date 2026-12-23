@@ -11,8 +11,7 @@ CREATE TABLE sys_operations (
     author_id UUID NOT NULL,
     file_info JSONB NOT NULL DEFAULT '{}',
     status TEXT NOT NULL CHECK (status IN (
-        'uploading', 'queued', 'running', 'cancel_requested', 'checked',
-        'completed', 'failed', 'cancelled', 'expired'
+        'queued', 'running', 'cancel_requested', 'completed', 'failed', 'cancelled'
     )),
     options JSONB NOT NULL DEFAULT '{}',
     phase TEXT NOT NULL DEFAULT '',
@@ -32,22 +31,17 @@ CREATE TABLE sys_operations (
     claim_token UUID,
     lease_until TIMESTAMPTZ,
     retry_at TIMESTAMPTZ,
-    last_activity_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    queued_at TIMESTAMPTZ,
-    queue_position BIGINT,
+    queue_position BIGINT NOT NULL,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     error_code TEXT NOT NULL DEFAULT '',
     error_message TEXT NOT NULL DEFAULT '',
-    cancelled_by UUID,
-    CHECK ((queued_at IS NULL) = (queue_position IS NULL))
+    cancelled_by UUID
 );
 CREATE INDEX idx_operations_queue ON sys_operations (kind, queue_key, queue_position)
     WHERE status IN ('queued', 'running', 'cancel_requested');
-CREATE INDEX idx_operations_journal ON sys_operations (kind, queue_key, created_at DESC, id DESC);
 CREATE INDEX idx_operations_recent ON sys_operations (kind, created_at DESC, id DESC);
-CREATE INDEX idx_operations_uploads ON sys_operations (last_activity_at) WHERE status = 'uploading';
 CREATE INDEX idx_operations_finished ON sys_operations (finished_at) WHERE finished_at IS NOT NULL;
 
 CREATE TABLE sys_temporary_files (

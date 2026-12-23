@@ -18,6 +18,7 @@ export function JobList({ meta }: { meta: ProcessingMetadata }) {
     if (!data?.length) return null
     const labels = new Map(meta.commands.map(command => [command.key, command.label]))
     const authors = data.some(job => job.authorName)
+    const files = data.some(job => job.fileName)
     return (
         <section className="space-y-2" aria-labelledby="processing-jobs">
             <h2 id="processing-jobs" className="font-medium">{authors ? "Запуски" : "Мои запуски"}</h2>
@@ -27,6 +28,7 @@ export function JobList({ meta }: { meta: ProcessingMetadata }) {
                         <TableHead>Запущено</TableHead>
                         <TableHead>Команда</TableHead>
                         {authors && <TableHead>Автор</TableHead>}
+                        {files && <TableHead>Файл</TableHead>}
                         <TableHead>Статус</TableHead>
                         <TableHead className="text-right">Применено</TableHead>
                         <TableHead className="text-right">Ошибок</TableHead>
@@ -41,6 +43,7 @@ export function JobList({ meta }: { meta: ProcessingMetadata }) {
                             </TableCell>
                             <TableCell>{labels.get(job.command) ?? job.command}</TableCell>
                             {authors && <TableCell>{job.authorName}</TableCell>}
+                            {files && <TableCell className="max-w-48 truncate" title={job.fileName}>{job.fileName}</TableCell>}
                             <TableCell><Badge variant={jobStatusTone(job.status)}>{jobStatusLabel(job.status)}</Badge></TableCell>
                             <TableCell className="text-right tabular-nums">{job.progress.applied}</TableCell>
                             <TableCell className="text-right tabular-nums">{job.progress.errorCount}</TableCell>

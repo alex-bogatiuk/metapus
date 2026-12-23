@@ -190,7 +190,7 @@ func TestWorkbookUnzipLimit(t *testing.T) {
 
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	_, err := OpenRegisterPreview(context.Background(), "book.xlsx", bytes.NewReader(data))
+	_, err := openPreview("book.xlsx", bytes.NewReader(data))
 	var app *apperror.AppError
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperror.CodeValidation, app.Code)

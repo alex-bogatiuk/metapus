@@ -80,7 +80,7 @@ async function setup(page: Page) {
       const loaded = job[1] === "load"
       const resolved = index > 0
       return json(route, {
-        id: job[2], status: "completed", checkpoint: 0, errorCode: "", errorMessage: "",
+        id: job[2], status: "completed", checkpoint: 0, fileName: "", fileSize: 0, errorCode: "", errorMessage: "",
         progress: { phase: "Чтение файла", rows: 5, applied: loaded ? 3 : 0, bytesRead: 0, errorCount: 0 },
         result: { message: loaded ? "Прайс загружен." : "Проверено строк: 5.", data: {
           ...counters, unbranded: resolved ? 0 : 2, deviations, deviationCount: 1,

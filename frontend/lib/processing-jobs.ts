@@ -2,7 +2,7 @@
 
 const labels: Record<string, string> = {
     queued: "В очереди", running: "В работе", cancel_requested: "Отменяется",
-    completed: "Завершено", cancelled: "Отменено", failed: "Ошибка", expired: "Срок хранения истёк",
+    completed: "Завершено", cancelled: "Отменено", failed: "Ошибка",
 }
 
 export function jobStatusLabel(status: string): string {

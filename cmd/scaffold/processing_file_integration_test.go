@@ -46,7 +46,8 @@ func sheetProcessing() processing.Definition[sheetParams] {
 	}
 	return processing.Definition[sheetParams]{Key: "read_sheet", Label: "Чтение таблицы", Subsystem: "Тест", Commands: []processing.Command[sheetParams]{
 		{Key: "read", Label: "Прочитать", Preview: preview, Background: func(ctx context.Context, run operation.Run[sheetParams]) (processing.Result, error) {
-			_, sheet, err := importing.OpenTemporary(ctx, run.Options.File)
+			var raw strings.Builder
+			_, sheet, err := importing.OpenTemporary(ctx, run.Options.File, io.TeeReader(run.File, &raw))
 			if err != nil {
 				return processing.Result{}, err
 			}
@@ -61,14 +62,10 @@ func sheetProcessing() processing.Definition[sheetParams] {
 				}
 				run.Advance(func(p *operation.Progress) { p.Rows++; p.Phase = cells[0] })
 			}
-			raw, err := io.ReadAll(run.File)
-			if err != nil {
-				return processing.Result{}, err
-			}
 			if run.Options.Fail {
 				return processing.Result{}, &operation.RowErrors{Rows: []operation.RowError{{Line: 2, Message: "не подошла"}}}
 			}
-			return processing.Result{Message: string(raw)}, nil
+			return processing.Result{Message: raw.String()}, nil
 		}},
 	}}
 }

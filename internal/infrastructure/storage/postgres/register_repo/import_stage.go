@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
@@ -87,7 +88,7 @@ func newStage(ctx context.Context, plan registerimport.Plan, reads *readaccess.S
 
 func rawName(index int) string { return "_raw_" + strconv.Itoa(index) }
 
-func (s *importStage) Copy(ctx context.Context, rows []registerimport.Row, issues []registerimport.RowError) error {
+func (s *importStage) Copy(ctx context.Context, rows []registerimport.Row, issues []operation.RowError) error {
 	_, err := s.tx.CopyFrom(ctx, pgx.Identifier{"pg_temp", "mp_import_rows"}, s.columns, pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
 		row := rows[i]
 		values := make([]any, 1, len(s.columns))
@@ -156,26 +157,26 @@ func (s *importStage) Check(ctx context.Context) error {
 	return nil
 }
 
-func (s *importStage) Errors(ctx context.Context, filePositions []int) (int64, []registerimport.RowError, error) {
+func (s *importStage) Errors(ctx context.Context, filePositions []int) (int64, []operation.RowError, error) {
 	var count int64
 	if err := s.tx.QueryRow(ctx, "SELECT count(*) FROM "+_importIssues).Scan(&count); err != nil || count == 0 {
 		return count, nil, err
 	}
 	rows, err := s.tx.Query(ctx, "SELECT line,field,code,message FROM "+_importIssues+
 		` ORDER BY line, (($1::integer[])[field+1] < 0), ($1::integer[])[field+1], field, code LIMIT $2`,
-		filePositions, registerimport.MaxErrors)
+		filePositions, operation.MaxErrors)
 	if err != nil {
 		return count, nil, err
 	}
 	defer rows.Close()
-	result := make([]registerimport.RowError, 0, min(int64(registerimport.MaxErrors), count))
+	result := make([]operation.RowError, 0, min(int64(operation.MaxErrors), count))
 	for rows.Next() {
-		var issue registerimport.RowError
+		var issue operation.RowError
 		var field int
 		if err := rows.Scan(&issue.Line, &field, &issue.Code, &issue.Message); err != nil {
 			return count, nil, err
 		}
-		issue.Column = s.plan.Fields[field].Column
+		issue.Column = s.plan.Fields[field].Label
 		result = append(result, issue)
 	}
 	return count, result, rows.Err()
@@ -217,7 +218,7 @@ func (s *importStage) Forecast(ctx context.Context) (registerimport.Result, erro
 func (s *importStage) Lock(ctx context.Context) error {
 	err := LockInformationRegister(ctx, s.plan.Schema, false)
 	if errors.Is(err, postgres.ErrRelationBusy) {
-		return fmt.Errorf("%w: %w", registerimport.ErrWriterBusy, err)
+		return fmt.Errorf("%w: %w", operation.ErrBusy, err)
 	}
 	return err
 }

@@ -2,12 +2,14 @@ package v1
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"maps"
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -22,6 +24,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -204,7 +207,7 @@ func processingRuns(ctx context.Context, actions []*processing.Action, offset, l
 	jobs := make([]processing.JobSummary, len(rows))
 	for i, row := range rows {
 		jobs[i] = processing.JobSummary{ID: row.ID, Command: commands[row.Kind], AuthorID: row.Author, AuthorName: names[row.Author].DisplayName,
-			Status: row.Status, Progress: row.Progress, Message: row.Message, CreatedAt: row.CreatedAt, FinishedAt: row.FinishedAt}
+			Status: row.Status, FileName: row.FileName, Progress: row.Progress, Message: row.Message, CreatedAt: row.CreatedAt, FinishedAt: row.FinishedAt}
 	}
 	return jobs, nil
 }
@@ -272,7 +275,7 @@ func (h processingHTTP) createFile(c *gin.Context) {
 		return
 	}
 	var request dto.CreateFileRequest
-	if err := bindRegisterImport(c, &request); err != nil {
+	if err := bindStrict(c, &request); err != nil {
 		processingError(c, err)
 		return
 	}
@@ -297,4 +300,51 @@ func (h processingHTTP) putFileChunk(c *gin.Context) {
 	if err := putChunk(c, uid, h.files.Put); err != nil {
 		processingError(c, err)
 	}
+}
+
+// putChunk stores one part of an upload.
+func putChunk(c *gin.Context, uid id.ID, put func(ctx context.Context, uid id.ID, n int, data []byte, sha string) error) error {
+	n, err := strconv.Atoi(c.Param("n"))
+	if err != nil {
+		return apperror.NewBusinessRule(apperror.CodeValidation, "Некорректный номер части")
+	}
+	var request dto.PutFileChunkRequest
+	if err := bindStrict(c, &request); err != nil {
+		return err
+	}
+	if len(request.Content) > base64.StdEncoding.EncodedLen(tempfile.ChunkSize) {
+		return apperror.NewBusinessRule(apperror.CodeValidation, "Часть превышает допустимый размер")
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(request.Content)
+	if err != nil {
+		return apperror.NewBusinessRule(apperror.CodeValidation, "Часть должна быть закодирована в base64")
+	}
+	if err := put(c.Request.Context(), uid, n, data, request.SHA256); err != nil {
+		return err
+	}
+	c.Status(http.StatusNoContent)
+	return nil
+}
+
+// bindStrict accepts one JSON value without unknown fields.
+func bindStrict(c *gin.Context, dst any) error {
+	dec := json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return apperror.NewInvalidRequest(err)
+	}
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return apperror.NewInvalidRequest(err)
+	}
+	return nil
+}
+
+func operationPage(c *gin.Context, cursor string, maximum int) (int, int, error) {
+	offset, offsetErr := strconv.Atoi(c.DefaultQuery(cursor, "0"))
+	limit, limitErr := strconv.Atoi(c.DefaultQuery("limit", "100"))
+	if offsetErr != nil || limitErr != nil || offset < 0 || offset > maximum || limit < 1 || limit > 100 {
+		return 0, 0, apperror.NewValidation("Некорректные параметры страницы")
+	}
+	return offset, limit, nil
 }

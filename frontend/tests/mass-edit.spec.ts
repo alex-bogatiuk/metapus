@@ -70,7 +70,7 @@ async function setup(page: Page, permissions = ["catalog:contract:read", update,
             return route.fulfill({ status: 204 })
         }
         if (path === job) return json(route, {
-            id: jobId, status, checkpoint: 1, errorCode: "", errorMessage: "", result: { message: "" },
+            id: jobId, status, checkpoint: 1, fileName: "", fileSize: 0, errorCode: "", errorMessage: "", result: { message: "" },
             progress: { phase: "running", rows: 1, applied: 0, bytesRead: 0, errorCount: 1 },
         })
         return json(route, commonAPIResponse(pathname, { ...erpUser, isAdmin: false }) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })

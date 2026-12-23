@@ -38,11 +38,9 @@ func TestPlanRequiresCatalogReference(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			service := NewService(nil, nil, nil, func(string) (string, bool) { return tt.give, tt.catalog }, []information.Declared{register})
-			job := Job{Key: register.Key(), Options: Options{
-				Mode: Upsert, Mapping: map[string]string{"Цель": "target_id"},
-			}}
-			plan, err := service.plan(ctx, job)
+			loader := Loader{Registers: []information.Declared{register}, Catalog: func(string) (string, bool) { return tt.give, tt.catalog }}
+			params := Params{Register: register.Key(), Mode: Upsert, Columns: []FileColumn{{Header: "Цель", Column: "target_id"}}}
+			plan, err := loader.plan(ctx, params)
 			if tt.want != 0 {
 				require.Equal(t, tt.want, apperror.GetHTTPStatus(err))
 				return
@@ -74,18 +72,16 @@ func TestPlanRejectsHiddenDimensionOption(t *testing.T) {
 	ctx, err := fields.Bind(base)
 	require.NoError(t, err)
 
-	service := NewService(nil, nil, nil, func(string) (string, bool) { return "cat_targets", true }, []information.Declared{register})
-	job := Job{Key: register.Key(), Options: Options{
-		Mode: Upsert, Mapping: map[string]string{"Цель": "target_id"},
-	}}
-	_, err = service.plan(ctx, job)
+	loader := Loader{Registers: []information.Declared{register}, Catalog: func(string) (string, bool) { return "cat_targets", true }}
+	params := Params{Register: register.Key(), Mode: Upsert, Columns: []FileColumn{{Header: "Цель", Column: "target_id"}}}
+	_, err = loader.plan(ctx, params)
 	require.Equal(t, http.StatusBadRequest, apperror.GetHTTPStatus(err))
 	require.ErrorContains(t, err, "Для загрузки нужны все измерения регистра")
 
 	repo.stored["probe_target"] = true
 	rebound, err := fields.Rebind(ctx)
 	require.NoError(t, err)
-	plan, err := service.plan(rebound, job)
+	plan, err := loader.plan(rebound, params)
 	require.NoError(t, err)
 	require.Equal(t, "cat_targets", plan.Fields[0].RefTable)
 }

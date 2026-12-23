@@ -240,17 +240,23 @@ func TestFieldOptionsBaseAndInformation(t *testing.T) {
 	})
 	ctx, err := factories.fieldOptions.Bind(f.ctx)
 	require.NoError(t, err)
-	imports := registerimport.NewService(nil, nil, nil, nil, []information.Declared{independent})
-	require.Empty(t, imports.Registers(ctx))
-	_, err = imports.Fields(ctx, "prices")
-	require.ErrorContains(t, err, "все измерения")
+	loadable := func(ctx context.Context) []registerimport.Register {
+		action, err := factories.processings.Lookup(ctx, registerimport.Key, "registers")
+		require.NoError(t, err)
+		result, err := action.Preview(ctx, json.RawMessage("{}"))
+		require.NoError(t, err)
+		var registers []registerimport.Register
+		require.NoError(t, json.Unmarshal(result.Data, &registers))
+		return registers
+	}
+	require.Empty(t, loadable(ctx))
 	catalogImport := &importer[optionItem, *optionItem]{def: autoProbeDefinition, fields: []importField{{name: "name"}, {name: "article"}}}
 	require.Equal(t, []importField{{name: "name"}}, catalogImport.visible(ctx).fields)
 	_, err = f.db.Pool.Exec(f.ctx, "INSERT INTO sys_functional_options(key,enabled) VALUES('details',true)")
 	require.NoError(t, err)
 	enabled, err := factories.fieldOptions.Bind(f.ctx)
 	require.NoError(t, err)
-	require.Len(t, imports.Registers(enabled), 1)
+	require.Len(t, loadable(enabled), 1)
 	require.Len(t, catalogImport.visible(enabled).fields, 2)
 	view := f.meta.VisibleFields(options.HiddenFields(ctx))
 	catalog, ok := view.Get("auto_probe")

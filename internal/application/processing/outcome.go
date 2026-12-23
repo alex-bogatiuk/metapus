@@ -34,7 +34,7 @@ func (o Outcomes) record(ctx context.Context, a *Action, state operation.State[R
 		Source: "processing", UserID: state.Author.String(), EntityType: "processing", EntityID: &state.ID,
 		Message: title + ": выполнение закончено",
 		Details: map[string]any{
-			"processing": a.owner.Key, "command": a.Info.Key, "status": state.Status,
+			"processing": a.owner.Key, "command": a.Info.Key, "queue": state.Key, "status": state.Status,
 			"applied": state.Progress.Applied, "errors": state.Progress.ErrorCount,
 		},
 	}
@@ -85,6 +85,7 @@ type JobSummary struct {
 	AuthorID   id.ID              `json:"authorId"`
 	AuthorName string             `json:"authorName"`
 	Status     operation.Status   `json:"status"`
+	FileName   string             `json:"fileName"`
 	Progress   operation.Progress `json:"progress"`
 	Message    string             `json:"message"`
 	CreatedAt  time.Time          `json:"createdAt"`
