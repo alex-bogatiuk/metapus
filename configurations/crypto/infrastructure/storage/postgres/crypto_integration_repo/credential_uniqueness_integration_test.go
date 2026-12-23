@@ -15,7 +15,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/chainconfig"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func accountWithKeys(code string, provider integrations.Provider, keys ...integrations.NamedKey) *integrations.Account {
@@ -43,7 +44,7 @@ func TestIntegrationAccountUniqueKeysAcrossSlotsAndUpdates(t *testing.T) {
 	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 	ctx, db := fixtureDB(t)
 	repo := NewIntegrationAccountRepo()
-	service := integrations.NewAccountService(repo, nil, cryptointegrations.Catalog())
+	service := sdktest.NewAccountService(repo, nil, cryptointegrations.Catalog())
 	const shared = "private-shared-secondary-key"
 	owner := accountWithKeys("OWNER", cryptointegrations.TronAPI,
 		integrations.NamedKey{Name: "default", Value: "private-primary-key"},
@@ -96,7 +97,7 @@ func TestIntegrationAccountUniqueKeysOnRestoreAndRemoval(t *testing.T) {
 	t.Setenv("AUTOMATION_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 	ctx, _ := fixtureDB(t)
 	repo := NewIntegrationAccountRepo()
-	service := integrations.NewAccountService(repo, nil, cryptointegrations.Catalog())
+	service := sdktest.NewAccountService(repo, nil, cryptointegrations.Catalog())
 	const shared = "private-restored-key"
 	original := accountWithKeys("ORIGINAL", cryptointegrations.TronAPI, integrations.NamedKey{Name: "default", Value: shared})
 	require.NoError(t, service.Create(ctx, original))
@@ -177,7 +178,7 @@ func TestIntegrationAccountUniqueKeysAreTenantLocal(t *testing.T) {
 	for range 2 {
 		ctx, _ := fixtureDB(t)
 		a := accountWithKeys("SAME", cryptointegrations.TronAPI, integrations.NamedKey{Name: "default", Value: "same-key-in-isolated-tenants"})
-		require.NoError(t, integrations.NewAccountService(NewIntegrationAccountRepo(), nil, cryptointegrations.Catalog()).Create(ctx, a))
+		require.NoError(t, sdktest.NewAccountService(NewIntegrationAccountRepo(), nil, cryptointegrations.Catalog()).Create(ctx, a))
 	}
 }
 
@@ -186,7 +187,7 @@ func TestIntegrationImportRejectsDuplicateKeys(t *testing.T) {
 	ctx, db := fixtureDB(t)
 	const shared = "private-import-key"
 	owner := accountWithKeys("EXISTING", cryptointegrations.Alchemy, integrations.NamedKey{Name: "default", Value: shared})
-	require.NoError(t, integrations.NewAccountService(NewIntegrationAccountRepo(), nil, cryptointegrations.Catalog()).Create(ctx, owner))
+	require.NoError(t, sdktest.NewAccountService(NewIntegrationAccountRepo(), nil, cryptointegrations.Catalog()).Create(ctx, owner))
 	var code string
 	require.NoError(t, db.QueryRow(ctx, `SELECT code FROM cat_blockchain_networks WHERE chain_family='evm' LIMIT 1`).Scan(&code))
 	cfg := &chainconfig.File{Networks: map[string]chainconfig.Network{
@@ -195,7 +196,7 @@ func TestIntegrationImportRejectsDuplicateKeys(t *testing.T) {
 		}}},
 	}}
 	bindings := map[string]ImportBinding{code + "/rpc/alchemy": {ExternalAccountRef: "new-external-account", Name: "Imported account", PoolCode: "IMPORT-POOL"}}
-	err := tenant.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
+	err := txtest.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
 		_, err := ImportConfiguration(ctx, cfg, bindings, false)
 		return err
 	})

@@ -7,13 +7,14 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/contracts"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/stretchr/testify/require"
 )
 
 func TestEveryBuiltInFactoryHasConcreteFormContracts(t *testing.T) {
-	factories := configuration.Compose(content.Crypto(content.Services{}))
+	factories := sdktest.Compose(content.Crypto(content.Services{}))
 	routes := map[string]contracts.RouteContract{}
-	for _, route := range contracts.Routes(configuration.HTTPContractBundles(content.Crypto(content.Services{}), configuration.Extensions)...) {
+	for _, route := range sdktest.HTTPRoutes(sdktest.HTTPContractBundles(content.Crypto(content.Services{}), configuration.Extensions)...) {
 		routes[route.Scope+" "+route.Method+" "+route.Path] = route
 	}
 	check := func(prefix string, canCreate, canUpdate bool) {

@@ -28,9 +28,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 // The trace pool is single-connection and used synchronously, outside timing.
@@ -215,7 +215,7 @@ func TestListProfile(t *testing.T) {
 	pool, err := pgxpool.NewWithConfig(f.ctx, cfg)
 	require.NoError(t, err)
 	defer pool.Close()
-	traced := tenant.WithTxManager(sdktest.WithPool(f.ctx, pool), sdktest.NewTxManager(pool))
+	traced := txtest.WithTxManager(sdktest.WithPool(f.ctx, pool), sdktest.NewTxManager(pool))
 	firstPage := documentPath(customer_order.Definition) + "?limit=100"
 	snapshotPath := firstPage
 	if os.Getenv("METAPUS_LIST_PROFILE_SKIP_COUNT") == "1" {
@@ -310,7 +310,7 @@ func TestListProfile(t *testing.T) {
 			fresh, err := pgxpool.NewWithConfig(f.ctx, f.db.Pool.Config())
 			require.NoError(t, err)
 			defer fresh.Close()
-			timed = tenant.WithTxManager(sdktest.WithPool(f.ctx, fresh), sdktest.NewTxManager(fresh))
+			timed = txtest.WithTxManager(sdktest.WithPool(f.ctx, fresh), sdktest.NewTxManager(fresh))
 		}
 
 		var times []time.Duration
@@ -387,7 +387,7 @@ func (f *stockFixture) profileRouter(t *testing.T) *gin.Engine {
 	deps, _ := f.documentDeps(t)
 	for _, cat := range f.reg.Catalogs() {
 		if cat.RoutePrefix() == "items" {
-			v1.RegisterCatalogRoutes(router.Group("/catalog/items"), cat.Build(v1.CatalogDeps{BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine}), cat.Permission())
+			sdktest.RegisterCatalogRoutes(router.Group("/catalog/items"), cat.Build(v1.CatalogDeps{BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine}), cat.Permission())
 		}
 	}
 	return router
@@ -413,7 +413,7 @@ func checkPickerCancellation(t *testing.T, path string) {
 		defer func() { done <- struct{}{} }()
 		router.ServeHTTP(w, r)
 	}))
-	bound := tenant.WithTxManager(sdktest.WithPool(f.ctx, pool), sdktest.NewTxManager(pool))
+	bound := txtest.WithTxManager(sdktest.WithPool(f.ctx, pool), sdktest.NewTxManager(pool))
 	server.Config.BaseContext = func(net.Listener) context.Context { return bound }
 	server.Start()
 	defer server.Close()
@@ -479,7 +479,7 @@ func TestListProfileRestrictedPages(t *testing.T) {
 	ctx := withSecurityProfile(f.documentUser(def), map[string][]string{"organization": {f.organization.String()}}, map[string]*security.FieldPolicy{
 		def.Key + ":read": {AllowedFields: []string{"*", "-description"}},
 	})
-	ctx = security.WithPolicyRules(ctx, []security.PolicyRule{
+	ctx = sdktest.WithPolicyRules(ctx, []security.PolicyRule{
 		&security_profile.PolicyRule{ID: id.New(), EntityName: def.Key, Expression: `doc.number in ["S-3","S-4"]`, Effect: "deny", Actions: []string{"read"}, Enabled: true},
 	})
 	router := f.profileRouter(t)

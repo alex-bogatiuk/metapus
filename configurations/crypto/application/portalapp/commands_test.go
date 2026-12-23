@@ -7,14 +7,14 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/stretchr/testify/require"
 )
 
 type commandTx struct{ committed bool }
 
 func (m *commandTx) RunInTransaction(ctx context.Context, fn func(context.Context) error) error {
-	inner, completion := tx.WithCommitScope(ctx)
+	inner, completion := txtest.WithCommitScope(ctx)
 	defer completion.Discard()
 	if err := fn(inner); err != nil {
 		return err
@@ -80,7 +80,7 @@ func TestMerchantAccessInvalidationWaitsForOuterCommit(t *testing.T) {
 	manager := &commandTx{}
 	invalidator := &invalidatorStub{manager: manager}
 	service := NewMerchantUserService(merchantUserStore{}, invalidator, manager)
-	ctx, outer := tx.WithCommitScope(t.Context())
+	ctx, outer := txtest.WithCommitScope(t.Context())
 	// Nested managers reuse the enclosing transaction; no callbacks run yet.
 	service.txm = nestedCommandTx{}
 	require.NoError(t, service.Add(ctx, id.New(), id.New(), merchant.MerchantRoleOwner))

@@ -27,10 +27,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -66,7 +66,7 @@ func newRotationFixture(t *testing.T) rotationFixture {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	f := rotationFixture{pool: pool, repo: crypto_catalog_repo.NewWalletRepo(), merchant: id.New(), network: id.New(), token: id.New(), old: id.New(), spare: id.New(), actor: id.New()}
-	f.ctx = tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	f.ctx = txtest.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
 	f.service = cryptoapp.NewDepositAddressRotationService(f.repo, crypto_repo.NewLifecycleWebhookOutbox())
 	_, err = pool.Exec(f.ctx, `INSERT INTO cat_merchants(id,code,name) VALUES($1,'ROTATION','Rotation test')`, f.merchant)
 	require.NoError(t, err)

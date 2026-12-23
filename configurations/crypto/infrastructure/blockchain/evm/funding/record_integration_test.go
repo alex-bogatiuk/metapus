@@ -18,7 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,7 +34,7 @@ func TestEVMFundingUsesPersistedIndependentProofAndRecognition(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	tm := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(t.Context(), tm)
+	ctx := txtest.WithTxManager(t.Context(), tm)
 	for _, scenario := range []string{"two_sources", "one_source", "disagreement", "recipient_code"} {
 		t.Run(scenario, func(t *testing.T) {
 			rollback := errors.New("rollback EVM funding fixture")

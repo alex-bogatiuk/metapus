@@ -10,13 +10,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/filter"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/compiler"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/schema"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
 	"github.com/stretchr/testify/require"
@@ -24,18 +22,18 @@ import (
 
 func reportCompiler(t *testing.T) *compiler.Compiler {
 	t.Helper()
-	engine, err := security.NewPolicyEngine()
+	engine, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(engine.Stop)
-	factories := configuration.Compose(content.Crypto(content.Services{}))
-	registry := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(content.Crypto(content.Services{}))
+	registry := sdktest.BuildReadRegistry(factories)
 	datasets := []*schema.Dataset{}
 	for _, original := range factories.Datasets() {
 		copy := *original
 		copy.Fields = append([]schema.Field(nil), original.Fields...)
 		datasets = append(datasets, &copy)
 	}
-	return compiler.NewCompiler(registry, datasets, postgres.NewAuthorizedReadService(registry, engine), factories.DatasetExecutors())
+	return sdktest.NewCompiler(registry, datasets, sdktest.NewAuthorizedReadService(registry, engine), factories.DatasetExecutors())
 }
 
 func reportPrincipal() appctx.UserContext {
@@ -67,7 +65,7 @@ func TestReportAuthorizationRejectsBeforeDatabaseAccess(t *testing.T) {
 	})
 	for _, expression := range []string{"doc.date < now", "doc.number.startsWith('A')", "doc.totalAmount + 1 > 0"} {
 		t.Run(expression, func(t *testing.T) {
-			ctx := security.WithPolicyRules(base, []security.PolicyRule{readRule("crypto_invoice", expression, "deny")})
+			ctx := sdktest.WithPolicyRules(base, []security.PolicyRule{readRule("crypto_invoice", expression, "deny")})
 			_, err := c.Execute(ctx, compiler.QueryRequest{Dataset: "document-journal"})
 			var app *apperror.AppError
 			require.ErrorAs(t, err, &app)
@@ -76,7 +74,7 @@ func TestReportAuthorizationRejectsBeforeDatabaseAccess(t *testing.T) {
 		})
 	}
 	t.Run("unsupported joined policy", func(t *testing.T) {
-		ctx := security.WithPolicyRules(base, []security.PolicyRule{readRule("merchant", "doc.name.startsWith('A')", "deny")})
+		ctx := sdktest.WithPolicyRules(base, []security.PolicyRule{readRule("merchant", "doc.name.startsWith('A')", "deny")})
 		_, err := c.Execute(ctx, compiler.QueryRequest{Dataset: "document-journal"})
 		require.Equal(t, http.StatusForbidden, apperror.GetHTTPStatus(err))
 	})
@@ -102,17 +100,17 @@ func TestReportFieldPoliciesCoverEveryQueryClause(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.request.Dataset = "document-journal"
 			for _, hidden := range []string{"expected_amount"} {
-				ctx := security.WithFieldPolicies(base, map[string]*security.FieldPolicy{"crypto_invoice:read": {AllowedFields: []string{"*", "-" + hidden}}})
+				ctx := sdktest.WithFieldPolicies(base, map[string]*security.FieldPolicy{"crypto_invoice:read": {AllowedFields: []string{"*", "-" + hidden}}})
 				_, err := c.Execute(ctx, tc.request)
 				require.Equal(t, http.StatusForbidden, apperror.GetHTTPStatus(err), "%s: %v", hidden, err)
 			}
 		})
 	}
 	t.Run("related fields and parameters", func(t *testing.T) {
-		ctx := security.WithFieldPolicies(base, map[string]*security.FieldPolicy{"merchant:read": {AllowedFields: []string{"*", "-name"}}})
+		ctx := sdktest.WithFieldPolicies(base, map[string]*security.FieldPolicy{"merchant:read": {AllowedFields: []string{"*", "-name"}}})
 		_, err := c.Execute(ctx, compiler.QueryRequest{Dataset: "document-journal", Select: []string{"counterparty_name"}})
 		require.Equal(t, http.StatusForbidden, apperror.GetHTTPStatus(err))
-		ctx = security.WithFieldPolicies(base, map[string]*security.FieldPolicy{"crypto_invoice:read": {AllowedFields: []string{"*", "-posted"}}})
+		ctx = sdktest.WithFieldPolicies(base, map[string]*security.FieldPolicy{"crypto_invoice:read": {AllowedFields: []string{"*", "-posted"}}})
 		_, err = c.Execute(ctx, compiler.QueryRequest{Dataset: "document-journal", Select: []string{"number"}, Filters: map[string]any{"posted": false}})
 		require.Equal(t, http.StatusForbidden, apperror.GetHTTPStatus(err))
 	})
@@ -122,7 +120,7 @@ func TestReportComposesAllParametersAndLateJoins(t *testing.T) {
 	c := reportCompiler(t)
 	principal := reportPrincipal()
 	ctx := appctx.WithUser(context.Background(), &principal)
-	ctx = security.WithPolicyRules(ctx, []security.PolicyRule{
+	ctx = sdktest.WithPolicyRules(ctx, []security.PolicyRule{
 		readRule("merchant", "doc.code == 'PRIVATE'", "deny"),
 		readRule("crypto_invoice", "doc.number == 'PRIVATE'", "deny"),
 	})

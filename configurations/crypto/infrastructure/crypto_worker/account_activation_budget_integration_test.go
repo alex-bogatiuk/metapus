@@ -12,8 +12,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/outboundapp"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func TestIntegrationAccountActivationBudgetReservationUsesLedgerAndConcurrency(t *testing.T) {
@@ -26,7 +26,7 @@ func TestIntegrationAccountActivationBudgetReservationUsesLedgerAndConcurrency(t
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+	ctx = txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	networkID, tokenID := id.New(), id.New()
 	hotWalletID, poolWalletA, poolWalletB := id.New(), id.New(), id.New()

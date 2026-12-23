@@ -18,6 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
 )
@@ -47,9 +48,9 @@ func registerReadPermissions(reg *registry.Registry) []string {
 func withSecurityProfile(ctx context.Context, dimensions map[string][]string, fields map[string]*security.FieldPolicy) context.Context {
 	profile := &security_profile.SecurityProfile{Dimensions: dimensions, FieldPolicies: fields}
 	user := appctx.GetUser(ctx)
-	policies := security_profile.BuildSecurityContext(profile, user != nil && user.IsAdmin)
+	policies := sdktest.BuildSecurityContext(profile, user != nil && user.IsAdmin)
 	ctx = security.WithDataScope(ctx, policies.DataScope)
-	return security.WithFieldPolicies(ctx, policies.FieldPolicies)
+	return sdktest.WithFieldPolicies(ctx, policies.FieldPolicies)
 }
 
 func TestWithSecurityProfileWithoutUser(t *testing.T) {

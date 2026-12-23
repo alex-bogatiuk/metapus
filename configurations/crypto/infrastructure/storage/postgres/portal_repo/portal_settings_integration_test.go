@@ -15,7 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/http/cryptohttp/cryptodto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestPortalMerchantSettingsPatch(t *testing.T) {
@@ -26,7 +26,7 @@ func TestPortalMerchantSettingsPatch(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 	repo := NewDashboardRepo()
 	ttl, minimumTTL, maximumTTL, invalidTTL := 120, 5, 10080, 4
 	enabled, disabled := true, false

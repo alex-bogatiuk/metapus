@@ -5,9 +5,7 @@ package content
 import (
 	"context"
 	"errors"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"os"
 	"slices"
 	"testing"
@@ -17,10 +15,9 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -35,20 +32,20 @@ func markedFixture(t *testing.T, fn func(ctx context.Context, f *markedEnv)) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 
-	factories := configuration.Compose(Crypto(Services{}))
-	registry := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(Crypto(Services{}))
+	registry := sdktest.BuildReadRegistry(factories)
 	ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Roles: []string{"admin"}})
-	ctx = readaccess.WithService(ctx, postgres.NewAuthorizedReadService(registry, nil))
+	ctx = sdktest.WithReadService(ctx, sdktest.NewAuthorizedReadService(registry, nil))
 
 	rollback := errors.New("rollback marked deletion fixture")
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {
 		env := &markedEnv{
 			t:      t,
 			txm:    txm,
-			repo:   postgres.NewMarkedObjectsRepo(registry, postgres.NewEventLogRepo()),
-			finder: postgres.NewRefFinderRepo(registry),
+			repo:   sdktest.NewMarkedObjectsRepo(registry, postgres.NewEventLogRepo()),
+			finder: sdktest.NewRefFinderRepo(registry),
 		}
 		fn(ctx, env)
 		return rollback

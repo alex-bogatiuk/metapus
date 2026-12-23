@@ -23,8 +23,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func (f *stockFixture) referencePool(t *testing.T, ctx context.Context, trace *listTrace) context.Context {
@@ -38,7 +38,7 @@ func (f *stockFixture) referencePool(t *testing.T, ctx context.Context, trace *l
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return tenant.WithTxManager(sdktest.WithPool(ctx, pool), sdktest.NewTxManager(pool))
+	return txtest.WithTxManager(sdktest.WithPool(ctx, pool), sdktest.NewTxManager(pool))
 }
 
 // Exercise two references to the same table, each with a distinct ID per row.

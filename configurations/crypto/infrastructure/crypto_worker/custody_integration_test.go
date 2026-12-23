@@ -22,8 +22,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -50,7 +50,7 @@ func custodyTestDatabase(t *testing.T) (context.Context, *pgxpool.Pool) {
 	pool, err := sdktest.OpenPoolWith(t.Context(), address.String(), traceWorker)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	return tenant.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool)), pool
+	return txtest.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool)), pool
 }
 
 type custodyFixture struct {

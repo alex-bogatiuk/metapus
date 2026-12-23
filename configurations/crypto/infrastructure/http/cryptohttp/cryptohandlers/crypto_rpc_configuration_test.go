@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +26,7 @@ func TestRPCConfigurationHTTPPermissionAndStepUpBoundaries(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			router := gin.New()
-			router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+			router.Use(sdktest.ErrorHandler(), func(c *gin.Context) {
 				c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String(), Permissions: tt.permissions}))
 				permissions := map[string]struct{}{}
 				for _, p := range tt.permissions {

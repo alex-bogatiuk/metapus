@@ -10,9 +10,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/eventlog"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -67,7 +67,7 @@ func TestMerchantReferenceBindingIsIndependentOfStatusAndNoOpOnRepeat(t *testing
 			repo := &referenceRepoStub{invoice: invoice, topUp: true}
 			audit := &referenceAuditStub{}
 			svc := &MerchantInvoiceService{referenceRepo: repo, events: audit}
-			ctx := tenant.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{})
+			ctx := txtest.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{})
 			input := BindMerchantInvoiceReferenceInput{MerchantID: invoice.MerchantID, InvoiceID: invoice.ID, APIKeyID: id.New(), OrderID: "ORD-1"}
 			result, err := svc.BindMerchantInvoiceReference(ctx, input)
 			require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestMerchantReferenceBindsExternalIDWithoutOrderAndPreservesOmittedReferenc
 	repo := &referenceRepoStub{invoice: invoice, topUp: true}
 	audit := &referenceAuditStub{}
 	svc := &MerchantInvoiceService{referenceRepo: repo, events: audit}
-	ctx := tenant.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{})
 	input := BindMerchantInvoiceReferenceInput{MerchantID: invoice.MerchantID, InvoiceID: invoice.ID, APIKeyID: id.New(), ExternalID: "1С-проводка-001"}
 	result, err := svc.BindMerchantInvoiceReference(ctx, input)
 	require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestMerchantReferenceRejectsOtherOwnerAndNonTopUp(t *testing.T) {
 	invoice := crypto_invoice.NewCryptoInvoice(id.New(), id.New(), types.NewRawAmountFromInt64(100))
 	repo := &referenceRepoStub{invoice: invoice}
 	svc := &MerchantInvoiceService{referenceRepo: repo, events: &referenceAuditStub{}}
-	ctx := tenant.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{})
 	input := BindMerchantInvoiceReferenceInput{MerchantID: id.New(), InvoiceID: invoice.ID, APIKeyID: id.New(), OrderID: "ORD-1"}
 	_, err := svc.BindMerchantInvoiceReference(ctx, input)
 	var appErr *apperror.AppError

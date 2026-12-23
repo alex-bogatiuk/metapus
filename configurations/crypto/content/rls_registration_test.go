@@ -6,14 +6,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_merchant_credit"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 func TestCryptoDocumentRLSDimensionsSingleSourceOfTruth(t *testing.T) {
-	factories := configuration.Compose(Crypto(Services{}))
-	readReg := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(Crypto(Services{}))
+	readReg := sdktest.BuildReadRegistry(factories)
 
 	byKey := map[string]map[string]string{}
 	for _, def := range readReg.List() {

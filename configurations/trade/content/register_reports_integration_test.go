@@ -23,11 +23,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/schema"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
@@ -40,22 +37,22 @@ func (f *stockFixture) reportRouter(t *testing.T) *gin.Engine {
 	capture := &contractRouteCapture{}
 	sdktest.NewRouter(f.reg, capture)
 	require.NotNil(t, capture.routes.Metadata)
-	policies, err := security.NewPolicyEngine()
+	policies, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
-	reads := postgres.NewAuthorizedReadService(capture.routes.Metadata, policies)
+	reads := sdktest.NewAuthorizedReadService(capture.routes.Metadata, policies)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		ctx := c.Request.Context()
-		c.Request = c.Request.WithContext(readaccess.WithService(ctx, reads))
+		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))
 		set := map[string]struct{}{}
 		for _, permission := range appctx.GetUser(ctx).Permissions {
 			set[permission] = struct{}{}
 		}
 		c.Set("permissions_set", set)
 		c.Next()
-	}, middleware.ErrorHandler())
+	}, sdktest.ErrorHandler())
 	sdktest.ReportRoutes(router.Group("/reports"), f.reg, capture.routes.Metadata, policies)
 	return router
 }

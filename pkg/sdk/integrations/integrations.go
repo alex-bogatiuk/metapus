@@ -3,8 +3,6 @@
 package integrations
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
-	"github.com/alex-bogatiuk/metapus/internal/domain"
 	core "github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 )
 
@@ -75,11 +73,6 @@ func MustCatalog(kinds []core.KindDefinition, providers []core.ProviderDefinitio
 }
 
 func NewAccount(code string, name string) *core.Account { return core.NewAccount(code, name) }
-
-// NewAccountService validates accounts against the catalog's provider rules.
-func NewAccountService(repo core.AccountRepository, num numerator.Generator, catalog *core.Catalog) *domain.CatalogService[*core.Account] {
-	return core.NewAccountService(repo, num, catalog)
-}
 
 func NewPool(code string, name string) *core.Pool { return core.NewPool(code, name) }
 

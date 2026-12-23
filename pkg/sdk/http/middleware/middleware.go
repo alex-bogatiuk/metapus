@@ -32,10 +32,6 @@ func CommandIdempotency(required bool) gin.HandlerFunc { return core.CommandIdem
 // RateLimit applies per-IP token-bucket rate limiting.
 func RateLimit(rps float64, burst int) gin.HandlerFunc { return core.RateLimit(rps, burst) }
 
-// ErrorHandler middleware transforms errors into consistent JSON responses.
-// Hides internal errors from clients while logging full details.
-func ErrorHandler() gin.HandlerFunc { return core.ErrorHandler() }
-
 // RequireAnyPermission middleware checks if user has any of the required permissions.
 func RequireAnyPermission(permissions ...string) gin.HandlerFunc {
 	return core.RequireAnyPermission(permissions...)

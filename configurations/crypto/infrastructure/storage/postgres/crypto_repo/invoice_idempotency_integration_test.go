@@ -29,8 +29,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -44,7 +44,7 @@ func TestTwentyConcurrentInvoiceCommandsCreateOneAggregateAllocationAndEvent(t *
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = sdktest.WithPool(tenant.WithTxManager(security.WithSystemScope(ctx), txm), pool)
+	ctx = sdktest.WithPool(txtest.WithTxManager(security.WithSystemScope(ctx), txm), pool)
 
 	networkID, tokenID, merchantID, walletID := id.New(), id.New(), id.New(), id.New()
 	suffix := id.Compact(networkID)

@@ -23,8 +23,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -41,7 +41,7 @@ func TestShadowWorkerPausesReleasesLeaseAndResumesWithoutRestart(t *testing.T) {
 	require.NoError(t, err)
 	defer pg.Close()
 	txm := sdktest.NewTxManager(pg)
-	ctx := tenant.WithTxManager(t.Context(), txm)
+	ctx := txtest.WithTxManager(t.Context(), txm)
 	// The watcher registers ingestion only for the exact catalog identity of
 	// its network, so the reference below mirrors these rows.
 	network, nativeToken := id.New(), id.New()

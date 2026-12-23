@@ -7,8 +7,8 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -218,7 +218,7 @@ func validNetworkPolicyState(now time.Time) NetworkPolicyState {
 }
 
 func networkPolicyTestContext() context.Context {
-	ctx := tenant.WithTxManager(context.Background(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), walletPoolServiceTxManager{})
 	return appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), Email: "admin@example.test"})
 }
 

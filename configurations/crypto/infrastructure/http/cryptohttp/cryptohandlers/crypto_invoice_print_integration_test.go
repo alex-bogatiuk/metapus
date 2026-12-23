@@ -16,17 +16,14 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 // The unit tests fix the projection field names and Go types the builder
 // expects; this test proves the production authorized reader supplies them.
 func TestCryptoInvoicePrintReadsReferencesThroughAuthorizedReader(t *testing.T) {
 	tenant := sdktest.NewTenantWithMigrations(t, cryptoschema.Migration())
-	reg := metadata.NewRegistry()
+	reg := sdktest.NewMetadataRegistry()
 	for _, entry := range []struct {
 		model any
 		name  string
@@ -38,11 +35,11 @@ func TestCryptoInvoicePrintReadsReferencesThroughAuthorizedReader(t *testing.T) 
 		{blockchain_network.BlockchainNetwork{}, "BlockchainNetwork", "blockchain_network", "cat_blockchain_networks"},
 		{wallet.Wallet{}, "Wallet", "wallet", "cat_wallets"},
 	} {
-		def := metadata.Inspect(entry.model, entry.name, metadata.TypeCatalog)
+		def := sdktest.InspectMetadata(entry.model, entry.name, metadata.TypeCatalog)
 		def.Key, def.TableName, def.ReadPermission = entry.key, entry.table, entry.key+":read"
 		reg.Register(def)
 	}
-	engine, err := security.NewPolicyEngine()
+	engine, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	defer engine.Stop()
 
@@ -63,7 +60,7 @@ func TestCryptoInvoicePrintReadsReferencesThroughAuthorizedReader(t *testing.T) 
 	}
 
 	principal := appctx.UserContext{UserID: id.New().String(), Permissions: []string{"merchant:read", "token:read", "blockchain_network:read", "wallet:read"}}
-	readCtx := readaccess.WithService(tenant.Context(principal), postgres.NewAuthorizedReadService(reg, engine))
+	readCtx := sdktest.WithReadService(tenant.Context(principal), sdktest.NewAuthorizedReadService(reg, engine))
 
 	data, err := buildCryptoInvoicePrintData(readCtx, f.doc, nil)
 	require.NoError(t, err)

@@ -15,7 +15,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 // A merchant refund is a withdrawal request based on a credited payment. The
@@ -31,7 +31,7 @@ func TestMerchantRefundIsCappedByThePayment(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 	rollback := errors.New("rollback merchant refund fixture")
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := txm.GetQuerier(ctx)

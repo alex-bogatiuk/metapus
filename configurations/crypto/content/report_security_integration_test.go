@@ -11,11 +11,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/compiler"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 // The configuration's report datasets run against its freshly migrated schema.
@@ -25,7 +25,7 @@ func TestBuiltInJournalUsesFreshCryptoSchema(t *testing.T) {
 	pool, err := pgxpool.New(context.Background(), dsn)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx := tenant.WithTxManager(appctx.WithUser(context.Background(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true}), sdktest.NewTxManager(pool))
+	ctx := txtest.WithTxManager(appctx.WithUser(context.Background(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true}), sdktest.NewTxManager(pool))
 	for _, dataset := range content.AllDatasets() {
 		_, err := reportCompiler(t).Execute(ctx, compiler.QueryRequest{Dataset: dataset.Key, Limit: 1})
 		require.NoError(t, err, dataset.Key)

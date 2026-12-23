@@ -18,6 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -250,10 +251,10 @@ func TestRPCManagementHonorsFieldPolicies(t *testing.T) {
 	repo := NewRPCConfigurationRepo("production")
 	before, err := repo.Get(ctx, network)
 	require.NoError(t, err)
-	readDenied := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_rpc_endpoint:read": {AllowedFields: []string{"*", "-name"}}})
+	readDenied := sdktest.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_rpc_endpoint:read": {AllowedFields: []string{"*", "-name"}}})
 	_, err = repo.Get(readDenied, network)
 	require.Error(t, err)
-	writeDenied := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_rpc_endpoint:write": {AllowedFields: []string{"*", "-is_active"}}})
+	writeDenied := sdktest.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_rpc_endpoint:write": {AllowedFields: []string{"*", "-is_active"}}})
 	_, err = managementApply(repo, writeDenied, network, managementUpdate(before, rpcconfig.RPCConfigurationChange{ID: endpoints[2].ID, Version: 1, IsActive: false, Priority: 30}))
 	require.Error(t, err)
 	after, err := repo.Get(ctx, network)
@@ -323,7 +324,7 @@ func TestRPCSettingsCannotBypassEndpointFieldRestrictions(t *testing.T) {
 	settings.Alerts.FireAfterSeconds = 90
 	update := managementUpdate(before)
 	update.Settings = &settings
-	denied := security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_rpc_endpoint:write": {AllowedFields: []string{"*", "-min_request_interval_ms"}}})
+	denied := sdktest.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_rpc_endpoint:write": {AllowedFields: []string{"*", "-min_request_interval_ms"}}})
 	_, err = managementApply(repo, denied, network, update)
 	require.Error(t, err)
 	after, err := repo.Get(ctx, network)

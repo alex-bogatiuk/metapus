@@ -19,8 +19,3 @@ type (
 // OnCommit schedules a local callback after the outermost successful commit.
 // Registration outside a live transaction fails instead of running too early.
 func OnCommit(ctx context.Context, fn func(context.Context)) error { return core.OnCommit(ctx, fn) }
-
-// WithCommitScope is used by transaction adapters for a transaction/savepoint.
-func WithCommitScope(ctx context.Context) (context.Context, *core.CommitScope) {
-	return core.WithCommitScope(ctx)
-}

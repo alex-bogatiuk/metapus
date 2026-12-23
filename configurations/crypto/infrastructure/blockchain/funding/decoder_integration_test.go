@@ -15,10 +15,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -29,7 +29,7 @@ func TestInternalFundingReplayKeepsOneReceiptAndLedgerMovement(t *testing.T) {
 	require.NoError(t, err)
 	defer pool.Close()
 	tm := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(t.Context(), tm)
+	ctx := txtest.WithTxManager(t.Context(), tm)
 	rollback := errors.New("rollback funding fixture")
 	err = tm.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := tm.GetQuerier(ctx)

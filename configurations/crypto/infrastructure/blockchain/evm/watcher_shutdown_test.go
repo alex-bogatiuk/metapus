@@ -9,6 +9,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -17,13 +18,13 @@ func TestWatcherShutdownReleasesLeaseWithTenantContext(t *testing.T) {
 
 	txm := &shutdownTxManager{}
 	tenantInfo := &tenant.Tenant{ID: id.New().String()}
-	ctx := tenant.WithTenant(tenant.WithTxManager(t.Context(), txm), tenantInfo)
+	ctx := tenant.WithTenant(txtest.WithTxManager(t.Context(), txm), tenantInfo)
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
 
 	repo := &shutdownLeaseRepo{cancel: cancel, checkRelease: func(releaseCtx context.Context) {
 		require.NoError(t, releaseCtx.Err(), "lease release must survive worker cancellation")
-		require.Same(t, txm, tenant.MustGetTxManager(releaseCtx))
+		require.Same(t, txm, txtest.MustGetTxManager(releaseCtx))
 		require.Same(t, tenantInfo, tenant.GetTenant(releaseCtx))
 		deadline, ok := releaseCtx.Deadline()
 		require.True(t, ok, "lease release must have a bounded deadline")

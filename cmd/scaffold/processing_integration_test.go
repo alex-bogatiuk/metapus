@@ -23,6 +23,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/processing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 type processingStepUp struct {
@@ -137,7 +138,7 @@ func TestProcessingCommands(t *testing.T) {
 
 	reads, ok := readaccess.FromContext(f.admin)
 	require.True(t, ok)
-	catalog := readaccess.WithService(user, reads)
+	catalog := sdktest.WithReadService(user, reads)
 	permitted := as(catalog, run, "catalog:sub_supplier:read")
 	scoped := security.WithDataScope(permitted, &security.DataScope{Dimensions: map[string][]string{"organization": {f.org.String()}}})
 	scoped = security.WithFieldPolicies(scoped, map[string]*security.FieldPolicy{"sub_supplier:read": {EntityName: "sub_supplier", Action: "read", AllowedFields: []string{"*", "-code"}}})

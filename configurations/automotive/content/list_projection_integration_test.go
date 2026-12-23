@@ -18,18 +18,14 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type extQueryTrace struct {
@@ -70,28 +66,28 @@ func TestAutomotiveExtensionListProjection(t *testing.T) {
 	require.NoError(t, err)
 
 	// Build a traced router reusing the same automotive configuration.
-	stack, err := configuration.Assemble(content.Automotive())
+	stack, err := sdktest.Assemble(content.Automotive())
 	require.NoError(t, err)
-	reg := configuration.Compose(stack)
+	reg := sdktest.Compose(stack)
 	engine := posting.NewEngine()
 	providers := v1.InstallRegisters(engine, reg)
-	metaReg := v1.BuildReadRegistry(reg)
-	policies, err := security.NewPolicyEngine()
+	metaReg := sdktest.BuildReadRegistry(reg)
+	policies, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
-	reads := postgres.NewAuthorizedReadService(metaReg, policies)
+	reads := sdktest.NewAuthorizedReadService(metaReg, policies)
 
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(readaccess.WithService(c.Request.Context(), reads))
+		c.Request = c.Request.WithContext(sdktest.WithReadService(c.Request.Context(), reads))
 		c.Set("permissions_set", map[string]struct{}{})
 		c.Next()
 	})
-	router.Use(middleware.ErrorHandler())
+	router.Use(sdktest.ErrorHandler())
 	for _, document := range reg.Documents() {
 		if document.EntityDefinition().Key == customer_order.Definition.Key {
-			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
-				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: postgres.NewRefResolverRepo(metaReg), PolicyEngine: policies}),
+			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
+				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg), PolicyEngine: policies}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}
@@ -106,7 +102,7 @@ func TestAutomotiveExtensionListProjection(t *testing.T) {
 
 	tracedTxm := sdktest.NewTxManager(pool)
 	tracedCtx := func(base context.Context) context.Context {
-		return tenant.WithTxManager(sdktest.WithPool(base, pool), tracedTxm)
+		return txtest.WithTxManager(sdktest.WithPool(base, pool), tracedTxm)
 	}
 	get := func(ctx context.Context, path string, wantStatus int) map[string]any {
 		t.Helper()
@@ -174,7 +170,7 @@ func TestAutomotiveExtensionListProjection(t *testing.T) {
 	require.False(t, hasFilteredVIN)
 
 	// 4. FLS denying extension field (-vin): Attach is skipped and vin is omitted.
-	flsCtx := security.WithFieldPolicies(db.AdminContext(), map[string]*security.FieldPolicy{
+	flsCtx := sdktest.WithFieldPolicies(db.AdminContext(), map[string]*security.FieldPolicy{
 		"customer_order:read": {AllowedFields: []string{"*", "-vin"}},
 	})
 	trace.queries = nil

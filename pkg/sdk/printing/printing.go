@@ -26,8 +26,7 @@ type (
 	// PrintTableRow is a single line item row with pre-formatted cell values.
 	PrintTableRow = core.PrintTableRow
 	// PrintTotalLine is a label-value pair in the totals section.
-	PrintTotalLine      = core.PrintTotalLine
-	PrintSignatureBlock = core.PrintSignatureBlock
+	PrintTotalLine = core.PrintTotalLine
 	// Labels is a set of labels or price tags of one format; render.Labels
 	// makes a page of it.
 	Labels = core.Labels
@@ -43,8 +42,6 @@ const (
 	// TableTemplate is the platform template that renders the form label and
 	// PrintData.Table on an A4 page.
 	TableTemplate = core.TableTemplate
-	// MaxLabels bounds the labels printed at once, copies included.
-	MaxLabels = core.MaxLabels
 )
 
 var (

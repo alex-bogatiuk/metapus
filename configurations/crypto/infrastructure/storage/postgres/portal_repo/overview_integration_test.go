@@ -15,7 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestOverviewReceiptsAndPendingUseCanonicalPayments(t *testing.T) {
@@ -28,7 +28,7 @@ func TestOverviewReceiptsAndPendingUseCanonicalPayments(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 	rollback := errors.New("rollback overview fixture")
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
 		q := txm.GetQuerier(txCtx)

@@ -20,8 +20,3 @@ type (
 	// If no rule matches → operation is allowed (RLS/FLS already filtered).
 	PolicyRule = core.PolicyRule
 )
-
-// BuildSecurityContext resolves the RLS, FLS and CEL policies of a profile.
-func BuildSecurityContext(profile *SecurityProfile, isAdmin bool) *core.SecurityContext {
-	return core.BuildSecurityContext(profile, isAdmin)
-}

@@ -8,26 +8,17 @@ import (
 	"context"
 	"time"
 
-	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
-	"github.com/alex-bogatiuk/metapus/internal/core/security"
-	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
 var (
 	// ErrTenantDSNInvalid is returned when ConnectTenant cannot parse the DSN.
 	ErrTenantDSNInvalid = core.ErrTenantDSNInvalid
-	// ErrTenantDatabaseUnavailable is returned when ConnectTenant cannot connect to or verify the database.
-	ErrTenantDatabaseUnavailable = core.ErrTenantDatabaseUnavailable
 )
 
 type (
-	// BackoffStrategy computes the next retry delay based on the current retry count (0-indexed).
-	// Implementations must be stateless — the retry count is the only input.
-	BackoffStrategy = core.BackoffStrategy
 	// MarkedObjectsRepo implements domain.MarkedObjectsProcessor: it plans and
 	// performs physical deletion of deletion-marked catalogs and documents.
 	//
@@ -116,10 +107,6 @@ func IsUniqueViolation(err error) bool { return core.IsUniqueViolation(err) }
 // Domain code should depend only on internal/core/tx.Manager.
 func MustGetTxManager(ctx context.Context) *core.TxManager { return core.MustGetTxManager(ctx) }
 
-func NewAuthorizedReadService(reg *metadata.Registry, policies *security.PolicyEngine) *readaccess.Service {
-	return core.NewAuthorizedReadService(reg, policies)
-}
-
 // NewBatchInserter creates a new batch inserter.
 func NewBatchInserter(txManager *core.TxManager) *core.BatchInserter {
 	return core.NewBatchInserter(txManager)
@@ -133,26 +120,10 @@ func NewDocLocker() *core.DocLocker { return core.NewDocLocker() }
 // NewEventLogRepo creates a new event log repository.
 func NewEventLogRepo() *core.EventLogRepo { return core.NewEventLogRepo() }
 
-// NewMarkedObjectsRepo creates a MarkedObjectsRepo. events may be nil; when
-// set, every physical deletion is recorded in the same transaction.
-func NewMarkedObjectsRepo(registry *metadata.Registry, events eventlog.Writer) *core.MarkedObjectsRepo {
-	return core.NewMarkedObjectsRepo(registry, events)
-}
-
 func NewNotificationRepo() *core.NotificationRepo { return core.NewNotificationRepo() }
 
 // NewOutboxPublisher creates a new outbox publisher.
 func NewOutboxPublisher() *core.OutboxPublisher { return core.NewOutboxPublisher() }
-
-// NewRefFinderRepo creates a new RefFinderRepo.
-func NewRefFinderRepo(registry *metadata.Registry) *core.RefFinderRepo {
-	return core.NewRefFinderRepo(registry)
-}
-
-// NewRefResolverRepo creates the authorized resolver for document references.
-func NewRefResolverRepo(registry *metadata.Registry) *core.RefResolverRepo {
-	return core.NewRefResolverRepo(registry)
-}
 
 // NewReferenceResolver creates a new resolver.
 func NewReferenceResolver() *core.ReferenceResolver { return core.NewReferenceResolver() }

@@ -45,14 +45,5 @@ func GetTenantID(ctx context.Context) string { return core.GetTenantID(ctx) }
 // GetTxManager retrieves TxManager from context.
 func GetTxManager(ctx context.Context) (tx.Manager, error) { return core.GetTxManager(ctx) }
 
-// MustGetTxManager retrieves TxManager or panics.
-// Use in places where missing TxManager is a programming error.
-func MustGetTxManager(ctx context.Context) tx.Manager { return core.MustGetTxManager(ctx) }
-
 // WithTenant stores tenant info in context.
 func WithTenant(ctx context.Context, t *core.Tenant) context.Context { return core.WithTenant(ctx, t) }
-
-// WithTxManager stores TxManager in context.
-func WithTxManager(ctx context.Context, txm tx.Manager) context.Context {
-	return core.WithTxManager(ctx, txm)
-}

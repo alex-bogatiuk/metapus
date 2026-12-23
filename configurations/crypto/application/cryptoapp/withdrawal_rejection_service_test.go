@@ -9,7 +9,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/withdrawal_request"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 type adminRejectionFixture struct {
@@ -43,7 +43,7 @@ func (f *adminRejectionFixture) RejectAdminWithdrawalRequest(_ context.Context, 
 
 func TestAdminWithdrawalRejectionCompensatesBeforeStateChange(t *testing.T) {
 	f := &adminRejectionFixture{status: withdrawal_request.StatusPendingApproval, postedVersion: 4}
-	ctx := tenant.WithTxManager(context.Background(), f)
+	ctx := txtest.WithTxManager(context.Background(), f)
 	err := NewWithdrawalRejectionService(f, f).Reject(ctx, id.New(), id.New(), "Denied")
 	require.NoError(t, err)
 	require.Equal(t, 5, f.stornoVersion)
@@ -62,7 +62,7 @@ func TestAdminWithdrawalRejectionDoesNotChangeStateWithoutCompensation(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &adminRejectionFixture{status: tc.status, stornoErr: tc.err}
-			ctx := tenant.WithTxManager(context.Background(), f)
+			ctx := txtest.WithTxManager(context.Background(), f)
 			err := NewWithdrawalRejectionService(f, f).Reject(ctx, id.New(), id.New(), "Denied")
 			require.Error(t, err)
 			require.Equal(t, tc.steps, f.steps)

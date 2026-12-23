@@ -1,22 +1,21 @@
 package content
 
 import (
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // Every declared movement source reaches the read registry and names fields
 // the document really has; a typo would silently hide the column.
 func TestMovementSourcesNameRealDocumentFields(t *testing.T) {
-	factories := configuration.Compose(Crypto(Services{}))
-	registry := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(Crypto(Services{}))
+	registry := sdktest.BuildReadRegistry(factories)
 
 	declared := map[string]bool{}
 	for _, def := range registry.List() {

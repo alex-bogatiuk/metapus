@@ -15,7 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_catalog_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 // A merchant's users carry the email and name the platform shows for them;
@@ -27,7 +27,7 @@ func TestMerchantUsersCarryThePlatformUserCard(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(context.Background(), txm)
+	ctx := txtest.WithTxManager(context.Background(), txm)
 
 	rollback := errors.New("rollback merchant user fixture")
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {

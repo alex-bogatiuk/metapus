@@ -22,8 +22,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func amlTestDatabase(t *testing.T) (context.Context, *pgxpool.Pool) {
@@ -49,7 +49,7 @@ func amlTestDatabase(t *testing.T) (context.Context, *pgxpool.Pool) {
 	pool, err := sdktest.OpenPool(t.Context(), address.String())
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	ctx := tenant.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool))
+	ctx := txtest.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool))
 	return ctx, pool
 }
 

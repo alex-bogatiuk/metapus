@@ -51,15 +51,11 @@ func response(r *http.Request, status int, body string) *http.Response {
 }
 
 // fixtureProfiles stand in for a configuration's providers: fixture_suffix
-// appends the key to the path, fixture_pins pins its "cursor" pagination.
+// appends the key to the path.
 var fixtureProfiles = func() *profiles.Registry {
 	r, err := profiles.New(append(profiles.Platform(),
 		profiles.Profile{Provider: "fixture_suffix", Authorize: func(r *http.Request, key string) error {
 			r.URL.Path, r.URL.RawPath = strings.TrimRight(r.URL.Path, "/")+"/"+key, ""
-			return nil
-		}},
-		profiles.Profile{Provider: "fixture_pins", CursorPin: &profiles.CursorPin{PathContains: "/v1/", Param: "cursor"}, Authorize: func(r *http.Request, key string) error {
-			r.Header.Set("X-Fixture-Key", key)
 			return nil
 		}},
 	)...)
@@ -132,30 +128,6 @@ func TestClassificationDoesNotTreatEvery429AsMonthlyExhaustion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { require.Equal(t, tt.want, profiles.Classify(tt.status, []byte(tt.body))) })
 	}
 }
-func TestPaginationFingerprintCannotMoveToAnotherAccount(t *testing.T) {
-	repo := fixture()
-	var cursor string
-	tr := &Transport{Profiles: fixtureProfiles, Repository: repo, PoolID: repo.selections[0].PoolID, Provider: "fixture_pins", Base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return response(r, 200, `{"data":[],"meta":{"fingerprint":"upstream-cursor"}}`), nil
-	})}
-	req, _ := http.NewRequest(http.MethodGet, "https://fixture.test/v1/accounts/test/transactions", nil)
-	resp, err := tr.RoundTrip(req)
-	require.NoError(t, err)
-	raw, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	require.Contains(t, string(raw), "upstream-cursor")
-	cursor, err = PinResponseCursor(resp.Header, "upstream-cursor")
-	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(cursor, "mp1."))
-
-	repo.current = 1
-	tr.forget()
-	req, _ = http.NewRequest(http.MethodGet, "https://fixture.test/v1/accounts/test/transactions?cursor="+cursor, nil)
-	_, err = tr.RoundTrip(req)
-	require.ErrorIs(t, err, ErrAccountChanged)
-}
-
 func TestProviderQuotaClassificationAndRetryBounds(t *testing.T) {
 	coinGecko, ok := (*profiles.Registry)(nil).Lookup(model.CoinGeckoDemo)
 	require.True(t, ok, "a nil registry serves the platform profiles")

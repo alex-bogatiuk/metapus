@@ -5,9 +5,7 @@ package content
 import (
 	"context"
 	"errors"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"os"
 	"testing"
 
@@ -18,9 +16,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_sweep"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 // TestDeclaredTablePartsMatchSchema is the schema gate for physical table
@@ -34,8 +32,8 @@ func TestDeclaredTablePartsMatchSchema(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
-	factories := configuration.Compose(Crypto(Services{}))
-	registry := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(Crypto(Services{}))
+	registry := sdktest.BuildReadRegistry(factories)
 	declared := map[string]bool{}
 	for _, def := range registry.List() {
 		for _, tp := range def.TableParts {
@@ -85,8 +83,8 @@ func TestDeclaredTablePartsMatchSchema(t *testing.T) {
 
 	// Reference search reads the part table from the declaration and fails
 	// instead of skipping a table it cannot query.
-	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))
-	finder := postgres.NewRefFinderRepo(registry)
+	ctx = txtest.WithTxManager(ctx, sdktest.NewTxManager(pool))
+	finder := sdktest.NewRefFinderRepo(registry)
 	for _, def := range registry.List() {
 		_, err := finder.CountReferences(ctx, domain.FindReferencesRequest{EntityName: def.Name, EntityID: id.New()})
 		require.NoError(t, err, def.Name)

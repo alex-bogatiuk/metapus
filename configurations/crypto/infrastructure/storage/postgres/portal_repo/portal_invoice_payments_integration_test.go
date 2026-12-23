@@ -17,7 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestPortalInvoiceAggregatesMultiplePayments(t *testing.T) {
@@ -30,7 +30,7 @@ func TestPortalInvoiceAggregatesMultiplePayments(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 	rollback := errors.New("rollback invoice payments fixture")
 	err = postgres.ReadSnapshot(ctx, func(txCtx context.Context) error {
 		q := txm.GetQuerier(txCtx)

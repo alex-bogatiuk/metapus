@@ -1,7 +1,6 @@
 package content_test
 
 import (
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"testing"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/content"
@@ -12,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +25,7 @@ type routeSigners struct {
 
 func TestEveryBuiltInEntityDerivesIdentityAndConcreteRoutesFromItsDefinition(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	factories := configuration.Compose(content.Crypto(content.Services{MoneyMovementSigners: routeSigners{}}))
+	factories := sdktest.Compose(content.Crypto(content.Services{MoneyMovementSigners: routeSigners{}}))
 	deps := v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: posting.NewEngine(), StepUpChecker: routeStepUp{}, StepUpGuard: func(string) gin.HandlerFunc { return func(c *gin.Context) { c.Next() } }}
 	identities := map[string]bool{}
 	checkIdentity := func(reg entity.DefinitionProvider) {
@@ -49,7 +49,7 @@ func TestEveryBuiltInEntityDerivesIdentityAndConcreteRoutesFromItsDefinition(t *
 			model := reg.(interface{ EntityStruct() any }).EntityStruct().(entity.DefinitionProvider)
 			require.Equal(t, model.EntityDefinition(), reg.EntityDefinition())
 			router := gin.New()
-			v1.RegisterCatalogRoutes(router.Group("/catalog/"+reg.RoutePrefix()), reg.Build(v1.CatalogDeps{BaseHandler: deps.BaseHandler, Numerator: deps.Numerator}), reg.Permission())
+			sdktest.RegisterCatalogRoutes(router.Group("/catalog/"+reg.RoutePrefix()), reg.Build(v1.CatalogDeps{BaseHandler: deps.BaseHandler, Numerator: deps.Numerator}), reg.Permission())
 			declared := map[string]bool{}
 			for _, route := range reg.HTTPContracts().Routes {
 				declared[route.Method+" "+route.Path] = true
@@ -68,7 +68,7 @@ func TestEveryBuiltInEntityDerivesIdentityAndConcreteRoutesFromItsDefinition(t *
 			checkIdentity(reg)
 			caps := reg.(v1.DocumentCapabilitiesProvider).DocumentCapabilities()
 			router := gin.New()
-			v1.RegisterDocumentRoutes(router.Group("/document/"+reg.RoutePrefix()), reg.Build(deps), reg.Permission(), caps)
+			sdktest.RegisterDocumentRoutes(router.Group("/document/"+reg.RoutePrefix()), reg.Build(deps), reg.Permission(), caps)
 			declared := map[string]bool{}
 			for _, route := range reg.HTTPContracts().Routes {
 				declared[route.Method+" "+route.Path] = true

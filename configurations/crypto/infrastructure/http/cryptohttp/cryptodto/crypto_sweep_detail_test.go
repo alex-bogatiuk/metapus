@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/outbound_settlement"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_document_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -34,7 +35,7 @@ func TestCryptoSweepDetailSeparatesLinkedCostsAndRespectsFieldPolicies(t *testin
 	require.Equal(t, "23620165128000", result.NetworkFees[0].Amount)
 	require.Equal(t, "340", result.ResourceCosts[0].Amount, "only the line allocation is shown, never the full rental cost")
 
-	ctx := security.WithFieldPolicies(context.Background(), map[string]*security.FieldPolicy{
+	ctx := sdktest.WithFieldPolicies(context.Background(), map[string]*security.FieldPolicy{
 		"crypto_sweep:read": {AllowedFields: []string{"*", "-total_fee"}},
 		"wallet:read":       {AllowedFields: []string{"*", "-address"}},
 	})
@@ -43,7 +44,7 @@ func TestCryptoSweepDetailSeparatesLinkedCostsAndRespectsFieldPolicies(t *testin
 	require.Empty(t, restricted.ResourceCosts)
 	require.Equal(t, "", restricted.HotWallet.Address)
 
-	ctx = security.WithFieldPolicies(context.Background(), map[string]*security.FieldPolicy{
+	ctx = sdktest.WithFieldPolicies(context.Background(), map[string]*security.FieldPolicy{
 		"crypto_platform_cost:read": {AllowedFields: []string{"*", "-amount"}},
 	})
 	restricted = FromCryptoSweepDetail(ctx, doc, &CryptoSweepResponse{}, facts)

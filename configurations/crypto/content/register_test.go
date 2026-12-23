@@ -1,7 +1,6 @@
 package content
 
 import (
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"net/http"
 	"testing"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 func TestCryptoSweepHTTPExposesReadRoutesAndRetry(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCryptoSweepHTTPExposesReadRoutesAndRetry(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	handler := registration.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler()})
-	v1.RegisterDocumentRoutes(router.Group("/document/crypto-sweep"), handler, registration.Permission(), caps)
+	sdktest.RegisterDocumentRoutes(router.Group("/document/crypto-sweep"), handler, registration.Permission(), caps)
 	want := map[string]bool{
 		"GET /document/crypto-sweep/count":                 true,
 		"GET /document/crypto-sweep/lookup":                true,
@@ -73,7 +73,7 @@ func TestChainOwnedCryptoDocumentsDisableGenericMutationRoutes(t *testing.T) {
 			router := gin.New()
 			prefix := "/document/" + registration.RoutePrefix()
 			handler := registration.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler()})
-			v1.RegisterDocumentRoutes(router.Group(prefix), handler, registration.Permission(), caps)
+			sdktest.RegisterDocumentRoutes(router.Group(prefix), handler, registration.Permission(), caps)
 			allowedMutations := map[string]bool{
 				http.MethodPost + " " + prefix + "/export-list": true,
 			}
@@ -90,7 +90,7 @@ func TestChainOwnedCryptoDocumentsDisableGenericMutationRoutes(t *testing.T) {
 }
 
 func TestCryptoDocumentWorkflowRegistrations(t *testing.T) {
-	reg := configuration.Compose(Crypto(Services{}))
+	reg := sdktest.Compose(Crypto(Services{}))
 
 	var treasury v1.DocumentRegistration
 	for _, doc := range reg.Documents() {
@@ -187,7 +187,7 @@ func TestCryptoDocumentWorkflowRegistrations(t *testing.T) {
 }
 
 func TestCryptoSweepWorkerStatusesAreRegisteredInMetadata(t *testing.T) {
-	def := metadata.Inspect(crypto_sweep.CryptoSweep{}, "CryptoSweep", metadata.TypeDocument)
+	def := sdktest.InspectMetadata(crypto_sweep.CryptoSweep{}, "CryptoSweep", metadata.TypeDocument)
 	statusValues := map[string]struct{}{}
 	for _, field := range def.Fields {
 		if field.Name != "status" {
@@ -212,7 +212,7 @@ func TestCryptoSweepWorkerStatusesAreRegisteredInMetadata(t *testing.T) {
 }
 
 func TestBlockchainNetworkEnumsAreRegisteredInMetadata(t *testing.T) {
-	def := metadata.Inspect(blockchain_network.BlockchainNetwork{}, "BlockchainNetwork", metadata.TypeCatalog)
+	def := sdktest.InspectMetadata(blockchain_network.BlockchainNetwork{}, "BlockchainNetwork", metadata.TypeCatalog)
 	var chainFamilyField, finalityModeField *metadata.FieldDef
 	for i := range def.Fields {
 		if def.Fields[i].Name == "chainFamily" {
@@ -244,7 +244,7 @@ func TestBlockchainNetworkEnumsAreRegisteredInMetadata(t *testing.T) {
 }
 
 func TestTokenStandardEnumIsRegisteredInMetadata(t *testing.T) {
-	def := metadata.Inspect(token.Token{}, "Token", metadata.TypeCatalog)
+	def := sdktest.InspectMetadata(token.Token{}, "Token", metadata.TypeCatalog)
 	var standardField *metadata.FieldDef
 	for i := range def.Fields {
 		if def.Fields[i].Name == "tokenStandard" {

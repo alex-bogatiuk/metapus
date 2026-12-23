@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
 	"github.com/stretchr/testify/require"
@@ -88,7 +89,7 @@ func TestLookup(t *testing.T) {
  CASE WHEN i=5 THEN $2::uuid ELSE $3::uuid END,$4,$5 FROM generate_series(1,60) i`, f.supplier, outside, f.organization, f.warehouse, f.currency)
 	require.Len(t, get(ctx, doc+"/lookup?limit=999", 200).Items, 50)
 	user := withSecurityProfile(f.referencePool(t, f.documentUser(def), trace), map[string][]string{"organization": {f.organization.String()}}, map[string]*security.FieldPolicy{def.Key + ":read": {AllowedFields: []string{"*", "-description"}}})
-	restricted := security.WithPolicyRules(user, []security.PolicyRule{
+	restricted := sdktest.WithPolicyRules(user, []security.PolicyRule{
 		&security_profile.PolicyRule{ID: id.New(), EntityName: def.Key, Actions: []string{"read"}, Expression: `doc.description=="private"`, Effect: "deny", Enabled: true},
 	})
 	base := doc + "/lookup?limit=6"
@@ -113,7 +114,7 @@ func TestLookup(t *testing.T) {
 	// A legacy rule that consumes the entire doc must see real values even
 	// when the response excludes description. An invalid rule fails closed.
 	withRule := func(expression string) context.Context {
-		return security.WithPolicyRules(user, []security.PolicyRule{
+		return sdktest.WithPolicyRules(user, []security.PolicyRule{
 			&security_profile.PolicyRule{ID: id.New(), EntityName: def.Key, Actions: []string{"read"}, Expression: expression, Effect: "deny", Enabled: true},
 		})
 	}

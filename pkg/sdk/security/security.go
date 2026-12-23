@@ -65,18 +65,6 @@ func GetFieldPolicy(ctx context.Context, entityName string, action string) *core
 	return core.GetFieldPolicy(ctx, entityName, action)
 }
 
-// NewPolicyEngine creates a PolicyEngine with a shared CEL environment
-// and starts a background goroutine that periodically evicts stale compiled programs
-// from the cache (every 10 min, TTL = 1 hour). Call Stop() for graceful cleanup.
-func NewPolicyEngine() (*core.PolicyEngine, error) { return core.NewPolicyEngine() }
-
-// ProjectForRead isolates presentation mutations from a domain entity, including
-// its pointers, attributes and table parts. Internal immutable scalar types keep
-// their concrete representation; no JSON round trip changes their codecs.
-func ProjectForRead[T any](source T, policy *core.FieldPolicy) T {
-	return core.ProjectForRead[T](source, policy)
-}
-
 // ValidateWrite compares oldEntity and newEntity, checking if any changed fields
 // violate the given FieldPolicy. Returns apperror.Forbidden if a restricted field was modified.
 //
@@ -87,12 +75,6 @@ func ValidateWrite(oldEntity any, newEntity any, policy *core.FieldPolicy) error
 	return core.ValidateWrite(oldEntity, newEntity, policy)
 }
 
-// WithFieldPolicies adds field policies map to context.
-// Key format: "entity_name:action" (e.g. "crypto_invoice:read").
-func WithFieldPolicies(ctx context.Context, policies map[string]*core.FieldPolicy) context.Context {
-	return core.WithFieldPolicies(ctx, policies)
-}
-
 // WithDataScope adds the profile's row-level restrictions to the context.
 func WithDataScope(ctx context.Context, scope *core.DataScope) context.Context {
 	return core.WithDataScope(ctx, scope)
@@ -101,8 +83,3 @@ func WithDataScope(ctx context.Context, scope *core.DataScope) context.Context {
 // WithSystemScope gives ctx access to every record: for work done for the
 // platform, not for a user, such as a command line tool.
 func WithSystemScope(ctx context.Context) context.Context { return core.WithSystemScope(ctx) }
-
-// WithPolicyRules adds policy rules to the request context.
-func WithPolicyRules(ctx context.Context, rules []core.PolicyRule) context.Context {
-	return core.WithPolicyRules(ctx, rules)
-}

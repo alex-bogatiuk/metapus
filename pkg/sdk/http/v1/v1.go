@@ -3,13 +3,9 @@
 package v1
 
 import (
-	"github.com/gin-gonic/gin"
-
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
-	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -98,42 +94,4 @@ type (
 // service so the movement sources receive the document's add-on data.
 func InstallRegisters(engine *posting.Engine, reg *registry.Registry) []entity.MovementProvider {
 	return core.InstallRegisters(engine, reg)
-}
-
-func BuildReadRegistry(factories *core.FactoryRegistry) *metadata.Registry {
-	return core.BuildReadRegistry(factories)
-}
-
-// RegisterCatalogRoutes registers standard CRUD routes for a catalog.
-// This eliminates the need to manually wire up routes for each catalog.
-//
-// Usage:
-//
-//	repo := catalog_repo.NewCurrencyRepo(cfg.TxManager, cfg.Isolation)
-//	service := currency.NewService(repo, cfg.TxManager, cfg.Numerator)
-//	handler := handlers.NewCurrencyHandler(baseHandler, service)
-//	RegisterCatalogRoutes(catalogs.Group("/currencies"), handler, "catalog:currency")
-func RegisterCatalogRoutes(group *gin.RouterGroup, handler core.CatalogRouteHandler, permission string) {
-	core.RegisterCatalogRoutes(group, handler, permission)
-}
-
-// RegisterDocumentRoutes registers the capability-enabled generic document route set.
-// If a capability is false, the corresponding standard route is not registered.
-// Optional handler routes also require both the capability and the optional
-// handler interface to be present.
-//
-// Usage:
-//
-//	repo := document_repo.NewCryptoInvoiceRepo(cfg.TxManager, cfg.Isolation)
-//	service := crypto_invoice.NewService(repo, cfg.TxManager, postingEngine, cfg.Numerator)
-//	handler := handlers.NewCryptoInvoiceHandler(baseHandler, service)
-//	RegisterDocumentRoutes(documents.Group("/crypto-invoices"), handler, "document:crypto_invoice", InferDocumentCapabilities(handler))
-func RegisterDocumentRoutes(group *gin.RouterGroup, handler core.DocumentRouteHandler, permission string, caps metadata.DocumentCapabilities) {
-	core.RegisterDocumentRoutes(group, handler, permission, caps)
-}
-
-// RegisterProcessingRoutes registers the routes of every declared processing.
-// checker confirms the runs of sensitive commands; events records them.
-func RegisterProcessingRoutes(group *gin.RouterGroup, factories *registry.Registry, checker middleware.StepUpChecker, events middleware.DirectEventWriter) {
-	core.RegisterProcessingRoutes(group, factories, checker, events)
 }

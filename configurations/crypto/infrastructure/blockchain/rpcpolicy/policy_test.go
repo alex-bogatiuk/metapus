@@ -3,6 +3,7 @@ package rpcpolicy
 import (
 	"context"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations/providerpolicy"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"io"
 	"net/http"
 	"strings"
@@ -14,14 +15,14 @@ import (
 
 func TestSharedAdmissionReservesUrgentCapacityAndHonorsCooldown(t *testing.T) {
 	capacity := providerpolicy.Capacity{Concurrency: 3, BulkConcurrency: 2, RequestsPerSecond: 1000}
-	a, err := providerpolicy.Acquire(t.Name(), capacity)
+	a, err := sdktest.AcquireProvider(t.Name(), capacity)
 	require.NoError(t, err)
 	defer providerpolicy.Release(a)
-	b, err := providerpolicy.Acquire(t.Name(), capacity)
+	b, err := sdktest.AcquireProvider(t.Name(), capacity)
 	require.NoError(t, err)
 	defer providerpolicy.Release(b)
 	require.Same(t, a, b, "tenants and roles share endpoint quota")
-	_, err = providerpolicy.Acquire(t.Name(), providerpolicy.Capacity{Concurrency: 4, BulkConcurrency: 2, RequestsPerSecond: 1000})
+	_, err = sdktest.AcquireProvider(t.Name(), providerpolicy.Capacity{Concurrency: 4, BulkConcurrency: 2, RequestsPerSecond: 1000})
 	require.Error(t, err)
 	one, err := a.Enter(t.Context(), true)
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestResponseLimitAndRetryAfter(t *testing.T) {
 	}
 	now := time.Now()
 	for _, value := range []string{"120", now.Add(2 * time.Minute).UTC().Format(http.TimeFormat)} {
-		until := providerpolicy.RetryAfter(value, now)
+		until := sdktest.RetryAfter(value, now)
 		require.Greater(t, until.Sub(now), 119*time.Second)
 		require.Less(t, until.Sub(now), 121*time.Second)
 	}
@@ -64,10 +65,10 @@ func TestResponseLimitAndRetryAfter(t *testing.T) {
 
 func TestMinimumRequestIntervalDoesNotBurstAcrossPools(t *testing.T) {
 	c := providerpolicy.Capacity{Concurrency: 8, BulkConcurrency: 4, RequestsPerSecond: 20, MinRequestIntervalMS: 100}
-	a, err := providerpolicy.Acquire(t.Name(), c)
+	a, err := sdktest.AcquireProvider(t.Name(), c)
 	require.NoError(t, err)
 	defer providerpolicy.Release(a)
-	b, err := providerpolicy.Acquire(t.Name(), c)
+	b, err := sdktest.AcquireProvider(t.Name(), c)
 	require.NoError(t, err)
 	defer providerpolicy.Release(b)
 	leave, err := a.Enter(t.Context(), false)

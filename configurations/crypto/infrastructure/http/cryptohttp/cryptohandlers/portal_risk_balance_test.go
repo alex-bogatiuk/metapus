@@ -13,9 +13,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/application/cryptoapp"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/aml"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 type riskBalanceFixture struct {
@@ -34,7 +34,7 @@ func TestPortalRiskBalanceRequiresAuthorizedExplicitMerchant(t *testing.T) {
 	fixture := &riskBalanceFixture{}
 	h := &PortalHandler{amlBalanceService: cryptoapp.NewAMLBalanceService(fixture)}
 	router := gin.New()
-	router.Use(middleware.ErrorHandler())
+	router.Use(sdktest.ErrorHandler())
 	router.Use(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(merchant.WithPortalScope(c.Request.Context(), merchant.PortalScope{MerchantIDs: []id.ID{merchantID}}))
 		c.Next()

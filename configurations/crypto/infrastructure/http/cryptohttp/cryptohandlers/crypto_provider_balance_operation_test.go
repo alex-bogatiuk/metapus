@@ -16,9 +16,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -32,7 +32,7 @@ func TestProviderOpeningDecisionRejectsClientAuthorityFields(t *testing.T) {
 		} {
 			h := &CryptoProviderBalanceOperationHandler{base: handlers.NewBaseHandler()}
 			router := gin.New()
-			router.Use(middleware.ErrorHandler())
+			router.Use(sdktest.ErrorHandler())
 			if action == "approve" {
 				router.POST("/:id/approve", h.Approve)
 			} else {

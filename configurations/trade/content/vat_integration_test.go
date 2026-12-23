@@ -21,6 +21,7 @@ import (
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -33,7 +34,7 @@ func (f *stockFixture) vatRouter(t *testing.T) *gin.Engine {
 	deps, _ := f.documentDeps(t)
 	for _, catalog := range f.reg.Catalogs() {
 		if catalog.EntityDefinition().Key == vat_rate.Definition.Key {
-			v1.RegisterCatalogRoutes(router.Group(_vatRatesPath), catalog.Build(v1.CatalogDeps{
+			sdktest.RegisterCatalogRoutes(router.Group(_vatRatesPath), catalog.Build(v1.CatalogDeps{
 				BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 			}), catalog.Permission())
 		}

@@ -26,6 +26,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -482,11 +483,11 @@ func TestOrderLinesPickedOnlyForTheirReaders(t *testing.T) {
 			"customer_order:read": {AllowedFields: []string{"*"}, TableParts: map[string][]string{"goods": {"*", "-item_id"}}},
 		}),
 		"no right to the order": permissions("document:customer_order:read"),
-		"the order denied":      security.WithPolicyRules(reader, []security.PolicyRule{deny("customer_order")}),
+		"the order denied":      sdktest.WithPolicyRules(reader, []security.PolicyRule{deny("customer_order")}),
 		"the register of another organization": withEntityScope(reader, customer_orders.Register.Key(), map[string][]string{
 			settlement_parties.OrganizationDimension: {id.New().String()},
 		}),
-		"the register denied": security.WithPolicyRules(reader, []security.PolicyRule{deny(customer_orders.Register.Key())}),
+		"the register denied": sdktest.WithPolicyRules(reader, []security.PolicyRule{deny(customer_orders.Register.Key())}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Equal(t, "<nil>", write(t, ctx, nil, http.StatusCreated))
@@ -521,7 +522,7 @@ func (unreadLines) LineIDs(context.Context, id.ID) (map[id.ID]bool, error) { ret
 // dimension values, leaving the rest as it was.
 func withEntityScope(ctx context.Context, entity string, dimensions map[string][]string) context.Context {
 	profile := &security_profile.SecurityProfile{EntityDimensions: map[string]map[string][]string{entity: dimensions}}
-	return security.WithDataScope(ctx, security_profile.BuildSecurityContext(profile, false).DataScope)
+	return security.WithDataScope(ctx, sdktest.BuildSecurityContext(profile, false).DataScope)
 }
 
 // requestLines are the written fields of a document's goods lines, as a form

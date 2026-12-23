@@ -67,7 +67,7 @@
 **Правила.**
 - `TestSDKConfigurationsUseOnlyThePublicAPI` — все конфигурации из `repositoryConfigurations` импортируют из `metapus/...` только свой корень и `github.com/alex-bogatiuk/metapus/pkg/sdk/...`; надстройка — ещё корень своей базы. Тесты тоже.
 - `TestSDKIsAFacade` — в `pkg/sdk` только `type X = internal.X`, обёртки-функции и ограничения дженериков. Свой тип — только `sdktest.Tenant` (список `sdkOwnTypes`).
-- `TestSDKTestStaysInTests` — `pkg/sdk/sdktest` (фикстуры строят `TxManager` над сырым пулом и вручную привязывают тенанта) нельзя импортировать в рабочем коде конфигурации, кроме пакетов с именем `*test`.
+- `TestSDKTestStaysInTests` — `pkg/sdk/sdktest` (фикстуры строят `TxManager` над сырым пулом и вручную привязывают тенанта) нельзя импортировать в рабочем коде конфигурации, кроме пакетов с именем `*test`. Функция, которую зовут только тесты, — в `sdktest`, а не в рабочем пакете фасада. Тестам `domain` и `application` подходит `sdktest/txtest`: остальной `sdktest` тянет адаптеры.
 
 **Два слоя фасада.**
 - Ядро (с 3.0.0): `entity`, `id`, `types`, `apperror`, `registry`, `posting`, `registers`, `configuration`, `integrations`, `contracts`, `sdktest`. Его хватает «Торговле и сервису».

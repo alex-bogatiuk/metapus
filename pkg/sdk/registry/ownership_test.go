@@ -56,9 +56,9 @@ func TestSubordinateCatalogSDKStack(t *testing.T) {
 		{ownedAddOn{base}, []string{"/api/v1/catalog/owned-part-makes", "/api/v1/catalog/owned-part-models"}},
 	} {
 		t.Run(tt.cfg.Name(), func(t *testing.T) {
-			cfg, err := configuration.Assemble(tt.cfg)
+			cfg, err := sdktest.Assemble(tt.cfg)
 			require.NoError(t, err)
-			router := sdktest.NewRouter(configuration.Compose(cfg))
+			router := sdktest.NewRouter(sdktest.Compose(cfg))
 			var lists []string
 			for _, route := range router.Routes() {
 				if route.Method == "GET" && (route.Path == "/api/v1/catalog/owned-part-makes" || route.Path == "/api/v1/catalog/owned-part-models") {

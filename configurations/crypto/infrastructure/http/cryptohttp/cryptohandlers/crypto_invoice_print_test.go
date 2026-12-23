@@ -18,6 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing/render"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -90,9 +91,9 @@ func newPrintFixture() printFixture {
 func printContext(t *testing.T, repo *printRefRepo, permissions []string, policy *security.FieldPolicy) context.Context {
 	t.Helper()
 	ctx := appctx.WithUser(security.WithSystemScope(context.Background()), &appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
-	ctx = readaccess.WithService(ctx, readaccess.New(printRefRegistry{}, repo, nil))
+	ctx = sdktest.WithReadService(ctx, sdktest.NewReadService(printRefRegistry{}, repo, nil))
 	if policy != nil {
-		ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_invoice:read": policy})
+		ctx = sdktest.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_invoice:read": policy})
 	}
 	return ctx
 }
@@ -162,7 +163,7 @@ func TestCryptoInvoicePrintDataMarksRestrictedFieldsHidden(t *testing.T) {
 	ctx := printContext(t, f.repo, _allPrintRefs, policy)
 
 	// The handler passes the read projection; masked fields arrive zeroed.
-	data, err := buildCryptoInvoicePrintData(ctx, security.ProjectForRead(f.doc, policy), policy)
+	data, err := buildCryptoInvoicePrintData(ctx, sdktest.ProjectForRead(f.doc, policy), policy)
 	require.NoError(t, err)
 
 	require.Equal(t, _printHidden, data.Table.Totals[0].Value, "a hidden amount must not print as zero")

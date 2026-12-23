@@ -16,8 +16,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/eventlog"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type shadowAuditFailure struct{}
@@ -36,7 +36,7 @@ func TestShadowPauseFencesCapturePreservesCheckpointAndRollsBackWithAudit(t *tes
 	require.NoError(t, err)
 	defer pool.Close()
 	txm := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(security.WithSystemScope(t.Context()), txm)
+	ctx := txtest.WithTxManager(security.WithSystemScope(t.Context()), txm)
 	network := id.New()
 	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,network_identifier,native_token_symbol,native_decimals,chain_family) VALUES($1,$2,'shadow',$2,'TRX',6,'tron')`, network, "SH"+id.Compact(network))
 	require.NoError(t, err)

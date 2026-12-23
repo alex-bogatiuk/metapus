@@ -21,8 +21,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/chainconfig"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/blockchain/rpcpolicy"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations/providerpolicy"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 type roundTripperFunc func(*http.Request) (*http.Response, error)
@@ -346,7 +346,7 @@ func TestEVMReadsMarkOnlyBulkOperationsForPoolAdmission(t *testing.T) {
 		return roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 			if op, ok := r.Context().Value(rpcOperationContextKey{}).(rpcOperation); ok {
 				mu.Lock()
-				marked[string(op)] = providerpolicy.IsBulk(r.Context())
+				marked[string(op)] = sdktest.IsBulk(r.Context())
 				mu.Unlock()
 			}
 			return base.RoundTrip(r)

@@ -21,7 +21,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -264,7 +263,7 @@ func TestRemediationUnmatchedReplayDoesNotStarveNewEvent(t *testing.T) {
 func TestRemediationWatcherAcknowledgesDurableObservations(t *testing.T) {
 	withRemediationFixture(t, func(ctx context.Context, txm *sdktest.TxManager, f remediationFixture) {
 		processor := &CryptoProcessor{}
-		_, err := telemetry.ConfigureTracing(ctx, "remediation-test", "dev", func(string) string { return "" })
+		_, err := sdktest.ConfigureTracing(ctx, "remediation-test", "dev", func(string) string { return "" })
 		require.NoError(t, err)
 		traceID, err := oteltrace.TraceIDFromHex("11111111111111111111111111111111")
 		require.NoError(t, err)

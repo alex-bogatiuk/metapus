@@ -8,7 +8,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/cryptoschema"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"net/url"
 	"os"
 	"testing"
@@ -19,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -51,7 +51,7 @@ func fixtureDB(t *testing.T) (context.Context, *pgxpool.Pool) {
 	p, err := pgxpool.New(context.Background(), u.String())
 	require.NoError(t, err)
 	t.Cleanup(p.Close)
-	return tenant.WithTxManager(security.WithSystemScope(context.Background()), sdktest.NewTxManager(p)), p
+	return txtest.WithTxManager(security.WithSystemScope(context.Background()), sdktest.NewTxManager(p)), p
 }
 
 // appDefinition returns a provider's definition from the application catalog.

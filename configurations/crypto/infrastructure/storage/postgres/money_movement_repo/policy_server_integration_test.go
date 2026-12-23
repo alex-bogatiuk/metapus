@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -29,7 +30,7 @@ func integrationContext(t *testing.T) (context.Context, *pgxpool.Pool) {
 	pool, err := pgxpool.New(context.Background(), dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	ctx := tenant.WithTenant(tenant.WithTxManager(context.Background(), sdktest.NewTxManager(pool)), &tenant.Tenant{ID: "policy-server-integration"})
+	ctx := tenant.WithTenant(txtest.WithTxManager(context.Background(), sdktest.NewTxManager(pool)), &tenant.Tenant{ID: "policy-server-integration"})
 	return ctx, pool
 }
 

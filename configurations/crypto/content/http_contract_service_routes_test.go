@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/contracts"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +24,7 @@ func TestServiceRouteRegistrationsHaveWireContracts(t *testing.T) {
 	cryptohandlers.NewCryptoNetworkHandler(nil, nil, nil).RegisterRoutes(root, guard)
 	cryptohandlers.NewCryptoRPCConfigurationHandler(nil).RegisterRoutes(root, guard)
 	registry := map[string]contracts.RouteContract{}
-	for _, route := range contracts.Routes(configuration.HTTPContractBundles(content.Crypto(content.Services{}), configuration.Extensions)...) {
+	for _, route := range sdktest.HTTPRoutes(sdktest.HTTPContractBundles(content.Crypto(content.Services{}), configuration.Extensions)...) {
 		if route.Scope == "api" {
 			registry[route.Method+" "+route.Path] = route
 		}

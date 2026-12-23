@@ -16,8 +16,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -31,7 +31,7 @@ func TestResourceAllocationNewGenerationAndExactBroadcastRecovery(t *testing.T) 
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+	ctx = txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 	errRollback := errors.New("rollback integration fixture")
 
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {

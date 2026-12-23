@@ -9,7 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/eventlog"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 type walletPoolServiceTxManager struct{}
@@ -129,7 +129,7 @@ func TestWalletPoolAdminServiceUpdatePolicyOwnsOrchestration(t *testing.T) {
 	writer := &walletPoolEventWriterStub{}
 	svc := newWalletPoolAdminService(repo, writer)
 
-	ctx := tenant.WithTxManager(context.Background(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), walletPoolServiceTxManager{})
 	ctx = appctx.WithUser(ctx, &appctx.UserContext{
 		UserID: "01900000-0000-7000-8000-000000000001",
 		Email:  "admin@example.test",
@@ -164,7 +164,7 @@ func TestWalletPoolAdminServiceRejectsEnablementWithoutFunding(t *testing.T) {
 	policy.Enabled = false
 	repo := &walletPoolAdminRepoStub{state: WalletPoolState{Policy: policy}}
 	svc := newWalletPoolAdminService(repo, &walletPoolEventWriterStub{})
-	ctx := tenant.WithTxManager(context.Background(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), walletPoolServiceTxManager{})
 	enabled := true
 
 	_, err := svc.UpdatePolicy(ctx, networkID, WalletPoolPolicyPatch{
@@ -188,7 +188,7 @@ func TestWalletPoolAdminServiceRejectsUnsupportedFamilyWithoutInspectingCode(t *
 	policy.Enabled = false
 	repo := &walletPoolAdminRepoStub{state: WalletPoolState{Policy: policy}, funded: true}
 	svc := newWalletPoolAdminService(repo, &walletPoolEventWriterStub{})
-	ctx := tenant.WithTxManager(context.Background(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), walletPoolServiceTxManager{})
 	enabled := true
 
 	_, err := svc.UpdatePolicy(ctx, networkID, WalletPoolPolicyPatch{Enabled: &enabled, Version: policy.Version})
@@ -211,7 +211,7 @@ func TestWalletPoolAdminServicePropagatesAuditFailure(t *testing.T) {
 	}
 	writer := &walletPoolEventWriterStub{err: errors.New("audit unavailable")}
 	svc := newWalletPoolAdminService(repo, writer)
-	ctx := tenant.WithTxManager(context.Background(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), walletPoolServiceTxManager{})
 
 	_, err := svc.UpdatePolicy(ctx, networkID, WalletPoolPolicyPatch{Version: policy.Version})
 	if err == nil {
@@ -255,7 +255,7 @@ func TestWalletPoolAdminServiceEnablesDerivedFamilyWithoutActivationFunding(t *t
 	svc := NewWalletPoolAdminService(repo, walletPoolCapabilitiesResolver{
 		ChainFamilyEVM: evmWalletPoolCapabilities(),
 	}, &walletPoolEventWriterStub{})
-	ctx := tenant.WithTxManager(context.Background(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), walletPoolServiceTxManager{})
 	enabled := true
 
 	_, err := svc.UpdatePolicy(ctx, networkID, WalletPoolPolicyPatch{

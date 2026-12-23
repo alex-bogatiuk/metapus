@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -50,7 +51,7 @@ func TestInvoiceCheckoutCommitRollbackAndIdempotentDelivery(t *testing.T) {
 		CONSTRAINT uq_public_checkout_refs_resource UNIQUE(tenant_id,resource_type,resource_id))`)
 	require.NoError(t, err)
 	txm := sdktest.NewTxManager(tenantPool)
-	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+	ctx = txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 	ctx = tenant.WithTenant(ctx, &tenant.Tenant{ID: id.New().String()})
 	invoice := crypto_invoice.NewCryptoInvoice(id.New(), id.New(), types.NewRawAmountFromInt64(1000000))
 	publisher := postgres.NewOutboxPublisher()

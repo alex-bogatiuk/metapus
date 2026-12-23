@@ -12,10 +12,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // A new order without a state takes the one chosen in the settings.
@@ -47,13 +45,13 @@ func TestNewOrderTakesTheStateOfTheSettings(t *testing.T) {
 func TestStateOfNewOrdersCannotBeDeleted(t *testing.T) {
 	f := newStockFixture(t)
 	f.exec(t, `UPDATE cat_customer_order_states SET deletion_mark = TRUE`)
-	meta := v1.BuildReadRegistry(f.reg)
-	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(meta, nil))
+	meta := sdktest.BuildReadRegistry(f.reg)
+	ctx := sdktest.WithReadService(f.ctx, sdktest.NewAuthorizedReadService(meta, nil))
 	refs := []domain.MarkedObjectRef{
 		{EntityName: order_state.Definition.Name, EntityID: order_state.New},
 		{EntityName: order_state.Definition.Name, EntityID: order_state.ReadyForPickup},
 	}
-	result, err := postgres.NewMarkedObjectsRepo(meta, nil).WithSettings(f.reg.SettingsGroups()...).DeleteMarked(ctx, refs)
+	result, err := sdktest.NewMarkedObjectsRepo(meta, nil).WithSettings(f.reg.SettingsGroups()...).DeleteMarked(ctx, refs)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Skipped)
 	require.Equal(t, 1, result.Deleted)

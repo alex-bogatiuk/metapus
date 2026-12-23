@@ -32,6 +32,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 
 	"github.com/jackc/pgx/v5"
@@ -70,7 +71,7 @@ func newFundingFixture(t *testing.T, native bool) fundingFixture {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	f := fundingFixture{pool: pool}
-	f.ctx = tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	f.ctx = txtest.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
 	f.target = Target{NetworkID: id.New(), WalletID: id.New(), TokenID: id.New(), TokenCode: "FUND", TokenStandard: token.TokenStandardERC20,
 		Address: "0x00000000000000000000000000000000000000CD", ContractAddress: "0x00000000000000000000000000000000000000EF"}
 	kind, ordinal := crypto.EventKindContractLog, int64(2)

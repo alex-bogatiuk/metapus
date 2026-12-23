@@ -24,11 +24,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -50,7 +50,7 @@ func TestIntegrationActivationFinalityPostsDocumentOnce(t *testing.T) {
 			pool, err := newTestPool(baseCtx, dsn)
 			require.NoError(t, err)
 			defer pool.Close()
-			ctx := tenant.WithTxManager(security.WithSystemScope(baseCtx), sdktest.NewTxManager(pool))
+			ctx := txtest.WithTxManager(security.WithSystemScope(baseCtx), sdktest.NewTxManager(pool))
 
 			networkID, tokenID := id.New(), id.New()
 			sourceWalletID, targetWalletID, activationID, reservationID := id.New(), id.New(), id.New(), id.New()

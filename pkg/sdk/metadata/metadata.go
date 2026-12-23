@@ -45,13 +45,6 @@ const (
 // their own fallback instead of displaying an invented label.
 func EnumLabel[T ~string](value T) (string, bool) { return core.EnumLabel[T](value) }
 
-// Inspect analyzes a struct and returns its EntityDef.
-func Inspect(p0 any, name string, entityType core.EntityType) core.EntityDef {
-	return core.Inspect(p0, name, entityType)
-}
-
-func NewRegistry() *core.Registry { return core.NewRegistry() }
-
 // RegisterEnum registers a generic, string-based enumeration type.
 // The provided slice controls the order in which options render
 // in frontend drop-downs and selection menus.

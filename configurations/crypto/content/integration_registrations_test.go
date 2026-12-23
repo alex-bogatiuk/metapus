@@ -6,17 +6,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/cryptointegrations"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // Composing the application lists its catalog's providers, the crypto ones
 // included, as the values of integration accounts' and pools' provider.
 func TestIntegrationProviderMetadataIncludesAllRegisteredProfiles(t *testing.T) {
-	configuration.Compose(Crypto(Services{}))
+	sdktest.Compose(Crypto(Services{}))
 	for _, model := range []any{integrations.Account{}, integrations.Pool{}} {
-		definition := metadata.Inspect(model, "", metadata.TypeCatalog)
+		definition := sdktest.InspectMetadata(model, "", metadata.TypeCatalog)
 		found := false
 		for _, field := range definition.Fields {
 			if field.Name != "provider" {

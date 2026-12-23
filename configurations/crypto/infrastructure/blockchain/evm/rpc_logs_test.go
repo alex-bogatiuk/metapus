@@ -23,6 +23,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations/providerpolicy"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 type logsRequest struct {
@@ -224,7 +225,7 @@ func TestLogsSubrangesRespectSharedRequestRate(t *testing.T) {
 	pool := logsTestPool(t, server)
 	endpoint := pool.endpoints[0]
 	endpoint.logBlockRange = 10
-	limited, err := providerpolicy.Acquire(server.URL+"/separate-test-quota", providerpolicy.Capacity{Concurrency: 2, BulkConcurrency: 1, RequestsPerSecond: 1, MinRequestIntervalMS: 1000})
+	limited, err := sdktest.AcquireProvider(server.URL+"/separate-test-quota", providerpolicy.Capacity{Concurrency: 2, BulkConcurrency: 1, RequestsPerSecond: 1, MinRequestIntervalMS: 1000})
 	require.NoError(t, err)
 	defer providerpolicy.Release(limited)
 	original := endpoint.admission

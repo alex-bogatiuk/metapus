@@ -10,8 +10,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/extensions"
 	core "github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
-	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
-	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
 )
@@ -55,18 +53,6 @@ func EmbeddedMetaMigrations(name string) (fs.FS, error) {
 	return dbassets.ConfigurationMetaMigrations(name)
 }
 
-// Assemble checks and assembles the base and optional add-on as one configuration.
-func Assemble(cfg Configuration) (Configuration, error) { return core.Assemble(cfg) }
-
-// Compose assembles the application's factory registry: the platform's
-// shared entities (platformcontent), the configuration's, then each client
-// extension (extensions.Register). The server and the worker both start from
-// it, so a dataset an extension registers is served over HTTP and run by
-// scheduled reports alike.
-func Compose(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.FactoryRegistry {
-	return core.Compose(cfg, extensions...)
-}
-
 // HTTPArtifacts generates the frontend wire files: the platform's (with
 // client extensions) and, when the configuration declares contracts of its
 // own, its files in frontend/configuration/<name>/, which import the
@@ -81,21 +67,6 @@ func HTTPArtifacts(cfg core.Configuration, extensions ...func(*v1.FactoryRegistr
 // syncing permissions and checking declarative registers.
 func MigrationOptions(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) []migration.Option {
 	return core.MigrationOptions(cfg, extensions...)
-}
-
-// HTTPContractBundles returns every wire contract of the assembled
-// application: the platform's with client extensions, then the
-// configuration's. Route checks of the assembled server use it.
-func HTTPContractBundles(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) []spec.Bundle {
-	return core.HTTPContractBundles(cfg, extensions...)
-}
-
-// Permissions returns every permission the assembled application's entities
-// and reports require (v1.FactoryRegistry.Permissions), followed by the
-// platform's system administration permissions (auth.SystemPermissions).
-// Migration runs sync them into each tenant.
-func Permissions(cfg core.Configuration, extensions ...func(*v1.FactoryRegistry)) []auth.Permission {
-	return core.Permissions(cfg, extensions...)
 }
 
 // Extensions registers the client extension modules the platform's server

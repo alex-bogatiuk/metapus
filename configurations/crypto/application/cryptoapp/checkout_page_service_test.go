@@ -8,8 +8,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_invoice"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -88,7 +88,7 @@ func TestCheckoutPageRedeemOwnsAtomicInvoiceAndLinkTransition(t *testing.T) {
 	service := NewCheckoutPageService(repo, invoices)
 	service.now = func() time.Time { return fixedNow }
 	txm := &immediateTxManager{}
-	ctx := tenant.WithTxManager(context.Background(), txm)
+	ctx := txtest.WithTxManager(context.Background(), txm)
 
 	ref, page, err := service.RedeemPaymentLink(ctx, "pl_0123456789ABCDEFGHJKMNPQRS")
 	if err != nil {
@@ -112,7 +112,7 @@ func TestCheckoutPageRedeemRejectsInactiveLinkBeforeEconomicEffect(t *testing.T)
 	}
 	invoices := &invoiceDocumentServiceStub{}
 	service := NewCheckoutPageService(repo, invoices)
-	ctx := tenant.WithTxManager(context.Background(), &immediateTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), &immediateTxManager{})
 
 	_, _, err := service.RedeemPaymentLink(ctx, "pl_0123456789ABCDEFGHJKMNPQRS")
 	requireAppErrorCode(t, err, "CONFLICT")

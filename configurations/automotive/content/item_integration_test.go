@@ -13,16 +13,11 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 // A tenant of the add-on holds the extension table of the base's items, and
@@ -110,26 +105,26 @@ func TestAnAutomotiveItemIsFoundByItsNormalizedArticle(t *testing.T) {
 // and add-on) on a router that reads as an administrator of db.
 func serveItems(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
-	reg := configuration.Compose(content.Automotive())
-	engine, err := security.NewPolicyEngine()
+	reg := sdktest.Compose(content.Automotive())
+	engine, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(engine.Stop)
-	reads := postgres.NewAuthorizedReadService(v1.BuildReadRegistry(reg), engine)
-	ctx := readaccess.WithService(db.AdminContext(), reads)
+	reads := sdktest.NewAuthorizedReadService(sdktest.BuildReadRegistry(reg), engine)
+	ctx := sdktest.WithReadService(db.AdminContext(), reads)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(ctx)
 		c.Set("permissions_set", map[string]struct{}{})
 		c.Next()
 	})
-	router.Use(middleware.ErrorHandler())
+	router.Use(sdktest.ErrorHandler())
 	for _, catalog := range reg.Catalogs() {
 		if catalog.EntityDefinition().Owner == "" { // the router binds subordinate catalogs to their owners
-			v1.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()),
+			sdktest.RegisterCatalogRoutes(router.Group("/catalog/"+catalog.RoutePrefix()),
 				catalog.Build(v1.CatalogDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.New()}), catalog.Permission())
 		}
 	}
-	v1.RegisterProcessingRoutes(router.Group(""), reg, nil, nil)
+	sdktest.RegisterProcessingRoutes(router.Group(""), reg, nil, nil)
 	return func(method, path, body string) (int, map[string]any) {
 		t.Helper()
 		rec := httptest.NewRecorder()

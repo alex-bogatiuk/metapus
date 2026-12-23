@@ -10,13 +10,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/operation"
+	"github.com/alex-bogatiuk/metapus/internal/application/tempfile"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/operation"
-	sdkpg "github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tempfile"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/operation_repo"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/tempfile_repo"
 )
 
 func TestRegisterImportIdempotentStart(t *testing.T) {
@@ -61,7 +62,7 @@ func TestOperationResume(t *testing.T) {
 			return run.Options, nil
 		},
 	}
-	q := sdkpg.NewOperationQueue(def)
+	q := operation_repo.NewQueue(def)
 	req := operation.Request[int]{Key: "sub_offer", Options: 2}
 	uid, err := q.Enqueue(f.ctx, "first", req)
 	require.NoError(t, err)
@@ -98,11 +99,11 @@ func TestOperationResume(t *testing.T) {
 
 func TestOperationFile(t *testing.T) {
 	f := newRegisterImportFixture(t)
-	files := sdkpg.NewTemporaryFiles()
+	files := tempfile.New(tempfile_repo.Store{})
 	data := []byte("example")
 	hash := importHash(data)
 	f.exec("CREATE TABLE operation_effect (payload text)")
-	q := sdkpg.NewOperationQueue(operation.Definition[string, string]{
+	q := operation_repo.NewQueue(operation.Definition[string, string]{
 		Kind: "file", Mode: operation.Atomic,
 		Authorize: func(context.Context, operation.Action, string) error { return nil },
 		Execute: func(ctx context.Context, run operation.Run[string]) (string, error) {
@@ -161,7 +162,7 @@ func TestOperationBatchCancellation(t *testing.T) {
 	f := newRegisterImportFixture(t)
 	f.exec("CREATE TABLE operation_effect (position int PRIMARY KEY)")
 	var q *operation.Queue[int, int]
-	q = sdkpg.NewOperationQueue(operation.Definition[int, int]{
+	q = operation_repo.NewQueue(operation.Definition[int, int]{
 		Kind: "cancel", Mode: operation.Batched,
 		Authorize: func(context.Context, operation.Action, string) error { return nil },
 		Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
@@ -195,7 +196,7 @@ func TestOperationBatchCancellation(t *testing.T) {
 
 func TestOperationDiagnostics(t *testing.T) {
 	f := newRegisterImportFixture(t)
-	q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+	q := operation_repo.NewQueue(operation.Definition[int, int]{
 		Kind: "diagnostics", Mode: operation.External,
 		Authorize: func(context.Context, operation.Action, string) error { return nil },
 		Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
@@ -228,7 +229,7 @@ func TestOperationAtomicTerminal(t *testing.T) {
 		return err
 	}
 	allowed := true
-	q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+	q := operation_repo.NewQueue(operation.Definition[int, int]{
 		Kind: "atomic", Mode: operation.Atomic,
 		Authorize: func(ctx context.Context, action operation.Action, key string) error {
 			if action == operation.Start && !allowed {
@@ -275,7 +276,7 @@ func TestOperationBatchJournal(t *testing.T) {
 	issue := func(run operation.Run[int], line int) {
 		run.Report(operation.RowError{Line: line, Code: "CONFLICT", Message: "Запись изменил другой пользователь"})
 	}
-	q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+	q := operation_repo.NewQueue(operation.Definition[int, int]{
 		Kind: "journal", Mode: operation.Batched,
 		Authorize: func(context.Context, operation.Action, string) error { return nil },
 		Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
@@ -326,7 +327,7 @@ func TestOperationBatchJournal(t *testing.T) {
 func TestOperationJournalLimit(t *testing.T) {
 	f := newRegisterImportFixture(t)
 	rows := make([]operation.RowError, 600)
-	q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+	q := operation_repo.NewQueue(operation.Definition[int, int]{
 		Kind: "limit", Mode: operation.Batched,
 		Authorize: func(context.Context, operation.Action, string) error { return nil },
 		Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
@@ -388,7 +389,7 @@ func TestOperationTransientFailure(t *testing.T) {
 				}
 				return nil
 			}
-			q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+			q := operation_repo.NewQueue(operation.Definition[int, int]{
 				Kind: tt.name, Mode: tt.mode,
 				Authorize: func(context.Context, operation.Action, string) error { return nil },
 				Execute: func(ctx context.Context, run operation.Run[int]) (int, error) {
@@ -443,7 +444,7 @@ func TestOperationPanic(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			f.exec("TRUNCATE operation_effect")
 			ended := map[operation.Status]int{}
-			q := sdkpg.NewOperationQueue(operation.Definition[bool, int]{
+			q := operation_repo.NewQueue(operation.Definition[bool, int]{
 				Kind: "panic_" + string(mode), Mode: mode,
 				Authorize: func(context.Context, operation.Action, string) error { return nil },
 				Terminal:  func(_ context.Context, state operation.State[int]) error { ended[state.Status]++; return nil },
@@ -501,7 +502,7 @@ func TestOperationPanic(t *testing.T) {
 		})
 	}
 	t.Run("terminal", func(t *testing.T) {
-		q := sdkpg.NewOperationQueue(operation.Definition[int, int]{
+		q := operation_repo.NewQueue(operation.Definition[int, int]{
 			Kind: "panic_terminal", Mode: operation.Atomic,
 			Authorize: func(context.Context, operation.Action, string) error { return nil },
 			Execute: func(context.Context, operation.Run[int]) (int, error) {

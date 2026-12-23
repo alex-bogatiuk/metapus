@@ -11,7 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +25,7 @@ func TestCurrenciesKeepDifferentAssetsSeparateAndSharesCountInvoices(t *testing.
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	manager := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(t.Context(), manager)
+	ctx := txtest.WithTxManager(t.Context(), manager)
 	rollback := errors.New("rollback currencies fixture")
 	err = manager.RunInTransaction(ctx, func(ctx context.Context) error {
 		q := manager.GetQuerier(ctx)

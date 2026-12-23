@@ -18,7 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/exchange_rate"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 // valuationFixture is a fresh database with a configured rate source and a
@@ -32,7 +32,7 @@ func valuationFixture(t *testing.T) (context.Context, *pgxpool.Pool, *registers.
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))
+	ctx = txtest.WithTxManager(ctx, sdktest.NewTxManager(pool))
 	ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"catalog:rate_source:update", "catalog:rate_source:read"}})
 	source := id.New()
 	_, err = pool.Exec(ctx, `INSERT INTO cat_rate_sources(id,code,name,source_type) VALUES($1,$2,'Integration CoinGecko','coingecko')`, source, "RATE-"+id.Compact(source))

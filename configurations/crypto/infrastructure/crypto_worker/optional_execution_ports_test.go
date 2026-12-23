@@ -12,7 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_network_operation"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_document_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -32,7 +32,7 @@ func TestOptionalExecutionFacadesFailClosedWhenAbsent(t *testing.T) {
 	repo := crypto_document_repo.NewCryptoNetworkOperationRepo()
 	t.Run("missing network operation service", func(t *testing.T) {
 		txm := &activationTransactionSpy{}
-		ctx := tenant.WithTxManager(t.Context(), txm)
+		ctx := txtest.WithTxManager(t.Context(), txm)
 		operations := newNetworkOperationCoordinator(repo, nil, NewFeeBudgetManager())
 
 		_, err := operations.EnsureActivationBroadcast(ctx, AccountActivationTask{}, "saved-hash")
@@ -43,7 +43,7 @@ func TestOptionalExecutionFacadesFailClosedWhenAbsent(t *testing.T) {
 	})
 	t.Run("missing fee budget manager", func(t *testing.T) {
 		txm := &activationTransactionSpy{}
-		ctx := tenant.WithTxManager(t.Context(), txm)
+		ctx := txtest.WithTxManager(t.Context(), txm)
 		service := crypto_network_operation.NewService(repo, nil, nil, nil)
 		operations := newNetworkOperationCoordinator(repo, service, nil)
 		activationID, reservationID := id.New(), id.New()

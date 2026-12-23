@@ -12,7 +12,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/contracts"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,9 +32,9 @@ func TestHTTPArtifactsStayCurrent(t *testing.T) {
 }
 
 func TestRegistryCoversOwnedJSONDTOs(t *testing.T) {
-	bundles := configuration.HTTPContractBundles(content.Crypto(content.Services{}), configuration.Extensions)
+	bundles := sdktest.HTTPContractBundles(content.Crypto(content.Services{}), configuration.Extensions)
 	registered := map[string]bool{}
-	for _, contract := range contracts.Registry(bundles...) {
+	for _, contract := range sdktest.HTTPContracts(bundles...) {
 		registered[contract.Name] = true
 	}
 	// These have no HTTP JSON body of their own: a mapper's internal bag and

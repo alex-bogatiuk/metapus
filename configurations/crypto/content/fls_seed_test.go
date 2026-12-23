@@ -5,8 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // The viewer profile's field policies (seeded in
@@ -14,7 +13,7 @@ import (
 // preset in frontend/configuration/crypto/lib/security.ts) name entities by
 // key and fields by DB column, as the server checks them.
 func TestCryptoViewerFieldPoliciesNameCheckedColumns(t *testing.T) {
-	registry := v1.BuildReadRegistry(configuration.Compose(Crypto(Services{})))
+	registry := sdktest.BuildReadRegistry(sdktest.Compose(Crypto(Services{})))
 	for entity, columns := range map[string][]string{
 		"crypto_invoice": {"expected_amount", "received_amount"},
 		"crypto_payment": {"amount"},

@@ -11,13 +11,8 @@ import (
 )
 
 type (
-	// CursorPin names a pagination cursor: the query parameter that carries it
-	// and the request paths that use it. The transport hands a cursor back only
-	// wrapped with the issuing account, so a page is never continued with
-	// another account's key.
-	CursorPin = core.CursorPin
-	Probe     = core.Probe
-	Profile   = core.Profile
+	Probe   = core.Probe
+	Profile = core.Profile
 	// Registry is immutable after construction and can be injected in tests or at
 	// composition roots. No package init hooks or mutable global registrations.
 	// A nil *Registry has the platform profiles only.

@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // The trade opens an item's group, manufacturer and VAT rate, and a contract's
@@ -19,7 +19,7 @@ import (
 func TestMassEditPreviewsTradeFields(t *testing.T) {
 	f := newStockFixture(t)
 	router := f.priceTypeRouter(t)
-	v1.RegisterProcessingRoutes(router.Group(""), f.reg, nil, nil)
+	sdktest.RegisterProcessingRoutes(router.Group(""), f.reg, nil, nil)
 	retail := f.createPriceType(t, router, "Розничная", f.currency, true)
 	folder, rate, agreement := id.New(), id.New(), id.New()
 	for _, statement := range []struct {

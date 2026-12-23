@@ -14,8 +14,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -261,7 +261,7 @@ func TestCancelMerchantInvoiceOwnsTransactionAndWalletRelease(t *testing.T) {
 	})
 	require.NoError(t, err)
 	txm := &merchantInvoiceTestTxManager{}
-	ctx := tenant.WithTxManager(context.Background(), txm)
+	ctx := txtest.WithTxManager(context.Background(), txm)
 
 	require.NoError(t, svc.CancelMerchantInvoice(ctx, merchantID, invoice.ID))
 	require.Equal(t, 1, txm.calls)
@@ -282,7 +282,7 @@ func TestCancelMerchantInvoiceHidesForeignInvoice(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = svc.CancelMerchantInvoice(tenant.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{}), id.New(), invoice.ID)
+	err = svc.CancelMerchantInvoice(txtest.WithTxManager(context.Background(), &merchantInvoiceTestTxManager{}), id.New(), invoice.ID)
 	var appErr *apperror.AppError
 	require.ErrorAs(t, err, &appErr)
 	require.Equal(t, apperror.CodeNotFound, appErr.Code)

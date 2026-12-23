@@ -30,12 +30,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
@@ -771,9 +769,9 @@ func TestPaymentMovementsFollowFieldPolicy(t *testing.T) {
 
 func TestMoneyAccountsDeletionPlan(t *testing.T) {
 	m := newMoney(t)
-	meta := v1.BuildReadRegistry(m.reg)
-	ctx := readaccess.WithService(m.ctx, postgres.NewAuthorizedReadService(meta, nil))
-	repo := postgres.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
+	meta := sdktest.BuildReadRegistry(m.reg)
+	ctx := sdktest.WithReadService(m.ctx, sdktest.NewAuthorizedReadService(meta, nil))
+	repo := sdktest.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
 	for _, state := range []string{"unused", "draft", "posted", "unposted", "left"} {
 		t.Run(state, func(t *testing.T) {
 			key := m.account(t, false, m.organization, m.currency)

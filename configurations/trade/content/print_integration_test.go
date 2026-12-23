@@ -14,11 +14,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing/render"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -35,14 +34,14 @@ func TestTradeDocumentsPrint(t *testing.T) {
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		ctx := c.Request.Context()
-		c.Request = c.Request.WithContext(readaccess.WithService(ctx, reads))
+		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))
 		set := map[string]struct{}{}
 		for _, permission := range appctx.GetUser(ctx).Permissions {
 			set[permission] = struct{}{}
 		}
 		c.Set("permissions_set", set)
 		c.Next()
-	}, middleware.ErrorHandler())
+	}, sdktest.ErrorHandler())
 	for _, document := range f.reg.Documents() {
 		if provider, ok := document.(interface {
 			PrintForms() []printing.PrintFormDef
@@ -53,7 +52,7 @@ func TestTradeDocumentsPrint(t *testing.T) {
 		}
 	}
 	for _, document := range f.reg.Documents() {
-		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
+		sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
 			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 	}
 

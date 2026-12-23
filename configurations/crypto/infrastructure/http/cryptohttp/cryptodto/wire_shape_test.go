@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/jsoncodec"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +21,7 @@ func TestWebhookTestResultPreservesOmittedNullAndZero(t *testing.T) {
 		{WebhookTestResponse{EventID: "event", StatusCode: &status}, `{"eventId":"event","success":false,"statusCode":null}`},
 		{WebhookTestResponse{EventID: "event", DurationMs: ptr(&zero)}, `{"eventId":"event","success":false,"durationMs":0}`},
 	} {
-		encoded, err := jsoncodec.Marshal(tc.value)
+		encoded, err := sdktest.MarshalResponse(tc.value)
 		require.NoError(t, err)
 		require.JSONEq(t, tc.expected, string(encoded))
 	}
@@ -33,7 +33,7 @@ func TestCustodyAdjustmentResponseUsesSameExactWireShapeForDetailAndActions(t *t
 	amount, err := types.NewRawAmountFromString("9007199254740993")
 	require.NoError(t, err)
 	response := FromCustodyAdjustment(&crypto.CryptoCustodyAdjustment{Amount: amount, Status: "posted", PostedVersion: 2})
-	encoded, err := jsoncodec.Marshal(response)
+	encoded, err := sdktest.MarshalResponse(response)
 	require.NoError(t, err)
 	var wire map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(encoded, &wire))

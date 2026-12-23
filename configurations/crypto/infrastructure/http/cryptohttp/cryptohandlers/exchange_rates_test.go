@@ -7,10 +7,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/portal_repo"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/exchange_rate"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -52,7 +52,7 @@ func TestPortalValuationContractScopeAndDatabaseErrors(t *testing.T) {
 	merchantID := id.New()
 	ctx := merchant.WithPortalScope(context.Background(), merchant.PortalScope{MerchantIDs: []id.ID{merchantID}, Roles: map[id.ID]merchant.PortalRole{merchantID: merchant.PortalRoleOwner}})
 	router := gin.New()
-	router.Use(middleware.ErrorHandler())
+	router.Use(sdktest.ErrorHandler())
 	router.Use(func(c *gin.Context) { c.Request = c.Request.WithContext(ctx); c.Next() })
 	router.GET("/balances", h.GetBalance)
 	get := func(path string, want int) *httptest.ResponseRecorder {

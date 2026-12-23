@@ -18,14 +18,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand_synonym"
 	core "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/price_list"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
-	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
@@ -47,16 +43,16 @@ type priceListFixture struct {
 func newPriceListFixture(t *testing.T) *priceListFixture {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	f := &priceListFixture{t: t, db: sdktest.NewTenant(t, content.Automotive()), reg: configuration.Compose(content.Automotive()),
+	f := &priceListFixture{t: t, db: sdktest.NewTenant(t, content.Automotive()), reg: sdktest.Compose(content.Automotive()),
 		supplier: id.New(), currency: id.New(), foreign: id.New(), bosch: id.New()}
 	var err error
-	f.policies, err = security.NewPolicyEngine()
+	f.policies, err = sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(f.policies.Stop)
-	f.reads = postgres.NewAuthorizedReadService(v1.BuildReadRegistry(f.reg), f.policies)
+	f.reads = sdktest.NewAuthorizedReadService(sdktest.BuildReadRegistry(f.reg), f.policies)
 	f.router = gin.New()
-	f.router.Use(middleware.ErrorHandler())
-	v1.RegisterProcessingRoutes(f.router.Group(""), f.reg, nil, nil)
+	f.router.Use(sdktest.ErrorHandler())
+	sdktest.RegisterProcessingRoutes(f.router.Group(""), f.reg, nil, nil)
 
 	f.author = appctx.UserContext{UserID: id.New().String()}
 	f.exec(`INSERT INTO auth_users(id,email,password_hash,is_admin,first_name,last_name) VALUES ($1,'purchaser@example.test','fixture',false,'Имя','Фамилия')`, f.author.UserID)
@@ -85,7 +81,7 @@ func (f *priceListFixture) callAs(user appctx.UserContext, method, path string, 
 	f.t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(f.t, err)
-	req := httptest.NewRequestWithContext(readaccess.WithService(f.db.Context(user), f.reads), method, "/processings/load_price_list/"+path, strings.NewReader(string(raw)))
+	req := httptest.NewRequestWithContext(sdktest.WithReadService(f.db.Context(user), f.reads), method, "/processings/load_price_list/"+path, strings.NewReader(string(raw)))
 	req.Header.Set("Idempotency-Key", id.New().String())
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, req)
@@ -320,7 +316,7 @@ func TestBrandSpellingsAreUnique(t *testing.T) {
 	status, body := call("POST", "/catalog/part-brands", `{"name":"Mann Filter"}`)
 	require.Equal(t, 422, status, body)
 	synonyms := registeredSynonyms(t, f)
-	ctx := readaccess.WithService(f.db.AdminContext(), f.reads)
+	ctx := sdktest.WithReadService(f.db.AdminContext(), f.reads)
 	synonym := func(owner, name string) error {
 		service, err := synonyms(ctx)
 		require.NoError(t, err)

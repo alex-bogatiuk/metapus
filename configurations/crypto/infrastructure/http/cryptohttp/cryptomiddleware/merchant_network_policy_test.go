@@ -13,8 +13,8 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 type merchantNetworkPolicyRepoStub struct {
@@ -124,7 +124,7 @@ func merchantNetworkPolicyTestRouter(t *testing.T, merchantID id.ID, repo mercha
 	InvalidateMerchantNetworkPolicyCache(merchantID)
 	router := gin.New()
 	require.NoError(t, router.SetTrustedProxies(trustedProxies))
-	router.Use(middleware.ErrorHandler())
+	router.Use(sdktest.ErrorHandler())
 	router.Use(func(c *gin.Context) {
 		scope := merchant.PortalScope{
 			MerchantIDs: []id.ID{merchantID},

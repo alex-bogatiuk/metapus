@@ -20,7 +20,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/logger"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -139,7 +138,7 @@ func TestRemediationTreasurySigningJobCompletesOutsideRequest(t *testing.T) {
 		repo := money_movement_repo.New()
 		intent, err := repo.BuildTreasuryIntent(ctx, tenant.GetTenantID(ctx), withdrawalID)
 		require.NoError(t, err)
-		_, err = telemetry.ConfigureTracing(ctx, "remediation-test", "dev", func(string) string { return "" })
+		_, err = sdktest.ConfigureTracing(ctx, "remediation-test", "dev", func(string) string { return "" })
 		require.NoError(t, err)
 		traceID, err := oteltrace.TraceIDFromHex("33333333333333333333333333333333")
 		require.NoError(t, err)

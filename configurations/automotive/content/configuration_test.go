@@ -21,7 +21,7 @@ func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
 	base, ok := cfg.Base().(configuration.Versioned)
 	require.True(t, ok)
 	require.Equal(t, "7.0.0", base.Version())
-	_, err := configuration.Assemble(cfg)
+	_, err := sdktest.Assemble(cfg)
 	require.NoError(t, err)
 	sdktest.Check(t, cfg)
 }

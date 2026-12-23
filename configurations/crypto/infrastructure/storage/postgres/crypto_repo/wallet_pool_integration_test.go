@@ -20,8 +20,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func TestIntegrationConcurrentWalletPoolControllersCreateOnlyDeficit(t *testing.T) {
@@ -34,7 +34,7 @@ func TestIntegrationConcurrentWalletPoolControllersCreateOnlyDeficit(t *testing.
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+	ctx = txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	networkID, tokenID, merchantID := id.New(), id.New(), id.New()
 	suffix := id.Compact(networkID)

@@ -28,8 +28,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -44,7 +44,7 @@ func TestExternalOutflowCreatesOneIncidentAndFailClosedHolds(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+	ctx = txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	errRollback := errors.New("rollback external outflow fixture")
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
@@ -152,7 +152,7 @@ func TestConcurrentExternalOutflowWorkflowCreatesOneAdjustmentAndSelectiveResolu
 			require.NoError(t, err)
 			t.Cleanup(pool.Close)
 			txm := sdktest.NewTxManager(pool)
-			ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+			ctx = txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 
 			networkID, tokenID, walletID := id.New(), id.New(), id.New()
 			suffix := id.Compact(networkID)

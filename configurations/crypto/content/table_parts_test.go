@@ -1,17 +1,16 @@
 package content
 
 import (
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"testing"
 
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // Building the read registry binds every inspected collection to a declared
 // SQL part or a derived collection, so it fails on any undeclared one.
 func TestBuiltInTablePartsAreDeclared(t *testing.T) {
-	factories := configuration.Compose(Crypto(Services{}))
-	registry := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(Crypto(Services{}))
+	registry := sdktest.BuildReadRegistry(factories)
 	sql := map[string]string{}
 	derived := map[string]bool{}
 	for _, def := range registry.List() {

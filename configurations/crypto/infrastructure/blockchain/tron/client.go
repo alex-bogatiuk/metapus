@@ -23,8 +23,6 @@ import (
 
 const (
 	_defaultTronGridURL          = "https://api.trongrid.io"
-	_trc20EventPath              = "/v1/contracts/%s/events"
-	_accountTxPath               = "/v1/accounts/%s/transactions"
 	_blockPath                   = "/wallet/getnowblock"
 	_txInfoPath                  = "/wallet/gettransactioninfobyid"
 	_solidityBlockPath           = "/walletsolidity/getnowblock"

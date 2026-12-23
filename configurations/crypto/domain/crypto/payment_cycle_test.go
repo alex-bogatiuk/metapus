@@ -16,8 +16,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -473,7 +473,7 @@ func (f *testFixture) makeConfirmationEvent(txHash string, confs int) Blockchain
 }
 
 func TestPaymentCycle_ProvisionalReorgCompensatesAndReactivates(t *testing.T) {
-	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
+	ctx := txtest.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 	event := f.makeTransferEvent(5_000_000)
 	event.EventKind = EventKindContractLog
@@ -531,7 +531,7 @@ func TestPaymentCycle_ProvisionalReorgCompensatesAndReactivates(t *testing.T) {
 // Transfer → Detected → Confirming → Confirmed → Invoice Confirmed → Wallet Released
 func TestPaymentCycle_FullFlow(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000) // threshold > payment → wallet released (not swept)
 
 	// ── Step 1: Transfer detected (0 confirmations) ────────────────────
@@ -649,7 +649,7 @@ func TestPaymentCycle_FullFlow(t *testing.T) {
 }
 
 func TestPaymentCycle_DoesNotCompleteUntilCanonicalFinalizedSumCoversInvoice(t *testing.T) {
-	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
+	ctx := txtest.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 20_000_000)
 	invoice, _ := f.invoiceRepo.GetByID(ctx, f.invoiceID)
 	invoice.ExpectedAmount = types.NewRawAmountFromInt64(10_000_000)
@@ -702,7 +702,7 @@ func TestPaymentCycle_SinglePaymentClosesAfterFirstFinality(t *testing.T) {
 		{name: "over", amount: 6_000_000, status: crypto_invoice.InvoiceStatusCompleted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
+			ctx := txtest.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 			f := setupTestFixture(t, 20_000_000)
 			inv := f.invoiceRepo.invoices[f.invoiceID]
 			inv.SinglePayment = true
@@ -758,7 +758,7 @@ func TestPaymentCycle_SinglePaymentClosesAfterFirstFinality(t *testing.T) {
 }
 
 func TestInvoiceLifecycle_ReconcileCompletedInvoiceIsIdempotent(t *testing.T) {
-	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
+	ctx := txtest.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 20_000_000)
 
 	transfer := f.makeTransferEvent(10_000_000)
@@ -787,7 +787,7 @@ func TestInvoiceLifecycle_ReconcileCompletedInvoiceIsIdempotent(t *testing.T) {
 }
 
 func TestInvoiceLifecycle_ProvisionalOverpaymentDoesNotDowngradeCompleted(t *testing.T) {
-	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
+	ctx := txtest.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 20_000_000)
 
 	full := f.makeTransferEvent(5_000_000)
@@ -957,7 +957,7 @@ func TestInvoiceLifecycle_CancelRejectsFinalInvoice(t *testing.T) {
 // threshold=0 → MarkSweepPending after confirmation (not Release).
 func TestPaymentCycle_ZeroThreshold_ImmediateSweep(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 0) // zero threshold → immediate sweep
 
 	// Transfer with enough confirmations to go Detected → Confirming → Confirmed in one event
@@ -986,7 +986,7 @@ func TestPaymentCycle_ZeroThreshold_ImmediateSweep(t *testing.T) {
 // TestPaymentCycle_DustRejection verifies that sub-threshold amounts are ignored.
 func TestPaymentCycle_DustRejection(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	// Send dust amount (999 < default dust threshold 1000)
@@ -1007,7 +1007,7 @@ func TestPaymentCycle_DustRejection(t *testing.T) {
 
 func TestPaymentCycle_FindByTxHashErrorStopsProcessing(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 	f.paymentRepo.findByTxHashErr = fmt.Errorf("database unavailable")
 
@@ -1023,7 +1023,7 @@ func TestPaymentCycle_FindByTxHashErrorStopsProcessing(t *testing.T) {
 
 func TestPaymentCycle_InvoiceTokenMustMatchBlockchainContract(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	// Empty TokenContract represents native TRX. The leased invoice expects
@@ -1052,7 +1052,7 @@ func TestPaymentCycle_InvoiceTokenMustMatchBlockchainContract(t *testing.T) {
 
 func TestPaymentCycle_FeeLookupFailureCreatesNoFinancialEffects(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	feeRepo := newMockFeeScheduleRepo()
@@ -1079,7 +1079,7 @@ func TestPaymentCycle_FeeLookupFailureCreatesNoFinancialEffects(t *testing.T) {
 // TestPaymentCycle_Idempotency verifies that processing the same tx twice doesn't duplicate.
 func TestPaymentCycle_Idempotency(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	event := f.makeTransferEvent(5_000_000)
@@ -1110,7 +1110,7 @@ func TestPaymentCycle_Idempotency(t *testing.T) {
 // expiry is the lifecycle service's maintenance job: a still-Created leased invoice accepts the transfer.
 func TestPaymentCycle_PastExpiresAtStillMatchesOpenLease(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	inv, _ := f.invoiceRepo.GetByID(ctx, f.invoiceID)
@@ -1128,7 +1128,7 @@ func TestPaymentCycle_PastExpiresAtStillMatchesOpenLease(t *testing.T) {
 
 func TestPaymentCycle_ExpiredStatusWithoutAllocationIsUnmatched(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	inv, _ := f.invoiceRepo.GetByID(ctx, f.invoiceID)
@@ -1148,7 +1148,7 @@ func TestPaymentCycle_ExpiredStatusWithoutAllocationIsUnmatched(t *testing.T) {
 // TestPaymentCycle_UnknownWallet verifies events for unknown addresses are silently skipped.
 func TestPaymentCycle_UnknownWallet(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	event := f.makeTransferEvent(5_000_000)
@@ -1208,7 +1208,7 @@ func (r *memAllocRepo) FindCovering(_ context.Context, walletID id.ID, ts time.T
 
 func TestPaymentCycle_LateTransferMatchesClosedAllocation(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	inv, _ := f.invoiceRepo.GetByID(ctx, f.invoiceID)
@@ -1251,7 +1251,7 @@ func TestPaymentCycle_LateTransferMatchesClosedAllocation(t *testing.T) {
 
 func TestPaymentCycle_ReuseLastSecondCreditsFirstAllocation(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	inv, _ := f.invoiceRepo.GetByID(ctx, f.invoiceID)
@@ -1297,7 +1297,7 @@ func TestPaymentCycle_ReuseLastSecondCreditsFirstAllocation(t *testing.T) {
 
 func TestPaymentCycle_GapAfterCooldownNeverCreditsB(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	now := time.Now().UTC()
@@ -1337,7 +1337,7 @@ func TestPaymentCycle_GapAfterCooldownNeverCreditsB(t *testing.T) {
 
 func TestPaymentCycle_TimestampBeforeOpenLeaseIsNeedsReview(t *testing.T) {
 	ctx := security.WithSystemScope(context.Background())
-	ctx = tenant.WithTxManager(ctx, &noopTxManager{})
+	ctx = txtest.WithTxManager(ctx, &noopTxManager{})
 	f := setupTestFixture(t, 10_000_000)
 
 	now := time.Now().UTC()

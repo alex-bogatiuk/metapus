@@ -13,9 +13,9 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
@@ -25,7 +25,7 @@ import (
 func TestPrintLabels(t *testing.T) {
 	f := newStockFixture(t)
 	router := f.priceTypeRouter(t)
-	v1.RegisterProcessingRoutes(router.Group(""), f.reg, nil, nil)
+	sdktest.RegisterProcessingRoutes(router.Group(""), f.reg, nil, nil)
 	retail := f.createPriceType(t, router, "Розничная", f.currency, true)
 	now := time.Now().UTC()
 	require.NoError(t, f.post(f.priceSetting(retail, now.Add(-48*time.Hour), 100000)))

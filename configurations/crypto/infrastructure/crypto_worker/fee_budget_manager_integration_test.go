@@ -14,8 +14,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -82,7 +82,7 @@ func TestFeeBudgetConcurrentReservationsCannotOversubscribe(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			callCtx := tenant.WithTxManager(context.Background(), txm)
+			callCtx := txtest.WithTxManager(context.Background(), txm)
 			_, reserveErr := manager.Reserve(callCtx, FeeReservationRequest{
 				NetworkID: networkID, PayerWalletID: payerWalletID,
 				NativeTokenID: tokenID, OperationTokenID: tokenID,
@@ -165,7 +165,7 @@ func TestFeeBudgetRejectsInsufficientUnsignedBalanceWithoutPanic(t *testing.T) {
 	})
 
 	txm := sdktest.NewTxManager(pool)
-	callCtx := tenant.WithTxManager(security.WithSystemScope(ctx), txm)
+	callCtx := txtest.WithTxManager(security.WithSystemScope(ctx), txm)
 	manager := NewFeeBudgetManager()
 	var reserveErr error
 	require.NotPanics(t, func() {
@@ -234,7 +234,7 @@ func TestNativeFundingCreationIsIdempotentUnderConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			callCtx := tenant.WithTxManager(context.Background(), txm)
+			callCtx := txtest.WithTxManager(context.Background(), txm)
 			record, createErr := (nativeFundingStore{OutboundRepo: NewOutboundRepo()}).Create(callCtx, crypto.NativeFunding{
 				ID: id.New(), BasisType: "ConcurrencyFunding", BasisID: basisID, Attempt: 1,
 				NetworkID: networkID, NativeTokenID: tokenID,

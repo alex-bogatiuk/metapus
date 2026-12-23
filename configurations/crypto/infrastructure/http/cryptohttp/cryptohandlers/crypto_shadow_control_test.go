@@ -15,9 +15,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/eventlog"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 type shadowHandlerRepo struct {
@@ -69,8 +69,8 @@ func TestShadowControlHTTPGuardsAndExplicitFalse(t *testing.T) {
 				repo.state.Mode = "hybrid"
 			}
 			router := gin.New()
-			router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
-				ctx := tenant.WithTxManager(c.Request.Context(), shadowHandlerTx{})
+			router.Use(sdktest.ErrorHandler(), func(c *gin.Context) {
+				ctx := txtest.WithTxManager(c.Request.Context(), shadowHandlerTx{})
 				ctx = appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), IsAdmin: tt.admin, Permissions: []string{"crypto_network:update"}})
 				c.Request = c.Request.WithContext(ctx)
 				c.Next()

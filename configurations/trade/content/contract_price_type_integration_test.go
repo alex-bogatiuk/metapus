@@ -25,12 +25,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
@@ -49,28 +46,28 @@ func (f *stockFixture) contractPriceRouter(t *testing.T) (*gin.Engine, v1.RouteC
 	sdktest.NewRouter(f.reg, capture)
 	require.NotNil(t, capture.routes.Metadata)
 	deps, _ := f.documentDeps(t)
-	reads := postgres.NewAuthorizedReadService(capture.routes.Metadata, deps.PolicyEngine)
+	reads := sdktest.NewAuthorizedReadService(capture.routes.Metadata, deps.PolicyEngine)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		ctx := c.Request.Context()
-		c.Request = c.Request.WithContext(readaccess.WithService(ctx, reads))
+		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))
 		permissions := appctx.GetUser(ctx).Permissions
 		set := make(map[string]struct{}, len(permissions))
 		for _, permission := range permissions {
 			set[permission] = struct{}{}
 		}
 		c.Set("permissions_set", set)
-	}, middleware.ErrorHandler())
+	}, sdktest.ErrorHandler())
 	for _, catalog := range f.reg.Catalogs() {
 		path := "/catalog/" + catalog.RoutePrefix()
 		if path == _contractsPath || path == _priceTypesPath {
-			v1.RegisterCatalogRoutes(router.Group(path), catalog.Build(v1.CatalogDeps{
+			sdktest.RegisterCatalogRoutes(router.Group(path), catalog.Build(v1.CatalogDeps{
 				BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 			}), catalog.Permission())
 		}
 	}
 	for _, document := range f.reg.Documents() {
-		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
+		sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
 			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 	}
 	return router, capture.routes
@@ -411,8 +408,8 @@ func TestContractPriceTypeBlocksDeletion(t *testing.T) {
 	contractID := id.MustParse(created["id"].(string))
 	marked := map[string]any{"marked": true}
 	callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+price.String()+"/deletion-mark", marked, 200)
-	deleter := postgres.NewMarkedObjectsRepo(meta, nil)
-	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(meta, nil))
+	deleter := sdktest.NewMarkedObjectsRepo(meta, nil)
+	ctx := sdktest.WithReadService(f.ctx, sdktest.NewAuthorizedReadService(meta, nil))
 	target := domain.MarkedObjectRef{EntityName: price_type.Definition.Name, EntityID: price}
 	plan, err := deleter.PlanDeletion(ctx, []domain.MarkedObjectRef{target})
 	require.NoError(t, err)
@@ -478,8 +475,8 @@ func TestContractPriceTypeDeletionWaitsForContractWriter(t *testing.T) {
 	require.Equal(t, "advisory", writer.event)
 
 	contractName := contract.Contract{}.EntityDefinition().Name
-	deleter := postgres.NewMarkedObjectsRepo(routes.Metadata, nil)
-	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(routes.Metadata, nil))
+	deleter := sdktest.NewMarkedObjectsRepo(routes.Metadata, nil)
+	ctx := sdktest.WithReadService(f.ctx, sdktest.NewAuthorizedReadService(routes.Metadata, nil))
 	type deletionResult struct {
 		result domain.DeleteMarkedResult
 		err    error
@@ -532,7 +529,7 @@ func TestContractPriceTypeFollowsFieldPolicy(t *testing.T) {
 		"catalog:contract:read", "catalog:contract:create", "catalog:contract:update", "catalog:price_type:read",
 	}})
 	denied := &security.FieldPolicy{AllowedFields: []string{"*", "-price_type_id"}}
-	hidden := security.WithFieldPolicies(clerk, map[string]*security.FieldPolicy{
+	hidden := sdktest.WithFieldPolicies(clerk, map[string]*security.FieldPolicy{
 		"contract:read": denied, "contract:write": denied,
 	})
 	masked := callDocument(t, router, hidden, http.MethodGet, path, nil, 200)
@@ -553,7 +550,7 @@ func TestContractPriceTypeFollowsFieldPolicy(t *testing.T) {
 	saved = callDocument(t, router, hidden, http.MethodPut, path, body, 200)
 	require.Equal(t, &price, f.storedContractPriceType(t, contractID))
 
-	readOnly := security.WithFieldPolicies(clerk, map[string]*security.FieldPolicy{"contract:write": denied})
+	readOnly := sdktest.WithFieldPolicies(clerk, map[string]*security.FieldPolicy{"contract:write": denied})
 	read := callDocument(t, router, readOnly, http.MethodGet, path, nil, 200)
 	require.Equal(t, price.String(), read["priceTypeId"])
 	require.Equal(t, price.String(), read["priceType"].(map[string]any)["id"])

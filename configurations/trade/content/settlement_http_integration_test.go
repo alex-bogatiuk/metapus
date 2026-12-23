@@ -23,15 +23,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 func settlementDocumentDefinitions() []entity.Definition {
@@ -104,14 +102,14 @@ func (f *stockFixture) documentBody(def entity.Definition, number string) map[st
 
 func (f *stockFixture) documentDeps(t *testing.T) (v1.DocumentDeps, *readaccess.Service) {
 	t.Helper()
-	meta := v1.BuildReadRegistry(f.reg)
-	policies, err := security.NewPolicyEngine()
+	meta := sdktest.BuildReadRegistry(f.reg)
+	policies, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
 	return v1.DocumentDeps{
 		BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: f.engine, PolicyEngine: policies,
-		MovementProviders: f.movements, MovementRefResolver: postgres.NewRefResolverRepo(meta),
-	}, postgres.NewAuthorizedReadService(meta, policies)
+		MovementProviders: f.movements, MovementRefResolver: sdktest.NewRefResolverRepo(meta),
+	}, sdktest.NewAuthorizedReadService(meta, policies)
 }
 
 func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
@@ -121,7 +119,7 @@ func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		ctx := c.Request.Context()
-		c.Request = c.Request.WithContext(readaccess.WithService(ctx, reads))
+		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))
 		permissions := appctx.GetUser(ctx).Permissions
 		set := make(map[string]struct{}, len(permissions))
 		for _, permission := range permissions {
@@ -129,9 +127,9 @@ func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
 		}
 		c.Set("permissions_set", set)
 		c.Next()
-	}, middleware.ErrorHandler())
+	}, sdktest.ErrorHandler())
 	for _, document := range f.reg.Documents() {
-		v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
+		sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
 			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 	}
 	return router

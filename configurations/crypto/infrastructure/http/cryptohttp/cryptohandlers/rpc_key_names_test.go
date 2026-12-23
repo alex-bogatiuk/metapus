@@ -12,10 +12,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/rpcconfig"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/http/cryptohttp/cryptodto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 type rpcKeyNamesRepo struct {
@@ -41,7 +41,7 @@ func TestRPCKeyNamesPassesEndpointDraftAndChecksPermissions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &rpcKeyNamesRepo{}
 			router := gin.New()
-			router.Use(middleware.ErrorHandler())
+			router.Use(sdktest.ErrorHandler())
 			router.Use(func(c *gin.Context) {
 				c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{Permissions: []string{tc.permission}}))
 				c.Set("permissions_set", map[string]struct{}{tc.permission: {}})

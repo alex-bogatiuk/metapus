@@ -16,7 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/merchant"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestConcurrentMerchantCIDRPolicyUpdateNeverLetsDeniedRequestFailOpen(t *testing.T) {
@@ -29,7 +29,7 @@ func TestConcurrentMerchantCIDRPolicyUpdateNeverLetsDeniedRequestFailOpen(t *tes
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 
 	merchantID, actorID := id.New(), id.New()
 	suffix := id.Compact(merchantID)

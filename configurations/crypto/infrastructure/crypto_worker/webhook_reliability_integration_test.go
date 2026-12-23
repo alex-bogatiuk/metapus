@@ -16,8 +16,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
 )
 
@@ -31,7 +31,7 @@ func TestWorkerReliabilityWebhookClaimsAcrossReplicas(t *testing.T) {
 	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), sdktest.NewTxManager(pool))
+	ctx = txtest.WithTxManager(security.WithSystemScope(ctx), sdktest.NewTxManager(pool))
 	merchants := []id.ID{id.New(), id.New()}
 	defer func() {
 		cleanup := context.Background()

@@ -25,6 +25,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -74,7 +75,7 @@ func TestConcurrentWithdrawalApprovalsCreateOneFrozenTransition(t *testing.T) {
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
 	tenantID := "withdrawal-approval-integration"
-	ctx = tenant.WithTenant(tenant.WithTxManager(ctx, txm), &tenant.Tenant{ID: tenantID})
+	ctx = tenant.WithTenant(txtest.WithTxManager(ctx, txm), &tenant.Tenant{ID: tenantID})
 
 	merchantID, networkID, tokenID, addressID, requestID := id.New(), id.New(), id.New(), id.New(), id.New()
 	suffix := id.Compact(requestID)

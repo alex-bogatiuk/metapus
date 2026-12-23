@@ -122,7 +122,7 @@ func rpcTransportAt(uid id.ID, originalURL string, now func() time.Time) func(ht
 		}
 		runtime := integration_repo.NewRuntime(cryptointegrations.Catalog())
 		runtime.Now = now
-		return &transport.Transport{Base: base, Repository: runtime, Profiles: cryptoprofiles.Registry(), CursorPin: cryptoprofiles.TronGridCursor(), Target: load, OriginalURL: originalURL, Now: now, Operation: RPCOperation}
+		return &transport.Transport{Base: base, Repository: runtime, Profiles: cryptoprofiles.Registry(), Target: load, OriginalURL: originalURL, Now: now, Operation: RPCOperation}
 	}
 }
 

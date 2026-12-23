@@ -10,7 +10,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 type shadowControlRepoStub struct {
@@ -61,7 +61,7 @@ func TestShadowControlObservedStateAndFinancialBoundary(t *testing.T) {
 
 func TestShadowControlAuthorizationVersionAndAudit(t *testing.T) {
 	network := id.New()
-	ctx := tenant.WithTxManager(t.Context(), walletPoolServiceTxManager{})
+	ctx := txtest.WithTxManager(t.Context(), walletPoolServiceTxManager{})
 	admin := appctx.WithUser(ctx, &appctx.UserContext{UserID: id.New().String(), IsAdmin: true, Email: "admin@example.test"})
 	repo := &shadowControlRepoStub{state: ShadowControlState{NetworkID: network, Family: ChainFamilyTRON, Mode: "shadow", Version: 1}}
 	writer := &walletPoolEventWriterStub{}

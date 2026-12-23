@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // TestAssembledPermissionsFitTheTableAndCoverEveryEntity checks the list the
@@ -14,7 +14,7 @@ import (
 // read permission, codes are unique, and each row fits auth_permissions
 // (code VARCHAR(100), name VARCHAR(200), resource and action VARCHAR(50)).
 func TestAssembledPermissionsFitTheTableAndCoverEveryEntity(t *testing.T) {
-	permissions := configuration.Permissions(Crypto(Services{}))
+	permissions := sdktest.Permissions(Crypto(Services{}))
 	codes := map[string]bool{}
 	for _, p := range permissions {
 		require.Falsef(t, codes[p.Code], "duplicate permission %s", p.Code)
@@ -27,7 +27,7 @@ func TestAssembledPermissionsFitTheTableAndCoverEveryEntity(t *testing.T) {
 		require.NotEmpty(t, p.Action, p.Code)
 	}
 
-	reg := configuration.Compose(Crypto(Services{}))
+	reg := sdktest.Compose(Crypto(Services{}))
 	var required []string
 	for _, f := range reg.Catalogs() {
 		required = append(required, f.Permission()+":read", f.Permission()+":create", f.Permission()+":update", f.Permission()+":delete")

@@ -16,8 +16,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/catalogs/token"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type sweepCoordinationFixture struct {
@@ -42,7 +42,7 @@ func runSweepCoordinationFixtureWithAddresses(t *testing.T, committed bool, hotA
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), txm)
+	ctx := txtest.WithTxManager(security.WithSystemScope(context.Background()), txm)
 	rollback := errors.New("rollback fixture")
 	f := sweepCoordinationFixture{network: id.New(), native: id.New(), token: id.New(), hot: id.New(), wallet: id.New()}
 	err = txm.RunInTransaction(ctx, func(ctx context.Context) error {

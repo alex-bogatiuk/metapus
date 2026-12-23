@@ -1,7 +1,6 @@
 package content
 
 import (
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -14,14 +13,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // Every "ref" movement column of a register names an entity of the read
 // registry; otherwise readers would drop the reference.
 func TestRegisterRefColumnsNameRegisteredEntities(t *testing.T) {
-	factories := configuration.Compose(Crypto(Services{}))
-	registry := v1.BuildReadRegistry(factories)
+	factories := sdktest.Compose(Crypto(Services{}))
+	registry := sdktest.BuildReadRegistry(factories)
 	known := map[string]bool{}
 	for _, def := range registry.List() {
 		known[def.Name] = true

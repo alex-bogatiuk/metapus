@@ -18,7 +18,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/migration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
@@ -45,7 +44,7 @@ func TestAMerchantKeyIsInvalidOnlyWhenItsTenantIsNotServed(t *testing.T) {
 	manager := tenantdb.NewManager(tenantdb.ManagerConfig{MaxConnsPerTenant: 1, ConnectTimeout: 5 * time.Second}, registry, expected, logger.Default())
 	t.Cleanup(manager.Close)
 	router := gin.New()
-	router.Use(middleware.ErrorHandler(), cryptomiddleware.MerchantAPIKey(unreachedKeys{t}, manager, meta))
+	router.Use(sdktest.ErrorHandler(), cryptomiddleware.MerchantAPIKey(unreachedKeys{t}, manager, meta))
 	router.GET("/", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 
 	for _, test := range []struct {

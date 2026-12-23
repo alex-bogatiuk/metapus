@@ -2,7 +2,7 @@ package cryptohandlers
 
 import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"net/http"
@@ -15,7 +15,7 @@ func TestDashboardRoutesRejectNonSystemAdmins(t *testing.T) {
 	for _, roles := range [][]string{{"user"}, {"security_admin"}} {
 		t.Run(roles[0], func(t *testing.T) {
 			router := gin.New()
-			router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+			router.Use(sdktest.ErrorHandler(), func(c *gin.Context) {
 				c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{Roles: roles}))
 				c.Next()
 			})

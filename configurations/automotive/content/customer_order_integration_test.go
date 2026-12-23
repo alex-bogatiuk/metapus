@@ -20,16 +20,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 // A customer order of the base on a tenant of the add-on carries the car it
@@ -226,9 +222,9 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	stack, err := configuration.Assemble(content.Automotive())
+	stack, err := sdktest.Assemble(content.Automotive())
 	require.NoError(t, err)
-	reg := configuration.Compose(stack)
+	reg := sdktest.Compose(stack)
 	engine := posting.NewEngine()
 	providers := v1.InstallRegisters(engine, reg)
 	server, err := stack.Server(db.AdminContext(), configuration.ServerEnv{})
@@ -237,22 +233,22 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	for _, module := range server.PostingModules {
 		providers = append(providers, module.InstallPosting(engine)...)
 	}
-	metaReg := v1.BuildReadRegistry(reg)
-	policies, err := security.NewPolicyEngine()
+	metaReg := sdktest.BuildReadRegistry(reg)
+	policies, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
-	ctx := readaccess.WithService(db.AdminContext(), postgres.NewAuthorizedReadService(metaReg, policies))
+	ctx := sdktest.WithReadService(db.AdminContext(), sdktest.NewAuthorizedReadService(metaReg, policies))
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(ctx)
 		c.Set("permissions_set", map[string]struct{}{})
 		c.Next()
 	})
-	router.Use(middleware.ErrorHandler())
+	router.Use(sdktest.ErrorHandler())
 	for _, document := range reg.Documents() {
 		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key {
-			v1.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
-				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: postgres.NewRefResolverRepo(metaReg)}),
+			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
+				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}

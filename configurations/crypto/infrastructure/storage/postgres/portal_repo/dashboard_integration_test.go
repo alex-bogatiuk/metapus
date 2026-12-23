@@ -18,7 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestPortalTransactionItemsIncludeExplorerURLTemplate(t *testing.T) {
@@ -32,7 +32,7 @@ func TestPortalTransactionItemsIncludeExplorerURLTemplate(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 
 	errRollback := errors.New("rollback portal explorer fixture")
 	err = postgres.ReadSnapshot(ctx, func(txCtx context.Context) error {
@@ -144,7 +144,7 @@ func TestGetCurrenciesIncludesActiveTokensWithoutInvoiceHistory(t *testing.T) {
 	}
 
 	merchantID := id.New()
-	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))
+	ctx = txtest.WithTxManager(ctx, sdktest.NewTxManager(pool))
 	ctx = merchant.WithPortalScope(ctx, merchant.PortalScope{
 		MerchantIDs: []id.ID{merchantID},
 		Roles:       map[id.ID]merchant.PortalRole{merchantID: merchant.PortalRoleOwner},

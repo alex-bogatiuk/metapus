@@ -21,13 +21,12 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 func TestListProjectionEquivalenceMatrix(t *testing.T) {
@@ -105,7 +104,7 @@ func TestListProjectionEquivalenceMatrix(t *testing.T) {
 	defer pool.Close()
 	tracedTxm := sdktest.NewTxManager(pool)
 	withTrace := func(ctx context.Context) context.Context {
-		return tenant.WithTxManager(sdktest.WithPool(ctx, pool), tracedTxm)
+		return txtest.WithTxManager(sdktest.WithPool(ctx, pool), tracedTxm)
 	}
 
 	getJSON := func(ctx context.Context, path string, wantStatus int) map[string]any {
@@ -181,7 +180,7 @@ func TestListProjectionEquivalenceMatrix(t *testing.T) {
 			map[string][]string{"organization": {f.organization.String()}},
 			map[string]*security.FieldPolicy{def.Key + ":read": {AllowedFields: []string{"*", "-payer_id", "-description"}}},
 		)
-		restricted = security.WithPolicyRules(restricted, []security.PolicyRule{
+		restricted = sdktest.WithPolicyRules(restricted, []security.PolicyRule{
 			&security_profile.PolicyRule{
 				ID: id.New(), EntityName: def.Key,
 				Expression: `doc.status == "cancelled"`, Effect: "deny", Actions: []string{"read"}, Enabled: true,
@@ -367,7 +366,7 @@ func TestListProjectionProfile(t *testing.T) {
 	pool, err := pgxpool.NewWithConfig(f.ctx, cfg)
 	require.NoError(t, err)
 	defer pool.Close()
-	traced := tenant.WithTxManager(sdktest.WithPool(f.ctx, pool), sdktest.NewTxManager(pool))
+	traced := txtest.WithTxManager(sdktest.WithPool(f.ctx, pool), sdktest.NewTxManager(pool))
 
 	var target string
 	require.NoError(t, f.db.Pool.QueryRow(f.ctx, "SELECT id FROM doc_customer_orders WHERE number=$1", fmt.Sprintf("DOC-%d", n/2)).Scan(&target))
@@ -421,7 +420,7 @@ func TestListProjectionProfile(t *testing.T) {
 		fresh, err := pgxpool.NewWithConfig(f.ctx, f.db.Pool.Config())
 		require.NoError(t, err)
 		defer fresh.Close()
-		timed := tenant.WithTxManager(sdktest.WithPool(f.ctx, fresh), sdktest.NewTxManager(fresh))
+		timed := txtest.WithTxManager(sdktest.WithPool(f.ctx, fresh), sdktest.NewTxManager(fresh))
 
 		var times []time.Duration
 		for i := range runs {
@@ -438,5 +437,5 @@ func TestListProjectionProfile(t *testing.T) {
 	}
 }
 
-var _ = v1.RegisterCatalogRoutes
+var _ = sdktest.RegisterCatalogRoutes
 var _ = gin.TestMode

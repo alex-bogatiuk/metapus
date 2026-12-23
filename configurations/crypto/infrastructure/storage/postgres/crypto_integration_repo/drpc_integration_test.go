@@ -11,7 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/integration_repo"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/stretchr/testify/require"
 
 	"sync"
@@ -97,7 +97,7 @@ func TestDRPCConcurrentRenewalsAndReportsAcrossPools(t *testing.T) {
 		go func(a *integrations.Account) {
 			defer wg.Done()
 			<-start
-			err := tenant.MustGetTxManager(ctx).RunInTransaction(ctx, func(tx context.Context) error {
+			err := txtest.MustGetTxManager(ctx).RunInTransaction(ctx, func(tx context.Context) error {
 				if err := ar.Prepare(tx, a, appDefinition(a.Provider)); err != nil {
 					return err
 				}

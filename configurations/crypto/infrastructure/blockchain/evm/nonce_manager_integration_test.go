@@ -16,7 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/cryptoschema"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestNonceReservationIsConcurrentIdempotentAndReclaimsOnlyUnsignedTail(t *testing.T) {
@@ -31,7 +31,7 @@ func TestNonceReservationIsConcurrentIdempotentAndReclaimsOnlyUnsignedTail(t *te
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))
+	ctx = txtest.WithTxManager(ctx, sdktest.NewTxManager(pool))
 
 	networkID := id.MustParse("11155111-0000-4000-8000-000000000001")
 	// Every stress iteration owns a fresh valid address. Nonce lease events are
@@ -108,7 +108,7 @@ func TestNonceStartupConcurrentReservationRetriesWithoutFalseDivergence(t *testi
 	pool, err := pgxpool.New(t.Context(), dsn)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	ctx := txtest.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
 	network, source := id.New(), "0x"+id.Compact(id.New())+"00000000"
 	_, err = pool.Exec(ctx, "INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals) VALUES($1,$1::uuid::text,'Nonce concurrency fixture','evm',$1::uuid::text,'ETH',18)", network)
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func TestNonceStartupVerifiesAndReleasesOnlyProviderDisagreementHolds(t *testing
 	pool, err := pgxpool.New(t.Context(), dsn)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	ctx := txtest.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
 	network := id.New()
 	_, err = pool.Exec(ctx, "INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals) VALUES($1,$1::uuid::text,'Nonce hold release fixture','evm',$1::uuid::text,'ETH',18)", network)
 	require.NoError(t, err)

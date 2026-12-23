@@ -37,8 +37,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type referenceTopUp struct {
@@ -66,7 +66,7 @@ func newReferenceFixture(t *testing.T) *referenceFixture {
 	t.Cleanup(pool.Close)
 	f := &referenceFixture{pool: pool, merchantID: id.New(), otherMerchantID: id.New(), keyID: id.New(), networkID: id.New(), tokenID: id.New()}
 	f.txm = sdktest.NewTxManager(pool)
-	f.ctx = tenant.WithTxManager(security.WithSystemScope(ctx), f.txm)
+	f.ctx = txtest.WithTxManager(security.WithSystemScope(ctx), f.txm)
 	f.repo = crypto_document_repo.NewCryptoInvoiceRepo()
 	f.docSvc = crypto_invoice.NewService(f.repo, nil, nil, nil)
 	suffix := id.Compact(f.networkID)
@@ -163,7 +163,7 @@ func TestInvoiceReferenceHTTPReplaySecurityAndReconciliation(t *testing.T) {
 	scopes := []merchant.APIKeyScope{merchant.ScopeInvoiceCreate, merchant.ScopeInvoiceRead}
 	currentMerchant := f.merchantID
 	router := gin.New()
-	router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+	router.Use(sdktest.ErrorHandler(), func(c *gin.Context) {
 		ctx := cryptomiddleware.WithMerchant(f.ctx, &cryptomiddleware.MerchantContext{MerchantID: currentMerchant, KeyID: f.keyID, Scopes: scopes})
 		ctx = merchant.WithPortalScope(ctx, merchant.PortalScope{MerchantIDs: []id.ID{currentMerchant}, Roles: map[id.ID]merchant.PortalRole{currentMerchant: merchant.PortalRoleOwner}})
 		c.Request = c.Request.WithContext(ctx)
@@ -282,7 +282,7 @@ func TestInvoiceReferenceFormulaExportPreservesLiteralReference(t *testing.T) {
 	h := NewMerchantInvoiceHandler(f.docSvc, svc, nil, nil, queries)
 	portal := &PortalHandler{repo: portal_repo.NewDashboardRepo()}
 	router := gin.New()
-	router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+	router.Use(sdktest.ErrorHandler(), func(c *gin.Context) {
 		ctx := cryptomiddleware.WithMerchant(f.ctxWithPortal(), &cryptomiddleware.MerchantContext{
 			MerchantID: f.merchantID, KeyID: f.keyID,
 			Scopes: []merchant.APIKeyScope{merchant.ScopeInvoiceCreate, merchant.ScopeInvoiceRead},
@@ -343,7 +343,7 @@ func TestInvoiceReferenceExternalOnlyHTTPAndSystemClassification(t *testing.T) {
 	svc := f.service(t, postgres.NewEventLogRepo())
 	h := NewMerchantInvoiceHandler(f.docSvc, svc, nil, nil, cryptoapp.NewMerchantCryptoQueryService(crypto_repo.NewMerchantCryptoQueryRepo()))
 	router := gin.New()
-	router.Use(middleware.ErrorHandler(), func(c *gin.Context) {
+	router.Use(sdktest.ErrorHandler(), func(c *gin.Context) {
 		c.Request = c.Request.WithContext(cryptomiddleware.WithMerchant(f.ctx, &cryptomiddleware.MerchantContext{
 			MerchantID: f.merchantID, KeyID: f.keyID, Scopes: []merchant.APIKeyScope{merchant.ScopeInvoiceCreate},
 		}))

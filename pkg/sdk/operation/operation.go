@@ -1,37 +1,28 @@
-// Package operation describes user-initiated background jobs. Construct a queue
-// with postgres.NewOperationQueue and register its Run as a tenant component.
+// Package operation describes the run of a background command of a processing:
+// its parameters, progress and row errors. registry.Processing declares the
+// command; the platform owns its queue.
 package operation
 
 import core "github.com/alex-bogatiuk/metapus/internal/application/operation"
 
 type (
-	RowError             = core.RowError
-	RowErrors            = core.RowErrors
-	Definition[P, R any] = core.Definition[P, R]
-	Queue[P, R any]      = core.Queue[P, R]
-	Request[P any]       = core.Request[P]
-	Run[P any]           = core.Run[P]
-	State[R any]         = core.State[R]
-	Mode                 = core.Mode
-	Status               = core.Status
-	Action               = core.Action
-	Progress             = core.Progress
+	// RowError is a problem of one row or object, shown to the author.
+	RowError = core.RowError
+	// RowErrors fails an Atomic command with the errors of its rows.
+	RowErrors = core.RowErrors
+	// Run gives a background command its parameters, file and progress.
+	Run[P any] = core.Run[P]
+	// Mode is the transaction boundary of a background command.
+	Mode = core.Mode
+	// Progress counts what a command has done so far.
+	Progress = core.Progress
 )
 
 const (
-	Atomic          = core.Atomic
-	Batched         = core.Batched
-	External        = core.External
-	Start           = core.Start
-	Inspect         = core.Inspect
-	Cancel          = core.Cancel
-	Queued          = core.Queued
-	Running         = core.Running
-	CancelRequested = core.CancelRequested
-	Completed       = core.Completed
-	Failed          = core.Failed
-	Cancelled       = core.Cancelled
+	// Atomic commits the work and its outcome together.
+	Atomic = core.Atomic
+	// Batched commits each batch with its checkpoint.
+	Batched = core.Batched
+	// External works outside a transaction.
+	External = core.External
 )
-
-// ErrInterrupted requests a bounded retry for recoverable attempts.
-var ErrInterrupted = core.ErrInterrupted

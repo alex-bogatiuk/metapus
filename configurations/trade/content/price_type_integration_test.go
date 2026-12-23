@@ -26,8 +26,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -40,7 +40,7 @@ func (f *stockFixture) priceTypeRouter(t *testing.T) *gin.Engine {
 	deps, _ := f.documentDeps(t)
 	for _, catalog := range f.reg.Catalogs() {
 		if catalog.EntityDefinition().Key == price_type.Definition.Key {
-			v1.RegisterCatalogRoutes(router.Group(_priceTypesPath), catalog.Build(v1.CatalogDeps{
+			sdktest.RegisterCatalogRoutes(router.Group(_priceTypesPath), catalog.Build(v1.CatalogDeps{
 				BaseHandler: deps.BaseHandler, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 			}), catalog.Permission())
 		}
@@ -395,9 +395,9 @@ func TestPriceTypeReferencedIsNotDeleted(t *testing.T) {
 		callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath+"/"+uid.String()+"/deletion-mark", map[string]any{"marked": true}, 200)
 		refs = append(refs, domain.MarkedObjectRef{EntityName: price_type.Definition.Name, EntityID: uid})
 	}
-	meta := v1.BuildReadRegistry(f.reg)
-	ctx := readaccess.WithService(f.ctx, postgres.NewAuthorizedReadService(meta, nil))
-	repo := postgres.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
+	meta := sdktest.BuildReadRegistry(f.reg)
+	ctx := sdktest.WithReadService(f.ctx, sdktest.NewAuthorizedReadService(meta, nil))
+	repo := sdktest.NewMarkedObjectsRepo(meta, postgres.NewEventLogRepo())
 	plan, err := repo.PlanDeletion(ctx, refs)
 	require.NoError(t, err)
 	statuses := make(map[id.ID]string, len(plan.Items))

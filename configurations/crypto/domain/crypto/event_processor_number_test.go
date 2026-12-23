@@ -11,8 +11,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_payment"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -35,7 +35,7 @@ func failingNumbers() *numerator.MockGenerator {
 // the event fails instead of storing a number outside the series, so its
 // transaction rolls back and the event is retried.
 func TestDetectedPaymentIsNumberedInItsSeriesOrNotAtAll(t *testing.T) {
-	ctx := tenant.WithTxManager(context.Background(), &noopTxManager{})
+	ctx := txtest.WithTxManager(context.Background(), &noopTxManager{})
 
 	f := setupTestFixture(t, 10_000_000)
 	event := f.makeTransferEvent(5_000_000)

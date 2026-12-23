@@ -69,7 +69,7 @@ func newStockFixtureFor(t *testing.T, cfg configuration.Configuration) *stockFix
 	db := sdktest.NewTenant(t, cfg)
 	f := &stockFixture{
 		ctx: db.AdminContext(), db: db,
-		engine: posting.NewEngine(), reg: configuration.Compose(cfg),
+		engine: posting.NewEngine(), reg: sdktest.Compose(cfg),
 		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(), organization: id.New(),
 	}
 	f.movements = installTradePosting(t, f.ctx, f.reg, f.engine)

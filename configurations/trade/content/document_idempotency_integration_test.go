@@ -17,13 +17,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 const _receiptPath = "/document/cash-receipt"
@@ -41,8 +40,8 @@ func commandFixture(t *testing.T) *commandMoney {
 	deps, reads := f.documentDeps(t)
 	deps.Numerator = numerator.New()
 	deps.EventWriter = postgres.NewEventLogRepo()
-	m.ctx = readaccess.WithService(m.ctx, reads)
-	m.router.Use(middleware.ErrorHandler())
+	m.ctx = sdktest.WithReadService(m.ctx, reads)
+	m.router.Use(sdktest.ErrorHandler())
 	for _, d := range f.reg.Documents() {
 		if d.RoutePrefix() == "cash-receipt" {
 			d.(interface {
@@ -57,7 +56,7 @@ func commandFixture(t *testing.T) *commandMoney {
 			})
 		}
 		if d.RoutePrefix() == "cash-receipt" || d.RoutePrefix() == "cash-payment" {
-			v1.RegisterDocumentRoutes(m.router.Group("/document/"+d.RoutePrefix()), d.Build(deps), d.Permission(), d.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
+			sdktest.RegisterDocumentRoutes(m.router.Group("/document/"+d.RoutePrefix()), d.Build(deps), d.Permission(), d.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}
 	return m

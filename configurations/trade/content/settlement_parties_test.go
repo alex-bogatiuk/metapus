@@ -9,11 +9,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/document_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
 // Unwired reads are forbidden by these fixtures and fail on invocation.
@@ -40,7 +40,7 @@ func (missingGoodsIssueRepo) GetByID(_ context.Context, document id.ID) (*goods_
 }
 
 func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) {
-	configuration.Compose(Trade())
+	sdktest.Compose(Trade())
 	tests := []struct {
 		name string
 		give goods_issue.GoodsIssue
@@ -66,7 +66,7 @@ func TestSettlementBeforeCreateRejectsZeroReferencesBeforeReading(t *testing.T) 
 }
 
 func TestSettlementBeforeCreateReadsTheDefaultOrganizationOnce(t *testing.T) {
-	configuration.Compose(Trade())
+	sdktest.Compose(Trade())
 	organization, customer, contractID := id.New(), id.New(), id.New()
 	var reads []string
 	reader := settlementReaderStub{

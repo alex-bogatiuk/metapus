@@ -55,13 +55,6 @@ func TestImportUsesProviderProfilesAndRejectsCredentialExfiltration(t *testing.T
 	}
 }
 
-func TestTronGridPaginationIsPinnedToTheIssuingAccount(t *testing.T) {
-	profile, ok := Registry().Lookup(cryptointegrations.TronAPI)
-	require.True(t, ok)
-	require.Equal(t, &profiles.CursorPin{PathContains: "/v1/", Param: "fingerprint"}, profile.CursorPin)
-	require.Equal(t, profile.CursorPin, TronGridCursor(), "anonymous TronGrid endpoints use the same pin")
-}
-
 // TRON's {"Error": ...} envelope is a configuration rule: crypto profiles
 // classify it, the platform default does not know it.
 func TestTRONErrorEnvelopeIsClassifiedByCryptoProfiles(t *testing.T) {

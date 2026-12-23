@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security_profile"
 	"github.com/stretchr/testify/require"
@@ -51,12 +52,12 @@ func TestListCount(t *testing.T) {
 	require.JSONEq(t, `{"totalCount":1}`, request(ctx, path+"/count?filter="+url.QueryEscape(`[{"field":"number","operator":"eq","value":"S-3"}]`), 200))
 	require.JSONEq(t, `{"totalCount":0}`, request(ctx, "/catalog/items/count?search=notpresent", 200))
 	// A persisted rule can outlive its model field. Never substitute zeroes or a raw SQL total.
-	unavailable := security.WithPolicyRules(ctx, []security.PolicyRule{
+	unavailable := sdktest.WithPolicyRules(ctx, []security.PolicyRule{
 		&security_profile.PolicyRule{ID: id.New(), EntityName: def.Key, Actions: []string{"read"}, Expression: `doc.removedField == "x"`, Effect: "deny", Enabled: true},
 	})
 	require.JSONEq(t, `{"totalCount":null}`, request(unavailable, path+"/count", 200))
 	require.Empty(t, trace.queries)
-	ctx = security.WithPolicyRules(ctx, []security.PolicyRule{
+	ctx = sdktest.WithPolicyRules(ctx, []security.PolicyRule{
 		&security_profile.PolicyRule{ID: id.New(), EntityName: def.Key, Actions: []string{"read"}, Expression: `doc.number in ["S-3","S-4"]`, Effect: "deny", Enabled: true},
 	})
 	require.JSONEq(t, `{"totalCount":3}`, request(ctx, path+"/count", 200))

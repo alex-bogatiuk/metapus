@@ -13,7 +13,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 )
 
 func TestWithdrawalAllowlistRejectsManagedCustodyDestination(t *testing.T) {
@@ -27,7 +27,7 @@ func TestWithdrawalAllowlistRejectsManagedCustodyDestination(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = txtest.WithTxManager(ctx, txm)
 
 	merchantID, networkID, walletID := id.New(), id.New(), id.New()
 	suffix := id.Compact(networkID)

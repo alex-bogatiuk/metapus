@@ -4,7 +4,6 @@ package integrations
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -29,7 +28,6 @@ import (
 )
 
 var ErrUnavailable = errors.New("integration accounts unavailable")
-var ErrAccountChanged = errors.New("integration account changed; replay pagination window")
 var ErrAttemptBudget = errors.New("integration account attempt budget reached")
 var ErrAccessDenied = profiles.ErrAccessDenied
 
@@ -56,9 +54,6 @@ type Transport struct {
 	// Operation names a pooled request in the wire metric; nil or an empty
 	// result counts it as "api". Callers that know their protocol set it.
 	Operation func(*http.Request) string
-	// CursorPin pins pagination for bindings without a provider profile
-	// (anonymous endpoints of Target); a provider's profile declares its own.
-	CursorPin *profiles.CursorPin
 	mu        sync.Mutex
 	selected  model.Selection
 	checkedAt time.Time
@@ -206,30 +201,6 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 		r.Host = ""
-		pin := t.cursorPin(profile, b)
-		pagination := pin != nil && strings.Contains(r.URL.Path, pin.PathContains)
-		if pagination {
-			q := r.URL.Query()
-			fingerprint := q.Get(pin.Param)
-			if fingerprint != "" && !strings.HasPrefix(fingerprint, "mp1.") {
-				cancelCredential()
-				return nil, ErrAccountChanged
-			}
-			if strings.HasPrefix(fingerprint, "mp1.") {
-				raw, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(fingerprint, "mp1."))
-				if e != nil {
-					cancelCredential()
-					return nil, ErrAccountChanged
-				}
-				var page pagePin
-				if json.Unmarshal(raw, &page) != nil || page.Account != s.AccountID.String() || page.Version != s.CredentialsVersion || page.Slot != b.Slot || page.Binding != b.URL {
-					cancelCredential()
-					return nil, ErrAccountChanged
-				}
-				q.Set(pin.Param, page.Cursor)
-				r.URL.RawQuery = q.Encode()
-			}
-		}
 		if !id.IsNil(b.PoolID) {
 			operation := ""
 			if t.Operation != nil {
@@ -303,11 +274,6 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 				}
 			}
 			t.forget()
-			// A cursor cannot be replayed against another account. The caller must
-			// retry its complete durable ingestion window instead.
-			if pin := t.cursorPin(profile, b); pin != nil && req.URL.Query().Get(pin.Param) != "" {
-				return nil, ErrAccountChanged
-			}
 			continue
 		}
 		if profile.ResponseError != nil {
@@ -323,15 +289,6 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			t.forget()
 		}
-		if resp.Header == nil {
-			resp.Header = make(http.Header)
-		}
-		resp.Header.Del(responsePinHeader)
-		if pagination {
-			marker, _ := json.Marshal(pagePin{Account: s.AccountID.String(), Version: s.CredentialsVersion, Slot: b.Slot, Binding: b.URL})
-			resp.Header.Set(responsePinHeader, base64.RawURLEncoding.EncodeToString(marker))
-		}
-
 		resp.Body = &prefixBody{Reader: io.MultiReader(bytes.NewReader(prefix), resp.Body), Closer: resp.Body}
 		return resp, nil
 	}
@@ -363,13 +320,6 @@ type prefixBody struct {
 	io.Reader
 	io.Closer
 }
-type pagePin struct {
-	Account string `json:"account"`
-	Version int    `json:"version"`
-	Cursor  string `json:"cursor"`
-	Slot    string `json:"slot"`
-	Binding string `json:"binding"`
-}
 
 // throttledResponse is the 429 a caller receives when the pool's accounts share
 // a rate limit; Retry-After carries the provider's wait, at least one second.
@@ -396,18 +346,6 @@ func hasProviderError(body []byte) bool {
 	return len(v.Error) > 0 && string(v.Error) != "null" || v.Result.Result != nil && !*v.Result.Result
 }
 
-// cursorPin returns the pagination pin of the provider's profile, or the
-// transport's own for an anonymous binding.
-func (t *Transport) cursorPin(profile profiles.Profile, b Binding) *profiles.CursorPin {
-	if profile.CursorPin != nil {
-		return profile.CursorPin
-	}
-	if b.Provider == "" && t.Target != nil {
-		return t.CursorPin
-	}
-	return nil
-}
-
 func (t *Transport) CloseIdleConnections() {
 	t.pacerMu.Lock()
 	for key, pacer := range t.pacers {
@@ -418,29 +356,4 @@ func (t *Transport) CloseIdleConnections() {
 	if c, ok := t.Base.(interface{ CloseIdleConnections() }); ok {
 		c.CloseIdleConnections()
 	}
-}
-
-const responsePinHeader = "X-Metapus-Integration-Pin"
-
-// PinResponseCursor is called by the typed pagination adapter after its normal
-// bounded decode. The HTTP transport never buffers or rewrites a full page.
-func PinResponseCursor(headers http.Header, cursor string) (string, error) {
-	encoded := headers.Get(responsePinHeader)
-	if encoded == "" || cursor == "" {
-		return cursor, nil
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", ErrAccountChanged
-	}
-	var pin pagePin
-	if json.Unmarshal(raw, &pin) != nil {
-		return "", ErrAccountChanged
-	}
-	pin.Cursor = cursor
-	raw, err = json.Marshal(pin)
-	if err != nil {
-		return "", ErrAccountChanged
-	}
-	return "mp1." + base64.RawURLEncoding.EncodeToString(raw), nil
 }

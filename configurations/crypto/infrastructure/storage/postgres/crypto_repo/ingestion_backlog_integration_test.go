@@ -8,8 +8,8 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest/txtest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -24,7 +24,7 @@ func TestIngestionInboxAgeExcludesProcessedHistoryAndNeedsReview(t *testing.T) {
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx := tenant.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool))
+	ctx := txtest.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool))
 	_, err = pool.Exec(ctx, `CREATE TEMP TABLE reg_crypto_chain_observations(network_id uuid,status text,received_at timestamptz)`)
 	require.NoError(t, err)
 	network, future := id.New(), id.New()
