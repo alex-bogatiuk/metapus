@@ -126,3 +126,6 @@ db/backup/*.tar
 
 # Local Claude Code dev-server launch settings (session paths, dev tenant)
 /.claude/launch.json
+
+# Third-party source trees kept locally for reference; never publish
+/competitors code/
