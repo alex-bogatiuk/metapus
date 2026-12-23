@@ -75,7 +75,7 @@ func TestRegisterImportComponent(t *testing.T) {
 	t.Cleanup(policies.Stop)
 	worker := MultiTenantWorker{factories: factories}
 	components := worker.tenantComponents(policies, configuration.TenantWorker{})
-	require.Len(t, components, 1)
+	require.Len(t, components, 2, "and the platform's bulk change of catalogs")
 	component := components[0]
 	require.Equal(t, "register-import", component.Name)
 	require.True(t, component.Supervised)
