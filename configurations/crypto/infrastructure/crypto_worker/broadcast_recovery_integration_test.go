@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/withdrawal_request"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -149,7 +150,7 @@ func cryptoIntegrationTxManager(t *testing.T) (context.Context, *sdktest.TxManag
 	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	txm := sdktest.NewTxManager(pool)
-	return tenant.WithTxManager(ctx, txm), txm, pool.Close
+	return tenant.WithTxManager(security.WithSystemScope(ctx), txm), txm, pool.Close
 }
 
 func containsWithdrawalTask(tasks []WithdrawalTask, requestID id.ID) bool {

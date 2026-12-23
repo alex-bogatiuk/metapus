@@ -58,6 +58,7 @@ func CheckoutTenantDB(manager *tenantdb.Manager, refs *checkout.Service) gin.Han
 		defer release()
 
 		ctx = checkout.WithReference(ctx, ref)
+		ctx = withMerchantRecords(ctx, ref.MerchantID)
 		c.Request = c.Request.WithContext(ctx)
 
 		c.Next()

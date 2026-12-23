@@ -19,6 +19,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 func TestProviderOpeningDecisionRejectsClientAuthorityFields(t *testing.T) {
@@ -61,7 +62,7 @@ func TestProviderOpeningDetailIncludesActorSpecificAvailability(t *testing.T) {
 	h := NewCryptoProviderBalanceOperationHandler(handlers.NewBaseHandler(), providerOpeningReadService{doc: doc}, &cryptoapp.ProviderBalanceWorkflowService{}, nil, nil, nil)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: doc.CreatedBy.String(), Permissions: []string{"document:crypto_provider_balance_operation:approve"}}))
+		c.Request = c.Request.WithContext(appctx.WithUser(security.WithSystemScope(c.Request.Context()), &appctx.UserContext{UserID: doc.CreatedBy.String(), Permissions: []string{"document:crypto_provider_balance_operation:approve"}}))
 	})
 	router.GET("/:id", h.Get)
 	response := httptest.NewRecorder()

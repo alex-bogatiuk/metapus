@@ -21,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 // markedFixture runs fn in a transaction that is always rolled back, with
@@ -29,7 +30,7 @@ func markedFixture(t *testing.T, fn func(ctx context.Context, f *markedEnv)) {
 	t.Helper()
 	dsn := os.Getenv("METAPUS_TEST_DATABASE_DSN")
 	require.NotEmpty(t, dsn, "a migrated disposable database is required")
-	ctx := context.Background()
+	ctx := security.WithSystemScope(context.Background())
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)

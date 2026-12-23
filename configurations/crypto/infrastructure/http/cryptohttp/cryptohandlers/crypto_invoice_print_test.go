@@ -89,7 +89,7 @@ func newPrintFixture() printFixture {
 
 func printContext(t *testing.T, repo *printRefRepo, permissions []string, policy *security.FieldPolicy) context.Context {
 	t.Helper()
-	ctx := appctx.WithUser(context.Background(), &appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
+	ctx := appctx.WithUser(security.WithSystemScope(context.Background()), &appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
 	ctx = readaccess.WithService(ctx, readaccess.New(printRefRegistry{}, repo, nil))
 	if policy != nil {
 		ctx = security.WithFieldPolicies(ctx, map[string]*security.FieldPolicy{"crypto_invoice:read": policy})

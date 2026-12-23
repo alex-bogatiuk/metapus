@@ -123,19 +123,19 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 	}
 	both := []string{"register:pair_register:read", "register:pair_scoped:read"}
 
-	all := read(context.Background(), both...)
+	all := read(security.WithSystemScope(context.Background()), both...)
 	require.Len(t, all["pair_register"], 1)
 	require.Len(t, all["pair_scoped"], 4, "without a restriction a movement without an organization is shown, as in the report")
 
-	withoutScoped := read(context.Background(), "register:pair_register:read")
+	withoutScoped := read(security.WithSystemScope(context.Background()), "register:pair_register:read")
 	require.Len(t, withoutScoped["pair_register"], 1)
 	require.Empty(t, withoutScoped["pair_scoped"], "no register right, no movements")
-	alone := read(context.Background())
+	alone := read(security.WithSystemScope(context.Background()))
 	require.Equal(t, []string{"pair_info"}, slices.Collect(maps.Keys(alone)), "a document right alone shows no accumulation register")
 	require.Len(t, alone["pair_info"], 1, "an information register is shown under the document's right, as before")
 	_, readable := any(newRegistrationInformation("pair_info")).(readaccess.ReadableMovementProvider)
 	require.False(t, readable, "an information register has no rights of its own")
-	admin := readAs(context.Background(), appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
+	admin := readAs(security.WithSystemScope(context.Background()), appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
 	require.Len(t, admin["pair_scoped"], 4, "an administrator sees every movement")
 	require.Len(t, admin["pair_register"], 1)
 
@@ -166,7 +166,7 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 	require.Equal(t, "open B", visible[0].Data["note"])
 
 	rule := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_scoped", Expression: "doc.note == 'secret'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
-	ruled := read(security.WithPolicyRules(context.Background(), []security.PolicyRule{rule}), both...)
+	ruled := read(security.WithPolicyRules(security.WithSystemScope(context.Background()), []security.PolicyRule{rule}), both...)
 	require.Len(t, ruled["pair_scoped"], 3)
 	notes := make([]string, 0, 3)
 	for _, row := range ruled["pair_scoped"] {

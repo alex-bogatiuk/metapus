@@ -17,6 +17,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/demoseed"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -46,7 +47,7 @@ func Main(cfg configuration.Configuration) {
 		os.Exit(1)
 	}
 
-	ctx := context.Background()
+	ctx := security.WithSystemScope(context.Background())
 
 	// Connect to database
 	dbURL, configErr := secretfile.Get("DATABASE_URL", "")

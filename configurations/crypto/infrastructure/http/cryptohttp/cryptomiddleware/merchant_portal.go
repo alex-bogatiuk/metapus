@@ -1,6 +1,7 @@
 package cryptomiddleware
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/middleware"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 // MerchantPortal extracts merchant grants and per-merchant roles from the
@@ -58,10 +60,20 @@ func MerchantPortal() gin.HandlerFunc {
 			Roles:       roles,
 		}
 		ctx := merchant.WithPortalScope(c.Request.Context(), scope)
+		ctx = withMerchantRecords(ctx, ids...)
 		ctx = middleware.WithCommandScope(ctx, portalCommandScope(scope))
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+// withMerchantRecords opens the records of the given merchants only.
+func withMerchantRecords(ctx context.Context, merchants ...id.ID) context.Context {
+	allowed := make([]string, len(merchants))
+	for i, merchantID := range merchants {
+		allowed[i] = merchantID.String()
+	}
+	return security.WithDataScope(ctx, &security.DataScope{Dimensions: map[string][]string{"merchant": allowed}})
 }
 
 // portalCommandScope scopes idempotent portal commands to the merchant the

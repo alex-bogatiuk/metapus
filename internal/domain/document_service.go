@@ -591,7 +591,7 @@ func (s *BaseDocumentService[T]) prepareList(ctx context.Context, filter *ListFi
 	if filter.DataScope == nil {
 		filter.DataScope = security.GetDataScope(ctx)
 	}
-	return nil
+	return filter.DataScope.CheckGranted()
 }
 
 // ListIDs returns all document IDs matching the filter.

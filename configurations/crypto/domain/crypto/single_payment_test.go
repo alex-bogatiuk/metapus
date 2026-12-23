@@ -8,6 +8,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_invoice"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/documents/crypto_payment"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -79,7 +80,7 @@ func (m *singlePaymentInbox) UpdateReviewChainState(_ context.Context, event Blo
 }
 
 func TestSinglePayment_AdditionalTransferHeldAndPromotedAfterReorg(t *testing.T) {
-	ctx := tenant.WithTxManager(context.Background(), &noopTxManager{})
+	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 20_000_000)
 	f.invoiceRepo.invoices[f.invoiceID].SinglePayment = true
 	inbox := newSinglePaymentInbox()
@@ -130,7 +131,7 @@ func TestSinglePayment_AdditionalTransferHeldAndPromotedAfterReorg(t *testing.T)
 }
 
 func TestSinglePayment_AdditionalTransferAfterFinalityStaysInOperatorQueue(t *testing.T) {
-	ctx := tenant.WithTxManager(context.Background(), &noopTxManager{})
+	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 20_000_000)
 	f.invoiceRepo.invoices[f.invoiceID].SinglePayment = true
 	inbox := newSinglePaymentInbox()
@@ -175,7 +176,7 @@ func (r *singlePaymentReorgRecorder) RecordFinancialReorg(context.Context, *cryp
 }
 
 func TestSinglePayment_PostFinalityReorgKeepsInvoiceClosed(t *testing.T) {
-	ctx := tenant.WithTxManager(context.Background(), &noopTxManager{})
+	ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), &noopTxManager{})
 	f := setupTestFixture(t, 20_000_000)
 	f.invoiceRepo.invoices[f.invoiceID].SinglePayment = true
 	recorder := &singlePaymentReorgRecorder{}

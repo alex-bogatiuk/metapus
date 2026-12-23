@@ -10,6 +10,7 @@ import (
 
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/migration"
@@ -35,7 +36,7 @@ func NewSecurityTenants(t *testing.T, opts ...migration.Option) [2]*SecurityTena
 	target, err := url.Parse(dsn)
 	require.NoError(t, err)
 	require.Contains(t, []string{"postgres", "postgresql"}, target.Scheme)
-	ctx := context.Background()
+	ctx := security.WithSystemScope(context.Background())
 	cluster, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	defer cluster.Close()
@@ -57,7 +58,10 @@ func NewSecurityTenants(t *testing.T, opts ...migration.Option) [2]*SecurityTena
 	return tenants
 }
 
+// Context acts for the principal, whose profile restricts no records. A test
+// of restrictions puts its own scope over it.
 func (s *SecurityTenant) Context(principal appctx.UserContext) context.Context {
 	principal.TenantID = s.ID.String()
-	return tenant.WithTxManager(appctx.WithUser(context.Background(), &principal), s.Tx)
+	ctx := security.WithDataScope(context.Background(), &security.DataScope{IsAdmin: principal.IsAdmin})
+	return tenant.WithTxManager(appctx.WithUser(ctx, &principal), s.Tx)
 }

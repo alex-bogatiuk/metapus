@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -164,7 +165,7 @@ func TestFeeBudgetRejectsInsufficientUnsignedBalanceWithoutPanic(t *testing.T) {
 	})
 
 	txm := sdktest.NewTxManager(pool)
-	callCtx := tenant.WithTxManager(ctx, txm)
+	callCtx := tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 	manager := NewFeeBudgetManager()
 	var reserveErr error
 	require.NotPanics(t, func() {

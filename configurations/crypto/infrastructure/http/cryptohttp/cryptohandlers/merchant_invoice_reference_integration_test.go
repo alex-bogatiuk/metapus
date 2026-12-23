@@ -37,6 +37,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -65,7 +66,7 @@ func newReferenceFixture(t *testing.T) *referenceFixture {
 	t.Cleanup(pool.Close)
 	f := &referenceFixture{pool: pool, merchantID: id.New(), otherMerchantID: id.New(), keyID: id.New(), networkID: id.New(), tokenID: id.New()}
 	f.txm = sdktest.NewTxManager(pool)
-	f.ctx = tenant.WithTxManager(ctx, f.txm)
+	f.ctx = tenant.WithTxManager(security.WithSystemScope(ctx), f.txm)
 	f.repo = crypto_document_repo.NewCryptoInvoiceRepo()
 	f.docSvc = crypto_invoice.NewService(f.repo, nil, nil, nil)
 	suffix := id.Compact(f.networkID)

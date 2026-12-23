@@ -437,6 +437,9 @@ func (w *MultiTenantWorker) runTenantWorker(ctx context.Context, t *tenant.Tenan
 	// Enrich context with Pool and TxManager so that repos can access them.
 	ctx = tenantdb.WithPool(ctx, mp.Pool())
 	ctx = tenant.WithTxManager(ctx, txManager)
+	// The worker acts for the platform. A job done for a user takes that
+	// user's rights in their place (readaccess.PrincipalLoader).
+	ctx = security.WithSystemScope(ctx)
 
 	// subsWg tracks goroutines (scheduler, crypto processor) that use the
 	// tenant pool. We must wait for them to exit BEFORE the deferred release()

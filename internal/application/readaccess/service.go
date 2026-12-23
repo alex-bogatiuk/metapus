@@ -310,6 +310,9 @@ func (s *Service) finishSearch(ctx context.Context, plan *searchPlan, rows []Rec
 func (s *Service) prepareRead(ctx context.Context, d Definition, q Query) (Query, bool, error) {
 	// All constraints originate here. Adapters do not reconstruct policies.
 	q.Scope = security.GetDataScope(ctx)
+	if err := q.Scope.CheckGranted(); err != nil {
+		return Query{}, false, err
+	}
 	rules := security.GetApplicableRules(ctx, d.Key, "read")
 	if len(rules) > 0 {
 		var used map[string]bool

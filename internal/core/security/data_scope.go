@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
-	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 )
 
 // DataScope defines row-level visibility and mutation boundaries for the current request.
@@ -42,6 +41,21 @@ type DataScope struct {
 
 	// ReadOnly prevents any mutations (create/update/delete/post/unpost).
 	ReadOnly bool
+
+	// closed marks the scope of a context nobody gave access to.
+	closed bool
+}
+
+// closedScope is what a context without a scope of its own gets.
+var closedScope = &DataScope{closed: true}
+
+// CheckGranted returns an error when no access was given: code that reads or
+// writes without a scope is a mistake, and it must not see every record.
+func (ds *DataScope) CheckGranted() error {
+	if ds == nil || ds.closed {
+		return apperror.NewForbidden("access denied: no access scope is set")
+	}
+	return nil
 }
 
 // Standard dimension names used across the system.
@@ -54,24 +68,6 @@ const (
 	// DimDepartment    = "department"
 	// DimProject       = "project"
 )
-
-// NewDataScopeFromContext creates DataScope from the current request context.
-// This is a fallback used when SecurityContext middleware hasn't run.
-// Returns an empty scope (fail-open: no dimensions = no restrictions)
-// for authenticated users, or a restrictive scope for unauthenticated requests.
-func NewDataScopeFromContext(ctx context.Context) *DataScope {
-	user := appctx.GetUser(ctx)
-	if user == nil {
-		// Fail-closed: no user = no access
-		return &DataScope{Dimensions: make(map[string][]string)}
-	}
-
-	// Fail-open: authenticated user without SecurityContext middleware
-	// means no profile-based restrictions. Empty Dimensions = full access.
-	return &DataScope{
-		IsAdmin: user.IsAdmin,
-	}
-}
 
 // EffectiveDimensions returns global dimensions merged with per-entity overrides.
 // Per-entity values override global values for the same dimension name.
@@ -113,7 +109,10 @@ func (ds *DataScope) EffectiveDimensions(entityName string) map[string][]string 
 // CanAccessRecord checks if the current scope allows accessing a specific record.
 // entityName is used to merge per-entity dimension overrides.
 func (ds *DataScope) CanAccessRecord(entityName string, recordDimensions map[string]string) bool {
-	if ds == nil || ds.IsAdmin {
+	if ds.CheckGranted() != nil {
+		return false
+	}
+	if ds.IsAdmin {
 		return true
 	}
 
@@ -140,9 +139,12 @@ func (ds *DataScope) CanAccessRecord(entityName string, recordDimensions map[str
 	return true
 }
 
-// CanMutate returns an error if the scope is read-only.
+// CanMutate returns an error if no access was given or the scope is read-only.
 func (ds *DataScope) CanMutate() error {
-	if ds != nil && ds.ReadOnly {
+	if err := ds.CheckGranted(); err != nil {
+		return err
+	}
+	if ds.ReadOnly {
 		return apperror.NewForbidden("action not allowed by policy: read-only access")
 	}
 	return nil
@@ -157,11 +159,19 @@ func WithDataScope(ctx context.Context, scope *DataScope) context.Context {
 	return context.WithValue(ctx, dataScopeKey{}, scope)
 }
 
-// GetDataScope returns DataScope from context.
-// If not found, creates one from UserContext (fail-closed).
+// WithSystemScope gives ctx access to every record. It is for work the platform
+// does itself: the worker, a command line tool. Work done for a user takes the
+// user's scope instead, and it replaces this one.
+func WithSystemScope(ctx context.Context) context.Context {
+	return WithDataScope(ctx, &DataScope{})
+}
+
+// GetDataScope returns the DataScope of the context. Without one access is
+// closed: whoever starts the work sets the scope (the SecurityContext
+// middleware, readaccess.PrincipalLoader, WithSystemScope).
 func GetDataScope(ctx context.Context) *DataScope {
-	if v, ok := ctx.Value(dataScopeKey{}).(*DataScope); ok {
+	if v, ok := ctx.Value(dataScopeKey{}).(*DataScope); ok && v != nil {
 		return v
 	}
-	return NewDataScopeFromContext(ctx)
+	return closedScope
 }

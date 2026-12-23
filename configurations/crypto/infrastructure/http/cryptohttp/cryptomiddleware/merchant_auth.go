@@ -171,6 +171,7 @@ func MerchantAPIKey(repo MerchantAPIKeyAuthenticator, manager *tenantdb.Manager,
 			TenantID: tenant.GetTenant(ctx).ID,
 		}
 		ctx = appctx.WithUser(ctx, syntheticUser)
+		ctx = withMerchantRecords(ctx, apiKey.MerchantID)
 		c.Request = c.Request.WithContext(ctx)
 
 		// Best-effort: record last used time without blocking the request,

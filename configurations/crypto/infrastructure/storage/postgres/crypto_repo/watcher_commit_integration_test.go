@@ -11,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,7 +24,7 @@ func TestWatcherBlockCommitAtomicRollbackAndFencing(t *testing.T) {
 	pool, err := pgxpool.New(t.Context(), dsn)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx := tenant.WithTxManager(t.Context(), sdktest.NewTxManager(pool))
+	ctx := tenant.WithTxManager(security.WithSystemScope(t.Context()), sdktest.NewTxManager(pool))
 	network := id.New()
 	suffix := id.Compact(network)
 	_, err = pool.Exec(ctx, `INSERT INTO cat_blockchain_networks(id,code,name,chain_family,network_identifier,native_token_symbol,native_decimals,confirmations_needed,is_active)

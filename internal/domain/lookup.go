@@ -73,6 +73,9 @@ func lookupPage[T interface{ GetID() id.ID }](ctx context.Context, key string, f
 	f.SkipCount = true
 	f.CountOnly = false
 	f.DataScope = security.GetDataScope(ctx)
+	if err := f.DataScope.CheckGranted(); err != nil {
+		return LookupPage{}, err
+	}
 	policy := security.GetFieldPolicy(ctx, key, "read")
 	allowed := func(name, column string) bool {
 		return !options.Hidden(ctx, key, "", name) && (policy == nil || policy.IsFieldAllowed(column))

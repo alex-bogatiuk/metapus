@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 )
 
 func TestDataScope_CanAccessRecord(t *testing.T) {
@@ -14,8 +16,20 @@ func TestDataScope_CanAccessRecord(t *testing.T) {
 		want   bool
 	}{
 		{
-			name:   "nil scope allows everything",
+			name:   "nil scope opens nothing",
 			scope:  nil,
+			record: map[string]string{"organization": "org-1"},
+			want:   false,
+		},
+		{
+			name:   "context without a scope opens nothing",
+			scope:  GetDataScope(t.Context()),
+			record: map[string]string{},
+			want:   false,
+		},
+		{
+			name:   "system scope opens every record",
+			scope:  GetDataScope(WithSystemScope(t.Context())),
 			record: map[string]string{"organization": "org-1"},
 			want:   true,
 		},
@@ -122,9 +136,14 @@ func TestDataScope_CanAccessRecord(t *testing.T) {
 }
 
 func TestDataScope_CanMutate(t *testing.T) {
-	t.Run("nil scope — allows mutation", func(t *testing.T) {
+	t.Run("no scope — denies", func(t *testing.T) {
 		var scope *DataScope
-		assert.NoError(t, scope.CanMutate())
+		assert.Error(t, scope.CanMutate())
+		assert.Error(t, GetDataScope(t.Context()).CanMutate())
+		// A signed-in user alone is no access either: the profile was not read.
+		user := appctx.WithUser(t.Context(), &appctx.UserContext{UserID: "user", IsAdmin: true})
+		assert.Error(t, GetDataScope(user).CanMutate())
+		assert.Error(t, CheckRLSAccess(user, "order", struct{}{}))
 	})
 
 	t.Run("non-readonly — allows", func(t *testing.T) {

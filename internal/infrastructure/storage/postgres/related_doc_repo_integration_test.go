@@ -16,6 +16,7 @@ import (
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
@@ -98,7 +99,7 @@ func relatedDocIntegrationContext(t *testing.T) (context.Context, *TxManager) {
 	if dsn == "" {
 		t.Fatal("METAPUS_TEST_DATABASE_DSN is required for integration tests")
 	}
-	ctx := context.Background()
+	ctx := security.WithSystemScope(context.Background())
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)

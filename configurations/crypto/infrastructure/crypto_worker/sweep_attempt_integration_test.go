@@ -12,6 +12,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -26,7 +27,7 @@ func TestClaimRunnableSweepAttemptsResumesPreSignHoldAfterPolicyUpdate(t *testin
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	errRollback := errors.New("rollback integration fixture")
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {
@@ -129,7 +130,7 @@ func TestClaimRunnableSweepAttemptsResumesPendingResourceRental(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	errRollback := errors.New("rollback integration fixture")
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {

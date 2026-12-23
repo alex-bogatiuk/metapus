@@ -339,7 +339,7 @@ func (r *BaseCatalogRepo[T]) buildWhereConditions(ctx context.Context, filter do
 	}
 
 	// Apply RLS DataScope conditions
-	if filter.DataScope != nil && len(r.rlsDimensions) > 0 {
+	if filter.DataScope != nil {
 		rlsConditions := readpolicy.ApplyConditions(filter.DataScope, r.entityName, r.rlsDimensions)
 		conditions = append(conditions, rlsConditions...)
 	}

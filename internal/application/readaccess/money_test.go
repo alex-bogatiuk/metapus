@@ -26,7 +26,7 @@ func TestMoneyProjectionChecksRelatedPolicyAndBatchesUnits(t *testing.T) {
 		{ID: documentB, Fields: map[string]any{"totalAmount": types.MinorUnits(-9223372036854775808), "currencyId": currencyID}},
 	}
 	fields := readaccess.MoneyFields{Amount: "totalAmount", CurrencyID: "currencyId", CurrencyEntity: "currency"}
-	base := appctx.WithUser(context.Background(), &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"currency:read"}})
+	base := appctx.WithUser(security.WithSystemScope(context.Background()), &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"currency:read"}})
 	for _, scale := range []int{0, 2, 3, 9} {
 		calls := 0
 		repo := repository{read: func(query readaccess.Query) ([]readaccess.Record, error) {

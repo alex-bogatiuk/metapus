@@ -9,6 +9,9 @@ import (
 )
 
 type (
+	// DataScope defines which records the context may read and change. An
+	// empty scope restricts nothing; a context without one opens nothing.
+	DataScope = core.DataScope
 	// FieldPolicy describes which fields a role is allowed to read or write
 	// for a specific entity and action.
 	//
@@ -52,8 +55,8 @@ func GetApplicableRules(ctx context.Context, entityName, action string) []core.P
 	return core.GetApplicableRules(ctx, entityName, action)
 }
 
-// GetDataScope returns DataScope from context.
-// If not found, creates one from UserContext (fail-closed).
+// GetDataScope returns the DataScope of the context. Without one access is
+// closed.
 func GetDataScope(ctx context.Context) *core.DataScope { return core.GetDataScope(ctx) }
 
 // GetFieldPolicy returns the FieldPolicy for a specific entity and action.
@@ -94,6 +97,10 @@ func WithFieldPolicies(ctx context.Context, policies map[string]*core.FieldPolic
 func WithDataScope(ctx context.Context, scope *core.DataScope) context.Context {
 	return core.WithDataScope(ctx, scope)
 }
+
+// WithSystemScope gives ctx access to every record: for work done for the
+// platform, not for a user, such as a command line tool.
+func WithSystemScope(ctx context.Context) context.Context { return core.WithSystemScope(ctx) }
 
 // WithPolicyRules adds policy rules to the request context.
 func WithPolicyRules(ctx context.Context, rules []core.PolicyRule) context.Context {

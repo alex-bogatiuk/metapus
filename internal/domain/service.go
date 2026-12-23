@@ -430,7 +430,7 @@ func (s *CatalogService[T]) prepareList(ctx context.Context, filter *ListFilter)
 	if filter.DataScope == nil {
 		filter.DataScope = security.GetDataScope(ctx)
 	}
-	return nil
+	return filter.DataScope.CheckGranted()
 }
 
 // Hierarchical tells whether the catalog's Definition declares a hierarchy.
@@ -469,8 +469,10 @@ func (s *CatalogService[T]) GetTree(ctx context.Context, rootID *id.ID) ([]T, er
 	}
 
 	// RLS: filter out entities the user cannot access
-	scope := security.GetDataScope(ctx)
-	if scope != nil && !scope.IsAdmin {
+	if err := security.GetDataScope(ctx).CheckGranted(); err != nil {
+		return nil, err
+	}
+	if !security.GetDataScope(ctx).IsAdmin {
 		filtered := make([]T, 0, len(items))
 		for _, ent := range items {
 			if security.CheckRLSAccess(ctx, s.entityName, ent) == nil {

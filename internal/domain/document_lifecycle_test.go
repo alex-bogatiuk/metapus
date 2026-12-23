@@ -8,6 +8,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/stretchr/testify/require"
@@ -106,7 +107,7 @@ func TestDocumentLifecycleHooksShareTransactionWithAndWithoutParts(t *testing.T)
 						}
 						return nil
 					})
-					ctx := tenant.WithTxManager(context.Background(), manager)
+					ctx := tenant.WithTxManager(security.WithSystemScope(context.Background()), manager)
 					var err error
 					switch operation {
 					case "create":

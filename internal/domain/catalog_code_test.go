@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 )
 
 type codedItem struct{ entity.Catalog }
@@ -78,7 +79,7 @@ func newCodedItem(code string) *codedItem {
 }
 
 func TestCatalogServiceNumbersAnEmptyCodeFromTheDefinitionSeries(t *testing.T) {
-	ctx := context.Background()
+	ctx := security.WithSystemScope(context.Background())
 	counter := &seriesCounter{next: map[string]int64{}}
 	svc, repo := codeService(t, entity.CodeRule{Prefix: "ORG"}, counter)
 
@@ -121,7 +122,7 @@ func TestCatalogServiceNumbersCatalogsWithTheirOwnHooks(t *testing.T) {
 		return nil
 	})
 	item := newCodedItem("")
-	require.NoError(t, svc.Create(context.Background(), item))
+	require.NoError(t, svc.Create(security.WithSystemScope(context.Background()), item))
 	require.Empty(t, seen, "hooks run before the code is taken, so a failed check spends no number")
 	require.Equal(t, "CI-000001", item.Code, "the default prefix is derived from the entity key")
 }
@@ -129,27 +130,27 @@ func TestCatalogServiceNumbersCatalogsWithTheirOwnHooks(t *testing.T) {
 func TestCatalogServiceRequiresDerivedAndManualCodes(t *testing.T) {
 	for _, source := range []entity.CodeSource{entity.CodeDerived, entity.CodeManual} {
 		svc, repo := codeService(t, entity.CodeRule{Source: source}, numerator.Noop())
-		err := svc.Create(context.Background(), newCodedItem(""))
+		err := svc.Create(security.WithSystemScope(context.Background()), newCodedItem(""))
 		appErr, ok := apperror.AsAppError(err)
 		require.True(t, ok && appErr.Code == apperror.CodeValidation, "%s: %v", source, err)
 		require.Empty(t, repo.items)
 		usd := newCodedItem("USD")
-		require.NoError(t, svc.Create(context.Background(), usd))
+		require.NoError(t, svc.Create(security.WithSystemScope(context.Background()), usd))
 		edited := *usd
 		edited.Code = ""
-		require.NoError(t, svc.Update(context.Background(), &edited), "%s: an update without a code keeps the stored one", source)
+		require.NoError(t, svc.Update(security.WithSystemScope(context.Background()), &edited), "%s: an update without a code keeps the stored one", source)
 		require.Equal(t, "USD", edited.Code)
 	}
 }
 
 func TestCatalogServiceWithoutNumeratorRefusesAnEmptySeriesCode(t *testing.T) {
 	svc, repo := codeService(t, entity.CodeRule{}, nil)
-	require.Error(t, svc.Create(context.Background(), newCodedItem("")))
+	require.Error(t, svc.Create(security.WithSystemScope(context.Background()), newCodedItem("")))
 	require.Empty(t, repo.items, "an item is never written without a code")
 }
 
 func TestCatalogServiceLocksTheCodeSeriesBeforeNumbering(t *testing.T) {
-	ctx := context.Background()
+	ctx := security.WithSystemScope(context.Background())
 	var trace []string
 	counter := &seriesCounter{next: map[string]int64{}, trace: &trace}
 	svc, repo := codeService(t, entity.CodeRule{Prefix: "ORG"}, counter)

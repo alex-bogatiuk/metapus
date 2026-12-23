@@ -20,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_repo/receipttest"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -34,7 +35,7 @@ func TestInvoiceExpiryAgainstFullPaymentPreservesCommittedWinnerAndCredit(t *tes
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	networkID, tokenID, merchantID, walletID, invoiceID, paymentID := id.New(), id.New(), id.New(), id.New(), id.New(), id.New()
 	suffix := id.Compact(invoiceID)
@@ -163,7 +164,7 @@ func TestInvoiceExpiryClosesTransientWalletAllocation(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	networkID, tokenID, merchantID := id.New(), id.New(), id.New()
 	walletID, invoiceID, allocationID := id.New(), id.New(), id.New()

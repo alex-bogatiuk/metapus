@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 )
@@ -70,7 +71,7 @@ func TestPostAndSaveTakesTheNumberAfterTheMovements(t *testing.T) {
 		}
 		svc := NewBaseDocumentService(cfg)
 
-		require.NoError(t, svc.PostAndSave(tenant.WithTxManager(context.Background(), manager), doc))
+		require.NoError(t, svc.PostAndSave(tenant.WithTxManager(security.WithSystemScope(context.Background()), manager), doc))
 		require.Equal(t, []string{"movements", "number", "insert L-2026-00001"}, order)
 		require.Equal(t, "L-2026-00001", doc.Number)
 	}

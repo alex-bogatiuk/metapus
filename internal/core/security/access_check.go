@@ -11,7 +11,10 @@ import (
 // Returns nil if access is allowed, apperror.Forbidden otherwise.
 func CheckRLSAccess(ctx context.Context, entityName string, entity any) error {
 	scope := GetDataScope(ctx)
-	if scope == nil || scope.IsAdmin {
+	if err := scope.CheckGranted(); err != nil {
+		return err
+	}
+	if scope.IsAdmin {
 		return nil
 	}
 	if dimensionable, ok := entity.(RLSDimensionable); ok {

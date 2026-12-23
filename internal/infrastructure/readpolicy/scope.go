@@ -23,7 +23,10 @@ import (
 //
 //	WHERE organization_id IN ('org-1','org-2')
 func ApplyConditions(ds *security.DataScope, entityName string, dimColumns map[string]string) []squirrel.Sqlizer {
-	if ds == nil || ds.IsAdmin || len(dimColumns) == 0 {
+	if ds.CheckGranted() != nil {
+		return []squirrel.Sqlizer{squirrel.Expr("FALSE")}
+	}
+	if ds.IsAdmin || len(dimColumns) == 0 {
 		return nil
 	}
 

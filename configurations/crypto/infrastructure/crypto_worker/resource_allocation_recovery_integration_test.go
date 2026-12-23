@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/registers/crypto_platform_cost"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
@@ -30,7 +31,7 @@ func TestResourceAllocationNewGenerationAndExactBroadcastRecovery(t *testing.T) 
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 	errRollback := errors.New("rollback integration fixture")
 
 	err = txm.RunInTransaction(ctx, func(txCtx context.Context) error {

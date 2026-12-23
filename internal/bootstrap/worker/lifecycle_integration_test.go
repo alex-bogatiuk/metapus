@@ -20,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/configuration"
 	"github.com/alex-bogatiuk/metapus/internal/configuration/none"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
@@ -150,13 +151,16 @@ func TestWorkerReliabilityComponentPanicStaysInItsComponent(t *testing.T) {
 	manager := tenantdb.NewManager(workerPoolSettings(config), fixedWorkerRegistry{tenants: []*tenant.Tenant{broken, healthy}}, expected, log)
 	defer manager.Close()
 
-	var panics, unsupervised atomic.Int32
+	var panics, unsupervised, denied atomic.Int32
 	starts := map[string]*atomic.Int32{broken.ID: {}, healthy.ID: {}}
 	beats := map[string]*atomic.Int32{broken.ID: {}, healthy.ID: {}}
 	part := configuration.Worker{Tenant: func(_ context.Context, env configuration.TenantEnv) (configuration.TenantWorker, error) {
 		tenantID := env.Tenant.ID
 		components := []configuration.Component{{Name: "neighbour", Supervised: true, Run: func(ctx context.Context, ready func(bool)) error {
 			starts[tenantID].Add(1)
+			if security.GetDataScope(ctx).CanMutate() != nil {
+				denied.Add(1)
+			}
 			ready(true)
 			ticker := time.NewTicker(10 * time.Millisecond)
 			defer ticker.Stop()
@@ -175,7 +179,10 @@ func TestWorkerReliabilityComponentPanicStaysInItsComponent(t *testing.T) {
 					panics.Add(1)
 					panic("component defect")
 				}},
-				configuration.Component{Name: "broken.unsupervised", Run: func(context.Context, func(bool)) error {
+				configuration.Component{Name: "broken.unsupervised", Run: func(ctx context.Context, _ func(bool)) error {
+					if security.GetDataScope(ctx).CanMutate() != nil {
+						denied.Add(1)
+					}
 					unsupervised.Add(1)
 					panic("unsupervised defect")
 				}})
@@ -190,6 +197,7 @@ func TestWorkerReliabilityComponentPanicStaysInItsComponent(t *testing.T) {
 
 	require.Eventually(t, func() bool { return panics.Load() >= 2 && unsupervised.Load() == 1 }, 15*time.Second, 10*time.Millisecond,
 		"the supervisor restarts the component that panicked")
+	require.Zero(t, denied.Load(), "a component works with the platform's rights")
 	before := map[string]int32{broken.ID: beats[broken.ID].Load(), healthy.ID: beats[healthy.ID].Load()}
 	require.Eventually(t, func() bool {
 		return beats[broken.ID].Load() > before[broken.ID] && beats[healthy.ID].Load() > before[healthy.ID]

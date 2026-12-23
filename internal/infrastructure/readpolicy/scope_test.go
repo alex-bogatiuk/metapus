@@ -1,9 +1,12 @@
 package readpolicy
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/core/security"
-	"github.com/stretchr/testify/assert"
 	"testing"
+
+	"github.com/Masterminds/squirrel"
+	"github.com/stretchr/testify/assert"
+
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 )
 
 func dimCols(kvs ...string) map[string]string {
@@ -14,10 +17,13 @@ func dimCols(kvs ...string) map[string]string {
 	return m
 }
 func TestDataScope_ApplyConditions(t *testing.T) {
-	t.Run("nil scope — no conditions", func(t *testing.T) {
-		var scope *security.DataScope
-		conditions := ApplyConditions(scope, "", dimCols("organization", "organization_id"))
-		assert.Nil(t, conditions)
+	t.Run("no scope — nothing is selected", func(t *testing.T) {
+		for _, scope := range []*security.DataScope{nil, security.GetDataScope(t.Context())} {
+			for _, columns := range []map[string]string{nil, dimCols("organization", "organization_id")} {
+				conditions := ApplyConditions(scope, "", columns)
+				assert.Equal(t, []squirrel.Sqlizer{squirrel.Expr("FALSE")}, conditions)
+			}
+		}
 	})
 
 	t.Run("admin — no conditions", func(t *testing.T) {

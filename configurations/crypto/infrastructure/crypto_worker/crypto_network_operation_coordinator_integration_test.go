@@ -27,6 +27,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -45,11 +46,11 @@ func TestIntegrationActivationFinalityPostsDocumentOnce(t *testing.T) {
 
 	for _, receiptStatus := range []crypto.ReceiptStatus{crypto.ReceiptSucceeded, crypto.ReceiptReverted} {
 		t.Run(string(receiptStatus), func(t *testing.T) {
-			baseCtx := context.Background()
+			baseCtx := security.WithSystemScope(context.Background())
 			pool, err := newTestPool(baseCtx, dsn)
 			require.NoError(t, err)
 			defer pool.Close()
-			ctx := tenant.WithTxManager(baseCtx, sdktest.NewTxManager(pool))
+			ctx := tenant.WithTxManager(security.WithSystemScope(baseCtx), sdktest.NewTxManager(pool))
 
 			networkID, tokenID := id.New(), id.New()
 			sourceWalletID, targetWalletID, activationID, reservationID := id.New(), id.New(), id.New(), id.New()

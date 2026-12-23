@@ -8,6 +8,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -75,7 +76,7 @@ func TestCreateRunsWalletAdmissionHookAndInsertInSameTransaction(t *testing.T) {
 	invoice.SetNumber("CI-TEST")
 	invoice.ExpiresAt = time.Now().UTC().Add(time.Hour)
 
-	if err := service.Create(context.Background(), invoice); err != nil {
+	if err := service.Create(security.WithSystemScope(context.Background()), invoice); err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
 	if !hookInTransaction {

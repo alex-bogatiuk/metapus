@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -29,7 +30,7 @@ func TestConcurrentWebhookSecretRotationsAreSerializedAndRetired(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	merchantID := id.New()
 	endpointID := id.New()
@@ -126,7 +127,7 @@ func TestManualWebhookDeliveryJobUsesManualScheduleStart(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	merchantID, endpointID, aggregateID := id.New(), id.New(), id.New()
 	eventID := "evt_" + id.Compact(id.New())

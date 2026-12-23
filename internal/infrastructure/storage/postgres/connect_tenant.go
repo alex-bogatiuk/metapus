@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/tenantdb"
 )
@@ -53,6 +54,6 @@ func connectTenant(ctx context.Context, dsn string, maxConns int32, connectTimeo
 		return nil, nil, ErrTenantDatabaseUnavailable
 	}
 
-	bound := tenantdb.WithPool(ctx, pool.Unwrap())
+	bound := security.WithSystemScope(tenantdb.WithPool(ctx, pool.Unwrap()))
 	return tenant.WithTxManager(bound, NewTxManager(pool)), pool.Close, nil
 }

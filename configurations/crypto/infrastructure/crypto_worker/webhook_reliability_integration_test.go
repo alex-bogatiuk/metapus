@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/workerjob"
@@ -30,7 +31,7 @@ func TestWorkerReliabilityWebhookClaimsAcrossReplicas(t *testing.T) {
 	pool, err := newTestPool(ctx, dsn)
 	require.NoError(t, err)
 	defer pool.Close()
-	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), sdktest.NewTxManager(pool))
 	merchants := []id.ID{id.New(), id.New()}
 	defer func() {
 		cleanup := context.Background()

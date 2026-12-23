@@ -34,7 +34,7 @@ type entry struct {
 }
 
 func readerContext() context.Context {
-	return appctx.WithUser(context.Background(), &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"entry:read"}})
+	return appctx.WithUser(security.WithSystemScope(context.Background()), &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"entry:read"}})
 }
 func deny(expression string) security.PolicyRule {
 	return &security_profile.PolicyRule{ID: id.New(), EntityName: "entry", Expression: expression, Actions: []string{"read"}, Effect: "deny", Enabled: true}

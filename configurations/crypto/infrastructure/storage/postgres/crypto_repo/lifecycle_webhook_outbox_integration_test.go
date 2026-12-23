@@ -19,6 +19,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/telemetry"
@@ -45,7 +46,7 @@ func TestLifecycleWebhookOutboxDedupRepeatTransitionAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	txm := sdktest.NewTxManager(pool)
-	ctx = tenant.WithTxManager(ctx, txm)
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), txm)
 
 	aggregateID, merchantID := id.New(), id.New()
 	errRollback := errors.New("rollback integration fixture")

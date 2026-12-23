@@ -33,7 +33,8 @@ type RouteContext struct {
 // Authenticated returns a group at path under Root behind the platform's
 // tenant resolution, authentication and admin guard: Protected's chain
 // without the security profile, for routes that enforce a policy of their own
-// (a merchant portal).
+// (a merchant portal). They open the records they serve with
+// security.WithDataScope: without a scope the services refuse access.
 func (rc RouteContext) Authenticated(path string) *gin.RouterGroup {
 	if len(rc.authenticated) == 0 {
 		panic("v1.RouteContext.Authenticated: the context was not built by NewRouter")

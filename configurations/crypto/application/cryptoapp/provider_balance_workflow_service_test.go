@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/command"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 func TestProviderOpeningRejectsMissingMaker(t *testing.T) {
@@ -50,7 +51,7 @@ func TestProviderOpeningCurrentAuthorityAndReadProjection(t *testing.T) {
 				if role != "creator" {
 					user.Permissions = append(user.Permissions, "document:crypto_provider_balance_operation:"+action)
 				}
-				ctx := appctx.WithUser(context.Background(), user)
+				ctx := appctx.WithUser(security.WithSystemScope(context.Background()), user)
 				admin := role == "admin_flag" || role == "admin"
 				authority := &testOpeningAuthority{}
 				if admin {
@@ -89,7 +90,7 @@ func TestProviderOpeningLockTimeoutReturnsRetryAfter(t *testing.T) {
 		now: time.Now, commands: command.NewExecutor(&immediateTxManager{}, providerBusyCommandRepo{}),
 		stepUp: providerStepUpCheck(func(context.Context, id.ID, id.ID, string, string, time.Time) (bool, error) { return true, nil }),
 	}
-	_, err := s.PrepareOpening(appctx.WithUser(context.Background(), user), PrepareProviderOpeningCommand{
+	_, err := s.PrepareOpening(appctx.WithUser(security.WithSystemScope(context.Background()), user), PrepareProviderOpeningCommand{
 		IncidentID: id.New(), ObservationID: id.New(), Reason: "verified", IdempotencyKey: "busy",
 	})
 	var appErr *apperror.AppError
@@ -107,7 +108,7 @@ func (f providerStepUpCheck) HasFreshStepUp(ctx context.Context, session, actor 
 func TestProviderOpeningSecurityBoundary(t *testing.T) {
 	req := PrepareProviderOpeningCommand{IncidentID: id.New(), ObservationID: id.New(), Reason: "verified opening", IdempotencyKey: "test-key"}
 	user := &appctx.UserContext{UserID: id.New().String(), SessionID: id.New().String(), TenantID: id.New().String(), IsAdmin: true}
-	ctx := appctx.WithUser(context.Background(), user)
+	ctx := appctx.WithUser(security.WithSystemScope(context.Background()), user)
 	s := &ProviderBalanceWorkflowService{now: time.Now}
 	// No commands/repositories configured: rejected requests cannot reach effects.
 	_, err := s.PrepareOpening(context.Background(), req)
@@ -130,7 +131,7 @@ func TestProviderOpeningSecurityBoundary(t *testing.T) {
 	denied := *user
 	denied.IsAdmin = false
 	denied.Roles = []string{"security_admin"}
-	_, err = s.PrepareOpening(appctx.WithUser(context.Background(), &denied), req)
+	_, err = s.PrepareOpening(appctx.WithUser(security.WithSystemScope(context.Background()), &denied), req)
 	require.Error(t, err)
 }
 

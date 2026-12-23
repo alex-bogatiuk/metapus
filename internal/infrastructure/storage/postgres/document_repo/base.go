@@ -649,7 +649,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 	}
 
 	// Apply RLS DataScope conditions
-	if f.DataScope != nil && len(r.rlsDimensions) > 0 {
+	if f.DataScope != nil {
 		rlsConditions := readpolicy.ApplyConditions(f.DataScope, r.entityName, r.rlsDimensions)
 		conditions = append(conditions, rlsConditions...)
 	}

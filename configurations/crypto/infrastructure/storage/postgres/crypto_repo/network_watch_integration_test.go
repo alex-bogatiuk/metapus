@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
@@ -34,7 +35,7 @@ func newNetworkWatchFixture(t *testing.T) networkWatchFixture {
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	ctx = tenant.WithTxManager(ctx, sdktest.NewTxManager(pool))
+	ctx = tenant.WithTxManager(security.WithSystemScope(ctx), sdktest.NewTxManager(pool))
 	f := networkWatchFixture{ctx: ctx, pool: pool, network: id.New(), token: id.New()}
 	suffix := id.Compact(f.network)
 	_, err = pool.Exec(ctx, `

@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/search"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -57,7 +58,7 @@ func TestSearchSkipsDisabledOptions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := appctx.WithUser(t.Context(), &appctx.UserContext{IsAdmin: true})
+			ctx := appctx.WithUser(security.WithSystemScope(t.Context()), &appctx.UserContext{IsAdmin: true})
 			meta := metadata.NewRegistry()
 			repo := &recordingReads{definitions: make(map[string]readaccess.Definition, len(tt.bindings))}
 			for key, option := range tt.bindings {
