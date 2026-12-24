@@ -35,6 +35,8 @@ interface DataToolbarProps {
   /** Ref callback for the search <input> — allows parent to focus it (e.g. Ctrl+F). */
   searchInputRef?: React.RefCallback<HTMLInputElement>
   extraButtons?: React.ReactNode
+  /** Commands of the ticked rows: shown in place of the buttons before «Еще». */
+  selectionBar?: React.ReactNode
   /** Custom items rendered at the top of the "More" dropdown. */
   menuItems?: DataToolbarMenuItem[]
   /** Called when user clicks "Настройка списка" in the More menu. */
@@ -53,6 +55,7 @@ export function DataToolbar({
   onSearchChange,
   searchInputRef,
   extraButtons,
+  selectionBar,
   menuItems,
   onColumnChooserClick,
   onExportClick,
@@ -61,7 +64,8 @@ export function DataToolbar({
   const compact = useCompactMode()
   return (
     <div data-material="workspace" className={cn("flex items-center justify-between border-b px-4", compact ? "py-1" : "py-2")}>
-      <div className="flex items-center gap-2">
+      <div className={cn("flex items-center gap-2", selectionBar && "mr-2 min-w-64 flex-1 [container-type:inline-size]")}>
+        {selectionBar ?? <>
         {onCreateHref && (
           <Button size="sm" asChild>
             <Link href={onCreateHref}>
@@ -89,6 +93,7 @@ export function DataToolbar({
           </TooltipProvider>
         )}
         {extraButtons}
+        </>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm">

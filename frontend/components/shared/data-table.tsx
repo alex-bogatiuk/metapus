@@ -136,8 +136,10 @@ export interface DataTableProps<T extends { id: string }> {
      *  @param item — the row that was right-clicked
      *  @param targets — effective target items: all selected items when the
      *                   right-clicked row is part of the selection, otherwise
-     *                   just [item] (1C / Windows Explorer pattern). */
-    renderContextMenu?: (item: T, targets: T[]) => React.ReactNode
+     *                   just [item] (1C / Windows Explorer pattern).
+     *  @param cell — the cell under the pointer, null outside the data columns.
+     *  Returning null opens no menu. */
+    renderContextMenu?: (item: T, targets: T[], cell: MenuCell | null) => React.ReactNode
 
     // ── Optional per-row className (e.g. deletion mark styling) ─────
     /** When provided, the returned className is applied to the row <tr>. */
@@ -150,6 +152,13 @@ export interface DataTableProps<T extends { id: string }> {
     onResizeStart?: (colIndex: number, e: React.MouseEvent) => void
     /** True while a resize is in progress (disables text selection). */
     isResizing?: boolean
+}
+
+/** The cell a context menu was opened on. */
+export interface MenuCell {
+    columnKey: string
+    /** What the cell shows. */
+    text: string
 }
 
 /** Marks the full value a cell copies when its visible text is shortened. */
@@ -711,6 +720,7 @@ export function DataTable<T extends { id: string }>({
     // it opens becomes its subject (1C / Windows Explorer pattern: a row in
     // the selection targets the whole selection, any other row only itself).
     const [menuRowId, setMenuRowId] = useState<string | null>(null)
+    const [menuCell, setMenuCell] = useState<MenuCell | null>(null)
     const menuRow = useMemo(() => {
         if (menuRowId === null) return undefined
         const idx = dataIndexById.get(menuRowId)
@@ -722,15 +732,27 @@ export function DataTable<T extends { id: string }>({
     }, [menuRow, selectedSet, resolveSelectedRows])
     const rowIdAt = (target: EventTarget) =>
         target instanceof Element ? target.closest<HTMLElement>("tr[data-row-id]")?.dataset.rowId ?? null : null
+    const cellAt = (target: EventTarget): MenuCell | null => {
+        const cell = target instanceof Element ? target.closest<HTMLElement>("td[data-column-key]") : null
+        return cell ? { columnKey: cell.dataset.columnKey ?? "", text: cellCopyText(cell) } : null
+    }
     const noteMenuRow = (event: React.MouseEvent) => {
         const id = rowIdAt(event.target)
-        // Prevented, the event opens no menu: there is no row to act on.
-        if (id === null) event.preventDefault()
-        else setMenuRowId(id)
+        const index = id === null ? undefined : dataIndexById.get(id)
+        const cell = cellAt(event.target)
+        // Prevented, the event opens no menu: there is no row to act on, or nothing to do with it.
+        if (index === undefined || !renderContextMenu?.(data[index], [data[index]], cell)) {
+            event.preventDefault()
+            return
+        }
+        setMenuRowId(id)
+        setMenuCell(cell)
     }
     // A touch long-press opens the menu without a contextmenu event.
     const noteTouchMenuRow = (event: React.PointerEvent) => {
-        if (event.pointerType !== "mouse") setMenuRowId(rowIdAt(event.target))
+        if (event.pointerType === "mouse") return
+        setMenuRowId(rowIdAt(event.target))
+        setMenuCell(cellAt(event.target))
     }
 
     // 1C-style copy: Cmd/Ctrl+C (or Edit → Copy) with no text selected puts
@@ -1073,8 +1095,8 @@ export function DataTable<T extends { id: string }>({
                     <ContextMenuTrigger asChild onContextMenu={noteMenuRow} onPointerDown={noteTouchMenuRow}>
                         <tbody className="bg-workspace-surface">{renderedBody}</tbody>
                     </ContextMenuTrigger>
-                    <ContextMenuContent className="w-56">
-                        {menuRow && renderContextMenu(menuRow, menuTargets)}
+                    <ContextMenuContent className="min-w-56 max-w-80">
+                        {menuRow && renderContextMenu(menuRow, menuTargets, menuCell)}
                     </ContextMenuContent>
                 </ContextMenu>
             ) : (

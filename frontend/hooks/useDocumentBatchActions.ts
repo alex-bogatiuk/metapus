@@ -227,6 +227,8 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                 const result = await docApi.batchAction(ids, action)
 
                 await refetchAfterBatch(ids)
+                // After a full refresh the marked documents are not in the list any more.
+                if (action === "setDeletionMark" && !showDeleted && ids.length > POINT_UPDATE_THRESHOLD) clearSelection()
 
                 if (result.failed > 0) {
                     toast.warning(`${successMsg(result)}, ошибок: ${result.failed}`)
@@ -242,7 +244,7 @@ export function useDocumentBatchActions<T extends DocumentLike>(
                 setBatchBusy(false)
             }
         },
-        [docApi, isActionAllowed, resolveFreshDocuments, refetchAfterBatch],
+        [docApi, isActionAllowed, resolveFreshDocuments, refetchAfterBatch, showDeleted, clearSelection],
     )
 
     // ── Filter-based batch executor with SSE progress ────────

@@ -14,6 +14,7 @@ import {
     isBetweenOperator,
     isListOperator,
     isNullaryOperator,
+    type FilterEntry,
 } from "@/lib/filter-utils"
 import type { ComparisonOperator } from "@/types/common"
 import { getFieldValue } from "@/lib/metadata-columns"
@@ -171,4 +172,19 @@ export function isColumnFilterValueReady(
     if (typeof value === "string") return value.trim().length > 0
     if (typeof value === "number") return Number.isFinite(value)
     return true
+}
+
+/**
+ * The condition "this column equals this cell" for the context menu: null when
+ * the column cannot be filtered by or the cell is empty.
+ */
+export function cellValueFilter(
+    item: JsonObject,
+    column: ListColumnFilterRef,
+    fieldsMeta: FilterFieldMeta[],
+): { field: FilterFieldMeta; entry: FilterEntry } | null {
+    const field = resolveFilterFieldFromColumn(column, fieldsMeta)
+    if (!field) return null
+    const entry: FilterEntry = { operator: "eq", value: extractFilterValue(item, column.key, field) }
+    return isColumnFilterValueReady(field, entry.value, entry.operator) ? { field, entry } : null
 }

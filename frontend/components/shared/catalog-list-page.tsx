@@ -5,28 +5,32 @@ import { useListCount } from "@/hooks/useListCount"
 import { ListCount } from "./list-count"
 import React, { useMemo, useCallback, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { Plus, Copy, Pencil, Trash2, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks } from "lucide-react"
+import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { usePermissions } from "@/hooks/use-permissions"
 import { MASS_EDIT_LIMIT, MASS_EDIT_PERMISSION, MASS_EDIT_URL, selectForMassEdit } from "@/lib/mass-edit"
-import { allowed, entityCreatePermission, entityEntryRoute, entityUpdatePermission } from "@/lib/navigation-access"
+import { allowed, entityActionPermission, entityCreatePermission, entityEntryRoute, entityUpdatePermission } from "@/lib/navigation-access"
 import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { DataToolbar } from "@/components/shared/data-toolbar"
 import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
 import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
 import { findHTTPContract } from "@/lib/http-contracts"
-import { DataTable, type Column, type TableViewportHandle } from "@/components/shared/data-table"
+import { DataTable, type Column, type MenuCell, type TableViewportHandle } from "@/components/shared/data-table"
 import { ListKanbanView, type ListKanbanConfig, type ListKanbanStatusOption } from "@/components/shared/list-kanban-view"
 import { ListCalendarView, type ListCalendarConfig } from "@/components/shared/list-calendar-view"
 import { ColumnChooserPopover } from "@/components/shared/column-chooser-popover"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
+import { ListSelectionBar, type RowCommand } from "@/components/shared/list-selection-bar"
 import { ListContent } from "@/components/shared/list-content"
 import { ListSelectionStatus } from "@/components/shared/list-selection-status"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { cellValueFilter } from "@/lib/list-column-filter"
+import type { FilterEntry } from "@/lib/filter-utils"
+import type { JsonObject } from "@/lib/json-value"
 import { EXPLICIT_BATCH_LIMIT } from "@/hooks/useListSelection"
 import { collectTableFields } from "@/lib/list-projection"
 import type { ListPageWindow } from "@/lib/list-window"
@@ -308,11 +312,13 @@ export function CatalogListPage<T extends { id: string }>({
   const canDocCopy = isDocumentMode && hasDocCapability("copy") && !!createHref
   const canDocUpdate = isDocumentMode && hasDocCapability("update")
   const batchRoute = selectAllByFilter ? "batchActionByFilter" : "batchAction"
-  const canDocSetDeletionMark = allowsDocumentBatchAction(documentCapabilities, batchRoute, "setDeletionMark")
-  const canDocPost = allowsDocumentBatchAction(documentCapabilities, batchRoute, "post")
-  const canDocUnpost = allowsDocumentBatchAction(documentCapabilities, batchRoute, "unpost")
+  const mayDelete = allowed(entityActionPermission(entity, "delete"), permissions.has)
+  const canDocSetDeletionMark = mayDelete && allowsDocumentBatchAction(documentCapabilities, batchRoute, "setDeletionMark")
+  const canDocPost = allowed(entityActionPermission(entity, "post"), permissions.has) && allowsDocumentBatchAction(documentCapabilities, batchRoute, "post")
+  const canDocUnpost = allowed(entityActionPermission(entity, "unpost"), permissions.has) && allowsDocumentBatchAction(documentCapabilities, batchRoute, "unpost")
   const canDocBatchActionByFilter = hasDocCapability("batchActionByFilter")
     && (hasDocCapability("setDeletionMark") || hasDocCapability("post") || hasDocCapability("unpost"))
+  const canMarkItems = !isDocumentMode && !!config.basePath && mayDelete
   const canExportList = !isDocumentMode || hasDocCapability("exportList")
   // Declared catalogs load items from a file (their import route exists).
   const canImport = !isDocumentMode && !!config.basePath && !!findHTTPContract("api", "POST", `${config.basePath}/import`)
@@ -474,6 +480,9 @@ export function CatalogListPage<T extends { id: string }>({
       )
       const updated = eligible.map((t) => ({ ...t, deletionMark: mark }))
       if (!showDeleted && mark) {
+        // The marked rows leave the list, so they leave the selection too.
+        const gone = new Set(eligible.map((t) => t.id))
+        if (selectedIds.some((id) => gone.has(id))) selectRows(selectedIds.filter((id) => !gone.has(id)), "replace")
         refresh()
       } else {
         replaceItems(updated)
@@ -490,10 +499,10 @@ export function CatalogListPage<T extends { id: string }>({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Не удалось изменить пометку удаления")
     }
-  }, [config.basePath, showDeleted, refresh, replaceItems, items, windowIdSet, fetchList, tableFields])
+  }, [config.basePath, showDeleted, refresh, replaceItems, items, windowIdSet, fetchList, tableFields, selectedIds, selectRows])
 
   const handleCatalogDeleteMarkShortcut = useCallback(() => {
-    if (isDocumentMode || !config.basePath) return
+    if (!canMarkItems) return
     const targetIds = selectedIds.length > 0 ? selectedIds : focusedId ? [focusedId] : []
     if (targetIds.length === 0) return
     const byId = new Map(items.map((item) => [item.id, item]))
@@ -504,7 +513,7 @@ export function CatalogListPage<T extends { id: string }>({
     }
     const shouldMark = targets.length === 0 || targets.some((d) => !(d as { deletionMark?: boolean }).deletionMark)
     void handleToggleCatalogDeletionMark(targets, shouldMark, targetIds)
-  }, [isDocumentMode, config.basePath, selectedIds, items, selectedRecords, focusedId, handleToggleCatalogDeletionMark])
+  }, [canMarkItems, selectedIds, items, selectedRecords, focusedId, handleToggleCatalogDeletionMark])
 
   // ── Keyboard shortcuts ─────────────────────────────────────────────
   useShortcut("list.copy", "f9", "Создать копию", "list", handleCopy, { enabled: canCopy })
@@ -515,7 +524,7 @@ export function CatalogListPage<T extends { id: string }>({
     "list",
     isDocumentMode
       ? (canDocSetDeletionMark ? handleDocDeleteMark : () => {})
-      : (config.basePath ? handleCatalogDeleteMarkShortcut : () => {})
+      : handleCatalogDeleteMarkShortcut
   )
   useShortcut(
     "list.create",
@@ -532,17 +541,52 @@ export function CatalogListPage<T extends { id: string }>({
   useShortcut("list.nav-columns", "arrowright", "Перейти по колонкам (также ←)", "list", () => {}, { passive: true })
   useShortcut("list.open", "enter", "Открыть", "list", () => {}, { passive: true })
 
+  // ── Commands on rows: the context menu and the selection bar share them ──
+  const rowCommands = useCallback((targets: T[], ids?: readonly string[]): { deletion: RowCommand[]; posting: RowCommand[] } => {
+    const command = (allowedHere: boolean, count: number, rest: Omit<RowCommand, "count">): RowCommand[] =>
+      allowedHere && (selectAllByFilter || count > 0) ? [{ ...rest, count: selectAllByFilter ? null : count }] : []
+    if (!isDocumentMode) {
+      const marked = targets.filter((item) => (item as { deletionMark?: boolean }).deletionMark).length
+      return {
+        posting: [],
+        deletion: [
+          ...command(canMarkItems, targets.length - marked, { key: "mark", label: "Пометить на удаление", icon: Trash2, run: () => void handleToggleCatalogDeletionMark(targets, true, ids) }),
+          ...command(canMarkItems, marked, { key: "unmark", label: "Снять пометку удаления", icon: ArchiveRestore, run: () => void handleToggleCatalogDeletionMark(targets, false, ids) }),
+        ],
+      }
+    }
+    const documents = targets.filter(isDocumentRow)
+    const counts = batchActions.getBatchMenuCounts(documents)
+    const disabled = batchActions.batchBusy
+    return {
+      deletion: [
+        ...command(canDocSetDeletionMark, counts.markableCount, { key: "mark", label: "Пометить на удаление", icon: Trash2, disabled, run: () => void batchActions.handleToggleDeletionMarkBatch(documents, true, ids) }),
+        ...command(canDocSetDeletionMark, counts.unmarkeableCount, { key: "unmark", label: "Снять пометку удаления", icon: ArchiveRestore, disabled, run: () => void batchActions.handleToggleDeletionMarkBatch(documents, false, ids) }),
+      ],
+      posting: [
+        ...command(canDocPost, counts.postableCount, { key: "post", label: "Провести", icon: CircleCheckBig, disabled, run: () => void batchActions.handlePostBatch(documents, ids) }),
+        ...command(canDocUnpost, counts.unpostableCount, { key: "unpost", label: "Отменить проведение", icon: CircleOff, disabled, run: () => void batchActions.handleUnpostBatch(documents, ids) }),
+      ],
+    }
+  }, [isDocumentMode, selectAllByFilter, canMarkItems, canDocSetDeletionMark, canDocPost, canDocUnpost, batchActions, handleToggleCatalogDeletionMark])
+
   // ── Document mode: context menu ───────────────────────────────────
   const renderDocContextMenu = useCallback((item: T, targets: T[]) => {
     if (!isDocumentMode) return null
-    const docTargets = targets.filter(isDocumentRow)
     const isBatch = selectAllByFilter || targets.length > 1
-    const { postableCount, unpostableCount, markableCount, unmarkeableCount } = batchActions.getBatchMenuCounts(docTargets)
+    const { deletion, posting } = rowCommands(targets)
     const virtualTotal = totalCount === null ? null : Math.max(0, totalCount - excludedIds.length)
-    const fmtCount = (n: number) =>
+    const fmtCount = (n: number | null) =>
       selectAllByFilter
         ? virtualTotal === null ? " по отбору" : ` (${virtualTotal.toLocaleString("ru-RU")})`
         : isBatch ? ` (${n})` : ""
+    const menuItem = ({ key, label, icon: Icon, count, disabled, run }: RowCommand) => (
+      <ContextMenuItem key={key} disabled={disabled} onClick={run}>
+        <Icon className="mr-2 h-4 w-4" />
+        {label}{fmtCount(count)}
+        {!isBatch && (key === "mark" || key === "unmark") && <ContextMenuShortcut>Del</ContextMenuShortcut>}
+      </ContextMenuItem>
+    )
 
     return (
       <>
@@ -567,45 +611,19 @@ export function CatalogListPage<T extends { id: string }>({
             <ContextMenuShortcut>F2</ContextMenuShortcut>
           </ContextMenuItem>
         )}
-        {(canDocSetDeletionMark || canDocPost || canDocUnpost) && <ContextMenuSeparator />}
-        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "setDeletionMark") : markableCount > 0) && (
-          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets, true)}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            Пометить на удаление{fmtCount(markableCount)}
-            {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
-          </ContextMenuItem>
-        )}
-        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "clearDeletionMark") : unmarkeableCount > 0) && (
-          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleToggleDeletionMarkBatch(docTargets, false)}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            Снять пометку удаления{fmtCount(unmarkeableCount)}
-            {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
-          </ContextMenuItem>
-        )}
-        {(canDocPost || canDocUnpost) && <ContextMenuSeparator />}
-        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "post") : postableCount > 0) && (
-          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handlePostBatch(docTargets)}>
-            <CircleCheckBig className="mr-2 h-4 w-4" />
-            Провести{fmtCount(postableCount)}
-          </ContextMenuItem>
-        )}
-        {(selectAllByFilter ? allowsDocumentBatchAction(documentCapabilities, batchRoute, "unpost") : unpostableCount > 0) && (
-          <ContextMenuItem disabled={batchActions.batchBusy} onClick={() => batchActions.handleUnpostBatch(docTargets)}>
-            <CircleOff className="mr-2 h-4 w-4" />
-            Отменить проведение{fmtCount(unpostableCount)}
-          </ContextMenuItem>
-        )}
+        {deletion.length > 0 && <ContextMenuSeparator />}
+        {deletion.map(menuItem)}
+        {posting.length > 0 && <ContextMenuSeparator />}
+        {posting.map(menuItem)}
       </>
     )
-  }, [documentCapabilities, batchRoute, isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, canDocSetDeletionMark, canDocPost, canDocUnpost, batchActions, selectAllByFilter, totalCount, excludedIds, config, router])
+  }, [isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, rowCommands, selectAllByFilter, totalCount, excludedIds, config, router])
 
   // ── Catalog mode: context menu ────────────────────────────────────
   const renderCatalogContextMenu = useCallback((item: T, targets: T[]) => {
     if (isDocumentMode) return null
     const isBatch = targets.length > 1
-    const markableTargets = targets.filter((d) => !(d as { deletionMark?: boolean }).deletionMark)
-    const unmarkableTargets = targets.filter((d) => (d as { deletionMark?: boolean }).deletionMark)
-    const canDelete = !!config.basePath
+    const { deletion } = rowCommands(targets)
     const canCopyItem = !isBatch && canCopy
 
     return (
@@ -637,30 +655,44 @@ export function CatalogListPage<T extends { id: string }>({
             Изменить реквизиты…{isBatch ? ` (${targets.length})` : ""}
           </ContextMenuItem>
         )}
-        {canDelete && (markableTargets.length > 0 || unmarkableTargets.length > 0) && <ContextMenuSeparator />}
-        {markableTargets.length > 0 && (
-          <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(targets, true)}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            Пометить на удаление{isBatch ? ` (${markableTargets.length})` : ""}
+        {deletion.length > 0 && <ContextMenuSeparator />}
+        {deletion.map(({ key, label, icon: Icon, count, run }) => (
+          <ContextMenuItem key={key} onClick={run}>
+            <Icon className="mr-2 h-4 w-4" />
+            {label}{isBatch ? ` (${count})` : ""}
             {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
           </ContextMenuItem>
-        )}
-        {unmarkableTargets.length > 0 && (
-          <ContextMenuItem onClick={() => handleToggleCatalogDeletionMark(targets, false)}>
-            <Trash2 className="mr-2 h-4 w-4" />
-            Снять пометку удаления{isBatch ? ` (${unmarkableTargets.length})` : ""}
-            {!isBatch && <ContextMenuShortcut>Del</ContextMenuShortcut>}
-          </ContextMenuItem>
-        )}
+        ))}
       </>
     )
-  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, handleToggleCatalogDeletionMark, massEditKey, openMassEdit])
+  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, rowCommands, massEditKey, openMassEdit])
 
   // ── Resolve effective handlers (document mode auto-generated vs catalog mode vs custom override) ──
   const hasDocContextMenu = !!createHref || canDocCopy || canDocUpdate || canDocSetDeletionMark || canDocPost || canDocUnpost
-  const effectiveRenderContextMenu = (canCreate ? config.renderContextMenu : undefined) ?? (
+  const renderRowMenu = (canCreate ? config.renderContextMenu : undefined) ?? (
     isDocumentMode ? (hasDocContextMenu ? renderDocContextMenu : undefined) : renderCatalogContextMenu
   )
+  // The row's commands, then the filter by the value of the cell under the pointer (1C "Найти: …").
+  const addFilterRef = useRef<((key: string, entry: FilterEntry) => void) | null>(null)
+  const renderContextMenu = (item: T, targets: T[], cell: MenuCell | null) => {
+    const commands = renderRowMenu?.(item, targets)
+    const column = cell && effectiveColumns.find((col) => col.key === cell.columnKey)
+    const filter = column && cellValueFilter(item as JsonObject, column, fieldsMeta)
+    if (!filter) return commands ?? null
+    const { value } = filter.entry
+    const shown = cell.text.replace(/\s+/g, " ") || (typeof value === "boolean" ? (value ? "Да" : "Нет") : "")
+    const text = shown ? `Отобрать: ${filter.field.label} — ${shown}` : `Отобрать: ${filter.field.label}`
+    return (
+      <>
+        {commands}
+        {commands && <ContextMenuSeparator />}
+        <ContextMenuItem title={text} onClick={() => addFilterRef.current?.(filter.field.key, filter.entry)}>
+          <ListFilter className="mr-2 h-4 w-4 shrink-0" />
+          <span className="truncate">{text}</span>
+        </ContextMenuItem>
+      </>
+    )
+  }
   const effectiveCopyClick = !canCreate ? undefined : config.onCopyClick !== undefined
     ? config.onCopyClick
     : canCopy
@@ -669,6 +701,20 @@ export function CatalogListPage<T extends { id: string }>({
   const effectiveSelectAll = isDocumentMode && canDocBatchActionByFilter
     ? { activateSelectAll, clearSelection }
     : undefined
+
+  // ── Selection bar ─────────────────────────────────────────────────
+  const massEditSelected = () => openMassEdit(selectedIds, (id) => items.find((item) => item.id === id) ?? selectedRecords.get(id))
+  const selectionCommands = (): RowCommand[] => {
+    if (!tableActive || !(selectAllByFilter || selectedIds.length)) return []
+    const byId = new Map(items.map((item) => [item.id, item]))
+    const targets = selectedIds.flatMap((id) => byId.get(id) ?? selectedRecords.get(id) ?? [])
+    const { posting, deletion } = rowCommands(targets, selectedIds)
+    const massEdit: RowCommand[] = massEditKey
+      ? [{ key: "mass-edit", label: "Изменить реквизиты…", icon: ListChecks, count: selectedIds.length, run: massEditSelected }]
+      : []
+    return [...posting, ...massEdit, ...deletion]
+  }
+  const barCommands = selectionCommands()
 
   const metaLabel = useMetadataStore((s) => s.getLabel(config.entityKey, "plural"))
   const title = metaLabel || config.title
@@ -812,6 +858,14 @@ export function CatalogListPage<T extends { id: string }>({
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
         searchInputRef={(el) => { searchInputRef.current = el }}
+        selectionBar={barCommands.length > 0 ? (
+          <ListSelectionBar
+            selectedCount={!selectAllByFilter ? selectedIds.length : totalCount === null ? null : Math.max(0, totalCount - excludedIds.length)}
+            selectAllByFilter={selectAllByFilter}
+            commands={barCommands}
+            onClear={clearSelection}
+          />
+        ) : undefined}
         extraButtons={
           <>
             <Button variant="outline" size="sm" onClick={refresh}>
@@ -824,7 +878,7 @@ export function CatalogListPage<T extends { id: string }>({
                   type="button"
                   variant={viewMode === "table" ? "secondary" : "ghost"}
                   size="sm"
-                  className={cn("h-7 gap-1 px-2 text-xs", viewMode === "table" && "bg-background shadow-xs")}
+                  className={cn("h-[1.625rem] gap-1 px-2 text-xs", viewMode === "table" && "bg-background shadow-xs")}
                   onClick={() => setViewMode("table")}
                 >
                   <Table2 className="h-3.5 w-3.5" />
@@ -835,7 +889,7 @@ export function CatalogListPage<T extends { id: string }>({
                     type="button"
                     variant={viewMode === "kanban" ? "secondary" : "ghost"}
                     size="sm"
-                    className={cn("h-7 gap-1 px-2 text-xs", viewMode === "kanban" && "bg-background shadow-xs")}
+                    className={cn("h-[1.625rem] gap-1 px-2 text-xs", viewMode === "kanban" && "bg-background shadow-xs")}
                     onClick={() => setViewMode("kanban")}
                   >
                     <Kanban className="h-3.5 w-3.5" />
@@ -847,7 +901,7 @@ export function CatalogListPage<T extends { id: string }>({
                     type="button"
                     variant={viewMode === "calendar" ? "secondary" : "ghost"}
                     size="sm"
-                    className={cn("h-7 gap-1 px-2 text-xs", viewMode === "calendar" && "bg-background shadow-xs")}
+                    className={cn("h-[1.625rem] gap-1 px-2 text-xs", viewMode === "calendar" && "bg-background shadow-xs")}
                     onClick={() => setViewMode("calendar")}
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
@@ -867,7 +921,7 @@ export function CatalogListPage<T extends { id: string }>({
           ...(canImport ? [{ label: "Загрузить из файла…", onClick: () => setImportOpen(true) }] : []),
           ...(massEditKey ? [{
             label: selectedIds.length > 0 ? `Изменить реквизиты… (${selectedIds.length})` : "Изменить реквизиты…",
-            onClick: () => openMassEdit(selectedIds, (id) => items.find((item) => item.id === id) ?? selectedRecords.get(id)),
+            onClick: massEditSelected,
           }] : []),
         ]}
         onColumnChooserClick={hasColumnChooser ? () => setColumnChooserOpen(true) : undefined}
@@ -971,7 +1025,7 @@ export function CatalogListPage<T extends { id: string }>({
                     isResizing={isResizing}
                     renderPrefix={config.renderPrefix}
                     rowClassName={config.rowClassName}
-                    renderContextMenu={effectiveRenderContextMenu}
+                    renderContextMenu={renderRowMenu || fieldsMeta.length > 0 ? renderContextMenu : undefined}
                   />
                   {loadingMore && (
                     <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
@@ -1070,6 +1124,7 @@ export function CatalogListPage<T extends { id: string }>({
             onDeleteView={listViewsHook.deleteView}
             onSetDefaultView={listViewsHook.setDefault}
             columnFilterContext={columnFilterContext}
+            addFilterRef={addFilterRef}
           />
         )}
       </div>

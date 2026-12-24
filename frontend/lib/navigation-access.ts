@@ -24,16 +24,20 @@ export function entityCreatePermission(entity: EntityMeta | undefined): string |
   return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":create" : read
 }
 
+/** The permission of an action on the entity's records; undefined while its read permission is unknown. */
+export function entityActionPermission(entity: EntityMeta | undefined, action: "update" | "post" | "unpost" | "delete"): string | undefined {
+  const read = entityReadPermission(entity)
+  return read?.endsWith(":read") ? `${read.slice(0, -":read".length)}:${action}` : undefined
+}
+
 /** The permission that changes the entity's records; undefined while its read permission is unknown. */
 export function entityUpdatePermission(entity: EntityMeta | undefined): string | undefined {
-  const read = entityReadPermission(entity)
-  return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":update" : undefined
+  return entityActionPermission(entity, "update")
 }
 
 /** The permission that posts the document; undefined while its read permission is unknown. */
 export function entityPostPermission(entity: EntityMeta | undefined): string | undefined {
-  const read = entityReadPermission(entity)
-  return read?.endsWith(":read") ? read.slice(0, -":read".length) + ":post" : undefined
+  return entityActionPermission(entity, "post")
 }
 
 /**

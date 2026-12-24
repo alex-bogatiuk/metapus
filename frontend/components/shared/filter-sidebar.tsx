@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo, useCallback, useRef } from "react"
+import { useState, useEffect, useImperativeHandle, useMemo, useCallback, useRef } from "react"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -102,6 +102,8 @@ interface FilterSidebarProps {
    * to enable column-context filters. Omit it on reports.
    */
   columnFilterContext?: ColumnFilterCell | null
+  /** Lets the list add a ready condition, as its cell's context menu does. */
+  addFilterRef?: React.RefObject<((key: string, entry: FilterEntry) => void) | null>
 }
 
 const STORAGE_KEY = "metapus-filter-sidebar-collapsed"
@@ -126,6 +128,7 @@ export function FilterSidebar({
   onDeleteView,
   onSetDefaultView,
   columnFilterContext,
+  addFilterRef,
 }: FilterSidebarProps) {
   const user = useAuthStore(state => state.user)
   const canEditActiveView = canEditSavedView(savedViews.find(view => view.id === activeViewId), user)
@@ -185,6 +188,7 @@ export function FilterSidebar({
     }
     onFilterValuesChange?.(next)
   }, [onFilterConfigChange, onFilterValuesChange])
+  useImperativeHandle(addFilterRef, () => upsertFilter, [upsertFilter])
 
   const columnFilterEnabled = columnFilterContext !== undefined
   const [columnFilterOpen, setColumnFilterOpen] = useState(false)
