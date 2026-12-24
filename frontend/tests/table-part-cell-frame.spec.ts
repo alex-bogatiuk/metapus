@@ -22,7 +22,7 @@ const entity = (key: string, name: string, routePrefix: string, label: string) =
   ({ key, name, type: "catalog", routePrefix, presentation: { singular: label, plural: label } })
 const columns = ["article", "quantity", "day", "moment", "kind", "partner", "source"]
 
-async function open(page: Page, tablePartCellMode: boolean, compactMode = false) {
+async function open(page: Page, tablePartCellMode: boolean, compactMode = false, probe = meta) {
   await page.setViewportSize({ width: 1700, height: 800 })
   await installSession(page)
   await page.route("**/api/v1/**", (route) => {
@@ -31,8 +31,8 @@ async function open(page: Page, tablePartCellMode: boolean, compactMode = false)
     if (pathname === "/api/v1/me/preferences") return json(route, { ...commonAPIResponse(pathname), interface: { tablePartCellMode, compactMode } })
     if (pathname === "/api/v1/meta/entities") return json(route, [
       entity("counterparty", "Counterparty", "counterparties", "Контрагент"), entity("contract", "Contract", "contracts", "Договор")])
-    if (pathname === "/api/v1/processings") return json(route, [meta])
-    if (pathname === "/api/v1/processings/probe") return json(route, meta)
+    if (pathname === "/api/v1/processings") return json(route, [probe])
+    if (pathname === "/api/v1/processings/probe") return json(route, probe)
     if (pathname === "/api/v1/processings/probe/jobs") return json(route, [])
     return json(route, commonAPIResponse(pathname) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
   })
@@ -107,4 +107,70 @@ test("a number stays in place when its cell opens and a wrong entry turns the fr
   await input.fill("12x")
   await expect(input).toHaveAttribute("aria-invalid", "true")
   await expect.poll(color).not.toBe(usual)
+})
+
+test("cell mode: Enter goes on to the next cell, Escape stays", async ({ page }) => {
+  await open(page, true)
+  await page.keyboard.press("Escape")
+  const at = (line: number, column: string) => page.locator(`td[data-field="items.${line}.${column}"]`)
+  const current = (line: number, column: string) => expect(at(line, column)).toHaveAttribute("data-current-cell", "true")
+  await at(0, "article").click()
+  await page.keyboard.type("A-1")
+  await page.keyboard.press("Enter")
+  await current(0, "quantity")
+  await expect(page.locator('td[data-editing="true"]')).toHaveCount(0)
+  await page.keyboard.type("5")
+  await page.keyboard.press("Enter")
+  await expect(at(0, "article")).toHaveText("A-1")
+  await expect(at(0, "quantity")).toHaveText("5")
+  await current(0, "day")
+
+  // Escape stays where it is.
+  await at(0, "quantity").dblclick()
+  await page.keyboard.press("Escape")
+  await current(0, "quantity")
+})
+
+test("cell mode: a picked reference leads to the next cell", async ({ page }) => {
+  await open(page, true)
+  await page.route("**/api/v1/catalog/counterparties**", (route) => json(route, {
+    items: [{ id: "00000000-0000-4000-8000-000000000001", code: "CP", name: "Ромашка" }], hasMore: false, hasPrev: false, totalCount: 1 }))
+  await page.keyboard.press("Escape")
+  await cell(page, "partner").click()
+  await page.keyboard.press("Enter")
+  await page.getByRole("option", { name: /Ромашка/ }).click()
+  await expect(cell(page, "partner")).not.toHaveText("")
+  await expect(cell(page, "source")).toHaveAttribute("data-current-cell", "true")
+  await expect(page.locator('td[data-editing="true"]')).toHaveCount(0)
+  await expect(page.locator("[data-cell-mode]")).toBeFocused()
+})
+
+test("cell mode: a value picked from a list leads to the next cell with the keyboard alone", async ({ page }) => {
+  await open(page, true)
+  await page.keyboard.press("Escape")
+  await cell(page, "kind").click()
+  await page.keyboard.press("Enter")
+  await expect(cell(page, "kind")).toHaveAttribute("data-editing", "true")
+  if (!await page.getByRole("option", { name: "Второй" }).isVisible()) await page.keyboard.press("Enter")
+  await page.getByRole("option", { name: "Второй" }).press("Enter")
+  await expect(cell(page, "kind")).toHaveText("Второй")
+  await expect(cell(page, "partner")).toHaveAttribute("data-current-cell", "true")
+  await expect(page.locator("[data-cell-mode]")).toBeFocused()
+})
+
+test("cell mode: Enter in the last column leads to the first cell of the next line", async ({ page }) => {
+  const [part] = meta.tableParts
+  await open(page, true, false, { ...meta, tableParts: [{ ...part, columns: part.columns.slice(0, 2) }] })
+  await page.keyboard.press("Escape")
+  await cell(page, "article").click()
+  for (const [article, quantity] of [["A-1", "5"], ["A-2", "7"]]) {
+    await page.keyboard.type(article)
+    await page.keyboard.press("Enter")
+    await page.keyboard.type(quantity)
+    await page.keyboard.press("Enter")
+  }
+  const text = (line: number) => page.locator(`td[data-field^="items.${line}."]`)
+  await expect(text(0)).toHaveText(["A-1", "5"])
+  await expect(text(1)).toHaveText(["A-2", "7"])
+  await expect(page.locator('td[data-field="items.2.article"]')).toHaveAttribute("data-current-cell", "true")
 })

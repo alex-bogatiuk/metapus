@@ -248,7 +248,7 @@ export function PreferencesContent() {
 
         <SwitchField
           label="Табличные части как в 1С"
-          description="Клик выбирает ячейку, двойной клик, Enter или F2 открывают её для правки. Строки выделяются стрелками с Shift и Ctrl+A, Del удаляет, Ins добавляет, F9 копирует строку"
+          description="Клик выбирает ячейку, двойной клик, Enter или F2 открывают её для правки. Enter в открытой ячейке переводит к следующей. Строки выделяются стрелками с Shift и Ctrl+A, Del удаляет, Ins добавляет, F9 копирует строку"
           checked={ui.tablePartCellMode ?? false}
           onCheckedChange={(v) => update("tablePartCellMode", v)}
         />

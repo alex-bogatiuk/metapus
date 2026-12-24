@@ -304,7 +304,8 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  *
  * With the user's "table parts like 1C" setting (cell mode) cells show their
  * values and a click only makes a cell current; a double click, Enter or F2
- * opens it for editing, Enter or Tab finish and Escape cancels. The keyboard
+ * opens it for editing, Enter finishes and goes on to the next editable cell,
+ * Tab to the next column, Escape cancels. The keyboard
  * then works the grid: arrows, PageUp/PageDown, Home/End and Tab move, Shift
  * extends the selection, Ctrl/Cmd+A selects all lines, Ctrl/Cmd+C copies,
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
@@ -603,6 +604,26 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         focusGrid()
     }
 
+    /**
+     * Where a finished cell leads (1C): the line's next editable column, and
+     * after the last one the next line. The cell becomes current, not open:
+     * a typed key replaces its value.
+     */
+    const goToNextCell = (key: string, column: string) => {
+        const at = columns.findIndex((col) => col.name === column)
+        const next = columns.slice(at + 1).find(editableColumn)
+        revealNext.current = true
+        if (next) {
+            setCurrentColumn(next.name)
+            return
+        }
+        const nextKey = navKeys[navKeys.indexOf(key) + 1]
+        const first = columns.find(editableColumn)
+        if (!nextKey || !first) return
+        select(only(nextKey))
+        setCurrentColumn(first.name)
+    }
+
     // ── Cell mode: lines ────────────────────────────────────────────────
     /** The lines a command acts on: the selection holding the current line, else the current line. */
     const targetKeys = (): Set<string> => {
@@ -815,10 +836,17 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                 seedRef.current = (seedRef.current ?? "") + event.key
                 return
             }
-            // A picker or menu inside the cell handles its own keys first.
-            if (event.defaultPrevented) return
+            // A picker or menu of the cell handles its own keys. React also brings
+            // here those of its popover: Enter on a list's option would close the
+            // cell before the list reports the choice.
+            if (event.defaultPrevented || !(event.target instanceof Node && event.currentTarget.contains(event.target))) return
             if (event.key === "Escape") { handled(); finishEdit(true); return }
-            if (event.key === "Enter" && !event.shiftKey && !(event.target instanceof HTMLTextAreaElement)) { handled(); finishEdit(false); return }
+            if (event.key === "Enter" && !event.shiftKey && !(event.target instanceof HTMLTextAreaElement)) {
+                handled()
+                finishEdit(false)
+                goToNextCell(editing.key, editing.column)
+                return
+            }
             if (event.key === "Tab") {
                 setEditing(null)
                 if (moveColumn(event.shiftKey ? -1 : 1)) { handled(); focusGrid() }
@@ -1105,10 +1133,22 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
 
     /** The editor of a cell: a picker, the number editor or the form's input. Shared by the grid and the line panel. */
     const renderEditor = (column: MetadataField, row: JsonObject, index: number, options: { compact: boolean; isEditing?: boolean; isGhost?: boolean }) => {
+        // Picking a value finishes the cell as Enter does; focus returns to the
+        // grid once the picker has handed it back.
+        const picked = (filled: boolean) => {
+            if (!options.isEditing) return
+            setEditing(null)
+            if (filled) goToNextCell(navKeys[index], column.name)
+            requestAnimationFrame(() => requestAnimationFrame(focusGrid))
+        }
         if (column.type === "typed_ref") {
             return <CompoundReferenceField value={typedRefValue(row[column.name])} allowedRefTypes={column.allowedRefTypes}
                 compact={options.compact} disabled={disabled || !editableColumn(column)}
-                onChange={(ref, display) => updateCell(index, column.name, ref ? { ...ref } : null, display)} />
+                onChange={(ref, display) => {
+                    updateCell(index, column.name, ref ? { ...ref } : null, display)
+                    // Without a record it is another type being chosen: the cell stays open.
+                    if (ref) picked(true)
+                }} />
         }
         const endpoint = column.type === "reference" && column.referenceType ? resolveRefEndpoint(column.referenceType) : null
         if (endpoint) {
@@ -1118,12 +1158,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                     displayName={referenceDisplayName(row, column.name)}
                     onChange={(value, display) => {
                         updateCell(index, column.name, value, display)
-                        if (options.isEditing) {
-                            // Picking a value finishes the cell; focus returns to the
-                            // grid once the picker has handed it back.
-                            setEditing(null)
-                            requestAnimationFrame(() => requestAnimationFrame(focusGrid))
-                        }
+                        picked(!!value)
                     }}
                     apiEndpoint={endpoint}
                     placeholder={options.isGhost ? "" : "Выберите…"}
@@ -1145,7 +1180,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                         : typeof row[column.name] === "string" ? String(value) : value)} />
             )
         }
-        return renderInput(column, row[column.name], (value) => updateCell(index, column.name, value))
+        return renderInput(column, row[column.name], (value) => {
+            updateCell(index, column.name, value)
+            if (column.type === "enum") picked(!!value)
+        })
     }
 
     const onGridBlur = (event: React.FocusEvent<HTMLDivElement>) => {
