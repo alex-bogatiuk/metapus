@@ -8,9 +8,9 @@ import { useProcessingNavigation } from "@/hooks/useProcessings"
  *
  * UX modeled after Linear/Raycast/VS Code Command Palette:
  * - **Zero-state** (empty query): contextual actions → favorites → recent items
- * - **Search-state** (typing): fuzzy-matched navigation, create shortcuts, reports
+ * - **Search-state** (typing): matching navigation, create shortcuts, reports, then records the server finds
  * - **Calc-state** (math expression): inline calculator with copy-to-clipboard
- * - **Data-search** (">prefix"): global data search across all entities
+ * - **Data-search** (">prefix"): records only, without navigation
  * - **URL-state** (internal path or same-origin URL): open a page in an app tab
  * - **Preview** (ArrowRight on search result): side panel with entity details
  *
@@ -54,6 +54,7 @@ import {
 } from "@/components/ui/command"
 import { useShortcut } from "@/hooks/useShortcut"
 import { api } from "@/lib/api"
+import { COMMAND_RECORD_PREFIX, commandFilter } from "@/lib/command-filter"
 import {
   getTabIdFromHref,
   resolveCommandIntent,
@@ -83,9 +84,13 @@ const _maxRecentInPalette = 7
 const _maxFavoritesInPalette = 7
 const _searchDebounceMs = 300
 const _minSearchLength = 2
+/** Text that may still turn out to be a page name goes to the server a letter later. */
+const _minMixedSearchLength = 3
 
 /** Minimum viewport width for preview panel (desktop-only). */
 const _minPreviewWidth = 1024
+
+const _noResults: SearchResultItem[] = []
 
 /** UUID v4/v7 pattern — guards preview to entity detail pages only. */
 const _uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -117,7 +122,8 @@ function CollapsibleCommandGroup({
   const [open, setOpen] = React.useState(defaultOpen)
 
   return (
-    <div className="overflow-hidden p-1 text-foreground" cmdk-group="">
+    // An open group whose items are all filtered out leaves no heading behind.
+    <div className={cn("overflow-hidden p-1 text-foreground", open && "[&:not(:has([cmdk-item]))]:hidden")} cmdk-group="">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
@@ -213,53 +219,40 @@ export function CommandPalette() {
     setPreviewTarget(null)
   }, [search])
 
-  // ── Global data search (debounced, activated by ">" prefix) ─────────
+  // ── Global data search (debounced) ──────────────────────────────────
 
-  const [searchResults, setSearchResults] = React.useState<SearchResultItem[]>([])
-  const [isSearching, setIsSearching] = React.useState(false)
-  const searchAbortRef = React.useRef<AbortController | null>(null)
-
-  // Data search mode: user typed ">" prefix (e.g. ">ООО" or ">GR-SEED")
+  // Records only: user typed ">" prefix (e.g. ">ООО" or ">GR-SEED")
   const isDataSearchMode = commandIntent.type === "data-search"
-  const dataSearchQuery = isDataSearchMode ? commandIntent.query : ""
+  // Plain text looks for records too, below the pages it matches.
+  const typedQuery = commandIntent.type === "data-search" || commandIntent.type === "text-search" ? commandIntent.query : ""
+  const dataSearchQuery = typedQuery.length >= (isDataSearchMode ? _minSearchLength : _minMixedSearchLength)
+    ? typedQuery
+    : ""
+
+  // Kept with their query: an answer to an earlier text is never offered for the current one.
+  const [found, setFound] = React.useState<{ query: string; items: SearchResultItem[] }>({ query: "", items: _noResults })
+  const isSearching = found.query !== dataSearchQuery
+  const searchResults = isSearching ? _noResults : found.items
 
   React.useEffect(() => {
-    // Only trigger global data search when ">" prefix is present
-    if (!isDataSearchMode || dataSearchQuery.length < _minSearchLength) {
-      setSearchResults([])
-      setIsSearching(false)
+    if (!dataSearchQuery) {
+      setFound({ query: "", items: _noResults })
       return
     }
 
-    setIsSearching(true)
-
+    let current = true
+    const finish = (items: SearchResultItem[]) => {
+      if (current) setFound({ query: dataSearchQuery, items })
+    }
     const timer = setTimeout(() => {
-      // Cancel previous in-flight request
-      searchAbortRef.current?.abort()
-      const controller = new AbortController()
-      searchAbortRef.current = controller
-
-      api.search
-        .query(dataSearchQuery)
-        .then((res) => {
-          if (!controller.signal.aborted) {
-            setSearchResults(res.results ?? [])
-            setIsSearching(false)
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setSearchResults([])
-            setIsSearching(false)
-          }
-        })
+      api.search.query(dataSearchQuery).then((res) => finish(res.results ?? _noResults), () => finish(_noResults))
     }, _searchDebounceMs)
 
     return () => {
+      current = false
       clearTimeout(timer)
-      searchAbortRef.current?.abort()
     }
-  }, [isDataSearchMode, dataSearchQuery])
+  }, [dataSearchQuery])
 
   // Group search results by entityName for display
   const groupedResults = React.useMemo(() => {
@@ -349,7 +342,7 @@ export function CommandPalette() {
   /**
    * Resolve PreviewTarget from the currently selected cmdk item.
    * Handles three value prefixes:
-   *   - "search:<id> ..."  → lookup in searchResults
+   *   - "record:<id> ..."  → lookup in searchResults
    *   - "fav:<title> ..."  → lookup in favoriteItems by entityId
    *   - "recent:<title>..." → parse entityKey from URL, extract UUID
    */
@@ -358,7 +351,7 @@ export function CommandPalette() {
       const getMetadata = useMetadataStore.getState().getEntity
 
       // 1) Global data search results
-      if (dataValue.startsWith("search:")) {
+      if (dataValue.startsWith(COMMAND_RECORD_PREFIX)) {
         const match = searchResultsRef.current.find((item) =>
           dataValue.includes(item.entityId),
         )
@@ -496,6 +489,7 @@ export function CommandPalette() {
       open={isOpen}
       onOpenChange={setOpen}
       onEscapeKeyDown={handleEscapeKeyDown}
+      filter={commandFilter}
       dialogClassName={cn(
         "transition-all duration-200",
         showPreview && "sm:max-w-[820px]",
@@ -506,7 +500,7 @@ export function CommandPalette() {
         <div className={cn("flex-1 min-w-0", showPreview && "max-w-[500px]")} onKeyDown={handleKeyDown}>
           <CommandInput
             ref={inputRef}
-            placeholder="Раздел, команда, ссылка или выражение…"
+            placeholder="Раздел, запись, команда, ссылка или выражение…"
             value={search}
             onValueChange={setSearch}
           />
@@ -705,56 +699,6 @@ export function CommandPalette() {
               </>
             )}
 
-            {/* ── Global Data Search results ─────────────────────────── */}
-            {isDataSearchMode && searchResults.length > 0 && (
-              <>
-                <CommandSeparator />
-                {Array.from(groupedResults.entries()).map(([entityName, items]) => {
-                  const entityMeta = useMetadataStore.getState().getEntityByName(entityName)
-                  const heading = entityMeta?.presentation.plural ?? entityName
-                  return (
-                    <CommandGroup key={`search:${entityName}`} heading={heading} forceMount>
-                      {items.map((item) => {
-                        const IconComponent = getEntityIcon(item.entityKey)
-                        return (
-                          <CommandItem
-                            key={`search:${item.entityId}`}
-                            forceMount
-                            value={`search:${item.entityId} ${item.title} ${item.subtitle}`}
-                            onSelect={() => navigateTo(item.url, item.title)}
-                            className="group/search"
-                          >
-                            <IconComponent className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
-                            <span className="truncate">{item.title}</span>
-                            {item.subtitle && (
-                              <span className="ml-1 text-xs text-muted-foreground">
-                                {item.subtitle}
-                              </span>
-                            )}
-                            {/* Preview hint — visible on desktop when item is selected by cmdk */}
-                            {isDesktop && (
-                              <span className="ml-auto flex items-center gap-1 text-[10px] shrink-0 transition-opacity opacity-0 group-data-[selected=true]/search:opacity-60 text-muted-foreground">
-                                <Eye className="h-3 w-3" />
-                                →
-                              </span>
-                            )}
-                          </CommandItem>
-                        )
-                      })}
-                    </CommandGroup>
-                  )
-                })}
-              </>
-            )}
-
-            {/* ── Search loading indicator ────────────────────────────── */}
-            {isSearching && isDataSearchMode && dataSearchQuery.length >= _minSearchLength && (
-              <div className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground" cmdk-loading="">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Поиск…</span>
-              </div>
-            )}
-
             {/* ── Search-state: Navigation items by section (hidden in data search mode) */}
             {!isDataSearchMode && !isUrlMode && <CommandSeparator />}
             {!isDataSearchMode && !isUrlMode && (["navigate", "create", "report", "system"] as const).map((section) => {
@@ -791,6 +735,54 @@ export function CommandPalette() {
                 </CollapsibleCommandGroup>
               )
             })}
+
+            {/* ── Records: below the pages, so a late answer does not move the selected row ── */}
+            {searchResults.length > 0 && (
+              <>
+                {Array.from(groupedResults.entries()).map(([entityName, items]) => {
+                  const entityMeta = useMetadataStore.getState().getEntityByName(entityName)
+                  const heading = entityMeta?.presentation.plural ?? entityName
+                  return (
+                    <CommandGroup key={`search:${entityName}`} heading={heading}>
+                      {items.map((item) => {
+                        const IconComponent = getEntityIcon(item.entityKey)
+                        return (
+                          <CommandItem
+                            key={`search:${item.entityId}`}
+                            value={`${COMMAND_RECORD_PREFIX}${item.entityId} ${item.title}`}
+                            onSelect={() => navigateTo(item.url, item.title)}
+                            className="group/search"
+                          >
+                            <IconComponent className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+                            <span className="truncate">{item.title}</span>
+                            {item.subtitle && (
+                              <span className="ml-1 text-xs text-muted-foreground">
+                                {item.subtitle}
+                              </span>
+                            )}
+                            {/* Preview hint — visible on desktop when item is selected by cmdk */}
+                            {isDesktop && (
+                              <span className="ml-auto flex items-center gap-1 text-[10px] shrink-0 transition-opacity opacity-0 group-data-[selected=true]/search:opacity-60 text-muted-foreground">
+                                <Eye className="h-3 w-3" />
+                                →
+                              </span>
+                            )}
+                          </CommandItem>
+                        )
+                      })}
+                    </CommandGroup>
+                  )
+                })}
+              </>
+            )}
+
+            {/* ── Search loading indicator ────────────────────────────── */}
+            {isSearching && dataSearchQuery && (
+              <div className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground" cmdk-loading="">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Поиск…</span>
+              </div>
+            )}
           </CommandList>
         </div>
 

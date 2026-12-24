@@ -13,7 +13,7 @@ export type CommandIntent =
   | { type: "invalid-url"; value: string }
   | { type: "data-search"; query: string }
   | { type: "calculator"; result: CalcResult }
-  | { type: "fuzzy-search"; query: string }
+  | { type: "text-search"; query: string }
 
 const _urlSchemePattern = /^[a-z][a-z\d+.-]*:/i
 
@@ -66,7 +66,7 @@ export function resolveCommandIntent(
     if (result) return { type: "calculator", result }
   }
 
-  return { type: "fuzzy-search", query: value }
+  return { type: "text-search", query: value }
 }
 
 /** Stable tab identity excludes URL state stored in the query string or hash. */

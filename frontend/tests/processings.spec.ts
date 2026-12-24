@@ -93,7 +93,7 @@ test("Доступная обработка открывается из меню
     await expect(section.getByText("Удаление помеченных объектов")).toHaveCount(0)
     await menu.click()
     await page.getByRole("button", { name: "Поиск и команды" }).click()
-    await page.getByPlaceholder("Раздел, команда, ссылка или выражение…").fill("Проверка артикулов")
+    await page.getByPlaceholder("Раздел, запись, команда, ссылка или выражение…").fill("Проверка артикулов")
     await page.getByRole("option", { name: item.label }).click()
     await expect(page.getByRole("heading", { name: item.label })).toBeVisible()
 })
