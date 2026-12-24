@@ -341,7 +341,8 @@ export function CatalogListPage<T extends { id: string }>({
     if (!isDocumentMode) return null
     return {
       list: (params?: { limit?: number; filter?: AdvancedFilterItem[]; includeDeleted?: boolean }) =>
-        fetchList({ ...params, skipCount: true, fields: config.supportsFieldProjection ? ["id"] : undefined }).then(response => ({ items: response.items.filter(isDocumentRow) })),
+        // The re-read rows replace the shown ones, so they carry the fields of the columns.
+        fetchList({ ...params, skipCount: true, fields: tableFields }).then(response => ({ items: response.items.filter(isDocumentRow) })),
       batchAction: (ids: string[], action: BatchActionType) =>
         apiFetch<BatchActionResponse>(`${docBasePath}/batch-action`, {
           method: "POST",
@@ -349,7 +350,7 @@ export function CatalogListPage<T extends { id: string }>({
         }),
       _basePath: docBasePath,
     }
-  }, [isDocumentMode, docBasePath, fetchList, config.supportsFieldProjection])
+  }, [isDocumentMode, docBasePath, fetchList, tableFields])
 
   const docItems = items.filter(isDocumentRow)
 

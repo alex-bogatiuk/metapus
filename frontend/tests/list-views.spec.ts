@@ -1183,3 +1183,42 @@ test("an empty list tells nothing found from nothing yet and drops the search", 
   await expect(page.getByText(/^Здесь пока нет записей/)).toBeVisible()
   await expect(page.getByRole("button", { name: "Сбросить поиск и отбор" })).toHaveCount(0)
 })
+
+test("a document keeps its columns after an action from the list", async ({ page }) => {
+  // The server sends only what is asked for and the service fields, as list_plan.go does.
+  const always = ["id", "version", "deletionMark", "posted", "postedVersion"]
+  const rows = [1, 2].map((n) => ({ ...order(n, "in_progress"), posted: false }))
+  const { requests } = await open(page, listPath, (request) => {
+    const ids = request.filter.find((f) => f.field === "id")?.value
+    const asked = request.fields ? [...always, ...request.fields.split(",")] : null
+    return {
+      items: rows.filter((row) => !ids || ids.includes(row.id)).map((row) => (asked
+        ? Object.fromEntries(Object.entries(row).filter(([key]) => asked.includes(key))) as CustomerOrderListRow
+        : row)),
+    }
+  }, { meta: { listProjection: true, capabilities: { ...capabilities, batchAction: true } } })
+  await page.route("**/api/v1/document/customer-order/batch-action", (route) => {
+    const { ids: changed, action } = route.request().postDataJSON() as { ids: string[]; action: string }
+    for (const row of rows) {
+      if (!changed.includes(row.id)) continue
+      if (action === "post") row.posted = true
+      if (action === "unpost") row.posted = false
+      if (action === "setDeletionMark") row.deletionMark = true
+    }
+    return json(route, { results: changed.map((id) => ({ id, success: true })), total: changed.length, success: changed.length, failed: 0 })
+  })
+  const row = page.locator(`tr[data-row-id="${rows[0].id}"]`)
+  await expect(row).toContainText("in_progress")
+  const shown = await row.innerText()
+  const listFields = requests.at(-1)?.fields
+
+  for (const [command, done] of [["Провести", "Проведено: 1"], ["Отменить проведение", "Отменено проведение: 1"], ["Пометить на удаление", "Помечено на удаление: 1"]]) {
+    await row.click({ button: "right" })
+    await page.getByRole("menuitem", { name: command }).click()
+    await expect(page.getByText(done, { exact: true })).toBeVisible()
+    expect(await row.innerText(), command).toBe(shown)
+    const reread = requests.at(-1)
+    expect(reread?.filter[0]?.field, command).toBe("id")
+    expect(reread?.fields, command).toBe(listFields)
+  }
+})
