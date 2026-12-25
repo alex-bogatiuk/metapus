@@ -61,7 +61,7 @@ async function open(page: Page, answer: (request: CustomerOrderGoodsPickRequest,
     const { pathname } = new URL(request.url())
     if (pathname === "/api/v1/meta/entities") {
       const { fields: _fields, tableParts: _parts, ...summary } = orderMeta
-      return json(route, [summary, { key: itemMeta.key, name: itemMeta.name, type: itemMeta.type, routePrefix: itemMeta.routePrefix, presentation: itemMeta.presentation,
+      return json(route, [summary, { key: "vat_rate", name: "VATRate", type: "catalog", routePrefix: "vat-rates", presentation: { singular: "Ставка НДС", plural: "Ставки НДС" } }, { key: itemMeta.key, name: itemMeta.name, type: itemMeta.type, routePrefix: itemMeta.routePrefix, presentation: itemMeta.presentation,
         hierarchy: groups.length ? { type: "groups_and_items", folderParentOnly: true } : undefined }])
     }
     if (["/api/v1/meta/customer_order", "/api/v1/meta/CustomerOrder"].includes(pathname)) return json(route, orderMeta)
@@ -215,4 +215,51 @@ test("the «Подбор» window leaves out what the user may not see and recov
   await expect(optionCell(page, oil, "price")).toHaveCount(0)
   // The keyboard stays in the search.
   await expect(dialog.getByRole("textbox", { name: "Поиск в справочнике" })).toBeFocused()
+})
+
+test("another item in a line takes away the price and the VAT rate of the old one, chosen or pasted", async ({ page }) => {
+  await open(page, () => full)
+  const [goods] = orderMeta.tableParts!
+  const line: NonNullable<CustomerOrderResponse["goods"]>[number] = {
+    lineId: ids.outflow, lineNo: 1, code: 1, itemId: oil.id, item: { id: oil.id, name: oil.name }, quantity: 2, reserve: 0,
+    price: money("50000"), amount: money("100000"), vatRateId: ids.merchant, vatRate: { id: ids.merchant, name: "22%" }, vatAmount: money("18033"), total: money("100000"), cancelled: 0, released: 0,
+  }
+  const writes: { goods: { itemId: string; quantity: number; price?: string; amount?: string; vatRateId?: string | null }[] }[] = []
+  await page.route(/\/api\/v1\/meta\/(customer_order|CustomerOrder)$/, (route) => json(route, { ...orderMeta,
+    fields: [...orderMeta.fields!, { name: "customerId", type: "reference", referenceType: "counterparty", label: "Покупатель" }],
+    tableParts: [{ ...goods, columns: [goods.columns[0], goods.columns[1],
+      { ...goods.columns[2], recalc: "amount/quantity", recalcOn: "amount", clearOn: ["itemId"] },
+      { name: "amount", type: "money", label: "Сумма", recalc: "quantity*price" },
+      { name: "vatRateId", type: "reference", referenceType: "vat_rate", label: "Ставка НДС", clearOn: ["itemId"] }] }] }))
+  await page.route(`**/api/v1/document/customer-order/${order.id}`, (route) => {
+    if (route.request().method() === "PUT") writes.push(route.request().postDataJSON())
+    return json(route, { ...order, goods: [line] })
+  })
+  await page.route("**/api/v1/catalog/items/lookup?**", (route) => json(route, {
+    items: [bolt, oil].map(({ id, name }) => ({ id, name })), hasMore: false, hasPrev: false, totalCount: 2 }))
+  await page.reload()
+  const value = (column: string) => page.locator(`td[data-field="goods.0.${column}"]`)
+  await expect(value("price").locator("input")).toHaveValue("500,00")
+  await expect(value("vatRateId")).toContainText("22%")
+
+  await value("itemId").getByRole("combobox").click()
+  await page.getByRole("option", { name: bolt.name }).click()
+  await expect(value("price").locator("input")).toHaveValue("")
+  await expect(value("amount").locator("input")).toHaveValue("0,00")
+  await expect(value("vatRateId")).not.toContainText("22%")
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  // The server prices a line that has neither and gives it the item's rate.
+  expect(writes[0].goods).toMatchObject([{ lineId: line.lineId, itemId: bolt.id, quantity: 2, amount: "0" }])
+  expect([writes[0].goods[0].price ?? null, writes[0].goods[0].vatRateId ?? null]).toEqual([null, null])
+
+  await expect(value("price").locator("input")).toHaveValue("500,00")
+  await value("itemId").evaluate((cell, name) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData("text/plain", `${name}\t3\t700`)
+    cell.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+  }, bolt.name)
+  await expect(value("price").locator("input"), "a price pasted with the item stands").toHaveValue("700,00")
+  await expect(value("amount").locator("input")).toHaveValue("2100,00")
+  await expect(value("vatRateId")).not.toContainText("22%")
 })

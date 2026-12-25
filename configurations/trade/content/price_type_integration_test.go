@@ -467,3 +467,37 @@ func TestPriceTypeImportTwoMains(t *testing.T) {
 	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT is_main FROM cat_price_types WHERE code = 'PT-R'`).Scan(&retailMain))
 	require.False(t, retailMain)
 }
+
+// A line that changes its item comes without the price of the old one
+// (GoodsLine.Price, meta clearOn) and takes the price of the new item; a
+// price given with the item stands.
+func TestOrderLineTakesThePriceOfItsNewItem(t *testing.T) {
+	f := newStockFixture(t)
+	router := f.priceTypeRouter(t)
+	retail := f.createPriceType(t, router, "Розничная", f.currency, true)
+	setting := f.priceSettingBody(retail)
+	setting["postImmediately"] = true
+	setting["prices"] = []map[string]any{{"itemId": f.oil, "price": "12000"}, {"itemId": f.pads, "price": "50000"}}
+	callDocument(t, router, f.ctx, http.MethodPost, documentPath(price_setting.Definition), setting, http.StatusCreated)
+
+	orders := documentPath(customer_order.Definition)
+	body := f.documentBody(customer_order.Definition, "ЗК-070")
+	body["organizationId"], body["priceTypeId"] = f.organization, retail
+	body["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 2}}
+	order := callDocument(t, router, f.ctx, http.MethodPost, orders, body, http.StatusCreated)
+	first := order["goods"].([]any)[0].(map[string]any)
+	require.Equal(t, "24000", first["amount"])
+
+	save := func(line map[string]any) map[string]any {
+		t.Helper()
+		line["lineId"] = first["lineId"]
+		body["version"], body["goods"] = order["version"], []map[string]any{line}
+		order = callDocument(t, router, f.ctx, http.MethodPut, orders+"/"+order["id"].(string), body, http.StatusOK)
+		return order["goods"].([]any)[0].(map[string]any)
+	}
+	line := save(map[string]any{"itemId": f.pads, "quantity": 2, "amount": "0"})
+	require.Equal(t, first["lineId"], line["lineId"])
+	require.Equal(t, []any{"50000", "100000"}, []any{line["price"], line["amount"]})
+	line = save(map[string]any{"itemId": f.oil, "quantity": 2, "price": "11000", "amount": "22000"})
+	require.Equal(t, []any{"11000", "22000"}, []any{line["price"], line["amount"]})
+}

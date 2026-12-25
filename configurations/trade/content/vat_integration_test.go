@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -243,6 +244,74 @@ func TestOrderTakesTheVATOfItsPrices(t *testing.T) {
 	body["number"], body["vatMode"] = "ЗК-РОЗН", "included"
 	line = goodsLine(t, callDocument(t, router, f.ctx, http.MethodPost, documentPath(customer_order.Definition), body, 201))
 	require.Equal(t, []any{"12200", "24400", "4400", "24400"}, []any{line["price"], line["amount"], line["vatAmount"], line["total"]})
+}
+
+// A line that changes its item comes without the rate and the price of the
+// old one (GoodsLine, meta clearOn): it takes the new item's rate, and the
+// price is counted by that rate. A rate given with the item stands.
+func TestOrderLineTakesTheVATOfItsNewItem(t *testing.T) {
+	f := newStockFixture(t)
+	f.exec(t, `UPDATE cat_organizations SET vat_payer = TRUE WHERE id = $1`, f.organization)
+	f.exec(t, `UPDATE cat_items SET vat_rate_id = $2 WHERE id = $1`, f.pads, vat_rate.Reduced)
+	router := f.vatRouter(t)
+	wholesale := callDocument(t, router, f.ctx, http.MethodPost, _priceTypesPath,
+		map[string]any{"code": "OPT", "name": "Оптовая", "currencyId": f.currency, "withoutVat": true}, 201)
+	setting := f.priceSetting(id.MustParse(wholesale["id"].(string)), day(11, 1), 10000)
+	setting.Prices = append(setting.Prices, price_setting.PriceLine{LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 10000})
+	require.NoError(t, f.post(setting))
+
+	orders := documentPath(customer_order.Definition)
+	body := f.documentBody(customer_order.Definition, "ЗК-НДС")
+	body["organizationId"], body["priceTypeId"], body["vatMode"] = f.organization, wholesale["id"], "included"
+	body["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 1}}
+	order := callDocument(t, router, f.ctx, http.MethodPost, orders, body, 201)
+	line := goodsLine(t, order)
+	require.Equal(t, []any{vat_rate.Standard.String(), "12200", "2200"}, []any{line["vatRateId"], line["price"], line["vatAmount"]})
+
+	for _, tt := range []struct {
+		name             string
+		rate             any
+		wantRate         id.ID
+		wantPrice, wantV string
+	}{
+		{"the item's", nil, vat_rate.Reduced, "11000", "1000"},
+		{"given with the item", vat_rate.Zero, vat_rate.Zero, "10000", "0"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body["version"] = order["version"]
+			body["goods"] = []map[string]any{{"lineId": line["lineId"], "itemId": f.pads, "quantity": 1, "amount": "0", "vatRateId": tt.rate}}
+			order = callDocument(t, router, f.ctx, http.MethodPut, orders+"/"+order["id"].(string), body, 200)
+			got := goodsLine(t, order)
+			require.Equal(t, []any{line["lineId"], tt.wantRate.String(), tt.wantPrice, tt.wantV}, []any{got["lineId"], got["vatRateId"], got["price"], got["vatAmount"]})
+		})
+	}
+}
+
+// An invoice's line that changes its item comes without the old one's rate,
+// and a receipt's without its tax: it takes the new item's. The price is the
+// invoice's own and stays.
+func TestInvoiceLineTakesTheVATOfItsNewItem(t *testing.T) {
+	f := newStockFixture(t)
+	f.exec(t, `UPDATE cat_organizations SET vat_payer = TRUE WHERE id = $1`, f.organization)
+	f.exec(t, `UPDATE cat_items SET vat_rate_id = $2 WHERE id = $1`, f.pads, vat_rate.Reduced)
+	router := f.vatRouter(t)
+	for _, definition := range []entity.Definition{goods_receipt.Definition, goods_issue.Definition} {
+		t.Run(definition.Key, func(t *testing.T) {
+			path := documentPath(definition)
+			body := f.documentBody(definition, "НДС-"+definition.Key)
+			body["organizationId"], body["vatMode"] = f.organization, "on_top"
+			body["goods"] = []map[string]any{{"itemId": f.oil, "quantity": 1, "price": "10000", "amount": "10000"}}
+			out := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
+			line := goodsLine(t, out)
+			require.Equal(t, []any{vat_rate.Standard.String(), "2200"}, []any{line["vatRateId"], line["vatAmount"]})
+
+			body["version"] = out["version"]
+			body["goods"] = []map[string]any{{"lineId": line["lineId"], "itemId": f.pads, "quantity": 1, "price": "10000", "amount": "10000", "vatRateId": nil}}
+			got := goodsLine(t, callDocument(t, router, f.ctx, http.MethodPut, path+"/"+out["id"].(string), body, 200))
+			require.Equal(t, []any{line["lineId"], vat_rate.Reduced.String(), "10000", "1000", "11000"},
+				[]any{got["lineId"], got["vatRateId"], got["price"], got["vatAmount"], got["total"]})
+		})
+	}
 }
 
 // A rate documents are calculated by keeps its percent; the main one is one.

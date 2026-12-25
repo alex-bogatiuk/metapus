@@ -83,14 +83,17 @@ type GoodsLine struct {
 	// Code names the line for as long as it exists: lines move and change
 	// their numbers, shipments refer to the code (КодСтроки). Codes come from
 	// one sequence of the tenant, so a code names a line of one order only.
-	Code     int              `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false"`
-	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
-	Reserve  types.Quantity   `db:"reserve" json:"reserve" meta:"label:Резерв"`
-	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
-	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	Code     int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false"`
+	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
+	Reserve  types.Quantity `db:"reserve" json:"reserve" meta:"label:Резерв"`
+	// Price belongs to the item: with another one the form empties it, and
+	// FillPrices takes the new item's when the order is saved.
+	Price  types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount,clearOn:itemId"`
+	Amount types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
-	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
+	// The rate belongs to the item as the price does: vat.Fill takes the new item's.
+	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
 	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// Cancelled is how much of Quantity a closed order no longer ships, and

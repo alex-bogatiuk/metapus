@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { MetadataField } from "@/lib/schemas/metadata"
 import { MoneyDecimal } from "@/lib/money"
+import { setCell } from "@/lib/table-part-rows"
 
 /**
  * Calculated fields (meta:"calc:quantity*price") computed as the user types,
@@ -229,8 +230,10 @@ export function applyFormulas(row: JsonObject, fields: readonly MetadataField[])
  * the formula is empty there is nothing to work out, and the value stays: an
  * amount typed before the quantity is not lost.
  *
- * Then the columns whose value belonged to the changed ones (meta:"clearOn:…")
- * empty, and the server works them out when the document is saved.
+ * The columns whose value belonged to the changed ones (meta:"clearOn:…")
+ * empty, and the server works them out when the document is saved. Those that
+ * follow an emptied one refill: a new item takes away the price, and the
+ * amount with it. Those that belong to a refilled one empty after it.
  */
 export function recalculateRows(before: readonly JsonObject[], after: JsonObject[], columns: readonly MetadataField[],
     keyOf: (row: JsonObject, index: number) => string, accepts: (column: MetadataField) => boolean): JsonObject[] {
@@ -246,22 +249,28 @@ export function recalculateRows(before: readonly JsonObject[], after: JsonObject
     return after.map((row, index) => {
         if (kept.has(row)) return row
         const old = stored.get(keyOf(row, index)) ?? {}
-        const changed = (name: string) => !operand(old[name]).equals(operand(row[name]))
-        let next = row
+        const emptied = new Set<string>()
+        const clear = (line: JsonObject) => {
+            const names = clearing
+                .filter((column) => !emptied.has(column.name) && (line[column.name] ?? null) !== null
+                    && !differs(old, row, column.name) && column.clearOn?.some((name) => differs(old, line, name)))
+                .map((column) => column.name)
+            names.forEach((name) => emptied.add(name))
+            // A reference goes with the name the cell shows for it.
+            return names.reduce((cells, name) => setCell([cells], 0, name, null, "")[0], line)
+        }
+        const cleared = clear(row)
+        const changed = (name: string) => !operand(old[name]).equals(operand(cleared[name]))
+        let next = cleared
         for (const column of following) {
             const formula = parseFormula(column.recalc ?? "")
-            if (!formula || changed(column.name)) continue
+            if (!formula || !operand(old[column.name]).equals(operand(row[column.name]))) continue
             if (!(column.recalcOn ? changed(column.recalcOn) : formula.vars.some(changed))) continue
-            if (formula.vars.some((name) => !changed(name) && operand(row[name]).isZero())) continue
-            const result = formula.evaluate({ value: (name) => operand(row[name]), sum: () => new MoneyDecimal(0) })
+            if (formula.vars.some((name) => !changed(name) && operand(cleared[name]).isZero())) continue
+            const result = formula.evaluate({ value: (name) => operand(cleared[name]), sum: () => new MoneyDecimal(0) })
             next = { ...next, [column.name]: wireNumber(result, column, row[column.name]) }
         }
-        for (const column of clearing) {
-            // The amount may have followed the price a moment ago: next, not row.
-            if (differs(old, row, column.name) || !column.clearOn?.some((name) => differs(old, next, name))) continue
-            if ((next[column.name] ?? null) !== null) next = { ...next, [column.name]: null }
-        }
-        return next
+        return clear(next)
     })
 }
 

@@ -70,7 +70,9 @@ type GoodsLine struct {
 	Price   types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
 	Amount  types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
-	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
+	// The rate belongs to the item: with another one the form empties it, and
+	// vat.Fill takes the new item's. The price stays: nothing prices an issue.
+	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
 	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// OrderLine is the code of the customer order's line this one ships

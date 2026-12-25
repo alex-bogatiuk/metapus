@@ -97,6 +97,47 @@ test("a value that belonged to the old amount or rate is cleared", () => {
     expect(change([line], [{ ...line, amount: "6000" }], (column) => column.name !== "vatAmount"), "not writable").toMatchObject({ vatAmount: "540" })
 })
 
+test("another item takes away the price and the VAT rate of the old one, and the amount with them", () => {
+    const columns = [
+        { name: "itemId", label: "Номенклатура", type: "reference" },
+        { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: "amount", clearOn: ["itemId"] },
+        { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
+        { name: "vatRateId", label: "Ставка", type: "reference", clearOn: ["itemId"] },
+        { name: "vatAmount", label: "НДС", type: "money", clearOn: ["amount"] },
+    ] as MetadataField[]
+    const change = (before: JsonObject[], after: JsonObject[]) =>
+        recalculateRows(before, after, columns, (row, index) => String(row.lineId ?? index), () => true)[0]
+    const line: JsonObject = { lineId: "a", itemId: "filter", quantity: 2, price: "50000", amount: "100000",
+        vatRateId: "r22", vatRate: { id: "r22", name: "22%" }, vatAmount: "18033" }
+    // A price left out of the amount would come back: the server divides the amount by the quantity.
+    expect(change([line], [{ ...line, itemId: "oil" }])).toEqual({ ...line, itemId: "oil", price: null, amount: "0", vatRateId: null, vatRate: null, vatAmount: null })
+    expect(change([line], [{ ...line, itemId: "oil", quantity: 1 }]), "pasted with a quantity").toMatchObject({ price: null, amount: "0" })
+    expect(change([line], [{ ...line, itemId: "oil", price: "90000" }]), "pasted with a price").toMatchObject({ price: "90000", amount: "180000" })
+    expect(change([line], [{ ...line, itemId: "oil", amount: "90000" }]), "pasted with an amount").toMatchObject({ price: "45000", amount: "90000" })
+    const r10 = { vatRateId: "r10", vatRate: { id: "r10", name: "10%" } }
+    expect(change([line], [{ ...line, itemId: "oil", ...r10 }]), "pasted with a rate").toMatchObject({ price: null, ...r10 })
+    expect(change([line], [{ ...line, itemId: "filter", quantity: 3 }]), "the same item").toMatchObject({ price: "50000", amount: "150000", vatRateId: "r22" })
+    expect(change([], [{ ...line, lineId: "b" }]), "a copied line").toMatchObject({ price: "50000", amount: "100000" })
+})
+
+test("another item in an invoice takes away the VAT of the old one, and the price stays", () => {
+    const columns = [
+        { name: "itemId", label: "Номенклатура", type: "reference" },
+        { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: "amount" },
+        { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
+        { name: "vatRateId", label: "Ставка", type: "reference", clearOn: ["itemId"] },
+        { name: "vatAmount", label: "НДС", type: "money", clearOn: ["amount", "vatRateId"] },
+    ] as MetadataField[]
+    const line: JsonObject = { lineId: "a", itemId: "filter", quantity: 2, price: "50000", amount: "100000",
+        vatRateId: "r22", vatRate: { id: "r22", name: "22%" }, vatAmount: "18030" }
+    const change = (after: JsonObject) => recalculateRows([line], [after], columns, (row) => String(row.lineId), () => true)[0]
+    // The supplier's tax was counted by the old rate, so it goes with the rate.
+    expect(change({ ...line, itemId: "oil" })).toEqual({ ...line, itemId: "oil", vatRateId: null, vatRate: null, vatAmount: null })
+    expect(change({ ...line, quantity: 3 })).toMatchObject({ vatRateId: "r22", amount: "150000", vatAmount: null })
+})
+
 test("a header totals a table-part column, as the server does", () => {
     // Mirrors TestHeaderFormulasTotalTablePartColumns.
     expect(evaluate("sum(items.amount) + sum( services . amount ) - discount", { "items.amount": "5997", "services.amount": "1500", discount: "97" })).toBe("7400")
