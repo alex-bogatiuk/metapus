@@ -76,6 +76,12 @@ export interface TablePartEditorProps {
      */
     currency?: DocumentCurrency | null
     currencyId: string
+    /** Offers «Создать» in the pickers of the lines; the line is its key, null for the entry line. */
+    onCreateReference?: (line: string | null, column: string, endpoint: string, name: string) => void
+    /** The record created for a cell of this part, to put into it once. */
+    createdReference?: { token: string; line: string | null; column: string; id: string; name: string } | null
+    /** Claims the created record; false when it is already in its cell. */
+    onTakeCreated?: (token: string) => boolean
 }
 
 const NUMERIC = new Set(["integer", "number", "decimal", "money"])
@@ -311,7 +317,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     const compact = useCompactMode()
     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
@@ -1070,6 +1076,28 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             })
     })
 
+    // ── A record created from a cell's picker comes back to that cell ────
+    const applyCreated = () => {
+        if (!createdReference || !onTakeCreated?.(createdReference.token)) return
+        const { line, column, id, name } = createdReference
+        const index = line === null ? rows.length : keys.indexOf(line)
+        if (index === -1 || !editable) {
+            toast.info(`«${name}» создан, но его строки в документе уже нет`)
+            return
+        }
+        updateCell(index, column, id, name)
+        select(only(navKeys[index]))
+        setCurrentColumn(column)
+        requestAnimationFrame(() => {
+            if (cellMode) focusGrid()
+            else gridRef.current?.querySelector<HTMLElement>(`td[data-field="${CSS.escape(`${part.name}.${index}.${column}`)}"] [role=combobox]`)?.focus()
+        })
+    }
+    const applyCreatedRef = useRef(applyCreated)
+    useLayoutEffect(() => { applyCreatedRef.current = applyCreated })
+    const createdToken = createdReference?.token
+    useEffect(() => { if (createdToken && !disabled) applyCreatedRef.current() }, [createdToken, disabled])
+
     // Command bar state: what the commands would act on, and where the user is.
     const targetCount = targetKeys().size
     const hasTarget = targetCount > 0
@@ -1164,6 +1192,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                     placeholder={options.isGhost ? "" : "Выберите…"}
                     compact={options.compact}
                     disabled={disabled}
+                    onCreate={onCreateReference && ((name) => onCreateReference(options.isGhost ? null : navKeys[index], column.name, endpoint, name))}
                 />
             )
         }

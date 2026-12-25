@@ -49,7 +49,7 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { CompoundReferenceField } from "@/components/shared/compound-reference-field"
 import { typedRefValue } from "@/lib/schemas/entity-values"
-import { ReferenceField } from "@/components/shared/reference-field"
+import { ReferenceField, rememberReference } from "@/components/shared/reference-field"
 import { UserPicker } from "@/components/shared/user-picker"
 import { DatePicker } from "@/components/ui/date-picker"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
@@ -65,10 +65,14 @@ import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { newRecordMark } from "@/lib/tab-utils"
+import {
+    REFERENCE_REQUESTS, REFERENCE_TOKEN, deliverReference, findReferenceRequest, moveReferenceState, requestReference, takeReference,
+    type ReferenceTarget,
+} from "@/lib/reference-create"
 import { useFormValidation, type FieldRule } from "@/hooks/useFormValidation"
 import { FieldError } from "@/components/ui/field"
 import { useAutoFormDraft, AUTO_FORM_STATE_KEY } from "@/hooks/useAutoFormDraft"
-import { tabIdForLocation } from "@/lib/tab-utils"
+import { REFERENCE_REQUEST_PARAM, tabIdForLocation } from "@/lib/tab-utils"
 import { SubordinateSections } from "./subordinate-sections"
 import { invalidateListPage } from "@/lib/entity-list-cache"
 import { useTabStateStore } from "@/stores/useTabStateStore"
@@ -267,6 +271,8 @@ export function fieldToInput(
     placeholder?: string,
     parent?: ParentPicker,
     errorId?: string,
+    /** Lets the picker create a record for this field; only a form that takes it back passes it. */
+    onCreateReference?: (field: string, endpoint: string, name: string) => void,
 ) {
     const v = value ?? ""
     const handleChange = (val: JsonValue) => onChange(field.name, val)
@@ -403,6 +409,7 @@ export function fieldToInput(
                             placeholder="Выберите…"
                             disabled={disabled}
                             readOnly={effectiveReadOnly}
+                            onCreate={onCreateReference && ((name) => onCreateReference(field.name, endpoint, name))}
                         />
                     )
                 }
@@ -495,14 +502,21 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const basisType = searchParams?.get("basisType")
     const basisId = searchParams?.get("basisId")
     const hasBasis = !!basisType && !!basisId
-    const { closeOne, closeAndShowInList } = useCloseTab()
+    const { closeOne, closeAndShowInList, closeAndReturn } = useCloseTab()
     const isNew = !id || id === "new"
+    // This record is created for a reference field of another form, open in its tab.
+    const referenceToken = useTabStateStore((store) => store.get(tabId, REFERENCE_TOKEN))
+        ?? (isNew && tabId !== pathname ? searchParams.get(REFERENCE_REQUEST_PARAM) : null)
+    const openTabs = useTabsStore((store) => store.tabs)
+    const askedBy = findReferenceRequest(referenceToken)?.tabId
+    const returnsRecord = !!askedBy && openTabs.some((tab) => tab.id === askedBy)
+    const [askedName] = useState(() => isNew ? findReferenceRequest(referenceToken)?.request.name ?? "" : "")
     const isDocument = entityType === "document"
     const hasCachedMeta = useHasTabCache(tabStateKeys["autoFormMeta"])
     // A cached draft counts only once a read filled it: a tab left while the
     // first read was in flight keeps an empty draft that must be read again.
     const [hasCachedFormData] = useState(() => useTabStateStore.getState().get(tabId, AUTO_FORM_STATE_KEY)?.serverSnapshot != null)
-    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis && !ownerFromURL) || hasCachedFormData)
+    const hasCachedContent = hasCachedMeta && ((isNew && !copyFromId && !hasBasis && !ownerFromURL && !askedName) || hasCachedFormData)
     const [cachedMeta, setMeta] = useTabState(tabStateKeys["autoFormMeta"], null)
     const metaRef = useRef<EntityMetadata | null>(null)
     if (cachedMeta) {
@@ -621,7 +635,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     finishRead(filled, ticket, true)
                 } else if (isNew && !hasCachedFormData) {
                     const ticket = startRead()
-                    const initial = await fillCurrency(fillDefaults(metaData.owner && ownerFromURL ? { ownerId: ownerFromURL } : {}))
+                    const initial = await fillCurrency(fillDefaults({
+                        ...(metaData.owner && ownerFromURL ? { ownerId: ownerFromURL } : {}),
+                        ...(askedName && metaData.fields.some((field) => field.name === "name" && field.type === "string" && isWritableField(field, accepted)) ? { name: askedName } : {}),
+                    }))
                     if (cancelled) return
                     if (Object.keys(initial).length > 0) finishRead(initial, ticket)
                 }
@@ -638,7 +655,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
         load()
         return () => { cancelled = true }
-    }, [entityName, metadataRevision, id, isNew, isDocument, copyFromId, ownerFromURL, basisType, basisId, hasBasis, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
+    }, [entityName, metadataRevision, id, isNew, isDocument, copyFromId, ownerFromURL, askedName, basisType, basisId, hasBasis, basePath, hasCachedContent, hasCachedFormData, setMeta, startRead, finishRead])
 
     // Update tab title when entity data loads (e.g. "CP-001 (Крипто-платежи)")
     // entityName may be PascalCase (from registry) or snake_case (from metadata key) —
@@ -745,6 +762,33 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             if (field.calc && computed[field.name] !== next.draft[field.name]) editDraft(field.name, computed[field.name])
         }
     }, [editDraft, meta, isDocument, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale, followAccountCurrency])
+
+    // «Создать» in a picker of this form, and the record coming back to its field.
+    const createReference = useCallback((target: ReferenceTarget, endpoint: string, name: string) => {
+        const url = requestReference(tabId, { target, endpoint, name })
+        if (url) router.push(url)
+    }, [tabId, router])
+    const references = useTabStateStore((store) => store.get(tabId, REFERENCE_REQUESTS))
+    const [createdToken, created] = Object.entries(references ?? {}).find(([, request]) => request.created) ?? []
+    useEffect(() => {
+        if (!createdToken || !created?.created || loading || saving || !meta) return
+        const { target, endpoint, created: record } = created
+        if (target.part && !formReadOnly) {
+            // The table part takes it itself; it is mounted only on its own tab.
+            setActivePart(target.part.name)
+            return
+        }
+        if (target.field === currencyField?.name && currencyLocked) return
+        if (!takeReference(tabId, createdToken) || formReadOnly) return
+        rememberReference(endpoint, record)
+        handleFieldChange(target.field, record.id)
+        requestAnimationFrame(() => document.getElementById(target.field)?.focus())
+    }, [createdToken, created, loading, saving, meta, formReadOnly, currencyField, currencyLocked, tabId, handleFieldChange])
+    const takeCreated = useCallback((token: string) => {
+        const request = takeReference(tabId, token)
+        if (request?.created) rememberReference(request.endpoint, request.created)
+        return !!request
+    }, [tabId])
 
     useEffect(() => {
         if (accountCurrency === null || currencyLocked || !currencyField) return
@@ -861,12 +905,15 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             toast.success(repost ? "Записано и перепроведено" : andPost ? "Проведено" : "Записано")
             const savedId = typeof response.id === "string" ? response.id : id
             if (andClose && !next.dirty && savedId) {
-                closeCurrentTabOrGoToList(savedId)
+                const returnTo = deliverReference(referenceToken, { id: savedId, name: String(response.name ?? response.code ?? savedId) })
+                if (returnTo) closeAndReturn(tabId, returnTo)
+                else closeCurrentTabOrGoToList(savedId)
             } else if (isNew && typeof response.id === "string") {
                 const editPath = buildEntityUrlByRoute(routePrefix, entityType, response.id)
                 const tabs = useTabStateStore.getState()
                 tabs.set(editPath, AUTO_FORM_STATE_KEY, next)
                 tabs.set(editPath, tabStateKeys["autoFormMeta"], meta)
+                moveReferenceState(tabId, editPath, referenceToken)
                 if (isDocument) tabs.set(editPath, pendingMoneyScale, tabs.get(tabId, pendingMoneyScale) ?? null)
                 useTabsStore.getState().openTab({ id: editPath, url: editPath, title: String(response.name ?? response.number ?? entityLabel), isDirty: next.dirty })
                 useTabsStore.getState().setTabDirty(tabId, false)
@@ -1164,6 +1211,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                             : isDocument && field.name === "number" ? codePlaceholder({ source: "series" }) : undefined,
                         parentPicker,
                         errorId,
+                        (name, endpoint, typed) => createReference({ field: name }, endpoint, typed),
                     )}
                 </div>
                 {fieldError && <FieldError id={errorId} className="mt-1 text-xs">{fieldError}</FieldError>}
@@ -1226,6 +1274,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 focusRequest={lineFocus?.part === tp.name ? lineFocus : null}
                 currencyId={currencyField ? String(formData[currencyField.name] ?? "") : ""}
                 currency={currency}
+                onCreateReference={(line, column, endpoint, name) => createReference({ field: column, part: { name: tp.name, line } }, endpoint, name)}
+                createdReference={createdToken && created?.created && created.target.part?.name === tp.name
+                    ? { token: createdToken, line: created.target.part.line, column: created.target.field, ...created.created } : null}
+                onTakeCreated={takeCreated}
             />
         </React.Fragment>
     )
@@ -1275,7 +1327,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
         : supportsSaveCurrent
             ? {
-                label: saving ? "Сохранение…" : "Записать и закрыть",
+                label: saving ? "Сохранение…" : returnsRecord ? "Записать и выбрать" : "Записать и закрыть",
                 onClick: () => handleSave(true),
                 disabled: saving || !canSaveCurrent,
             }

@@ -3,7 +3,6 @@
 import { Button } from "@/components/ui/button"
 import {
   Command,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -33,6 +32,7 @@ import type { AdvancedFilterItem, CursorListResponse } from "@/types/common"
 import { ChevronsUpDown, ExternalLink, Loader2, X } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ReferenceCreateItem } from "./reference-create"
 import { ReferencePickerDialog } from "./reference-picker-dialog"
 
 export type { ReferenceOption }
@@ -82,6 +82,12 @@ interface ReferenceFieldProps {
   autoAdvance?: boolean
   /** Called when the field loses focus (popover closes without selection). Used for M15 on-blur validation. */
   onBlur?: () => void
+  /**
+   * Offers «Создать» in the picker, with the text typed in its search. The form
+   * opens the new record and puts it into this field (lib/reference-create);
+   * without it the picker only selects.
+   */
+  onCreate?: (name: string) => void
 }
 
 // ── Module-level cache: endpoint:id → name ─────────────────────────────
@@ -92,6 +98,12 @@ onScopeReset(() => _refNameCache.clear())
 
 function cacheKey(endpoint: string, id: string): string {
   return `${endpoint}:${id}`
+}
+
+/** A record known to the form before its field shows it: the field needs no request for its name. */
+export function rememberReference(endpoint: string, option: ReferenceOption): void {
+  _refNameCache.set(cacheKey(endpoint, option.id), getOptionDisplay(option))
+  pushRecentSelection(endpoint, option)
 }
 
 /**
@@ -129,6 +141,7 @@ export function ReferenceField({
   error,
   autoAdvance = false,
   onBlur,
+  onCreate,
 }: ReferenceFieldProps) {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -340,6 +353,12 @@ export function ReferenceField({
     }
   }
 
+  const handleCreate = onCreate && ((name: string) => {
+    setOpen(false)
+    setPickerOpen(false)
+    onCreate(name)
+  })
+
   const handleClear = (e: React.MouseEvent) => {
     e.stopPropagation()
     setInternalName("")
@@ -509,9 +528,10 @@ export function ReferenceField({
                 )
               })()
             ) : options.length === 0 ? (
-              <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
+              /* Not CommandEmpty: «Создать» below counts as an item of the list. */
+              <div className="py-4 text-center text-xs text-muted-foreground">
                 Ничего не найдено
-              </CommandEmpty>
+              </div>
             ) : (
               <CommandGroup>
                 {options.map((opt) => (
@@ -532,6 +552,12 @@ export function ReferenceField({
                   </CommandItem>
                 ))}
               </CommandGroup>
+            )}
+            {handleCreate && (
+              <div className="border-t p-1 empty:hidden">
+                <ReferenceCreateItem endpoint={apiEndpoint} search={search} onCreate={handleCreate}
+                  ready={!loading && suggestions?.key === suggestionKey} />
+              </div>
             )}
             {/* "Show All" link — opens full picker dialog */}
             <div className="border-t px-2 py-1.5">
@@ -564,6 +590,7 @@ export function ReferenceField({
         handleSelect({ id, name })
         setPickerOpen(false)
       }}
+      onCreate={handleCreate}
     />
     </>
   )

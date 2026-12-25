@@ -37,6 +37,7 @@ import { collectPickerFields } from "@/lib/list-projection"
 import { useLatestRequest } from "@/hooks/useLatestRequest"
 import { useListCount } from "@/hooks/useListCount"
 import { ListCount } from "./list-count"
+import { ReferenceCreateButton } from "./reference-create"
 import { apiFetch } from "@/lib/api"
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { resolveEntityFromEndpoint, withReferenceListParams } from "@/lib/reference-utils"
@@ -60,6 +61,8 @@ interface ReferencePickerDialogProps {
     filter?: AdvancedFilterItem[]
     /** Single-select callback: returns selected id + display name */
     onSelect: (id: string, name: string) => void
+    /** Offers «Создать» with the text of the search; without it the dialog only selects. */
+    onCreate?: (name: string) => void
 }
 
 
@@ -118,6 +121,7 @@ export function ReferencePickerDialog({
     apiEndpoint,
     filter,
     onSelect,
+    onCreate,
 }: ReferencePickerDialogProps) {
     // ── Metadata resolution ─────────────────────────────────────────────
     const resolved = useMemo(() => resolveEntityFromEndpoint(apiEndpoint), [apiEndpoint])
@@ -576,6 +580,7 @@ export function ReferencePickerDialog({
                         <ListCount loaded={items.length} complete={!hasMore && !loading} counter={counter} />
                     </div>
                     <div className="flex gap-2">
+                        {onCreate && <ReferenceCreateButton endpoint={apiEndpoint} search={search} onCreate={onCreate} />}
                         <Button
                             variant="outline"
                             size="sm"

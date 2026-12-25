@@ -116,6 +116,18 @@ export function useCloseTab() {
     [activateListAround, closeOne, router],
   )
 
+  /** Close a form and go to another open tab, whatever the tab history says. */
+  const closeAndReturn = useCallback(
+    (id: string, returnId: string) => {
+      const target = useTabsStore.getState().tabs.find((tab) => tab.id === returnId)
+      if (!target) return
+      useTabsStore.getState().setActiveTab(returnId)
+      closeOne(id)
+      router.push(target.url)
+    },
+    [closeOne, router],
+  )
+
   /** Close all tabs except keepId with smooth Apple animation. */
   const closeOthers = useCallback(
     (keepId: string) => {
@@ -180,5 +192,5 @@ export function useCloseTab() {
     return idsToClose
   }, [cleanupClosedTabs, router])
 
-  return { closeOne, showInList, closeAndShowInList, closeOthers, closeRight, closeAll }
+  return { closeOne, showInList, closeAndShowInList, closeAndReturn, closeOthers, closeRight, closeAll }
 }
