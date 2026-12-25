@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test"
+import type { Locator, Page, Route } from "@playwright/test"
 import type { EntityMetadata } from "../lib/schemas/metadata"
 import type { AuthUserResponse } from "../types/auth"
 import type { SystemSettings } from "../types/settings"
@@ -119,6 +119,27 @@ export const counterpartyMeta = {
 } satisfies EntityMetadata
 
 /** Picks an option of a labelled select. */
+/**
+ * One press with the click count the system gives it. The system counts by time and pointer position,
+ * so a quick second click comes as 2 even when the first one landed on something else or never reached the page.
+ * The pause before the second one is a person's: a shorter one is a bouncing button, see `bouncingPress`.
+ */
+export async function press(page: Page, target: Locator, clickCount: 1 | 2) {
+  await target.hover()
+  if (clickCount === 2) await page.waitForTimeout(50)
+  await page.mouse.down({ clickCount })
+  await page.mouse.up({ clickCount })
+}
+
+/** One press of a worn mouse button that reaches the page as two, a few milliseconds apart. */
+export async function bouncingPress(page: Page, target: Locator, clickCount: 1 | 3) {
+  await target.hover()
+  await Promise.all([clickCount, clickCount + 1].flatMap((count) => [
+    page.mouse.down({ clickCount: count }),
+    page.mouse.up({ clickCount: count }),
+  ]))
+}
+
 export async function choose(page: Page, label: string, option: string) {
   await page.getByLabel(label, { exact: true }).click()
   await page.getByRole("option", { name: option, exact: true }).click()

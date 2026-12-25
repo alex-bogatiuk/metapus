@@ -13,6 +13,7 @@
 import { useCallback } from "react"
 import { Monitor, Moon, Sun } from "lucide-react"
 import { Switch } from "@/components/ui/switch"
+import { formatCombo } from "@/lib/keyboard-utils"
 import { Separator } from "@/components/ui/separator"
 import {
   Select,
@@ -108,7 +109,7 @@ function SwitchField({
         )}
       </div>
       <div className="flex justify-end">
-        <Switch checked={checked} onCheckedChange={onCheckedChange} />
+        <Switch aria-label={label} checked={checked} onCheckedChange={onCheckedChange} />
       </div>
     </div>
   )
@@ -248,9 +249,16 @@ export function PreferencesContent() {
 
         <SwitchField
           label="Табличные части как в 1С"
-          description="Клик выбирает ячейку, двойной клик, Enter или F2 открывают её для правки. Enter в открытой ячейке переводит к следующей. Строки выделяются стрелками с Shift и Ctrl+A, Del удаляет, Ins добавляет, F9 копирует строку"
+          description={`Клик выбирает ячейку, двойной клик, Enter или F2 открывают её для правки. Enter в открытой ячейке переводит к следующей. Строки выделяются стрелками с Shift и ${formatCombo("mod+a")}, Del удаляет, Ins добавляет, F9 копирует строку`}
           checked={ui.tablePartCellMode ?? false}
           onCheckedChange={(v) => update("tablePartCellMode", v)}
+        />
+
+        <SwitchField
+          label="Защита от случайного двойного клика"
+          description="Два нажатия почти без паузы считаются одним: так срабатывает изношенная кнопка мыши. Выключите, если у вашей мыши есть отдельная кнопка двойного клика"
+          checked={ui.ignoreMouseBounce ?? true}
+          onCheckedChange={(v) => update("ignoreMouseBounce", v)}
         />
       </div>
 

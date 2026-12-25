@@ -151,6 +151,7 @@ const KEY_LABELS: Record<string, string> = {
   enter: "Enter",
   escape: "Esc",
   delete: "Del",
+  insert: "Ins",
   backspace: "⌫",
   " ": "Space",
   "/": "/",
@@ -202,6 +203,23 @@ export function formatCombo(combo: string): string {
   }
   // Windows style: Ctrl+Shift+S
   return [...modifiers, keyLabel].join("+")
+}
+
+const ARIA_KEYS: Record<string, string> = {
+  ctrl: "Control",
+  arrowup: "ArrowUp",
+  arrowdown: "ArrowDown",
+  arrowleft: "ArrowLeft",
+  arrowright: "ArrowRight",
+}
+
+/** The combo as `aria-keyshortcuts` wants it, for a control that takes "mod" as either key: "mod+z" → "Control+Z Meta+Z". */
+export function ariaKeyShortcuts(combo: string): string {
+  const parts = combo.toLowerCase().split("+").map((p) => p.trim())
+  const spell = (mod: string) => parts
+    .map((part) => part === "mod" ? mod : ARIA_KEYS[part] ?? part.charAt(0).toUpperCase() + part.slice(1))
+    .join("+")
+  return parts.includes("mod") ? `${spell("Control")} ${spell("Meta")}` : spell("Control")
 }
 
 // ── IME ─────────────────────────────────────────────────────────────────

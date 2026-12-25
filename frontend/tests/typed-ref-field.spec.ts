@@ -130,7 +130,7 @@ test("document pair in list, draft, line request, read mode and movements", asyn
     await expect(page.getByText(/Не распознано:.*Ошибка-вставки/).first()).toBeVisible()
     await expect(cell).toContainText(names.Model)
     const edit = async () => {
-        if (!await cell.getByRole("combobox").count()) await cell.dblclick()
+        if (!await cell.getByRole("combobox").count()) await cell.dblclick({ delay: 50 })
         await expect(cell.getByRole("combobox").first()).toBeVisible()
     }
     await edit()

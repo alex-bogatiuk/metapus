@@ -40,6 +40,7 @@ import { ListCount } from "./list-count"
 import { ReferenceCreateButton } from "./reference-create"
 import { apiFetch } from "@/lib/api"
 import { useCompactMode } from "@/hooks/useCompactMode"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 import { resolveEntityFromEndpoint, withReferenceListParams } from "@/lib/reference-utils"
 import {
     buildColumnsFromFields,
@@ -229,6 +230,7 @@ export function ReferencePickerDialog({
 
     // ── Selection ───────────────────────────────────────────────────────
     const [focusedId, setFocusedId] = useState<string | null>(null)
+    const isDoubleClick = useSameTargetDoubleClick()
 
     // ── Scroll container ref for ScrollSentinel ─────────────────────────
     const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -538,7 +540,7 @@ export function ReferencePickerDialog({
                                                         : "hover:bg-primary/5",
                                                 )}
                                                 onClick={() => setFocusedId(item.id)}
-                                                onDoubleClick={() => handleSelectItem(item)}
+                                                onDoubleClick={(event) => { if (isDoubleClick(event)) handleSelectItem(item) }}
                                             >
                                                 {columns.map((col) => (
                                                     <td

@@ -5,6 +5,7 @@ import { useCompactMode } from "@/hooks/useCompactMode"
 import Link from "next/link"
 import { Plus, Search, MoreHorizontal, Copy, FileSpreadsheet, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { formatCombo } from "@/lib/keyboard-utils"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -171,7 +172,7 @@ export function DataToolbar({
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchInputRef}
-            placeholder="Поиск (Ctrl+F)"
+            placeholder={`Поиск (${formatCombo("mod+f")})`}
             className="h-8 pl-8 text-sm"
             value={searchValue ?? ""}
             onChange={(e) => onSearchChange?.(e.target.value)}

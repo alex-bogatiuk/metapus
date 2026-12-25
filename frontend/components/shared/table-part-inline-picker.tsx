@@ -15,6 +15,7 @@ import { toast } from "sonner"
 import { isImeComposing } from "@/lib/keyboard-utils"
 import { pickerItemName, useCatalogPickerData, type PickerItemRow } from "@/hooks/useCatalogPickerData"
 import { usePickColumns, type PickColumnsSource } from "@/hooks/usePickColumns"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
 
 export interface TablePartInlinePickerProps {
@@ -56,6 +57,7 @@ export function TablePartInlinePicker({
 }: TablePartInlinePickerProps) {
     const integer = target.quantity?.type === "integer"
     const hasQuantity = target.quantity !== null
+    const isDoubleClick = useSameTargetDoubleClick()
 
     const {
         catalogTitle,
@@ -237,7 +239,7 @@ export function TablePartInlinePicker({
                                     )}
                                     style={{ paddingLeft: 4 + depth * 12 }}
                                     onClick={() => chooseGroup(node.id)}
-                                    onDoubleClick={() => hasChildren && toggleGroup(node.id)}
+                                    onDoubleClick={(event) => { if (hasChildren && isDoubleClick(event)) toggleGroup(node.id) }}
                                 >
                                     <button
                                         type="button"
@@ -251,6 +253,8 @@ export function TablePartInlinePicker({
                                             event.stopPropagation()
                                             toggleGroup(node.id)
                                         }}
+                                        // Two quick clicks here have already folded and unfolded it.
+                                        onDoubleClick={(event) => event.stopPropagation()}
                                     >
                                         <ChevronRight className={cn("h-3 w-3 transition-transform duration-150", isOpen && "rotate-90")} />
                                     </button>

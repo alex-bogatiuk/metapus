@@ -58,7 +58,7 @@ test("a text selection keeps the native copy", async ({ page }) => {
 test("copying inside a search field is not taken over by the list", async ({ page }) => {
   await setup(page)
   await nameCell(page).click()
-  const search = page.getByPlaceholder("Поиск (Ctrl+F)")
+  const search = page.getByPlaceholder(/^Поиск \(/)
   await search.fill("query")
   await search.selectText()
   await page.keyboard.press("ControlOrMeta+c")

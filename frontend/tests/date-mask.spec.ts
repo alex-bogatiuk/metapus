@@ -78,7 +78,7 @@ test("the mask lies over the text of a table cell, and the date fits the column"
   await page.getByRole("button", { name: /Добавить строку/ }).first().click()
   await page.keyboard.press("Escape")
   const cell = page.locator('td[data-field="items.0.due"]')
-  await cell.dblclick()
+  await cell.dblclick({ delay: 50 })
   const due = cell.locator("input")
   await page.keyboard.type("1012")
   expect(await rest(due)).toEqual({ text: ".гггг", aligned: true })

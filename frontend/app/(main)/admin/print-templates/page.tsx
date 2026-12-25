@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Eye, Loader2, Printer, RotateCcw, Save } from "lucide-react"
 
 import { PermissionGate } from "@/components/auth/permission-gate"
+import { formatCombo } from "@/lib/keyboard-utils"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -159,7 +160,7 @@ function PrintTemplatesContent() {
                     className="min-h-72 font-mono text-xs leading-relaxed"
                   />
                   <FieldDescription>
-                    Шаблон пишет содержимое страницы. Ctrl+Enter — показать. Ссылки, скрипты, формы, фреймы и внешние ресурсы запрещены: изображения только встроенные (data:).
+                    Шаблон пишет содержимое страницы. {formatCombo("mod+enter")} — показать. Ссылки, скрипты, формы, фреймы и внешние ресурсы запрещены: изображения только встроенные (data:).
                   </FieldDescription>
                 </Field>
 

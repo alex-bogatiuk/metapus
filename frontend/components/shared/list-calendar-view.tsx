@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { AppliedListQuery } from "@/hooks/useEntityListPage"
 import { useListViewItems, type ListFetcher } from "@/hooks/useListViewItems"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 import { parseWireDate } from "@/lib/calendar-date"
 
 export interface ListCalendarConfig<T> {
@@ -109,6 +110,7 @@ export function ListCalendarView<T extends { id: string }>({
   onItemOpen,
   renderPrefix,
 }: ListCalendarViewProps<T>) {
+  const isDoubleClick = useSameTargetDoubleClick()
   const now = new Date()
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => ({
     year: now.getFullYear(),
@@ -270,7 +272,7 @@ export function ListCalendarView<T extends { id: string }>({
                       type="button"
                       title={subtitle ? `${title} — ${subtitle}` : title}
                       onClick={() => onItemClick(item)}
-                      onDoubleClick={() => onItemOpen(item)}
+                      onDoubleClick={(event) => { if (isDoubleClick(event)) onItemOpen(item) }}
                       className={cn(
                         "flex w-full items-center gap-1 truncate rounded px-1.5 py-0.5 text-left text-[11px] font-medium transition-opacity hover:opacity-85",
                         toneClass,

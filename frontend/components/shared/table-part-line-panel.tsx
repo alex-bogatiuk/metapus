@@ -3,6 +3,7 @@
 import React from "react"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { formatCombo } from "@/lib/keyboard-utils"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import type { MetadataField } from "@/lib/schemas/metadata"
 
@@ -44,7 +45,7 @@ export function TablePartLinePanel({ open, onOpenChange, title, columns, line, l
                     <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                             <SheetTitle className="truncate text-base">{title}: строка {line + 1}</SheetTitle>
-                            <SheetDescription className="text-xs">из {lineCount} · Alt+↑/↓ — соседние строки</SheetDescription>
+                            <SheetDescription className="text-xs">из {lineCount} · {formatCombo("alt+arrowup")}/↓ — соседние строки</SheetDescription>
                         </div>
                         <div className="flex shrink-0 gap-1">
                             <Button type="button" variant="outline" size="icon" className="h-7 w-7" aria-label="Предыдущая строка"

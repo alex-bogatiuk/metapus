@@ -24,6 +24,9 @@ type InterfacePrefs struct {
 	// Table parts work like 1C: a click selects a cell, a double click,
 	// Enter or F2 edits it, and the keyboard moves and selects lines.
 	TablePartCellMode *bool `json:"tablePartCellMode,omitempty"`
+	// Two presses with almost no pause between them count as one: a worn mouse
+	// button sends them so. On when absent; off for a mouse with a double-click button.
+	IgnoreMouseBounce *bool `json:"ignoreMouseBounce,omitempty"`
 	// Per-entity toggle: show deletion-marked items in list views. Key = entity type (e.g. "Counterparty").
 	ShowDeletedEntities map[string]bool `json:"showDeletedEntities,omitempty"`
 	// Per-section toggle: whether a collapsible UI section is expanded. Key = section id owned by the UI.

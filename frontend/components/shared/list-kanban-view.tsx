@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { AppliedListQuery } from "@/hooks/useEntityListPage"
 import { useListViewItems, type ListFetcher } from "@/hooks/useListViewItems"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 
 export interface ListKanbanStatusOption {
   value: string
@@ -73,6 +74,7 @@ function KanbanColumn<T extends { id: string }>({
   const column = useListViewItems(fetcher, query, extra, { pageSize: COLUMN_PAGE, fields: config.requiredFields })
   const count = column.totalCount ?? column.items.length
   const titleId = `kanban-${status.value}`
+  const isDoubleClick = useSameTargetDoubleClick()
   return (
     <section role="listitem" aria-labelledby={titleId} className="flex w-72 shrink-0 flex-col rounded-lg border bg-muted/30">
       <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
@@ -101,7 +103,7 @@ function KanbanColumn<T extends { id: string }>({
               key={item.id}
               type="button"
               onClick={() => onCardClick(item)}
-              onDoubleClick={() => onCardOpen(item)}
+              onDoubleClick={(event) => { if (isDoubleClick(event)) onCardOpen(item) }}
               onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onCardOpen(item) } }}
               className={cn(
                 "flex flex-col gap-1 rounded-md border bg-card px-2.5 py-2 text-left text-xs shadow-xs transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",

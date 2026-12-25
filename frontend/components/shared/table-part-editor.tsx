@@ -33,6 +33,7 @@ import { TablePartInlinePicker } from "@/components/shared/table-part-inline-pic
 import type { PickColumnsSource } from "@/hooks/usePickColumns"
 import { documentQuantities, pickTarget, setPickedQuantity, transferPicks, type CartLine } from "@/lib/pick-lines"
 import { useColumnResize } from "@/hooks/useColumnResize"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import { cn } from "@/lib/utils"
 import {
@@ -46,7 +47,7 @@ import { withFieldDefaults } from "@/lib/field-defaults"
 import { apiFetch } from "@/lib/api"
 import { withReferenceListParams } from "@/lib/reference-utils"
 import type { CursorListResponse } from "@/types/common"
-import { isImeComposing } from "@/lib/keyboard-utils"
+import { ariaKeyShortcuts, formatCombo, isImeComposing } from "@/lib/keyboard-utils"
 
 export interface TablePartEditorProps {
     part: { name: string; label?: string; columns: MetadataField[] }
@@ -199,7 +200,7 @@ function CommandButton({ label, shortcut, icon, caption, disabled, destructive, 
         <Tooltip>
             <TooltipTrigger asChild>
                 <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label={label}
-                    aria-keyshortcuts={shortcut}
+                    aria-keyshortcuts={shortcut && ariaKeyShortcuts(shortcut)}
                     className={cn("h-7 gap-1.5 px-2 text-xs font-normal", !caption && "w-7 px-0",
                         destructive && "hover:bg-destructive/10 hover:text-destructive")}
                     onMouseDown={(event) => event.preventDefault()} onClick={onClick}>
@@ -209,7 +210,7 @@ function CommandButton({ label, shortcut, icon, caption, disabled, destructive, 
             </TooltipTrigger>
             <TooltipContent side="bottom">
                 {label}
-                {shortcut ? <kbd className="ml-2 font-sans text-muted-foreground">{shortcut}</kbd> : null}
+                {shortcut ? <kbd className="ml-2 font-sans text-muted-foreground">{formatCombo(shortcut)}</kbd> : null}
             </TooltipContent>
         </Tooltip>
     )
@@ -322,6 +323,8 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  */
 export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
+    // The popover with the totals wraps its cell, so a click that closes it replaces the cell.
+    const isDoubleClick = useSameTargetDoubleClick("data-field")
     const compact = useCompactMode()
     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
     const rowHeight = compact ? "h-7" : "h-8"
@@ -1136,14 +1139,14 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                             <CopyPlus className="mr-2 h-3.5 w-3.5" />{hasMany ? "Скопировать строки" : "Скопировать строку"}{cellMode && <ContextMenuShortcut>F9</ContextMenuShortcut>}
                         </ContextMenuItem>
                         <ContextMenuItem disabled={disabled || !fillTarget} onSelect={fillLines}>
-                            <ArrowDownToLine className="mr-2 h-3.5 w-3.5" />Заполнить выделенные{cellMode && <ContextMenuShortcut>Ctrl+D</ContextMenuShortcut>}
+                            <ArrowDownToLine className="mr-2 h-3.5 w-3.5" />Заполнить выделенные{cellMode && <ContextMenuShortcut>{formatCombo("mod+d")}</ContextMenuShortcut>}
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem disabled={disabled || !movedLines(-1)} onSelect={() => moveLines(-1)}>
-                            <ArrowUp className="mr-2 h-3.5 w-3.5" />Переместить вверх{cellMode && <ContextMenuShortcut>Ctrl+Shift+↑</ContextMenuShortcut>}
+                            <ArrowUp className="mr-2 h-3.5 w-3.5" />Переместить вверх{cellMode && <ContextMenuShortcut>{formatCombo("mod+shift+arrowup")}</ContextMenuShortcut>}
                         </ContextMenuItem>
                         <ContextMenuItem disabled={disabled || !movedLines(1)} onSelect={() => moveLines(1)}>
-                            <ArrowDown className="mr-2 h-3.5 w-3.5" />Переместить вниз{cellMode && <ContextMenuShortcut>Ctrl+Shift+↓</ContextMenuShortcut>}
+                            <ArrowDown className="mr-2 h-3.5 w-3.5" />Переместить вниз{cellMode && <ContextMenuShortcut>{formatCombo("mod+shift+arrowdown")}</ContextMenuShortcut>}
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem disabled={disabled || !hasTarget} onSelect={deleteLines} className="text-destructive focus:text-destructive">
@@ -1153,10 +1156,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                     </>
                 )}
                 <ContextMenuItem disabled={panelLine === -1} onSelect={() => openLine()}>
-                    <PanelRight className="mr-2 h-3.5 w-3.5" />Открыть строку{cellMode && <ContextMenuShortcut>Shift+Enter</ContextMenuShortcut>}
+                    <PanelRight className="mr-2 h-3.5 w-3.5" />Открыть строку{cellMode && <ContextMenuShortcut>{formatCombo("shift+enter")}</ContextMenuShortcut>}
                 </ContextMenuItem>
                 <ContextMenuItem disabled={!hasTarget} onSelect={copyToClipboard}>
-                    <ClipboardCopy className="mr-2 h-3.5 w-3.5" />Копировать в буфер{cellMode && <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>}
+                    <ClipboardCopy className="mr-2 h-3.5 w-3.5" />Копировать в буфер{cellMode && <ContextMenuShortcut>{formatCombo("mod+c")}</ContextMenuShortcut>}
                 </ContextMenuItem>
             </ContextMenuContent>
         </ContextMenu>
@@ -1283,18 +1286,18 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                             )}
                             {!showInlinePicker ? (
                                 <>
-                            <CommandButton label="Добавить строку" shortcut={cellMode ? "Ins" : undefined} caption="Добавить"
+                            <CommandButton label="Добавить строку" shortcut={cellMode ? "insert" : undefined} caption="Добавить"
                                 icon={<Plus className="h-3.5 w-3.5" />} disabled={disabled} onClick={insertLine} />
                             {target && pickEndpoint && (
-                                <CommandButton label={`Подбор: ${target.item.label || target.item.name}`} shortcut={cellMode ? "F7" : undefined} caption="Подбор"
+                                <CommandButton label={`Подбор: ${target.item.label || target.item.name}`} shortcut={cellMode ? "f7" : undefined} caption="Подбор"
                                     icon={<PackagePlus className="h-3.5 w-3.5" />} disabled={!canPick} onClick={() => setPickOpen(true)} />
                             )}
-                            <CommandButton label={hasMany ? "Скопировать строки" : "Скопировать строку"} shortcut={cellMode ? "F9" : undefined}
+                            <CommandButton label={hasMany ? "Скопировать строки" : "Скопировать строку"} shortcut={cellMode ? "f9" : undefined}
                                 icon={<CopyPlus className="h-3.5 w-3.5" />} disabled={disabled || !hasTarget} onClick={duplicateLines} />
-                            <CommandButton label={hasMany ? "Удалить строки" : "Удалить строку"} shortcut={cellMode ? "Del" : undefined} destructive
+                            <CommandButton label={hasMany ? "Удалить строки" : "Удалить строку"} shortcut={cellMode ? "delete" : undefined} destructive
                                 icon={<Trash2 className="h-3.5 w-3.5" />} disabled={disabled || !hasTarget} onClick={deleteLines} />
                             <span className="mx-1 h-4 w-px bg-border" aria-hidden />
-                            <CommandButton label={history.length ? `Отменить: ${history[history.length - 1].label}` : "Отменить"} shortcut={cellMode ? "Ctrl+Z" : undefined}
+                            <CommandButton label={history.length ? `Отменить: ${history[history.length - 1].label}` : "Отменить"} shortcut={cellMode ? "mod+z" : undefined}
                                 icon={<Undo2 className="h-3.5 w-3.5" />} disabled={disabled || !history.length} onClick={undo} />
                             {/* Commands of a line used now and then; the shortcuts and the line's own menu have them too. */}
                             <DropdownMenu>
@@ -1307,17 +1310,17 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="start" className="min-w-60 whitespace-nowrap" onCloseAutoFocus={(event) => { if (cellMode) { event.preventDefault(); focusGrid() } }}>
                                     <DropdownMenuItem disabled={panelLine === -1} onSelect={() => openLine()}>
-                                        <PanelRight className="mr-2 h-3.5 w-3.5" />Открыть строку{cellMode && <DropdownMenuShortcut className="pl-6">Shift+Enter</DropdownMenuShortcut>}
+                                        <PanelRight className="mr-2 h-3.5 w-3.5" />Открыть строку{cellMode && <DropdownMenuShortcut className="pl-6">{formatCombo("shift+enter")}</DropdownMenuShortcut>}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem disabled={disabled || !fillTarget} onSelect={fillLines}>
-                                        <ArrowDownToLine className="mr-2 h-3.5 w-3.5" />Заполнить выделенные{cellMode && <DropdownMenuShortcut className="pl-6">Ctrl+D</DropdownMenuShortcut>}
+                                        <ArrowDownToLine className="mr-2 h-3.5 w-3.5" />Заполнить выделенные{cellMode && <DropdownMenuShortcut className="pl-6">{formatCombo("mod+d")}</DropdownMenuShortcut>}
                                     </DropdownMenuItem>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem disabled={disabled || !movedLines(-1)} onSelect={() => moveLines(-1)}>
-                                        <ArrowUp className="mr-2 h-3.5 w-3.5" />Переместить вверх{cellMode && <DropdownMenuShortcut className="pl-6">Ctrl+Shift+↑</DropdownMenuShortcut>}
+                                        <ArrowUp className="mr-2 h-3.5 w-3.5" />Переместить вверх{cellMode && <DropdownMenuShortcut className="pl-6">{formatCombo("mod+shift+arrowup")}</DropdownMenuShortcut>}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem disabled={disabled || !movedLines(1)} onSelect={() => moveLines(1)}>
-                                        <ArrowDown className="mr-2 h-3.5 w-3.5" />Переместить вниз{cellMode && <DropdownMenuShortcut className="pl-6">Ctrl+Shift+↓</DropdownMenuShortcut>}
+                                        <ArrowDown className="mr-2 h-3.5 w-3.5" />Переместить вниз{cellMode && <DropdownMenuShortcut className="pl-6">{formatCombo("mod+shift+arrowdown")}</DropdownMenuShortcut>}
                                     </DropdownMenuItem>
                                     <DropdownMenuSub>
                                         <DropdownMenuSubTrigger disabled={disabled || rows.length < 2} className="data-[disabled]:pointer-events-none data-[disabled]:opacity-50">
@@ -1382,7 +1385,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                             onMouseDown={(event) => event.preventDefault()} onClick={closeSearch}><X className="h-3.5 w-3.5" /></Button>
                                     </div>
                                 ) : (
-                                    <CommandButton label="Найти в строках" shortcut="Ctrl+F" icon={<Search className="h-3.5 w-3.5" />} disabled={!rows.length} onClick={openSearch} />
+                                    <CommandButton label="Найти в строках" shortcut="mod+f" icon={<Search className="h-3.5 w-3.5" />} disabled={!rows.length} onClick={openSearch} />
                                 )}
                                 {visibleKey && (
                                     <DropdownMenu>
@@ -1472,7 +1475,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                         <div aria-hidden title="Перетащите, чтобы изменить ширину; двойной клик — по содержимому"
                                             className="group/resize absolute right-0 top-0 z-10 h-full w-[5px] cursor-col-resize hover:bg-primary/30 active:bg-primary/50"
                                             onMouseDown={(event) => { event.preventDefault(); onResizeStart(index, event) }}
-                                            onDoubleClick={(event) => { event.preventDefault(); fitColumn(index) }}>
+                                            onDoubleClick={(event) => { event.preventDefault(); if (isDoubleClick(event)) fitColumn(index) }}>
                                             <div className="absolute right-0 top-1/4 h-1/2 w-px bg-border group-hover/resize:bg-primary/60" />
                                         </div>
                                     )}
@@ -1500,7 +1503,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                     isCurrent ? "font-medium text-foreground shadow-[inset_2px_0_0_hsl(var(--ring))]"
                                         : selectedSet.has(key) ? "text-muted-foreground shadow-[inset_2px_0_0_hsl(var(--ring)/0.45)]" : "text-muted-foreground")}
                                     onMouseDown={onCellMouseDown} onClick={(event) => onCellClick(key, null, event)}
-                                    onDoubleClick={() => openLine(key)}
+                                    onDoubleClick={(event) => { if (isDoubleClick(event)) openLine(key) }}
                                     onContextMenu={wrapRowInMenu ? undefined : () => onLineContextMenu(key)}
                                     title={isGhost ? "Новая строка: начните вводить в любую ячейку" : undefined}>
                                     {isGhost ? <Plus className="h-3.5 w-3.5 text-muted-foreground/70" aria-label="Новая строка" /> : lineNo}
@@ -1542,7 +1545,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                                         isCurrentCell && CURRENT_CELL, isErrorCell && ERROR_CELL)}
                                                     onMouseDown={onCellMouseDown}
                                                     onClick={(event) => onCellClick(key, column.name, event)}
-                                                    onDoubleClick={(event) => { if (!event.shiftKey && !event.metaKey && !event.ctrlKey) startEdit(key, column) }}>
+                                                    onDoubleClick={(event) => { if (!event.shiftKey && !event.metaKey && !event.ctrlKey && isDoubleClick(event)) startEdit(key, column) }}>
                                                     {column.type === "boolean"
                                                         ? <Checkbox checked={!!row[column.name]} tabIndex={-1} aria-hidden className="pointer-events-none" />
                                                         : missing

@@ -11,6 +11,7 @@ export const interfacePrefsSchema: z.ZodType<InterfacePrefs> = z.object({
   compactMode: z.boolean().optional(), sidebarCollapsed: z.boolean().optional(),
   sectionPanelPinned: z.boolean().optional(),
   tablePartCellMode: z.boolean().optional(),
+  ignoreMouseBounce: z.boolean().optional(),
   showDeletedEntities: z.record(z.string(), z.boolean()).optional(),
   expandedSections: z.record(z.string(), z.boolean()).optional(),
 })

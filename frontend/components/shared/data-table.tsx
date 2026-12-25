@@ -13,6 +13,7 @@ import { summarize, type SummaryOperand } from "@/lib/selection-summary"
 import { rowMoveTarget, rowRange } from "@/lib/row-selection"
 import { SelectionSummaryPopover } from "@/components/shared/selection-summary-popover"
 import { useCompactMode } from "@/hooks/useCompactMode"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 import { useRowMenu } from "@/hooks/useRowMenu"
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -91,7 +92,7 @@ export interface DataTableProps<T extends { id: string }> {
      * With the current row selected, a numeric current column shows totals.
      */
     onSelectRows?: (ids: string[], mode: "replace" | "toggle") => void
-    /** Called on double-click of a row. */
+    /** Called on double-click of a row: both clicks on this row, not on its checkbox. */
     onRowDoubleClick?: (item: T) => void
     /** ID of the current row. Independent of checkbox selection. */
     focusedId?: string | null
@@ -217,7 +218,7 @@ function alignClass(align?: "left" | "right" | "center"): string {
 /** Row interactions, stable across renders so unchanged rows skip re-rendering. */
 interface RowEvents<T> {
     click: (item: T) => void
-    doubleClick: (item: T) => void
+    doubleClick: (item: T, event: React.MouseEvent) => void
     toggle: (id: string, shiftKey: boolean) => void
     cellClick: (item: T, columnKey: string, event: React.MouseEvent) => void
     dismissSummary: () => void
@@ -275,7 +276,7 @@ function DataTableRowImpl<T extends { id: string }>({
                 rowClassName?.(item)
             )}
             onClick={() => events.click(item)}
-            onDoubleClick={() => events.doubleClick(item)}
+            onDoubleClick={(event) => events.doubleClick(item, event)}
         >
             {/* Checkbox cell — same fixed width as header, centered */}
             <td className="w-[40px] min-w-[40px] max-w-[40px] px-0 py-0">
@@ -701,6 +702,7 @@ export function DataTable<T extends { id: string }>({
     const [dismissedSummary, setDismissedSummary] = useState("")
     const shownSummary = summary && dismissedSummary !== summaryKey ? summary : null
 
+    const isDoubleClick = useSameTargetDoubleClick()
     // Rows receive one stable set of handlers that call the latest props, so
     // moving the current row re-renders only the two rows whose state changed.
     const latestRef = useRef({ onRowClick, onRowDoubleClick, onToggleItem, handleCellClick, summaryKey })
@@ -709,11 +711,11 @@ export function DataTable<T extends { id: string }>({
     })
     const rowEvents = useMemo<RowEvents<T>>(() => ({
         click: (item) => latestRef.current.onRowClick?.(item),
-        doubleClick: (item) => latestRef.current.onRowDoubleClick?.(item),
+        doubleClick: (item, event) => { if (isDoubleClick(event)) latestRef.current.onRowDoubleClick?.(item) },
         toggle: (id, shiftKey) => latestRef.current.onToggleItem(id, shiftKey),
         cellClick: (item, columnKey, event) => latestRef.current.handleCellClick(item, columnKey, event),
         dismissSummary: () => setDismissedSummary(latestRef.current.summaryKey),
-    }), [])
+    }), [isDoubleClick])
 
     const withRowMenu = useRowMenu({ data, dataIndexById, selectedSet, resolveSelectedRows, renderContextMenu })
 

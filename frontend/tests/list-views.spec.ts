@@ -1,8 +1,9 @@
 import { minorUnitsSchema } from "@/lib/money"
 import { expect, test, type Page } from "@playwright/test"
 import type { CustomerOrderListRow, CustomerOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
+import type { InterfacePrefs } from "@/types/user-prefs"
 import type { EntityMetadataResponse, MetadataDocumentCapabilities } from "@/types/generated/http-contracts"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { bouncingPress, commonAPIResponse, erpUser, ids, installSession, json, press } from "./helpers"
 
 // A list's kanban and calendar read their own part of the list from the
 // server, with the list's search and filters: a column counts every order in
@@ -248,7 +249,7 @@ test("a kanban column counts every order in its status and reads more on demand"
   // A card opens its order; nothing is written from the board.
   await column("Выполнен")
     .getByRole("button", { name: /ЗК-090/ })
-    .dblclick()
+    .dblclick({ delay: 50 })
   await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${order(90, "completed").id}$`), { timeout: 30_000 })
   expect(writes).toEqual([])
 })
@@ -293,6 +294,104 @@ test("a calendar month shows every document of its six weeks, or asks to narrow 
     page.getByText("За эти шесть недель больше 1000 документов. Уточните отбор, чтобы увидеть их по дням"),
   ).toBeVisible()
   await expect(page.getByRole("button", { name: /^ЗК-/ })).toHaveCount(0)
+})
+
+for (const view of ["table", "kanban", "calendar"] as const) {
+  test(`a ${view} opens an order only when both clicks land on it`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-12-15T12:00:00"))
+    const [neighbour, target] = [order(1, "open"), order(2, "open")]
+    const opened: string[] = []
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url())
+      if (pathname.startsWith("/documents/customer-orders/")) opened.push(pathname)
+    })
+    await open(page, `/documents/customer-orders${view === "table" ? "" : `?view=${view}`}`, (request) => {
+      const status = statusOf(request)
+      return { items: !status || status === "open" ? [neighbour, target] : [] }
+    })
+    const record = ({ id, number }: CustomerOrderResponse) =>
+      view === "table" ? page.locator(`tr[data-row-id="${id}"]`) : page.getByRole("button", { name: number })
+    const current = view === "table" ? /(^| )bg-accent( |$)/ : /(^| )ring-primary( |$)/
+
+    // The list moved under a still pointer, or the pointer crossed the border of two rows.
+    await press(page, record(neighbour), 1)
+    await expect(record(neighbour)).toHaveClass(current)
+    await press(page, record(target), 2)
+    await expect(record(target)).toHaveClass(current)
+
+    // The first click went to a control outside the records.
+    await press(page, page.getByPlaceholder(/Поиск/).first(), 1)
+    await press(page, record(neighbour), 2)
+    await expect(record(neighbour)).toHaveClass(current)
+
+    // The first click only activated the window, so the page has the second one alone.
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")))
+    await press(page, record(neighbour), 2)
+
+    if (view === "table") {
+      const checkbox = record(neighbour).getByRole("checkbox")
+      await press(page, checkbox, 1)
+      await expect(checkbox).toBeChecked()
+      await press(page, checkbox, 2)
+      await expect(checkbox).not.toBeChecked()
+    }
+
+    await record(target).dblclick({ delay: 50 })
+    await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${target.id}$`), { timeout: 30_000 })
+    expect([...new Set(opened)]).toEqual([`/documents/customer-orders/${target.id}`])
+  })
+}
+
+for (const view of ["table", "kanban", "calendar"] as const) {
+  test(`a ${view} tells a bouncing mouse button from a double click`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-12-15T12:00:00"))
+    const target = order(1, "open")
+    await open(page, `/documents/customer-orders${view === "table" ? "" : `?view=${view}`}`, (request) => {
+      const status = statusOf(request)
+      return { items: !status || status === "open" ? [target] : [] }
+    })
+    const record = view === "table"
+      ? page.locator(`tr[data-row-id="${target.id}"]`)
+      : page.getByRole("button", { name: target.number })
+
+    // One press that came as two only selects the record.
+    await bouncingPress(page, record, 1)
+    await expect(record).toHaveClass(view === "table" ? /(^| )bg-accent( |$)/ : /(^| )ring-primary( |$)/)
+    await page.waitForTimeout(600)
+    await expect(page).toHaveURL(/\/documents\/customer-orders(\?|$)/)
+
+    // Two presses of the same button open it, though the system counts four.
+    await bouncingPress(page, record, 1)
+    await page.waitForTimeout(100)
+    await bouncingPress(page, record, 3)
+    await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${target.id}$`), { timeout: 30_000 })
+  })
+}
+
+test("the profile turns the bounce guard off for a mouse with a double-click button", async ({ page }) => {
+  const target = order(1, "open")
+  await open(page, "/documents/customer-orders", () => ({ items: [target] }))
+  const saved: InterfacePrefs[] = []
+  await page.route("**/api/v1/me/preferences/interface", async (route) => {
+    saved.push(route.request().postDataJSON())
+    await route.fulfill({ status: 204 })
+  })
+  const record = page.locator(`tr[data-row-id="${target.id}"]`)
+  await expect(record).toBeVisible()
+
+  await page.getByText(admin.email).click()
+  await page.getByRole("menuitem", { name: "Настройки профиля" }).click()
+  const guard = page.getByRole("switch", { name: "Защита от случайного двойного клика" })
+  await expect(guard).toBeChecked()
+  await guard.click()
+  await expect(guard).not.toBeChecked()
+  await expect.poll(() => saved).toEqual([{ ignoreMouseBounce: false }])
+  await page.keyboard.press("Escape")
+  await expect(guard).toHaveCount(0)
+
+  await page.waitForTimeout(600)
+  await bouncingPress(page, record, 1)
+  await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${target.id}$`), { timeout: 30_000 })
 })
 
 test("profile 100 pages of orders", async ({ page }) => {
@@ -344,7 +443,7 @@ test("profile 100 pages of orders", async ({ page }) => {
   console.log({ responses: bodies.length, bodyBytes: bodies.reduce((sum, size) => sum + size, 0) })
   const record = order(10000, "open")
   await page.route(`**/api/v1/document/customer-order/${record.id}*`, (route) => json(route, record))
-  await page.locator(`tr[data-row-id="${record.id}"]`).dblclick()
+  await page.locator(`tr[data-row-id="${record.id}"]`).dblclick({ delay: 50 })
   await page.waitForURL(`**/${record.id}*`)
   const listTab = page.locator("[data-tab-id]").filter({ hasText: "Заказы покупателей" }).first()
   await listTab.click()
@@ -601,7 +700,7 @@ test("returning from an unchanged document restores the same tab without a new l
   const { requests } = await open(page, listPath, () => ({ items: [item] }))
   await page.route(`**/api/v1/document/customer-order/${item.id}*`, (route) => json(route, item))
   const row = page.locator("tr[data-row-id]").first()
-  await row.dblclick()
+  await row.dblclick({ delay: 50 })
   await page.waitForURL(`**/${item.id}*`)
   await page.locator("[data-tab-id]").filter({ hasText: "Заказы покупателей" }).first().click()
   await expect(row).toBeVisible()
@@ -617,7 +716,7 @@ test("ticked rows survive a visit to another tab and clear when the rows change"
   await tick(rows[1].id).click()
   await expect(page.getByText(/^Выбрано 2$/)).toBeVisible()
 
-  await page.locator(`tr[data-row-id="${rows[2].id}"]`).dblclick()
+  await page.locator(`tr[data-row-id="${rows[2].id}"]`).dblclick({ delay: 50 })
   await page.waitForURL(`**/${rows[2].id}*`)
   await page.locator("[data-tab-id]").filter({ hasText: "Заказы покупателей" }).first().click()
   await expect(page.getByText(/^Выбрано 2$/)).toBeVisible()
@@ -641,7 +740,7 @@ test("returning after unposting refreshes the loaded page once", async ({ page }
     item = { ...item, version: 2, posted: false }
     return json(route, item)
   })
-  await page.locator("tr[data-row-id]").first().dblclick()
+  await page.locator("tr[data-row-id]").first().dblclick({ delay: 50 })
   await page.getByRole("button", { name: "Отменить проведение", exact: true }).click({ timeout: 8000 })
   await expect(page.getByText("Проведение отменено", { exact: true })).toBeVisible()
   await page.locator("[data-tab-id]").filter({ hasText: "Заказы покупателей" }).first().click()
@@ -698,7 +797,7 @@ test("virtualized table bounds DOM rows and preserves keyboard navigation, Shift
   expect(await rows.count()).toBeLessThan(80)
 
   // Search input keeps keyboard control (Home inside input does not move table focus).
-  const search = page.getByPlaceholder("Поиск (Ctrl+F)")
+  const search = page.getByPlaceholder(/^Поиск \(/)
   await search.focus()
   await search.fill("abc")
   await page.keyboard.press("Home")
@@ -782,7 +881,7 @@ test("bounded 5-page tab window evicts front pages, re-reads backwards, and rest
   const row800 = order(800, "open")
   await page.route(`**/api/v1/document/customer-order/${row800.id}*`, (route) => json(route, row800))
   const reqCountBeforeLeave = requests.length
-  await page.locator(`tr[data-row-id="${row800.id}"]`).dblclick()
+  await page.locator(`tr[data-row-id="${row800.id}"]`).dblclick({ delay: 50 })
   await page.waitForURL(`**/${row800.id}*`)
   await page.locator("[data-tab-id]").filter({ hasText: "Заказы покупателей" }).first().click()
   await expect(page.locator(`tr[data-row-id="${row800.id}"]`)).toBeVisible()

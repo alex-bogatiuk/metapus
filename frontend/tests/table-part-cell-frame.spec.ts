@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { ProcessingMetadataResponse } from "@/types/generated/http-contracts"
-import { commonAPIResponse, installSession, json } from "./helpers"
+import { commonAPIResponse, installSession, json, press } from "./helpers"
 
 // A cell being edited is the field, as in Excel: one square frame on the cell,
 // none on the editor inside it, whatever the column holds.
@@ -61,7 +61,7 @@ for (const compact of [false, true]) {
     for (const column of columns) {
       const target = cell(page, column)
       const before = (await frame(target)).height
-      await target.dblclick()
+      await target.dblclick({ delay: 50 })
       await expect(target).toHaveAttribute("data-editing", "true")
       await expect.poll(() => frame(target), column).toEqual({ own: [], thick: true, radius: "0px", height: before })
       // A picker closes first, then the cell.
@@ -86,7 +86,7 @@ test("inputs in the cells: the focused one has the same single frame", async ({ 
 test("a number stays in place when its cell opens and a wrong entry turns the frame red", async ({ page }) => {
   await open(page, true)
   const target = cell(page, "quantity")
-  await target.dblclick()
+  await target.dblclick({ delay: 50 })
   await target.locator("input").fill("12")
   await page.keyboard.press("Enter")
   await target.click()
@@ -96,7 +96,7 @@ test("a number stays in place when its cell opens and a wrong entry turns the fr
     range.selectNodeContents(td)
     return range.getBoundingClientRect().right
   })
-  await target.dblclick()
+  await target.dblclick({ delay: 50 })
   const input = target.locator("input")
   expect(await input.evaluate((el) => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight) - parseFloat(getComputedStyle(el).borderRightWidth))).toBeCloseTo(right, 0)
 
@@ -107,6 +107,39 @@ test("a number stays in place when its cell opens and a wrong entry turns the fr
   await input.fill("12x")
   await expect(input).toHaveAttribute("aria-invalid", "true")
   await expect.poll(color).not.toBe(usual)
+})
+
+test("cell mode: a cell or a line opens only when both clicks land on it", async ({ page }) => {
+  await open(page, true)
+  await page.keyboard.press("Escape")
+  const target = cell(page, "quantity")
+  const number = page.locator("tr[data-row-key]").first().locator("td").first()
+  await press(page, cell(page, "article"), 1)
+  await press(page, target, 2)
+  await expect(target).toHaveAttribute("data-current-cell", "true")
+  await expect(page.locator('td[data-editing="true"]')).toHaveCount(0)
+  await press(page, target, 1)
+  await press(page, number, 2)
+  await expect(page.getByRole("button", { name: "Предыдущая строка" })).toHaveCount(0)
+  await target.dblclick({ delay: 50 })
+  await expect(target).toHaveAttribute("data-editing", "true")
+})
+
+test("cell mode: a double click opens the cell that showed the totals of the selected lines", async ({ page }) => {
+  await open(page, true)
+  await page.keyboard.press("Escape")
+  const quantity = (line: number) => page.locator(`td[data-field="items.${line}.quantity"]`)
+  for (const line of [0, 1]) {
+    await quantity(line).dblclick({ delay: 50 })
+    await quantity(line).locator("input").fill(String(line + 1))
+    await page.keyboard.press("Enter")
+    await expect(quantity(line)).toHaveText(String(line + 1))
+  }
+  await quantity(0).click()
+  await quantity(1).click({ modifiers: ["Shift"] })
+  await expect(page.getByText(/Сумма/).first()).toBeVisible()
+  await quantity(1).dblclick({ delay: 50 })
+  await expect(quantity(1)).toHaveAttribute("data-editing", "true")
 })
 
 test("cell mode: Enter goes on to the next cell, Escape stays", async ({ page }) => {
@@ -126,7 +159,7 @@ test("cell mode: Enter goes on to the next cell, Escape stays", async ({ page })
   await current(0, "day")
 
   // Escape stays where it is.
-  await at(0, "quantity").dblclick()
+  await at(0, "quantity").dblclick({ delay: 50 })
   await page.keyboard.press("Escape")
   await current(0, "quantity")
 })

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test"
 import { minorUnitsSchema } from "@/lib/money"
 import type { GoodsIssueResponse, UpdateGoodsIssueRequest } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse, MetadataDocumentCapabilities } from "@/types/generated/http-contracts"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, erpUser, ids, installSession, json, press } from "./helpers"
 
 // «Каталог» of a table part picks in the form itself: the number typed in
 // «В документе» is how much of the item the document holds, and its lines
@@ -166,6 +166,72 @@ test("the «Подбор» window still moves its cart into the document", async
   // The bolt the document has grows its own line.
   await expect(page.locator('td[data-field="goods.1.quantity"] input')).toHaveValue("2")
   await expect(lineCount(page)).toContainText(/(^|\D)3( строки)?$/)
+})
+
+test("the «Подбор» window adds an item by double click only when both clicks land on it", async ({ page }) => {
+  await open(page, [])
+  await page.getByRole("button", { name: "Подбор: Номенклатура" }).click()
+  const dialog = page.getByRole("dialog")
+  const row = (item: typeof oil) => dialog.getByRole("option", { name: item.name })
+  const picked = (item: typeof oil) => dialog.getByRole("textbox", { name: `Количество «${item.name}»` })
+
+  // The pointer crossed the border of two rows, or the list moved under it.
+  await press(page, row(bolt), 1)
+  await press(page, row(nut), 2)
+  await expect(row(nut)).toHaveAttribute("aria-selected", "true")
+  await expect(picked(nut)).toHaveCount(0)
+  // The first click only activated the window, so the page has the second one alone.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")))
+  await press(page, row(nut), 2)
+  await expect(picked(nut)).toHaveCount(0)
+
+  await row(nut).dblclick({ delay: 50 })
+  await expect(picked(nut)).toHaveValue("1")
+})
+
+test("two quick clicks on «+» in the «Подбор» window add two", async ({ page }) => {
+  await open(page, [])
+  await page.getByRole("button", { name: "Подбор: Номенклатура" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "Добавить «Болт»" }).dblclick({ delay: 50 })
+  await expect(dialog.getByRole("textbox", { name: "Количество «Болт»" })).toHaveValue("2")
+})
+
+for (const place of ["Каталог", "Подбор: Номенклатура"]) {
+  test(`a group in «${place}» folds only by its own double click`, async ({ page }) => {
+    await open(page, [], true)
+    const parent = { ...oil, id: ids.address, isFolder: true, name: "Детали" }
+    const child = { ...oil, id: ids.adjustment, isFolder: true, name: "Крепёж", parentId: parent.id }
+    await page.route("**/api/v1/catalog/items?*", (route) => {
+      const tree = new URL(route.request().url()).searchParams.get("limit") === "500"
+      return json(route, { items: tree ? [parent, child] : [bolt], hasMore: false, hasPrev: false, totalCount: null })
+    })
+    await page.getByRole("button", { name: place, exact: true }).click()
+    const group = page.getByRole("treeitem", { name: "Детали" })
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    await press(page, page.getByRole("treeitem", { name: "Все позиции" }), 1)
+    await press(page, group, 2)
+    await expect(group).toHaveAttribute("aria-selected", "true")
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    // The arrow folds by itself: two quick clicks leave the group as it was.
+    await group.getByRole("button").dblclick({ delay: 50 })
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    await group.dblclick({ delay: 50 })
+    await expect(group).toHaveAttribute("aria-expanded", "true")
+  })
+}
+
+test("a column takes the width of its content only when both clicks land on its edge", async ({ page }) => {
+  await open(page, [])
+  const head = page.locator('[data-table-part="goods"] thead th').nth(1)
+  const edge = head.locator(".cursor-col-resize")
+  const width = () => head.evaluate((th) => Math.round(th.getBoundingClientRect().width))
+  const before = await width()
+  await press(page, page.locator('[data-table-part="goods"] thead th').first(), 1)
+  await press(page, edge, 2)
+  expect(await width()).toBe(before)
+  await edge.dblclick({ delay: 50 })
+  await expect.poll(width).not.toBe(before)
 })
 
 // The lines are the document's main content: they take the height the

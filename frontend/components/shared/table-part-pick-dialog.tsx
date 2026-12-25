@@ -34,10 +34,11 @@ import { formatSummaryNumber } from "@/lib/selection-summary"
 import {
     addToCart, cartTotal, parseQuantity, setCartQuantity, type CartLine, type PickTarget,
 } from "@/lib/pick-lines"
-import { isImeComposing } from "@/lib/keyboard-utils"
+import { formatCombo, isImeComposing } from "@/lib/keyboard-utils"
 import { pickerItemName, useCatalogPickerData, type PickerItemRow } from "@/hooks/useCatalogPickerData"
 import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
 import { usePickColumns, type PickColumnsSource } from "@/hooks/usePickColumns"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 
 export interface TablePartPickDialogProps {
     open: boolean
@@ -108,6 +109,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
     // what the document holds and «+» stay in view then, over an opaque row.
     const pinned = picked.columns.length > 0
 
+    const isDoubleClick = useSameTargetDoubleClick()
     const treeRef = useRef<HTMLDivElement>(null)
 
     // The tree works from the keyboard like a Finder sidebar: ↑/↓ choose a
@@ -271,10 +273,12 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                                 selected ? "bg-accent font-medium shadow-[inset_2px_0_0_hsl(var(--ring))]" : "hover:bg-muted/60")}
                                             style={{ paddingLeft: 4 + depth * 14 }}
                                             onClick={() => chooseGroup(node.id)}
-                                            onDoubleClick={() => hasChildren && toggleGroup(node.id)}>
+                                            onDoubleClick={(event) => { if (hasChildren && isDoubleClick(event)) toggleGroup(node.id) }}>
                                             <button type="button" tabIndex={-1} aria-label={isOpen ? "Свернуть" : "Развернуть"}
                                                 className={cn("flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground", !hasChildren && "invisible")}
-                                                onClick={(event) => { event.stopPropagation(); toggleGroup(node.id) }}>
+                                                onClick={(event) => { event.stopPropagation(); toggleGroup(node.id) }}
+                                                // Two quick clicks here have already folded and unfolded it.
+                                                onDoubleClick={(event) => event.stopPropagation()}>
                                                 <ChevronRight className={cn("h-3 w-3 transition-transform duration-150 motion-reduce:transition-none", isOpen && "rotate-90")} />
                                             </button>
                                             {selected || isOpen
@@ -347,7 +351,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                                         : pinned ? "bg-popover hover:bg-muted" : "hover:bg-muted/50")}
                                                 onMouseDown={(event) => { event.preventDefault(); searchRef.current?.focus() }}
                                                 onClick={() => setHighlight(index)}
-                                                onDoubleClick={() => pick(item)}>
+                                                onDoubleClick={(event) => { if (isDoubleClick(event)) pick(item) }}>
                                                 {columns.map((column) => (
                                                     <React.Fragment key={column.key}>
                                                         <td title={column.key === "name" ? pickerItemName(item) : undefined}
@@ -370,7 +374,9 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                                 <td className={cn("px-1 py-1 text-right", pinned && "right-0 bg-inherit xl:sticky")}>
                                                     <Button type="button" size="icon" variant="ghost" tabIndex={-1} aria-label={`Добавить «${pickerItemName(item)}»`}
                                                         className="h-6 w-6 opacity-0 group-hover:opacity-100 group-aria-selected:opacity-100"
-                                                        onClick={(event) => { event.stopPropagation(); setHighlight(index); pick(item) }}>
+                                                        onClick={(event) => { event.stopPropagation(); setHighlight(index); pick(item) }}
+                                                        // Two quick clicks here have already added two.
+                                                        onDoubleClick={(event) => event.stopPropagation()}>
                                                         <Plus className="h-3.5 w-3.5" />
                                                     </Button>
                                                 </td>
@@ -470,7 +476,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                 <Button type="button" variant="ghost" size="sm" onClick={close}>Отмена</Button>
                                 <Button type="button" size="sm" disabled={!cart.length} onClick={transfer} className="gap-2">
                                     Перенести в документ
-                                    <span className="text-[10px] opacity-70">Ctrl+Enter</span>
+                                    <span className="text-[10px] opacity-70">{formatCombo("mod+enter")}</span>
                                 </Button>
                             </div>
                         </>

@@ -58,6 +58,7 @@ import {
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { DatePicker } from "@/components/ui/date-picker"
 import type { UseReportPageReturn } from "@/hooks/useReportPage"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 import type { DisplayRow, ReportColumnDef, ReportFilterDef, FieldTreeNode } from "@/types/report-meta"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
 import { ReportDrillDownSheet, type DrillDownTarget } from "@/components/shared/report-drilldown-sheet"
@@ -510,6 +511,7 @@ function ReportTable({
     }, [visibleRows, visibleColumns, minR, maxR, minC, maxC])
 
     const router = useRouter()
+    const isDoubleClick = useSameTargetDoubleClick()
 
     return (
         <div className="flex flex-col flex-1 overflow-hidden min-h-0 bg-workspace-surface">
@@ -552,6 +554,7 @@ function ReportTable({
                             minC={minC}
                             maxC={maxC}
                             onSelectionStart={onSelectionStart}
+                            isDoubleClick={isDoubleClick}
                             onSelectionMove={onSelectionMove}
                             drillDownColumns={drillDownColumns}
                             onDrillDown={onDrillDown}
@@ -644,6 +647,7 @@ function ReportRow({
     maxC,
     onSelectionStart,
     onSelectionMove,
+    isDoubleClick,
     router,
     drillDownColumns,
     onDrillDown,
@@ -659,6 +663,7 @@ function ReportRow({
     maxC: number
     onSelectionStart: (r: number, c: number) => void
     onSelectionMove: (r: number, c: number) => void
+    isDoubleClick: ReturnType<typeof useSameTargetDoubleClick>
     router: ReturnType<typeof useRouter>
     /** The columns whose sums open their movements. */
     drillDownColumns?: string[]
@@ -703,7 +708,8 @@ function ReportRow({
                                     onSelectionStart(rowIndex, colIndex)
                                 }}
                                 onMouseEnter={() => onSelectionMove(rowIndex, colIndex)}
-                                onDoubleClick={() => {
+                                onDoubleClick={(event) => {
+                                    if (!isDoubleClick(event)) return
                                     if (isRef && page) router.push(page)
                                     if (canDrillDown) onDrillDown(col, row.item)
                                 }}

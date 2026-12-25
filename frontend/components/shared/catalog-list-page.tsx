@@ -792,9 +792,9 @@ export function CatalogListPage<T extends { id: string }>({
     onWidthsChange: handleWidthsChange,
   })
 
-  // ── Ctrl+F → focus search input (M5) ──────────────────────────────
+  // ── Mod+F → focus search input (M5) ───────────────────────────────
   const searchInputRef = useRef<HTMLInputElement | null>(null)
-  useShortcut("list.search", "ctrl+f", "Поиск", "list", () => {
+  useShortcut("list.search", "mod+f", "Поиск", "list", () => {
     searchInputRef.current?.focus()
     searchInputRef.current?.select()
   })
@@ -807,8 +807,8 @@ export function CatalogListPage<T extends { id: string }>({
     fieldsMeta,
   })
 
-  // ── Ctrl+Shift+E → export to Excel ────────────────────────────────
-  useShortcut("list.export", "ctrl+shift+e", "Экспорт в Excel", "list", () => {
+  // ── Mod+Shift+E → export to Excel ─────────────────────────────────
+  useShortcut("list.export", "mod+shift+e", "Экспорт в Excel", "list", () => {
     if (config.basePath && canExportList && !exporting) handleExport()
   })
 

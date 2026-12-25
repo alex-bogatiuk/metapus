@@ -39,6 +39,22 @@ for (const { platform, helpKeys, paletteKeys, press } of [
   })
 }
 
+for (const { platform, hint, press } of [
+  { platform: "macOS", hint: "Поиск (⌘F)", press: "Meta+f" },
+  { platform: "Windows", hint: "Поиск (Ctrl+F)", press: "Control+f" },
+] as const) {
+  test(`a list's search names the ${platform} keys that open it`, async ({ page }) => {
+    await setup(page, platform)
+    await page.route("**/api/v1/system/automation-rules**", (route) => json(route, []))
+    await page.route("**/api/v1/auth/me/permissions", (route) => json(route, { items: ["system:admin"] }))
+    await page.goto("/admin/automation-rules")
+    const search = page.getByPlaceholder(hint, { exact: true })
+    await expect(search).toBeVisible()
+    await page.keyboard.press(press)
+    await expect(search).toBeFocused()
+  })
+}
+
 test("the command palette finds the shortcut list by the word help", async ({ page }) => {
   await setup(page, "macOS")
   await page.getByRole("button", { name: "Поиск и команды" }).click()

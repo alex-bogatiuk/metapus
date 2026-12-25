@@ -98,7 +98,7 @@ test("typed filter saves the pair and restores it after a type change", async ({
     })
     await page.goto("/catalogs/typed-pairs")
     await page.getByRole("button", { name: "Добавить фильтр" }).click()
-    await page.getByRole("dialog").getByText("Объект", { exact: true }).dblclick()
+    await page.getByRole("dialog").getByText("Объект", { exact: true }).dblclick({ delay: 50 })
     await page.getByRole("button", { name: "Завершить редактирование" }).click()
     const kind = page.getByRole("combobox", { name: "Вид объекта" })
     await kind.click()

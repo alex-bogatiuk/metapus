@@ -137,10 +137,10 @@ test("AutoForm reveals repeated saves in a cached list, preserving sort, search 
   const server = await setup(page)
   await page.goto(`${server.listPath}?sort=name&dir=desc&keep=1`)
   await targetRow(page)
-  await page.getByPlaceholder("Поиск (Ctrl+F)").fill("Запись")
+  await page.getByPlaceholder(/^Поиск \(/).fill("Запись")
   await expect.poll(() => server.lists.at(-1)?.searchParams.get("search")).toBe("Запись")
   for (const revision of [1, 2]) {
-    await (await targetRow(page)).dblclick()
+    await (await targetRow(page)).dblclick({ delay: 50 })
     await expect(autoField(page, "name")).toBeVisible()
     await page.locator('[data-tab-id="/"]').click()
     await expect(page).toHaveURL("/")
@@ -151,7 +151,7 @@ test("AutoForm reveals repeated saves in a cached list, preserving sort, search 
     await expectRevealed(page, server.listPath)
     await expect(page.locator(`[data-row-id="${targetId}"]`)).toContainText(`Запись обновлена ${revision}`)
     await expect(page).toHaveURL(`${server.listPath}?sort=name&dir=desc&keep=1`)
-    await expect(page.getByPlaceholder("Поиск (Ctrl+F)")).toHaveValue("Запись")
+    await expect(page.getByPlaceholder(/^Поиск \(/)).toHaveValue("Запись")
     const around = server.aroundRequests().at(-1)!
     expect(around.searchParams.get("orderBy")).toBe("-name")
     expect(around.searchParams.get("search")).toBe("Запись")
@@ -213,7 +213,7 @@ for (const create of [false, true]) {
 test("AutoForm back to list selects the open record, keeps the list's sort and leaves the form open", async ({ page }) => {
   const server = await setup(page)
   await page.goto(`${server.listPath}?sort=name&dir=desc`)
-  await (await targetRow(page)).dblclick()
+  await (await targetRow(page)).dblclick({ delay: 50 })
   await expect(autoField(page, "name")).toBeVisible()
   await page.getByRole("button", { name: "К списку", exact: true }).click()
   await expectRevealed(page, server.listPath)
@@ -226,7 +226,7 @@ test("AutoForm back to list selects the open record, keeps the list's sort and l
 test("a closed form keeps its values on screen until the list is ready and drops its draft after", async ({ page }) => {
   const server = await setup(page)
   await page.goto(server.listPath)
-  await (await targetRow(page)).dblclick()
+  await (await targetRow(page)).dblclick({ delay: 50 })
   await expect(autoField(page, "name")).toHaveValue("Запись исходная")
   await autoField(page, "name").fill("Брошенный черновик")
 
@@ -243,7 +243,7 @@ test("a closed form keeps its values on screen until the list is ready and drops
 
   release()
   await expect(page).toHaveURL(server.listPath)
-  await (await targetRow(page)).dblclick()
+  await (await targetRow(page)).dblclick({ delay: 50 })
   await expect(autoField(page, "name")).toHaveValue("Запись исходная")
   await expect(tab).not.toHaveAttribute("data-dirty", "true")
 })
@@ -252,7 +252,7 @@ test("a closed form opened again before the list is ready shows the saved record
   const server = await setup(page)
   const path = `${server.listPath}/${targetId}`
   await page.goto(server.listPath)
-  await (await targetRow(page)).dblclick()
+  await (await targetRow(page)).dblclick({ delay: 50 })
   await autoField(page, "name").fill("Брошенный черновик")
 
   await page.route(url => url.pathname === server.listPath && url.searchParams.has("_rsc"), () => {})
@@ -311,7 +311,7 @@ test("a transient around failure can be retried", async ({ page }) => {
 test("an around failure on a cached list explains the failure and allows refresh to retry", async ({ page }) => {
   const server = await setup(page, "currency", { failOnce: true })
   await page.goto(server.listPath)
-  await (await targetRow(page)).dblclick()
+  await (await targetRow(page)).dblclick({ delay: 50 })
   await autoField(page, "name").fill("Запись после ошибки")
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
   await expect(page.getByText("Не удалось показать запись. Обновите список.", { exact: true })).toBeVisible()
@@ -323,7 +323,7 @@ test("an around failure on a cached list explains the failure and allows refresh
 test("a late around response cannot overwrite a newer sort request", async ({ page }) => {
   const server = await setup(page)
   await page.goto(`${server.listPath}?sort=name&dir=desc`)
-  await (await targetRow(page)).dblclick()
+  await (await targetRow(page)).dblclick({ delay: 50 })
   await autoField(page, "name").fill("Запись актуальная")
   server.holdAround()
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
