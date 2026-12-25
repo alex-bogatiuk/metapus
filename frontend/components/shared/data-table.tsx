@@ -1,6 +1,7 @@
 "use client"
 
 import type { JsonObject } from "@/lib/json-value"
+import type { ColumnDisplayType } from "@/lib/metadata-columns"
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
@@ -12,11 +13,7 @@ import { summarize, type SummaryOperand } from "@/lib/selection-summary"
 import { rowMoveTarget, rowRange } from "@/lib/row-selection"
 import { SelectionSummaryPopover } from "@/components/shared/selection-summary-popover"
 import { useCompactMode } from "@/hooks/useCompactMode"
-import {
-    ContextMenu,
-    ContextMenuTrigger,
-    ContextMenuContent,
-} from "@/components/ui/context-menu"
+import { useRowMenu } from "@/hooks/useRowMenu"
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -43,6 +40,8 @@ export interface Column<T> {
     summary?: (item: T) => SummaryOperand | null
     /** Public list-row JSON keys required to render or summarize this column. */
     requiredFields?: readonly string[]
+    /** What the values are: a card on a phone has no column headers to tell it. */
+    kind?: ColumnDisplayType
 }
 
 export interface TableScrollAnchor {
@@ -716,44 +715,7 @@ export function DataTable<T extends { id: string }>({
         dismissSummary: () => setDismissedSummary(latestRef.current.summaryKey),
     }), [])
 
-    // One context menu serves the whole body: the row under the pointer when
-    // it opens becomes its subject (1C / Windows Explorer pattern: a row in
-    // the selection targets the whole selection, any other row only itself).
-    const [menuRowId, setMenuRowId] = useState<string | null>(null)
-    const [menuCell, setMenuCell] = useState<MenuCell | null>(null)
-    const menuRow = useMemo(() => {
-        if (menuRowId === null) return undefined
-        const idx = dataIndexById.get(menuRowId)
-        return idx !== undefined ? data[idx] : undefined
-    }, [menuRowId, dataIndexById, data])
-    const menuTargets = useMemo(() => {
-        if (!menuRow) return []
-        return selectedSet.has(menuRow.id) ? resolveSelectedRows() : [menuRow]
-    }, [menuRow, selectedSet, resolveSelectedRows])
-    const rowIdAt = (target: EventTarget) =>
-        target instanceof Element ? target.closest<HTMLElement>("tr[data-row-id]")?.dataset.rowId ?? null : null
-    const cellAt = (target: EventTarget): MenuCell | null => {
-        const cell = target instanceof Element ? target.closest<HTMLElement>("td[data-column-key]") : null
-        return cell ? { columnKey: cell.dataset.columnKey ?? "", text: cellCopyText(cell) } : null
-    }
-    const noteMenuRow = (event: React.MouseEvent) => {
-        const id = rowIdAt(event.target)
-        const index = id === null ? undefined : dataIndexById.get(id)
-        const cell = cellAt(event.target)
-        // Prevented, the event opens no menu: there is no row to act on, or nothing to do with it.
-        if (index === undefined || !renderContextMenu?.(data[index], [data[index]], cell)) {
-            event.preventDefault()
-            return
-        }
-        setMenuRowId(id)
-        setMenuCell(cell)
-    }
-    // A touch long-press opens the menu without a contextmenu event.
-    const noteTouchMenuRow = (event: React.PointerEvent) => {
-        if (event.pointerType === "mouse") return
-        setMenuRowId(rowIdAt(event.target))
-        setMenuCell(cellAt(event.target))
-    }
+    const withRowMenu = useRowMenu({ data, dataIndexById, selectedSet, resolveSelectedRows, renderContextMenu })
 
     // 1C-style copy: Cmd/Ctrl+C (or Edit → Copy) with no text selected puts
     // the current cell's value on the clipboard. A real text selection,
@@ -1090,18 +1052,7 @@ export function DataTable<T extends { id: string }>({
                     })}
                 </tr>
             </thead>
-            {renderContextMenu ? (
-                <ContextMenu onOpenChange={(open) => { if (!open) setMenuRowId(null) }}>
-                    <ContextMenuTrigger asChild onContextMenu={noteMenuRow} onPointerDown={noteTouchMenuRow}>
-                        <tbody className="bg-workspace-surface">{renderedBody}</tbody>
-                    </ContextMenuTrigger>
-                    <ContextMenuContent className="min-w-56 max-w-80">
-                        {menuRow && renderContextMenu(menuRow, menuTargets, menuCell)}
-                    </ContextMenuContent>
-                </ContextMenu>
-            ) : (
-                <tbody className="bg-workspace-surface">{renderedBody}</tbody>
-            )}
+            {withRowMenu(<tbody className="bg-workspace-surface">{renderedBody}</tbody>)}
         </table>
     )
 }

@@ -25,7 +25,7 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 // Enum columns use `enumEntity` for dynamic label resolution in AutoList.
 
 type ColumnOverlayConfig = Pick<EntityUIRegistration,
-    "listColumns" | "defaultVisibleKeys" | "defaultFilterKeys" | "formComponent" | "listComponent" | "detailContent" | "renderField">
+    "listColumns" | "defaultVisibleKeys" | "cardBadge" | "defaultFilterKeys" | "formComponent" | "listComponent" | "detailContent" | "renderField">
 
 /** EntityOverlay is a configuration's presentation for one metadata entity. */
 export type EntityOverlay = ColumnOverlayConfig
@@ -158,6 +158,7 @@ export function registerFromMetadata(): void {
             listComponent: overlay?.listComponent ?? (entity.name === "IntegrationAccount" || entity.name === "IntegrationPool" ? IntegrationList : undefined),
             listColumns: overlay?.listColumns,
             defaultVisibleKeys: overlay?.defaultVisibleKeys,
+            cardBadge: overlay?.cardBadge,
             defaultFilterKeys: overlay?.defaultFilterKeys,
             detailContent: overlay?.detailContent,
             renderField: overlay?.renderField,

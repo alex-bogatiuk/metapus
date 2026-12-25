@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Filter, FolderOpen, FileText, PanelRightClose, PanelRightOpen, X, RotateCcw, Search, Bookmark, Save, MoreHorizontal, Check, Pencil, Trash2, RefreshCw, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { Outlet } from "@/components/ui/outlet"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -106,6 +107,12 @@ interface FilterSidebarProps {
   columnFilterContext?: ColumnFilterCell | null
   /** Lets the list add a ready condition, as its cell's context menu does. */
   addFilterRef?: React.RefObject<((key: string, entry: FilterEntry) => void) | null>
+  /**
+   * On a phone, where the page has a place for the button that opens the
+   * filters: no strip is left beside the list. Null while the place is not
+   * shown; undefined keeps the strip.
+   */
+  phoneButtonSlot?: HTMLElement | null
 }
 
 const STORAGE_KEY = "metapus-filter-sidebar-collapsed"
@@ -145,6 +152,26 @@ function PanelBody({ phone, open, onClose, openerRef, children }: {
   )
 }
 
+/** The column of the panel. */
+function PanelFrame({ bare, collapsed, children }: {
+  /** Only the panel over the list, without a column beside it. */
+  bare: boolean
+  collapsed: boolean
+  children: React.ReactNode
+}) {
+  if (bare) return children
+  return (
+    <div
+      className={cn(
+        "flex flex-col shrink-0 border-l bg-card transition-all duration-300 ease-in-out overflow-hidden",
+        collapsed ? "w-9 max-w-9" : "w-72 max-w-72"
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
 export function FilterSidebar({
   showGroups = true,
   showDetails = true,
@@ -166,6 +193,7 @@ export function FilterSidebar({
   onSetDefaultView,
   columnFilterContext,
   addFilterRef,
+  phoneButtonSlot,
 }: FilterSidebarProps) {
   const user = useAuthStore(state => state.user)
   const canEditActiveView = canEditSavedView(savedViews.find(view => view.id === activeViewId), user)
@@ -482,15 +510,25 @@ export function FilterSidebar({
     )
   }
 
+  const inToolbar = isPhone && phoneButtonSlot !== undefined
+
   return (
-    <div
-      className={cn(
-        "flex flex-col shrink-0 border-l bg-card transition-all duration-300 ease-in-out overflow-hidden",
-        isCollapsed ? "w-9 max-w-9" : "w-72 max-w-72"
+    <PanelFrame bare={inToolbar} collapsed={isCollapsed}>
+      {inToolbar && (
+        <Outlet to={phoneButtonSlot}>
+          <Button variant="outline" size="sm" onClick={toggleCollapse}>
+            <Filter className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+            Фильтры
+            {activeCount > 0 && (
+              <span className="ml-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+                {activeCount}
+              </span>
+            )}
+          </Button>
+        </Outlet>
       )}
-    >
       {/* Top action button — visible only when collapsed */}
-      <div
+      {!inToolbar && <div
         className={cn(
           "flex items-center justify-center border-b shrink-0 bg-muted/20 transition-all duration-300 relative",
           !isCollapsed ? "h-0 opacity-0 pointer-events-none border-b-0" : "h-11 opacity-100"
@@ -517,7 +555,7 @@ export function FilterSidebar({
             <TooltipContent side="left">Развернуть панель</TooltipContent>
           </Tooltip>
         </TooltipProvider>
-      </div>
+      </div>}
 
       {/* Content — hidden when collapsed */}
       <PanelBody phone={isPhone} open={isPhone ? phoneOpen : !isCollapsed} onClose={() => setPhoneOpen(false)} openerRef={phoneOpenerRef}>
@@ -848,7 +886,7 @@ export function FilterSidebar({
       </PanelBody>
 
       {/* Toggle button — moved to bottom */}
-      <div
+      {!inToolbar && <div
         className={cn(
           "flex items-center border-t h-9 mt-auto",
           isCollapsed ? "justify-center" : "justify-end px-2"
@@ -876,7 +914,7 @@ export function FilterSidebar({
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>
-      </div>
+      </div>}
 
       {columnFilterEnabled && (
         <ColumnFilterDialog
@@ -892,6 +930,6 @@ export function FilterSidebar({
           }}
         />
       )}
-    </div>
+    </PanelFrame>
   )
 }

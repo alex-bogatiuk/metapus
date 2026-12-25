@@ -260,7 +260,8 @@ Enter, Tab, ↑/↓ применяют число и переходят к со�
 
 | Точка расширения фронтенда | Что даёт конфигурация | Пример |
 |---|---|---|
-| `registerEntityOverlays` (`lib/entity-registry-defaults`) | колонки, видимость, фильтры, форма и список для сущностей из metadata | `configuration/crypto/lib/entity-overlays.ts` |
+| `registerEntityOverlays` (`lib/entity-registry-defaults`) | колонки, видимость, фильтры, цветная метка карточки на телефоне (`cardBadge`), форма и список для сущностей из metadata | `configuration/crypto/lib/entity-overlays.ts` |
+| `registerPartnerTypes` (`lib/list-card`) | справочники с контрагентами: на телефоне строка списка документов — карточка, и первым в ней идёт контрагент | `configuration/crypto/lib/entity-overlays.ts` |
 | `registerWidget` (`lib/widget-registry`) | виджет дашборда со своей схемой настроек (`configSchema`) и редактором (`configEditor`) | `configuration/crypto/lib/widgets.tsx` |
 | `registerDefaultDashboard` (`lib/dashboard-layout`) | дашборд пользователя по умолчанию | там же |
 | `detailContent`, `renderField` в overlay сущности | панели под формой существующей записи и свои редакторы полей на generic-страницах `[routePrefix]/[id]` | `configuration/crypto/components/detail-panels.tsx` |

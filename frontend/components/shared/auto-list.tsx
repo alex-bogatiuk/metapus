@@ -35,6 +35,8 @@ import {
     type MetadataField,
 } from "@/lib/metadata-columns"
 import { normalizeListFields } from "@/lib/list-projection"
+import { isPartnerType, withCardKeys, type ListCardHints } from "@/lib/list-card"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { entityRegistry, type AutoListColumn } from "@/lib/entity-registry"
 import { registerFromMetadata } from "@/lib/entity-registry-defaults"
 import { useMetadataStore } from "@/stores/useMetadataStore"
@@ -114,6 +116,7 @@ function useResolvedColumns(
                     render: col.render,
                     summary: col.summary,
                     requiredFields: col.requiredFields,
+                    kind: col.type,
                 }
             }
 
@@ -127,6 +130,7 @@ function useResolvedColumns(
                     width: col.width ?? 120,
                     filterKey: col.filterKey,
                     requiredFields: col.requiredFields,
+                    kind: "string",
                     render: (item) => {
                         const raw = String(getFieldValue(item, col.key) ?? "")
                         const label = fmt ? fmt(col.key, raw) : raw
@@ -161,6 +165,7 @@ function useResolvedColumns(
                 filterKey: col.filterKey,
                 summary: col.summary,
                 requiredFields: col.requiredFields,
+                kind: col.type ?? "string",
                 render: (item) => {
                     const value = getFieldValue(item, col.key)
                     return React.createElement("span", {
@@ -249,13 +254,33 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
         return []
     }, [metaFields, disabledFields, metaFailed, regEntry, entityName, entityType, additionalColumns])
 
-    const defaultVisibleKeys = useMemo(
-        () => resolveDefaultVisibleKeys(regEntry?.defaultVisibleKeys, rawColumns, entityType),
-        [regEntry?.defaultVisibleKeys, rawColumns, entityType],
+    const statusKey = entityType === "document" ? metaStatuses?.field ?? "status" : undefined
+    // The columns with counterparties, in the entity's order: a document is told by its counterparty on a phone.
+    const partnerKeys = useMemo(
+        () => entityType === "document" ? (metaFields ?? []).filter((field) => isPartnerType(field.referenceType)).map(listKeyForField) : [],
+        [entityType, metaFields],
     )
+    const phone = useIsMobile()
+    const defaultVisibleKeys = useMemo(
+        () => {
+            const keys = resolveDefaultVisibleKeys(regEntry?.defaultVisibleKeys, rawColumns, entityType)
+            return phone && entityType === "document" ? withCardKeys(keys, rawColumns, partnerKeys, statusKey) : keys
+        },
+        [regEntry?.defaultVisibleKeys, rawColumns, entityType, phone, partnerKeys, statusKey],
+    )
+    const card = useMemo<ListCardHints<DynamicRow> | undefined>(() => {
+        if (entityType !== "document") return undefined
+        const labels = new Map(metaStatuses?.values.map(({ value, label }) => [value, label]))
+        return {
+            title: [...partnerKeys, "number"],
+            badge: regEntry?.cardBadge,
+            status: statusKey,
+            statusLabel: statusKey ? (item) => labels.get(String(getFieldValue(item, statusKey) ?? "")) ?? "" : undefined,
+        }
+    }, [entityType, partnerKeys, regEntry?.cardBadge, statusKey, metaStatuses])
 
     // Convert to DataTable Column[] with enum resolution
-    const columns = useResolvedColumns(rawColumns, entityType === "document" ? metaStatuses?.field ?? "status" : undefined)
+    const columns = useResolvedColumns(rawColumns, statusKey)
 
     // Build generic fetcher from entityType + routePrefix
     const prepareQuery = useCallback((params?: CursorListParams) => {
@@ -428,6 +453,7 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
                 editHref: (item) => buildEntityUrlByRoute(routePrefix, entityType, item.id),
                 columns,
                 allColumns: columns,
+                card,
                 defaultVisibleKeys,
                 defaultFilterKeys: regEntry?.defaultFilterKeys,
                 additionalFilterFields,

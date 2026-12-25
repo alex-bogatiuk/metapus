@@ -48,12 +48,15 @@ async function open(page: Page, documents = false) {
     return json(route, commonAPIResponse(pathname, user) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
   })
   await page.goto(documents ? "/documents/crypto-invoices" : "/catalogs/contracts")
-  await expect(page.locator("tr[data-row-id]").first()).toBeVisible()
+  await expect(rows(page).first()).toBeVisible()
   return filters
 }
 
+/** Rows of the table, or cards on a phone. */
+const rows = (page: Page) => page.locator("[data-row-id]")
 const panel = (page: Page) => page.getByRole("dialog", { name: "Фильтры", exact: true })
-const listWidth = async (page: Page) => (await page.locator("tr[data-row-id]").first().locator("xpath=ancestor::table/..").boundingBox())?.width ?? 0
+const listWidth = async (page: Page) => (await rows(page).first().locator("xpath=ancestor::*[@data-radix-scroll-area-viewport]").boundingBox())?.width ?? 0
+const filtersButton = (page: Page) => page.getByRole("button", { name: /^Фильтры/ })
 const stored = (page: Page) => page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY)
 
 test.describe("on a phone", () => {
@@ -64,9 +67,11 @@ test.describe("on a phone", () => {
     // The panel left open on a computer does not take the list's place here.
     await expect(panel(page)).toHaveCount(0)
     const width = await listWidth(page)
-    expect(width).toBeGreaterThan(300)
+    // Nor does a strip beside it: the button is over the list.
+    expect(width).toBe(375)
+    await expect(page.getByRole("button", { name: "Развернуть панель" })).toHaveCount(0)
 
-    await page.getByRole("button", { name: "Развернуть панель" }).click()
+    await filtersButton(page).click()
     await expect(panel(page)).toBeInViewport({ ratio: 1 })
     expect(await listWidth(page)).toBe(width)
 
@@ -80,8 +85,8 @@ test.describe("on a phone", () => {
 
     await expect(panel(page)).toHaveCount(0)
     await expect.poll(() => JSON.stringify(filters.at(-1))).toContain("постав")
-    // The strip beside the list tells that it is filtered.
-    await expect(page.getByRole("button", { name: "Развернуть панель" })).toHaveText("1")
+    // The button tells that the list is filtered.
+    await expect(filtersButton(page)).toHaveText("Фильтры1")
     expect(await stored(page)).toBe("false")
   })
 
@@ -90,20 +95,12 @@ test.describe("on a phone", () => {
       await open(page, documents)
       const toolbar = page.locator("[data-list-page] [data-material=workspace]").first()
       const more = toolbar.getByRole("button", { name: "Еще", exact: true })
-      const row = page.locator("tr[data-row-id]").first()
       for (const width of [360, 375, 430]) {
         await page.setViewportSize({ width, height: 760 })
-        for (const control of [toolbar.getByRole("button", { name: "Обновить", exact: true }), more, toolbar.getByPlaceholder(/^Поиск/)]) {
+        for (const control of [toolbar.getByRole("link", { name: "Создать", exact: true }), filtersButton(page), more, toolbar.getByPlaceholder(/^Поиск/)]) {
           await expect(control).toBeInViewport({ ratio: 1 })
         }
         expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}`).toBe(true)
-        // Ticking a row brings up its commands and leaves the rows where they are.
-        const top = (await row.boundingBox())?.y
-        await row.getByRole("checkbox").click()
-        await expect(page.getByRole("toolbar", { name: "Команды для выбранных строк" })).toBeInViewport({ ratio: 1 })
-        await expect(more).toBeInViewport({ ratio: 1 })
-        expect((await row.boundingBox())?.y, `${width}`).toBe(top)
-        await row.getByRole("checkbox").click()
       }
       await more.click()
       await expect(page.getByRole("menuitem", { name: "Настройка списка" })).toBeInViewport({ ratio: 1 })
@@ -112,7 +109,7 @@ test.describe("on a phone", () => {
 
   test("the period picker fits the screen", async ({ page }) => {
     await open(page, true)
-    await page.getByRole("button", { name: "Развернуть панель" }).click()
+    await filtersButton(page).click()
     await panel(page).getByRole("button", { name: "Выбрать период" }).click()
     const picker = page.getByRole("dialog").filter({ hasText: "Прошлый месяц" }).last()
     for (const name of ["Отменить", "Этот год", "Дек"]) await expect(picker.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 })
@@ -125,19 +122,16 @@ test.describe("on a phone", () => {
 
   test("Escape closes the filters, and they stay closed on the next visit", async ({ page }) => {
     await open(page)
-    const row = page.locator("tr[data-row-id]").first()
-    await row.getByText(contract.name).click()
-    const button = page.getByRole("button", { name: "Развернуть панель" })
+    const button = filtersButton(page)
     await button.click()
     await expect(panel(page)).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(panel(page)).toHaveCount(0)
-    // As after any window of the list, the keyboard is back on the current row.
-    await expect(row).toBeFocused()
+    await expect(button).toBeFocused()
     await button.click()
     await expect(panel(page)).toBeVisible()
     await page.reload()
-    await expect(page.locator("tr[data-row-id]").first()).toBeVisible()
+    await expect(rows(page).first()).toBeVisible()
     await expect(panel(page)).toHaveCount(0)
   })
 })

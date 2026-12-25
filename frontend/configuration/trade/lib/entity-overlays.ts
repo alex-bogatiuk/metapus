@@ -5,7 +5,7 @@ const overlays: Record<string, EntityOverlay> = {
   // Goods are told apart by the maker's article; most have no parent group to show.
   Item: { defaultVisibleKeys: ["code", "name", "article", "manufacturer", "unit"] },
   VatRate: { defaultVisibleKeys: ["code", "name", "percent", "exempt", "isMain"] },
-  CustomerOrder: { defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "state", "status"] },
+  CustomerOrder: { defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "state", "status"], cardBadge: "state" },
   GoodsIssue: { defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "warehouse"] },
   GoodsReceipt: { defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "warehouse"] },
 }

@@ -91,6 +91,8 @@ export interface EntityUIRegistration {
     listColumns?: AutoListColumn[]
     /** Default visible column keys (for Column Chooser). If undefined → code/name or number/date. */
     defaultVisibleKeys?: string[]
+    /** Column shown as the coloured label of a card on a phone, when it says more than the status. */
+    cardBadge?: string
     /** Default selected filter keys (for FilterSidebar). */
     defaultFilterKeys?: string[]
     /** Lazy-loaded custom form component. If undefined → use AutoForm */

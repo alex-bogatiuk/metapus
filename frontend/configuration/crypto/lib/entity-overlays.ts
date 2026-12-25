@@ -7,6 +7,7 @@ import { ReferenceName } from "@/components/shared/reference-name"
 import type { JsonObject } from "@/lib/json-value"
 import { entityRegistry } from "@/lib/entity-registry"
 import { registerEntityOverlays, type EntityOverlay } from "@/lib/entity-registry-defaults"
+import { registerPartnerTypes } from "@/lib/list-card"
 import { cellAmount, cellBoolBadge, cellCode, cellDate, cellHashTruncated, cellMono, cellMuted, cellName, cellRef, cellStatusBadge, cellTruncated } from "@/lib/entity-cells"
 import { formatRawMinor } from "@/lib/money"
 import { copyToClipboard } from "@/lib/format"
@@ -262,6 +263,7 @@ export function registerCryptoEntities(): void {
     if (registered) return
     registered = true
     registerEntityOverlays(overlays)
+    registerPartnerTypes(["merchant"])
     // A custody receipt is a system-owned fact without a metadata-driven list or
     // form; payments and the receipt journal link to its read-only card.
     entityRegistry.registerDocument({

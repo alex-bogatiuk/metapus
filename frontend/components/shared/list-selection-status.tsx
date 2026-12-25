@@ -12,6 +12,10 @@ interface ListSelectionStatusProps {
   excludedCount?: number
   /** Offered where the list's batch actions accept a filter. */
   onSelectAll?: () => void
+  /** What onSelectAll takes when that is not every row matching the filter. */
+  selectAllLabel?: string
+  /** The number of ticked rows is already said elsewhere on the page. */
+  hideCount?: boolean
   onClearAll?: () => void
 }
 
@@ -26,6 +30,8 @@ export function ListSelectionStatus({
   selectAllByFilter = false,
   excludedCount = 0,
   onSelectAll,
+  selectAllLabel,
+  hideCount = false,
   onClearAll,
 }: ListSelectionStatusProps) {
   if (selectAllByFilter) {
@@ -48,12 +54,14 @@ export function ListSelectionStatus({
   const canSelectAll = onSelectAll && totalCount !== 0 && (totalCount === null || selectedCount < totalCount)
   return (
     <div className="flex items-center gap-1.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground" role="status">
-      <span>
-        Выбрано <strong className="font-medium text-foreground">{format(selectedCount)}</strong>
-      </span>
+      {!hideCount && (
+        <span>
+          Выбрано <strong className="font-medium text-foreground">{format(selectedCount)}</strong>
+        </span>
+      )}
       {canSelectAll && (
         <Button type="button" variant="link" size="sm" className="h-6 px-1 text-xs" onClick={onSelectAll}>
-          Выбрать все {totalCount === null ? "по отбору" : format(totalCount)}
+          {selectAllLabel ?? `Выбрать все ${totalCount === null ? "по отбору" : format(totalCount)}`}
         </Button>
       )}
     </div>

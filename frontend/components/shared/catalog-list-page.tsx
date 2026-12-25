@@ -25,7 +25,11 @@ import { ListKanbanView, type ListKanbanConfig, type ListKanbanStatusOption } fr
 import { ListCalendarView, type ListCalendarConfig } from "@/components/shared/list-calendar-view"
 import { ColumnChooserPopover } from "@/components/shared/column-chooser-popover"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
-import { ListSelectionBar, type RowCommand } from "@/components/shared/list-selection-bar"
+import { ListPickingCommands, ListPickingHeading, ListSelectionBar, type RowCommand } from "@/components/shared/list-selection-bar"
+import { ListCards } from "@/components/shared/list-cards"
+import { ListSortSheet } from "@/components/shared/list-sort-sheet"
+import type { ListCardHints } from "@/lib/list-card"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { ListContent } from "@/components/shared/list-content"
 import { ListSelectionStatus } from "@/components/shared/list-selection-status"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -82,6 +86,8 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   editHref: (item: T) => string
   /** Column definitions for DataTable. */
   columns: Column<T>[]
+  /** Which columns name a row on a phone, where it is a card; see lib/list-card. */
+  card?: ListCardHints<T>
   /** API fetcher function (e.g. api.counterparties.list). */
   prepareQuery?: (params?: CursorListParams) => CursorListParams
   fetcher: (params?: CursorListParams) => Promise<CursorListResponse<T>>
@@ -721,6 +727,26 @@ export function CatalogListPage<T extends { id: string }>({
   }
   const barCommands = selectionCommands()
 
+  // ── Cards on a phone ──────────────────────────────────────────────
+  const phone = useIsMobile()
+  const openItem = (item: T) => router.push(config.editHref(item))
+  const canPick = phone && tableActive
+    && (canMarkItems || !!massEditKey || canDocSetDeletionMark || canDocPost || canDocUnpost)
+  // «Выбрать несколько» shows the ticks before anything is ticked; after that the ticks themselves keep them.
+  const [pickingStarted, setPickingStarted] = useState(false)
+  const ticked = selectAllByFilter || selectedIds.length > 0
+  if (pickingStarted && (ticked || !canPick)) setPickingStarted(false)
+  const picking = phone && tableActive && (ticked || pickingStarted)
+  const stopPicking = () => {
+    setPickingStarted(false)
+    clearSelection()
+  }
+  const selectShown = () => selectRows([...new Set([...selectedIds, ...items.map((item) => item.id)])], "replace")
+  const selectedCount = !selectAllByFilter ? selectedIds.length : totalCount === null ? null : Math.max(0, totalCount - excludedIds.length)
+  const [filterSlot, setFilterSlot] = useState<HTMLElement | null>(null)
+  const [sortOpen, setSortOpen] = useState(false)
+  const sortableColumns = effectiveColumns.filter((column) => column.sortable)
+
   const metaLabel = useMetadataStore((s) => s.getLabel(config.entityKey, "plural"))
   const title = metaLabel || config.title
 
@@ -789,6 +815,7 @@ export function CatalogListPage<T extends { id: string }>({
     viewportHandleRef,
     ready: !loading && tableActive,
   })
+  const boundaryLoadPaused = scrollRestoring || refreshing || !!error || !appliedQuery
 
   // ── Saved Views ───────────────────────────────────────────────────
   const getCurrentConfig = useCallback((): ListViewConfig => ({
@@ -866,29 +893,71 @@ export function CatalogListPage<T extends { id: string }>({
     return candidate.number ?? candidate.name ?? null
   }, [focusedItem])
 
+  const showDetails = (item: T) => {
+    onRowClick(item)
+    if (isSelectionPanelCollapsed) toggleSelectionPanel()
+  }
+  // A long press also starts ticking, and shows the details a tap no longer does.
+  const renderCardMenu = (item: T, targets: T[], cell: MenuCell | null) => {
+    const menu = renderContextMenu(item, targets, cell)
+    if (!canPick && !config.renderSelectionPanel) return menu
+    return (
+      <>
+        {canPick && (
+          <ContextMenuItem onClick={() => toggleItem(item.id, false)}>
+            <ListChecks className="mr-2 h-4 w-4" />
+            {selectedIds.includes(item.id) ? "Снять выбор" : "Выбрать"}
+          </ContextMenuItem>
+        )}
+        {config.renderSelectionPanel && (
+          <ContextMenuItem onClick={() => showDetails(item)}>
+            <PanelBottomOpen className="mr-2 h-4 w-4" />
+            Показать детали
+          </ContextMenuItem>
+        )}
+        {menu && <ContextMenuSeparator />}
+        {menu}
+      </>
+    )
+  }
+  const resetFilters = error && isPrefsLoaded && !appliedQuery
+    && <Button variant="outline" size="sm" onClick={() => handleFilterValuesChange({})}>Сбросить отбор</Button>
+  const views: { mode: ListViewMode; label: string; offered: boolean }[] = [
+    { mode: "table", label: "Показать списком", offered: true },
+    { mode: "kanban", label: "Показать канбаном", offered: hasKanban },
+    { mode: "calendar", label: "Показать календарём", offered: hasCalendar },
+  ]
+  const otherViews = views.filter(({ mode, offered }) => offered && mode !== viewMode)
+
   return (
     <div className="flex h-full flex-col" data-list-page>
       <DataToolbar
+        title={title}
         onCreateHref={createHref}
-        onCopyClick={effectiveCopyClick}
+        // On a phone a tap opens the row, so there is no current one to copy: the command is in its menu.
+        onCopyClick={phone ? undefined : effectiveCopyClick}
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
         searchInputRef={(el) => { searchInputRef.current = el }}
         selectionBar={barCommands.length > 0 ? (
           <ListSelectionBar
-            selectedCount={!selectAllByFilter ? selectedIds.length : totalCount === null ? null : Math.max(0, totalCount - excludedIds.length)}
+            selectedCount={selectedCount}
             selectAllByFilter={selectAllByFilter}
             commands={barCommands}
             onClear={clearSelection}
           />
         ) : undefined}
-        extraButtons={
+        picking={picking ? {
+          heading: <ListPickingHeading selectedCount={selectedCount} selectAllByFilter={selectAllByFilter} onClear={stopPicking} />,
+          commands: <ListPickingCommands selectedCount={selectedCount} commands={barCommands} />,
+        } : undefined}
+        filterSlotRef={phone ? setFilterSlot : undefined}
+        extraButtons={phone ? resetFilters : (
           <>
             <Button variant="outline" size="sm" onClick={refresh}>
-              <RefreshCw className="h-3.5 w-3.5 md:hidden" aria-hidden />
-              <span className="max-md:sr-only">Обновить</span>
+              Обновить
             </Button>
-            {error && isPrefsLoaded && !appliedQuery && <Button variant="outline" size="sm" onClick={() => handleFilterValuesChange({})}>Сбросить отбор</Button>}
+            {resetFilters}
             {hasAltViews && (
               <div className="inline-flex items-center rounded-md border bg-muted/40 p-0.5" role="group" aria-label="Режим отображения">
                 <Button
@@ -928,15 +997,22 @@ export function CatalogListPage<T extends { id: string }>({
               </div>
             )}
           </>
-        }
+        )}
         menuItems={[
+          ...(phone ? [
+            { label: "Обновить", onClick: refresh },
+            ...(tableActive && sortableColumns.length > 0 ? [{ label: "Сортировка", onClick: () => setSortOpen(true) }] : []),
+            ...(canPick && items.length > 0 ? [{ label: "Выбрать несколько", onClick: () => setPickingStarted(true) }] : []),
+            ...otherViews.map(({ mode, label }) => ({ label, onClick: () => setViewMode(mode) })),
+          ] : []),
           ...(config.withoutMetadata ? [] : [{
             label: "Помеченные на удаление",
             checked: showDeleted,
             onClick: toggleShowDeleted,
           }]),
           ...(canImport ? [{ label: "Загрузить из файла…", onClick: () => setImportOpen(true) }] : []),
-          ...(massEditKey ? [{
+          // On a phone rows are ticked first, and the command is over them.
+          ...(massEditKey && !phone ? [{
             label: selectedIds.length > 0 ? `Изменить реквизиты… (${selectedIds.length})` : "Изменить реквизиты…",
             onClick: massEditSelected,
           }] : []),
@@ -963,7 +1039,7 @@ export function CatalogListPage<T extends { id: string }>({
 
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-          <ScrollArea className="flex-1" viewportRef={scrollContainerRef}>
+          <ScrollArea className="flex-1" viewportRef={scrollContainerRef} fitWidth={phone && tableActive}>
             <ListContent
               initialLoading={loading}
               refreshing={refreshing}
@@ -999,13 +1075,44 @@ export function CatalogListPage<T extends { id: string }>({
               ) : (
                 <>
                   {loadingPrev && (
-                    <div className="sticky top-10 z-20 h-0 overflow-visible pointer-events-none flex justify-center">
+                    <div className="sticky top-10 max-md:top-0 z-20 h-0 overflow-visible pointer-events-none flex justify-center">
                       <span className="mt-1 rounded-full border bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm">
                         Загрузка предыдущих строк…
                       </span>
                     </div>
                   )}
-                  <DataTable
+                  {phone ? (
+                    <ListCards
+                      label={title}
+                      data={items}
+                      columns={shownColumns}
+                      hints={config.card}
+                      picking={picking}
+                      selectedIds={selectedIds}
+                      selectedRecords={selectedRecords}
+                      focusedId={focusedId}
+                      onOpen={(item) => {
+                        onRowClick(item)
+                        openItem(item)
+                      }}
+                      onToggle={(id) => toggleItem(id, false)}
+                      scrollContainerRef={scrollContainerRef}
+                      revealTarget={revealTarget}
+                      hasMore={hasMore}
+                      hasPrev={hasPrev}
+                      loadingMore={loadingMore}
+                      loadingPrev={loadingPrev}
+                      onLoadMore={loadMore}
+                      onLoadPrev={loadPrev}
+                      suppressBoundaryLoad={boundaryLoadPaused}
+                      resetScrollKey={String(windowRevision)}
+                      scrollTopKey={windowQuery}
+                      viewportHandleRef={viewportHandleRef}
+                      renderPrefix={config.renderPrefix}
+                      rowClassName={config.rowClassName}
+                      renderContextMenu={renderRowMenu || fieldsMeta.length > 0 || canPick ? renderCardMenu : undefined}
+                    />
+                  ) : <DataTable
                     data={items}
                     columns={shownColumns}
                     selectedIds={selectedIds}
@@ -1023,7 +1130,7 @@ export function CatalogListPage<T extends { id: string }>({
                     onRowClick={onRowClick}
                     onCellClick={focusCell}
                     onSelectRows={selectRows}
-                    onRowDoubleClick={(item) => router.push(config.editHref(item))}
+                    onRowDoubleClick={openItem}
                     scrollContainerRef={scrollContainerRef}
                     revealTarget={revealTarget}
                     hasMore={hasMore}
@@ -1032,7 +1139,7 @@ export function CatalogListPage<T extends { id: string }>({
                     loadingPrev={loadingPrev}
                     onLoadMore={loadMore}
                     onLoadPrev={loadPrev}
-                    suppressBoundaryLoad={scrollRestoring || refreshing || !!error || !appliedQuery}
+                    suppressBoundaryLoad={boundaryLoadPaused}
                     resetScrollKey={String(windowRevision)}
                     scrollTopKey={windowQuery}
                     viewportHandleRef={viewportHandleRef}
@@ -1042,7 +1149,7 @@ export function CatalogListPage<T extends { id: string }>({
                     renderPrefix={config.renderPrefix}
                     rowClassName={config.rowClassName}
                     renderContextMenu={renderRowMenu || fieldsMeta.length > 0 ? renderContextMenu : undefined}
-                  />
+                  />}
                   {loadingMore && (
                     <div className="flex items-center justify-center py-2 text-xs text-muted-foreground">
                       Загрузка следующих строк…
@@ -1056,13 +1163,17 @@ export function CatalogListPage<T extends { id: string }>({
           {/* Status line: the list's size and the selection, outside the rows so it never covers them. */}
           {tableActive && appliedQuery && !loading && !error && !(rowsComplete && items.length === 0) && (
             <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border px-3" data-list-status>
-              <ListCount loaded={items.length} complete={rowsComplete} counter={counter} />
+              {/* A phone has no room for the count beside the offer to tick them all. */}
+              {(rowsComplete || !picking) && <ListCount loaded={items.length} complete={rowsComplete} counter={counter} />}
               <ListSelectionStatus
                 selectedCount={selectedIds.length}
                 totalCount={totalCount}
                 selectAllByFilter={!!effectiveSelectAll && selectAllByFilter}
                 excludedCount={excludedIds.length}
-                onSelectAll={effectiveSelectAll?.activateSelectAll}
+                // Cards have no header with a tick for all of them.
+                onSelectAll={effectiveSelectAll?.activateSelectAll ?? (picking && !isAllSelected ? selectShown : undefined)}
+                selectAllLabel={effectiveSelectAll || rowsComplete ? undefined : `Выбрать показанные ${items.length.toLocaleString("ru-RU")}`}
+                hideCount={picking}
                 onClearAll={effectiveSelectAll?.clearSelection}
               />
             </div>
@@ -1141,9 +1252,21 @@ export function CatalogListPage<T extends { id: string }>({
             onSetDefaultView={listViewsHook.setDefault}
             columnFilterContext={columnFilterContext}
             addFilterRef={addFilterRef}
+            phoneButtonSlot={filterSlot}
           />
         )}
       </div>
+
+      {phone && (
+        <ListSortSheet
+          open={sortOpen}
+          onOpenChange={setSortOpen}
+          columns={sortableColumns}
+          sortColumn={sortColumn}
+          sortDirection={sortDirection}
+          onSort={handleSort}
+        />
+      )}
 
       {/* Column Chooser */}
       {hasColumnChooser && (

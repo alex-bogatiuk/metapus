@@ -34,6 +34,9 @@ const LABELS_FROM = [
 const widthOf = (labels: readonly string[]) =>
   labels.reduce((sum, label) => sum + 54 + label.length * 7.3, 215)
 
+const commandText = ({ label, count }: RowCommand, selectedCount: number | null) =>
+  count === null || count === selectedCount ? label : `${label} (${format(count)})`
+
 interface ListSelectionBarProps {
   /** Rows the commands work on, null when their number is not known. */
   selectedCount: number | null
@@ -49,10 +52,7 @@ interface ListSelectionBarProps {
  * labels do not fit, the first command keeps its label and the rest are icons.
  */
 export function ListSelectionBar({ selectedCount, selectAllByFilter, commands, onClear }: ListSelectionBarProps) {
-  const buttons = commands.map((command) => ({
-    ...command,
-    text: command.count === null || command.count === selectedCount ? command.label : `${command.label} (${format(command.count)})`,
-  }))
+  const buttons = commands.map((command) => ({ ...command, text: commandText(command, selectedCount) }))
   const needed = widthOf(buttons.map((button) => button.text))
   const labelled = (LABELS_FROM.find(([width]) => width >= needed) ?? LABELS_FROM[LABELS_FROM.length - 1])[1]
   return (
@@ -76,6 +76,34 @@ export function ListSelectionBar({ selectedCount, selectAllByFilter, commands, o
           </Tooltip>
         ))}
       </TooltipProvider>
+    </div>
+  )
+}
+
+/** On a phone, in place of the list's title while cards are being ticked. */
+export function ListPickingHeading({ selectedCount, selectAllByFilter, onClear }: Omit<ListSelectionBarProps, "commands">) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span role="status" className="font-semibold tabular-nums">
+        {selectAllByFilter ? "Выбраны все " : "Выбрано "}
+        {selectedCount === null ? "по отбору" : format(selectedCount)}
+      </span>
+      {/* The padding makes it easy to hit without making the line taller. */}
+      <button type="button" className="-mx-2 -my-3 rounded px-2 py-3 text-primary" onClick={onClear}>Отменить</button>
+    </div>
+  )
+}
+
+/** The commands of the ticked cards by name: a touch screen has no hints to explain an icon. What does not fit scrolls. */
+export function ListPickingCommands({ selectedCount, commands }: Pick<ListSelectionBarProps, "selectedCount" | "commands">) {
+  if (selectedCount === 0) return <p className="text-xs text-muted-foreground">Коснитесь записей, которые нужно выбрать</p>
+  return (
+    <div role="toolbar" aria-label="Команды для выбранных строк" className="-mx-4 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
+      {commands.map((command) => (
+        <Button key={command.key} type="button" variant="outline" size="sm" className="shrink-0" disabled={command.disabled} onClick={command.run}>
+          {commandText(command, selectedCount)}
+        </Button>
+      ))}
     </div>
   )
 }
