@@ -256,5 +256,6 @@ test("a wider screen keeps the table", async ({ page }) => {
   await page.goto(contractsUrl)
   await expect(page.locator("tr[data-row-id]")).toHaveCount(1, { timeout: 30_000 })
   await expect(cards(page)).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Обновить", exact: true })).toBeVisible()
+  // «Обновить» is in «Еще» here as on a phone.
+  await expect(page.getByRole("button", { name: "Обновить", exact: true })).toHaveCount(0)
 })

@@ -1000,9 +1000,6 @@ export function CatalogListPage<T extends { id: string }>({
         filterSlotRef={phone ? setFilterSlot : undefined}
         extraButtons={phone ? resetFilters : (
           <>
-            <Button variant="outline" size="sm" onClick={refresh}>
-              Обновить
-            </Button>
             {resetFilters}
             {hasAltViews && (
               <div className="inline-flex items-center rounded-md border bg-muted/40 p-0.5" role="group" aria-label="Режим отображения">
@@ -1048,8 +1045,8 @@ export function CatalogListPage<T extends { id: string }>({
           </>
         )}
         menuItems={[
+          { label: "Обновить", onClick: refresh },
           ...(phone ? [
-            { label: "Обновить", onClick: refresh },
             ...(tableActive && sortableColumns.length > 0 ? [{ label: "Сортировка", onClick: () => setSortOpen(true) }] : []),
             ...(canPick && items.length > 0 ? [{ label: "Выбрать несколько", onClick: () => setPickingStarted(true) }] : []),
             ...otherViews.map(({ mode, label }) => ({ label, onClick: () => setViewMode(mode) })),

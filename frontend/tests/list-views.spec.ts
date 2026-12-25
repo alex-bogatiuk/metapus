@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test"
 import type { CustomerOrderListRow, CustomerOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { InterfacePrefs } from "@/types/user-prefs"
 import type { EntityMetadataResponse, MetadataDocumentCapabilities } from "@/types/generated/http-contracts"
-import { bouncingPress, commonAPIResponse, erpUser, ids, installSession, json, press } from "./helpers"
+import { bouncingPress, commonAPIResponse, erpUser, ids, installSession, json, press, refreshList } from "./helpers"
 
 // A list's kanban and calendar read their own part of the list from the
 // server, with the list's search and filters: a column counts every order in
@@ -671,18 +671,18 @@ test("rows stay on screen while the list reloads and after a failed refresh", as
     held.pop()?.()
     await expect.poll(() => urls.length).toBe(before + 1)
   }
-  const refresh = page.getByRole("button", { name: "Обновить", exact: true })
+  const refresh = () => refreshList(page)
 
   // The same query keeps the place, another one starts from the top.
   await viewport.evaluate((element) => { element.scrollTop = 900 })
-  await reload(() => refresh.click())
+  await reload(refresh)
   await expect(page.locator("[aria-busy]").filter({ has: page.locator("table") })).toHaveCount(0)
   expect(await viewport.evaluate((element) => element.scrollTop)).toBe(900)
   await reload(() => page.getByRole("columnheader", { name: /Номер/ }).first().click())
   await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBe(0)
 
   mode = "fail"
-  await refresh.click()
+  await refresh()
   await expect(page.getByText("Не удалось обновить список. Показаны прежние строки.", { exact: true })).toBeVisible()
   await expect(drawn.first()).toBeVisible()
 
@@ -1319,7 +1319,7 @@ test("an empty list tells nothing found from nothing yet and drops the search", 
 
   any = false
   const before = requests.length
-  await page.getByRole("button", { name: "Обновить", exact: true }).click()
+  await refreshList(page)
   await expect.poll(() => requests.length).toBeGreaterThan(before)
   await expect(page.getByText(/^Здесь пока нет записей/)).toBeVisible()
   await expect(page.getByRole("button", { name: "Сбросить поиск и отбор" })).toHaveCount(0)

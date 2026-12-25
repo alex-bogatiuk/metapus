@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import type { JsonObject } from "../lib/json-value"
-import { choose, commonAPIResponse, ids, installSession, json } from "./helpers"
+import { choose, commonAPIResponse, ids, installSession, json, refreshList } from "./helpers"
 
 const targetId = ids.token
 const currencyMeta = {
@@ -160,7 +160,7 @@ test("AutoForm reveals repeated saves in a cached list, preserving sort, search 
     await expect(page.locator(`[data-tab-id="${server.listPath}/${targetId}"]`)).toHaveCount(0)
   }
   expect(server.aroundRequests()).toHaveLength(2)
-  await page.getByRole("button", { name: "Обновить", exact: true }).click()
+  await refreshList(page)
   await expect.poll(() => server.lists.at(-1)?.searchParams.has("around")).toBe(false)
   expect(server.aroundRequests()).toHaveLength(2)
 })
@@ -315,7 +315,7 @@ test("an around failure on a cached list explains the failure and allows refresh
   await autoField(page, "name").fill("Запись после ошибки")
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
   await expect(page.getByText("Не удалось показать запись. Обновите список.", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Обновить", exact: true }).click()
+  await refreshList(page)
   await expectRevealed(page, server.listPath)
   await expect(page.locator(`[data-row-id="${targetId}"]`)).toContainText("Запись после ошибки")
 })

@@ -169,3 +169,9 @@ export function unvaluedPortalBalance(assets: { tokenId: string; symbol: string 
     })),
   }
 }
+
+/** Reads a list anew by «Обновить» in its menu. */
+export async function refreshList(page: Page) {
+  await page.getByRole("button", { name: "Еще", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Обновить", exact: true }).click()
+}
