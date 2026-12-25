@@ -30,16 +30,19 @@ async function setup(page: Page) {
 const tab = (page: Page, id: string) => page.locator(`[data-tab-id="${id}"]`)
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText())
 
-test("a single click on the open tab copies nothing", async ({ page }) => {
+const copyLink = async (page: Page, id: string) => {
+  await tab(page, id).click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Копировать ссылку" }).click()
+}
+
+test("the tab's menu copies its full link, and clicks on the tab copy nothing", async ({ page, baseURL }) => {
   await setup(page)
   await tab(page, listPath).click()
+  await tab(page, listPath).dblclick({ delay: 50 })
   await expect(page.getByText("Ссылка скопирована в буфер обмена")).toHaveCount(0)
   expect(await clipboard(page)).toBe("before")
-})
 
-test("a double click on the open tab copies its full link", async ({ page, baseURL }) => {
-  await setup(page)
-  await tab(page, listPath).dblclick()
+  await copyLink(page, listPath)
   await expect.poll(() => clipboard(page)).toBe(`${baseURL}${listPath}`)
   await expect(page.getByText("Ссылка скопирована в буфер обмена")).toBeVisible()
 })
@@ -53,20 +56,7 @@ test("the link is still copied where the Clipboard API is denied", async ({ page
       value: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")),
     })
   })
-  await tab(page, listPath).dblclick()
+  await copyLink(page, listPath)
   await expect.poll(() => clipboard(page)).toBe(`${baseURL}${listPath}`)
   await expect(page.getByText("Ссылка скопирована в буфер обмена")).toBeVisible()
-  await expect(tab(page, listPath)).toBeFocused()
-})
-
-test("a double click on a background tab only opens it", async ({ page, baseURL }) => {
-  await setup(page)
-  await tab(page, "/").dblclick()
-  await expect(tab(page, "/")).toHaveAttribute("aria-current", "page")
-  await expect(page.getByText("Ссылка скопирована в буфер обмена")).toHaveCount(0)
-  expect(await clipboard(page)).toBe("before")
-
-  // Once it is open, the next double click copies its link.
-  await tab(page, "/").dblclick()
-  await expect.poll(() => clipboard(page)).toBe(`${baseURL}/`)
 })

@@ -7,7 +7,7 @@ import { useProcessingNavigation } from "@/hooks/useProcessings"
  * Command Palette (Ctrl+K) — global search and quick-action dialog.
  *
  * UX modeled after Linear/Raycast/VS Code Command Palette:
- * - **Zero-state** (empty query): contextual actions → favorites → recent items
+ * - **Zero-state** (empty query): contextual actions → favorites, with a command for the open page → recent items
  * - **Search-state** (typing): matching navigation, create shortcuts, reports, then records the server finds
  * - **Calc-state** (math expression): inline calculator with copy-to-clipboard
  * - **Data-search** (">prefix"): records only, without navigation
@@ -20,7 +20,7 @@ import { useProcessingNavigation } from "@/hooks/useProcessings"
 
 import { useShallow } from "zustand/react/shallow"
 import { usePermissions } from "@/hooks/use-permissions"
-import { allowed, withEntityPermissions } from "@/lib/navigation-access"
+import { allowed, entryAllowed, withEntityPermissions } from "@/lib/navigation-access"
 import {
   Calculator,
   ChevronRight,
@@ -32,6 +32,7 @@ import {
   Keyboard,
   Link2,
   Loader2,
+  Star,
   StarOff,
   Zap,
 } from "lucide-react"
@@ -52,6 +53,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command"
+import { useFavorite } from "@/hooks/useFavorite"
 import { useShortcut } from "@/hooks/useShortcut"
 import { api } from "@/lib/api"
 import { COMMAND_RECORD_PREFIX, commandFilter } from "@/lib/command-filter"
@@ -64,7 +66,7 @@ import {
   getCommandNavItems,
   type CommandNavItem,
 } from "@/lib/command-nav-items"
-import { getEntityIcon } from "@/lib/entity-icon"
+import { getEntityIcon, getRouteIcon } from "@/lib/entity-icon"
 import { parseEntityTypeFromUrl } from "@/lib/entity-url"
 import { formatCombo } from "@/lib/keyboard-utils"
 import { resolveTitleFromUrl } from "@/lib/tab-utils"
@@ -82,6 +84,7 @@ import { useTabsStore } from "@/stores/useTabsStore"
 
 const _maxRecentInPalette = 7
 const _maxFavoritesInPalette = 7
+const _favoriteCommandWords = "добавить в избранное убрать из избранного"
 const _searchDebounceMs = 300
 const _minSearchLength = 2
 /** Text that may still turn out to be a page name goes to the server a letter later. */
@@ -168,16 +171,21 @@ export function CommandPalette() {
   useCommandPaletteStore((s) => s.version)
 
   const contextActions = useCommandPaletteStore.getState().getAllActions()
-  const favoriteItems = useFavoritesStore((s) => s.items)
+  const favorites = useFavoritesStore((s) => s.items)
   const recent = useRecentStore((s) => s.items)
   const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
   const options = useOptionAccess()
   const permissions = usePermissions()
-  const recentItems = React.useMemo(() => withEntityOptions(
-    withEntityPermissions(recent, metadata.entities).filter((item) => allowed(item.permission, permissions.has)),
+  // Lists the user may no longer open are left out; record links stay.
+  const accessible = React.useCallback(<T extends { url: string }>(items: T[]) => withEntityOptions(
+    withEntityPermissions(items, metadata.entities).filter((item) => allowed(item.permission, permissions.has)),
     metadata,
     options,
-  ), [recent, metadata, options, permissions])
+  ), [metadata, options, permissions])
+  const recentItems = React.useMemo(() => accessible(recent), [accessible, recent])
+  const favoriteItems = React.useMemo(() => accessible(favorites), [accessible, favorites])
+  const activeTab = useTabsStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId))
+  const currentFavorite = useFavorite(activeTab)
 
   // ── Search input state (controlled) ─────────────────────────────────
 
@@ -285,7 +293,7 @@ export function CommandPalette() {
   const { commands: processingCommands } = useProcessingNavigation()
   const navItems = React.useMemo<CommandNavItem[]>(() => {
     return getCommandNavItems(metadata, options)
-      .filter(item => allowed(item.permission, permissions.has))
+      .filter(item => entryAllowed(item, metadata.entities, permissions.has))
       .concat(processingCommands)
   }, [metadata, options, permissions, processingCommands])
   // Recalculate when palette opens (metadata might have loaded since last open)
@@ -343,7 +351,7 @@ export function CommandPalette() {
    * Resolve PreviewTarget from the currently selected cmdk item.
    * Handles three value prefixes:
    *   - "record:<id> ..."  → lookup in searchResults
-   *   - "fav:<title> ..."  → lookup in favoriteItems by entityId
+   *   - "fav:<url> ..."    → parse entityKey and UUID from the URL
    *   - "recent:<title>..." → parse entityKey from URL, extract UUID
    */
   const resolvePreviewFromCmdk = React.useCallback(
@@ -363,19 +371,14 @@ export function CommandPalette() {
         }
       }
 
-      // 2) Favorites — FavoriteItem has entityType (= entity key) + entityId
+      // 2) Favorites — only record pages have a preview
       if (dataValue.startsWith("fav:")) {
-        const fav = favoriteItems.find((f) =>
-          dataValue.includes(f.entityId),
-        )
-        if (!fav) return null
-        const meta = getMetadata(fav.entityType)
-        if (!meta) return null
-        return {
-          entityType: meta.type,
-          entityKey: fav.entityType,
-          entityId: fav.entityId,
-        }
+        const url = dataValue.slice("fav:".length).split(" ", 1)[0]
+        const entityId = recordIdFromUrl(url)
+        const entityKey = parseEntityTypeFromUrl(url)
+        const meta = entityKey ? getMetadata(entityKey) : undefined
+        if (!entityId || !entityKey || !meta) return null
+        return { entityType: meta.type, entityKey, entityId }
       }
 
       // 3) Recent — RecentItem has url + entityType (entity key, optional)
@@ -404,7 +407,7 @@ export function CommandPalette() {
 
       return null
     },
-    [favoriteItems, recentItems],
+    [recentItems],
   )
 
   // Ref avoids adding previewTarget to handleKeyDown deps (keeps callback stable).
@@ -466,7 +469,15 @@ export function CommandPalette() {
   // ── Determine what to show ────────────────────────────────────────────
 
   const hasContextActions = contextActions.length > 0
-  const hasFavorites = favoriteItems.length > 0
+  const query = search.trim().toLowerCase()
+  // The newest ones until something is typed, then every one with the typed words in its title.
+  const shownFavorites = query
+    ? favoriteItems.filter(({ title }) => query.split(/\s+/).every((word) => title.toLowerCase().includes(word)))
+    : favoriteItems.slice(0, _maxFavoritesInPalette)
+  const hasFavorites = shownFavorites.length > 0
+  // Matched by the start of a word, not fuzzily: a search for a page must not end in this command.
+  const showFavoriteCommand = currentFavorite.canToggle
+    && (!query || (query.length >= 3 && ` ${_favoriteCommandWords}`.includes(` ${query}`)))
   const hasRecent = recentItems.length > 0
   const showPreview = previewTarget !== null && isDesktop
   const isUrlMode = commandIntent.type === "internal-url"
@@ -483,6 +494,72 @@ export function CommandPalette() {
     }
     return grouped
   }, [navItems])
+
+  // The command for the open page is never the first row while there is something to go to:
+  // Ctrl+K and Enter must open a page, not change the bookmarks.
+  const favoritesPlace = isDataSearchMode || isUrlMode || (!hasFavorites && !showFavoriteCommand)
+    ? undefined
+    : hasFavorites ? "first" : hasContextActions || hasRecent ? "after-recent" : "last"
+  const favoritesGroup = favoritesPlace && (
+    <CollapsibleCommandGroup heading="Избранное">
+      {shownFavorites.map((fav) => {
+        const IconComponent = getRouteIcon(fav.url)
+        const hasPreview = isDesktop && recordIdFromUrl(fav.url) !== undefined
+        return (
+          <CommandItem
+            key={`fav:${fav.url}`}
+            value={`fav:${fav.url} ${fav.title}`}
+            onSelect={() => navigateTo(fav.url, fav.title)}
+            className="group/fav"
+          >
+            <IconComponent className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+            <span className="truncate">{fav.title}</span>
+            {/* Preview hint — only for record pages */}
+            {hasPreview && (
+              <span className="ml-auto flex items-center gap-1 text-[10px] shrink-0 transition-opacity opacity-0 group-data-[selected=true]/fav:opacity-60 text-muted-foreground">
+                <Eye className="h-3 w-3" />
+                →
+              </span>
+            )}
+            <button
+              className={cn(
+                "flex h-5 w-5 shrink-0 items-center justify-center rounded-sm opacity-0 transition-opacity group-data-[selected=true]/fav:opacity-100 hover:bg-muted",
+                !hasPreview && "ml-auto",
+              )}
+              aria-label="Убрать из избранного"
+              onMouseDown={(e) => {
+                // Prevent cmdk from stealing focus / triggering onSelect
+                e.preventDefault()
+                e.stopPropagation()
+                useFavoritesStore.getState().removeFavorite(fav.url)
+                toast.success("Убрано из избранного")
+              }}
+            >
+              <StarOff className="h-3 w-3 text-muted-foreground" />
+            </button>
+          </CommandItem>
+        )
+      })}
+      {showFavoriteCommand && (
+        <CommandItem
+          value={`bookmark-page ${_favoriteCommandWords}`}
+          onSelect={() => {
+            currentFavorite.toggle()
+            setOpen(false)
+          }}
+        >
+          {currentFavorite.isFavorite
+            ? <StarOff className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
+            : <Star className="mr-2 h-3.5 w-3.5 text-muted-foreground" />}
+          <span className="truncate">
+            {currentFavorite.isFavorite
+              ? `Убрать «${activeTab?.title}» из избранного`
+              : `Добавить «${activeTab?.title}» в избранное`}
+          </span>
+        </CommandItem>
+      )}
+    </CollapsibleCommandGroup>
+  )
 
   return (
     <CommandDialog
@@ -617,45 +694,10 @@ export function CommandPalette() {
             )}
 
             {/* ── Zero-state: Favorites (hidden in data search mode) ── */}
-            {hasFavorites && !isDataSearchMode && !isUrlMode && (
+            {favoritesPlace === "first" && (
               <>
                 {hasContextActions && <CommandSeparator />}
-                <CollapsibleCommandGroup heading="Избранное">
-                  {favoriteItems.slice(0, _maxFavoritesInPalette).map((fav) => {
-                    const IconComponent = getEntityIcon(fav.entityType)
-                    return (
-                      <CommandItem
-                        key={`fav:${fav.entityType}:${fav.entityId}`}
-                        value={`fav:${fav.entityId} ${fav.title} ${fav.entityType}`}
-                        onSelect={() => navigateTo(fav.url, fav.title)}
-                        className="group/fav"
-                      >
-                        <IconComponent className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
-                        <span className="truncate">{fav.title}</span>
-                        {/* Preview hint */}
-                        {isDesktop && (
-                          <span className="ml-auto flex items-center gap-1 text-[10px] shrink-0 transition-opacity opacity-0 group-data-[selected=true]/fav:opacity-60 text-muted-foreground">
-                            <Eye className="h-3 w-3" />
-                            →
-                          </span>
-                        )}
-                        <button
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm opacity-0 transition-opacity group-data-[selected=true]/fav:opacity-100 hover:bg-muted"
-                          aria-label="Убрать из избранного"
-                          onMouseDown={(e) => {
-                            // Prevent cmdk from stealing focus / triggering onSelect
-                            e.preventDefault()
-                            e.stopPropagation()
-                            useFavoritesStore.getState().removeFavorite(fav.entityType, fav.entityId)
-                            toast.success("Убрано из избранного")
-                          }}
-                        >
-                          <StarOff className="h-3 w-3 text-muted-foreground" />
-                        </button>
-                      </CommandItem>
-                    )
-                  })}
-                </CollapsibleCommandGroup>
+                {favoritesGroup}
               </>
             )}
 
@@ -699,6 +741,13 @@ export function CommandPalette() {
               </>
             )}
 
+            {favoritesPlace === "after-recent" && (
+              <>
+                <CommandSeparator />
+                {favoritesGroup}
+              </>
+            )}
+
             {/* ── Search-state: Navigation items by section (hidden in data search mode) */}
             {!isDataSearchMode && !isUrlMode && <CommandSeparator />}
             {!isDataSearchMode && !isUrlMode && (["navigate", "create", "report", "system"] as const).map((section) => {
@@ -735,6 +784,8 @@ export function CommandPalette() {
                 </CollapsibleCommandGroup>
               )
             })}
+
+            {favoritesPlace === "last" && favoritesGroup}
 
             {/* ── Records: below the pages, so a late answer does not move the selected row ── */}
             {searchResults.length > 0 && (
@@ -803,6 +854,13 @@ export function CommandPalette() {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+/** The record a catalog or document page shows; undefined for lists and other pages. */
+function recordIdFromUrl(url: string): string | undefined {
+  const [section, , id, ...rest] = url.split("/").filter(Boolean)
+  if ((section !== "catalogs" && section !== "documents") || rest.length > 0) return undefined
+  return id && _uuidRe.test(id) ? id : undefined
+}
 
 function formatCompactTime(iso: string): string {
   const now = Date.now()

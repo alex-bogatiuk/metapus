@@ -55,7 +55,7 @@ export function SiteHeader() {
 
     const handleTabClick = React.useCallback(
         (tab: Tab) => {
-            // The open tab is already on screen; a double click on it copies its link (see TabItem).
+            // The open tab is already on screen; a double click on it changes its bookmark (see TabItem).
             if (tab.id === activeTabId) return
             setActiveTab(tab.id)
             // Record tab activation as recent visit (updates visitedAt)

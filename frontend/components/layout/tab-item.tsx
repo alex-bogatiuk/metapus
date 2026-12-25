@@ -25,6 +25,8 @@ import { useTabsStore, type Tab } from "@/stores/useTabsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { getRouteIcon, getRouteKind, routeKindTint } from "@/lib/entity-icon"
 import { copyText } from "@/lib/clipboard"
+import { useFavorite, useFavoriteTitle } from "@/hooks/useFavorite"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 
 interface TabItemProps {
   tab: Tab
@@ -102,6 +104,8 @@ export const TabItem = React.memo(function TabItem({
   const [tooltipOpen, setTooltipOpen] = React.useState(false)
   const [menuOpen, setMenuOpen] = React.useState(false)
   const isClosing = useTabsStore((s) => s.closingTabIds.includes(tab.id))
+  const { isFavorite, canToggle, toggle: toggleFavorite } = useFavorite(tab)
+  useFavoriteTitle(tab, isActive)
 
   React.useEffect(() => {
     if (isClosing) setTooltipOpen(false)
@@ -162,7 +166,6 @@ export const TabItem = React.memo(function TabItem({
     if (open) setTooltipOpen(false)
   }, [])
 
-  // Double click on the open tab and the context menu both copy the tab's full link.
   const handleCopyUrl = React.useCallback(() => {
     void copyText(`${window.location.origin}${tab.url}`).then(copied => {
       if (copied) toast.success("Ссылка скопирована в буфер обмена")
@@ -171,8 +174,9 @@ export const TabItem = React.memo(function TabItem({
   }, [tab.url])
 
   // Whether the tab was already open when the current click sequence began: a double click
-  // copies the link only then, so double-clicking a background tab just opens it.
+  // changes the bookmark only then, so double-clicking a background tab just opens it.
   const openAtFirstClick = React.useRef(false)
+  const isDoubleClick = useSameTargetDoubleClick()
   const handleClick = React.useCallback(
     (e: React.MouseEvent) => {
       if (e.detail <= 1) openAtFirstClick.current = isActive
@@ -180,9 +184,9 @@ export const TabItem = React.memo(function TabItem({
     },
     [isActive, onTabClick, tab],
   )
-  const handleDoubleClick = React.useCallback(() => {
-    if (openAtFirstClick.current) handleCopyUrl()
-  }, [handleCopyUrl])
+  const handleDoubleClick = React.useCallback((e: React.MouseEvent) => {
+    if (openAtFirstClick.current && canToggle && isDoubleClick(e)) toggleFavorite()
+  }, [canToggle, toggleFavorite, isDoubleClick])
 
   const handleCloseKeyDown = React.useCallback(
     (e: React.KeyboardEvent) => {
@@ -208,7 +212,7 @@ export const TabItem = React.memo(function TabItem({
                 data-tab-id={tab.id}
                 data-dirty={tab.isDirty ? "true" : undefined}
                 style={style}
-                aria-label={`Вкладка: ${tab.title}`}
+                aria-label={`Вкладка: ${tab.title}${isFavorite ? ", в избранном" : ""}`}
                 aria-current={isActive ? "page" : undefined}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
@@ -222,6 +226,16 @@ export const TabItem = React.memo(function TabItem({
                 {...attributes}
                 {...listeners}
               >
+                {/* Inside the tab, by its icon: on the very edge it would read as the neighbour's border.
+                    The tooltip, the menu and the name say in words what the colour means. */}
+                {isFavorite && (
+                  <span
+                    aria-hidden
+                    data-favorite-mark
+                    className="absolute inset-y-[7px] left-[3px] w-[2.5px] rounded-full bg-[hsl(var(--palette-yellow))]"
+                  />
+                )}
+
                 {/* Title + dirty indicator */}
                 <TabTitle tab={tab} isActive={isActive} />
 
@@ -252,6 +266,9 @@ export const TabItem = React.memo(function TabItem({
               <ContextMenuItem onClick={handleCopyUrl}>
                 Копировать ссылку
               </ContextMenuItem>
+              <ContextMenuItem onClick={toggleFavorite} disabled={!canToggle}>
+                {isFavorite ? "Убрать из избранного" : "Добавить в избранное"}
+              </ContextMenuItem>
             </ContextMenuGroup>
             <ContextMenuSeparator />
             <ContextMenuGroup>
@@ -281,6 +298,7 @@ export const TabItem = React.memo(function TabItem({
         </ContextMenu>
         <TooltipContent side="bottom" className="max-w-xs">
           {tab.title}
+          {isFavorite && <div className="text-muted-foreground">В избранном</div>}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

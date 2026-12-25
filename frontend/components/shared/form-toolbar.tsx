@@ -6,7 +6,6 @@ import Link from "next/link"
 import { ArrowLeft, MoreHorizontal, HelpCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { FavoriteButton } from "@/components/shared/favorite-button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,13 +56,6 @@ interface FormToolbarProps {
   /** Replaces the default back navigation, e.g. to confirm unsaved changes first. */
   onClose?: () => void
   sticky?: boolean
-  /** If provided, renders a ⭐ favorite toggle button. */
-  favoriteTarget?: {
-    entityType: string
-    entityId: string
-    title: string
-    url: string
-  }
   children?: React.ReactNode
 }
 
@@ -82,7 +74,6 @@ export function FormToolbar({
   backTargetId,
   onClose,
   sticky = true,
-  favoriteTarget,
   children,
 }: FormToolbarProps) {
   const { showInList } = useCloseTab()
@@ -135,7 +126,7 @@ export function FormToolbar({
         </div>
 
         {/* Commands that do not fit beside the title take the next row whole; on a phone they always do.
-            Below lg the star goes before them and stays in the title's row. */}
+            Below lg the help button goes before them and stays in the title's row. */}
         <div className="flex min-w-0 grow basis-auto flex-wrap items-center gap-2 empty:hidden max-lg:order-last max-md:basis-full">
           {primaryAction && (
             <Button
@@ -218,19 +209,11 @@ export function FormToolbar({
 
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {onHelp && <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Справка по настройке аккаунта" onClick={onHelp}>
+        {onHelp && <div className="ml-auto flex shrink-0 items-center gap-1">
+          <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Справка по настройке аккаунта" onClick={onHelp}>
             <HelpCircle className="h-3.5 w-3.5" />
-          </Button>}
-          {favoriteTarget && favoriteTarget.entityId && (
-            <FavoriteButton
-              entityType={favoriteTarget.entityType}
-              entityId={favoriteTarget.entityId}
-              title={favoriteTarget.title}
-              url={favoriteTarget.url}
-            />
-          )}
-        </div>
+          </Button>
+        </div>}
       </div>
     </div>
   )

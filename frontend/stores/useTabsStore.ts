@@ -76,7 +76,7 @@ const UUID_TITLE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  * existed are recognised by the shapes such a guess takes: a trailing ellipsis
  * or a raw id.
  */
-function isGuessedTitle(tab: Tab): boolean {
+export function isGuessedTitle(tab: Tab): boolean {
   return Boolean(tab.provisional) || tab.title.endsWith("…") || UUID_TITLE.test(tab.title)
 }
 

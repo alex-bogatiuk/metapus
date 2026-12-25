@@ -17,11 +17,20 @@ export async function copyText(text: string): Promise<boolean> {
     area.style.opacity = "0"
     document.body.appendChild(area)
     area.select()
+    // A closing menu or an open dialog takes the focus back at once, and the selection with it:
+    // the text is handed over in the copy event, whatever is selected by then.
+    const write = (event: ClipboardEvent) => {
+      event.clipboardData?.setData("text/plain", text)
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    window.addEventListener("copy", write, true)
     try {
       return document.execCommand("copy")
     } catch {
       return false
     } finally {
+      window.removeEventListener("copy", write, true)
       area.remove()
       focused?.focus({ preventScroll: true })
     }

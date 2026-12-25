@@ -1,12 +1,12 @@
 import { registerScopedStore } from "@/lib/auth-scope"
 /**
- * Favorites store — per-user entity bookmarks.
+ * Favorites store — per-user page bookmarks, keyed by the page's path.
  *
  * Dedicated Zustand store to keep useUserPrefsStore lean.
  * Items are loaded once from UserPreferencesResponse.favorites
  * and persisted to the backend via PUT /me/preferences/favorites.
  *
- * Self-healing: when a form page renders with a fresh title,
+ * Self-healing: when a bookmarked page opens with a fresh title,
  * call `refreshTitle()` to update the cached title.
  */
 
@@ -14,7 +14,7 @@ import { create } from "zustand"
 import type { FavoriteItem } from "@/types/user-prefs"
 import { api } from "@/lib/api"
 
-const _maxFavorites = 50
+export const MAX_FAVORITES = 50
 
 interface FavoritesState {
     // Data
@@ -26,14 +26,14 @@ interface FavoritesState {
     load: (items: FavoriteItem[]) => void
     /** Add a favorite. Noop if already exists. */
     addFavorite: (item: Omit<FavoriteItem, "addedAt">) => void
-    /** Remove a favorite by composite key. */
-    removeFavorite: (entityType: string, entityId: string) => void
+    /** Remove a favorite by its page path. */
+    removeFavorite: (url: string) => void
     /** Toggle favorite (add if missing, remove if present). */
     toggleFavorite: (item: Omit<FavoriteItem, "addedAt">) => void
-    /** Check if an entity is favorited. */
-    isFavorite: (entityType: string, entityId: string) => boolean
+    /** Check if a page is favorited. */
+    isFavorite: (url: string) => boolean
     /** Update cached title if it changed (self-healing). */
-    refreshTitle: (entityType: string, entityId: string, newTitle: string) => void
+    refreshTitle: (url: string, newTitle: string) => void
     /** Reorder items (for drag-and-drop). */
     reorder: (fromIndex: number, toIndex: number) => void
     /** Reset store. */
@@ -57,10 +57,10 @@ export const useFavoritesStore = create<FavoritesState>()((set, get) => ({
     addFavorite: (item) => {
         const { items } = get()
         // Already exists — noop
-        if (items.some((f) => f.entityType === item.entityType && f.entityId === item.entityId)) {
+        if (items.some((f) => f.url === item.url)) {
             return
         }
-        if (items.length >= _maxFavorites) {
+        if (items.length >= MAX_FAVORITES) {
             return // caller should show toast
         }
         const newItem: FavoriteItem = {
@@ -72,31 +72,26 @@ export const useFavoritesStore = create<FavoritesState>()((set, get) => ({
         persistToServer(next)
     },
 
-    removeFavorite: (entityType, entityId) => {
-        const next = get().items.filter(
-            (f) => !(f.entityType === entityType && f.entityId === entityId),
-        )
+    removeFavorite: (url) => {
+        const next = get().items.filter((f) => f.url !== url)
         set({ items: next })
         persistToServer(next)
     },
 
     toggleFavorite: (item) => {
         const { isFavorite, addFavorite, removeFavorite } = get()
-        if (isFavorite(item.entityType, item.entityId)) {
-            removeFavorite(item.entityType, item.entityId)
+        if (isFavorite(item.url)) {
+            removeFavorite(item.url)
         } else {
             addFavorite(item)
         }
     },
 
-    isFavorite: (entityType, entityId) =>
-        get().items.some((f) => f.entityType === entityType && f.entityId === entityId),
+    isFavorite: (url) => get().items.some((f) => f.url === url),
 
-    refreshTitle: (entityType, entityId, newTitle) => {
+    refreshTitle: (url, newTitle) => {
         const { items } = get()
-        const idx = items.findIndex(
-            (f) => f.entityType === entityType && f.entityId === entityId,
-        )
+        const idx = items.findIndex((f) => f.url === url)
         if (idx === -1 || items[idx].title === newTitle) return
 
         const next = items.map((f, i) =>

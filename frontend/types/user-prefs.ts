@@ -35,12 +35,10 @@ export interface InterfacePrefs {
 
 // ── Favorites ───────────────────────────────────────────────────────────
 
-/** A bookmarked entity. Title is cached at add-time and self-heals on next open. */
+/** A bookmarked page: a list, a record, a report, a processing. */
 export interface FavoriteItem {
-  entityType: string   // registry key: "counterparty" | "goods_receipt" | …
-  entityId: string     // UUID
-  title: string        // cached presentation (self-heals on form open)
-  url: string          // direct link (e.g. "/catalogs/counterparties/uuid")
+  url: string          // key: the page's path without query (e.g. "/catalogs/counterparties")
+  title: string        // cached tab title (self-heals when the page opens)
   addedAt: string      // ISO 8601
 }
 

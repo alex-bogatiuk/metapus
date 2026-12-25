@@ -1425,12 +1425,6 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 ] : undefined}
                 backHref={listPath}
                 backTargetId={id === "new" ? undefined : id}
-                favoriteTarget={!isNew && id ? {
-                    entityType: entityName,
-                    entityId: id,
-                    title: `${entityLabel} ${displayNumber || ""}`,
-                    url: buildEntityUrlByRoute(routePrefix, entityType, id),
-                } : undefined}
             />
             {meta.statuses && !isNew && id && (
                 <DocumentStatusHistoryDialog open={statusHistoryOpen} onOpenChange={setStatusHistoryOpen} documentPath={`${basePath}/${id}`} />

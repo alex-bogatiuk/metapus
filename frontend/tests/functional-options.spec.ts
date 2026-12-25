@@ -470,7 +470,7 @@ test("disabled navigation, list commands and all creation URLs leave records rea
 
   const dialog = await palette(page)
   await expect(dialog.getByRole("option", { name: /Недавняя карточка/ })).toBeVisible()
-  await expect(dialog.getByRole("option", { name: /Недавняя копия|Валюты|Контрагенты|Создать контрагента/ })).toHaveCount(0)
+  await expect(dialog.getByRole("option", { name: /Недавняя копия|^Валюты|^Контрагенты|Создать контрагента/ })).toHaveCount(0)
   await page.keyboard.press("Escape")
   await row.click()
   await expect(row).toHaveAttribute("data-focused", "true")
