@@ -30,9 +30,9 @@ const LABELS_FROM = [
   [1200, "[@container(min-width:1200px)]:inline"],
 ] as const
 
-/** Room for the counter, «Еще» and the labelled buttons, px. */
+/** Room for the counter and the labelled buttons, px. */
 const widthOf = (labels: readonly string[]) =>
-  labels.reduce((sum, label) => sum + 54 + label.length * 7.3, 215)
+  labels.reduce((sum, label) => sum + 54 + label.length * 7.3, 133)
 
 const commandText = ({ label, count }: RowCommand, selectedCount: number | null) =>
   count === null || count === selectedCount ? label : `${label} (${format(count)})`
@@ -69,7 +69,7 @@ export function ListSelectionBar({ selectedCount, selectAllByFilter, commands, o
             <TooltipTrigger asChild>
               <Button type="button" variant="outline" size="sm" aria-label={text} disabled={disabled} onClick={run}>
                 <Icon className="h-3.5 w-3.5" aria-hidden />
-                <span className={cn("ml-1.5 hidden", index === 0 ? "[@container(min-width:400px)]:inline" : labelled)}>{text}</span>
+                <span className={cn("ml-1.5 hidden", index === 0 ? "[@container(min-width:320px)]:inline" : labelled)}>{text}</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent>{text}</TooltipContent>

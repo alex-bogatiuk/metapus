@@ -44,7 +44,7 @@ interface DataToolbarProps {
   /** So many buttons that in a narrow window the search takes a line of its own, with rows ticked or not. */
   crowded?: boolean
   extraButtons?: React.ReactNode
-  /** Commands of the ticked rows: shown in place of the buttons before «Еще». */
+  /** Commands of the ticked rows: shown in place of the buttons before the search. */
   selectionBar?: React.ReactNode
   /** While cards are ticked on a phone: what takes the place of the title, and of every button. */
   picking?: { heading: React.ReactNode; commands: React.ReactNode }
@@ -94,10 +94,9 @@ export function DataToolbar({
       <h1 className={cn(picking && "sr-only", "min-w-0 basis-full break-words font-semibold leading-4 text-foreground [@container(min-width:800px)]:basis-auto", compact ? "text-xs" : "text-sm")}>{title}</h1>
       {/* On a phone the search has a line of its own and the side buttons are icons, with rows ticked or not. */}
       <div className={cn("flex min-w-0 flex-1 items-center justify-between gap-y-1.5 max-md:flex-wrap md:gap-x-2 [@container(min-width:800px)]:min-w-min", crowded && "[@container(max-width:679px)]:flex-wrap")}>
-      <div className={cn("flex items-center gap-2 max-md:min-h-8 max-md:basis-full max-md:gap-1.5", // The line keeps the height of its tallest buttons when the commands take their place.
-        crowded && "md:[@container(max-width:679px)]:min-h-9", selectionBar ? "mr-2 min-w-64 flex-1 max-md:mr-0 [container-type:inline-size]" : "max-md:flex-wrap")}>
-        {picking ? picking.commands : <>
-        {selectionBar ?? <>
+      <div className={cn("flex items-center gap-2 max-md:min-h-8 max-md:gap-1.5", showSearch ? "max-md:basis-full" : "max-md:min-w-0 max-md:flex-1", // The line keeps the height of its tallest buttons when the commands take their place.
+        crowded && "md:[@container(max-width:679px)]:min-h-9", selectionBar ? "min-w-44 flex-1 [container-type:inline-size]" : "max-md:flex-wrap")}>
+        {picking?.commands ?? selectionBar ?? <>
         {onCreateHref && (
           <Button size="sm" asChild>
             <Link href={onCreateHref}>
@@ -134,63 +133,69 @@ export function DataToolbar({
         {filterSlotRef && <span ref={filterSlotRef} className="contents" />}
         {extraButtons}
         </>}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm">
-              <span className="max-md:sr-only">Еще</span>
-              <MoreHorizontal className="h-3.5 w-3.5 md:ml-1.5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            {menuItems?.map((item, i) =>
-              item.checked !== undefined ? (
-                <DropdownMenuItem
-                  key={i}
-                  onSelect={(e) => {
-                    e.preventDefault()
-                    item.onClick?.()
-                  }}
-                >
-                  <Checkbox
-                    checked={item.checked}
-                    className="mr-2 pointer-events-none"
-                    tabIndex={-1}
-                  />
-                  {item.label}
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem key={i} onClick={item.onClick}>
-                  {item.label}
-                </DropdownMenuItem>
-              )
-            )}
-            {menuItems && menuItems.length > 0 && <DropdownMenuSeparator />}
-            {showExport && <DropdownMenuItem onClick={onExportClick} disabled={exporting || !onExportClick}>
-              {exporting ? (
-                <><Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />Экспорт...</>
-              ) : (
-                <><FileSpreadsheet className="mr-2 h-3.5 w-3.5" />Экспорт в Excel</>
-              )}
-            </DropdownMenuItem>}
-            <DropdownMenuItem onClick={onColumnChooserClick}>Настройка списка</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        </>}
       </div>
 
-      {showSearch && (
+      {/* The search and, last on the right, «Еще»: together on one line, whichever line it is. */}
+      <div className={cn("flex items-center gap-2", showSearch
         // Gives way to the title and the buttons, whose width changes with the chosen view.
-        <div className={cn("relative shrink basis-60 md:min-w-28 max-md:basis-full", crowded && "[@container(max-width:679px)]:basis-full")}>
-          <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            ref={searchInputRef}
-            placeholder={`Поиск (${formatCombo("mod+f")})`}
-            className="h-8 pl-8 text-sm"
-            value={searchValue ?? ""}
-            onChange={(e) => onSearchChange?.(e.target.value)}
-          />
-        </div>
-      )}
+        ? cn("shrink basis-80 md:min-w-[12.25rem] max-md:basis-full", crowded && "[@container(max-width:679px)]:basis-full")
+        : "shrink-0")}>
+        {showSearch && (
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              ref={searchInputRef}
+              placeholder={`Поиск (${formatCombo("mod+f")})`}
+              className="h-8 pl-8 text-sm"
+              value={searchValue ?? ""}
+              onChange={(e) => onSearchChange?.(e.target.value)}
+            />
+          </div>
+        )}
+        {!picking && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="shrink-0">
+                <span className="max-md:sr-only">Еще</span>
+                <MoreHorizontal className="h-3.5 w-3.5 md:ml-1.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {menuItems?.map((item, i) =>
+                item.checked !== undefined ? (
+                  <DropdownMenuItem
+                    key={i}
+                    onSelect={(e) => {
+                      e.preventDefault()
+                      item.onClick?.()
+                    }}
+                  >
+                    <Checkbox
+                      checked={item.checked}
+                      className="mr-2 pointer-events-none"
+                      tabIndex={-1}
+                    />
+                    {item.label}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem key={i} onClick={item.onClick}>
+                    {item.label}
+                  </DropdownMenuItem>
+                )
+              )}
+              {menuItems && menuItems.length > 0 && <DropdownMenuSeparator />}
+              {showExport && <DropdownMenuItem onClick={onExportClick} disabled={exporting || !onExportClick}>
+                {exporting ? (
+                  <><Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />Экспорт...</>
+                ) : (
+                  <><FileSpreadsheet className="mr-2 h-3.5 w-3.5" />Экспорт в Excel</>
+                )}
+              </DropdownMenuItem>}
+              <DropdownMenuItem onClick={onColumnChooserClick}>Настройка списка</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
       </div>
       </div>
     </div>

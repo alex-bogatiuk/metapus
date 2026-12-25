@@ -131,6 +131,21 @@ test("a record of a register open to editing is changed by hand", async ({ page 
   expect(calls.changes[1]).toEqual({ original: { ...original, note: "новая" } })
 })
 
+test("without a search «Еще» stands at the right end of the line of the buttons", async ({ page }) => {
+  await setup(page, ["register:rates:read", "register:rates:update"])
+  await page.goto("/registers/rates")
+  const toolbar = main(page).locator("[data-list-page] [data-material=workspace]").first()
+  const more = toolbar.getByRole("button", { name: "Еще", exact: true })
+  for (const width of [1280, 900, 375]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect.poll(async () => {
+      const [create, menu, bar] = await Promise.all([toolbar.getByRole("button", { name: "Создать", exact: true }), more, toolbar].map((l) => l.boundingBox()))
+      return !!create && !!menu && !!bar && Math.abs(create.y + create.height / 2 - menu.y - menu.height / 2) < 2
+        && Math.round(bar.x + bar.width - menu.x - menu.width) === 16
+    }, { message: `width ${width}` }).toBe(true)
+  }
+})
+
 test("a new record names what is not filled, a refused one stays in the form", async ({ page }) => {
   const calls = await setup(page, ["register:rates:read", "register:rates:update"], true)
   await page.goto("/registers/rates")

@@ -201,7 +201,7 @@ test("the commands fit the toolbar at any width and the arrows still work after 
     const more = page.getByRole("button", { name: "Еще", exact: true })
     await expect.poll(async () => {
       const [last, menu, input] = [await bar(page).getByRole("button").last().boundingBox(), await more.boundingBox(), await search.boundingBox()]
-      return !!last && !!menu && !!input && last.x + last.width <= menu.x && menu.x + menu.width <= input.x && input.x + input.width <= width
+      return !!last && !!menu && !!input && last.x + last.width <= input.x && input.x + input.width <= menu.x && menu.x + menu.width <= width
     }, { message: `width ${width}` }).toBe(true)
     labelled = await bar(page).locator("button > span:not(.sr-only):visible").count()
   }

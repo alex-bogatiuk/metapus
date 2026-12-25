@@ -244,7 +244,11 @@ for (const width of [780, 900, 1000, 1140, 1280]) {
       await expect(page.getByRole("button", { name: "Календарь", exact: true })).toBeVisible()
       const search = (await page.getByPlaceholder(/^Поиск \(/).boundingBox())!
       const more = (await page.getByRole("button", { name: "Еще" }).boundingBox())!
-      if (search.y < more.y + more.height) expect(search.x).toBeGreaterThan(more.x + more.width)
+      const calendar = (await page.getByRole("button", { name: "Календарь", exact: true }).boundingBox())!
+      // «Еще» is the last on the right, on the line of the search even when that is the second one.
+      expect(Math.abs(more.y + more.height / 2 - search.y - search.height / 2)).toBeLessThan(2)
+      expect(more.x).toBeGreaterThan(search.x + search.width)
+      if (search.y < calendar.y + calendar.height) expect(search.x).toBeGreaterThan(calendar.x + calendar.width)
       else expect(search.width).toBeGreaterThan(300)
       expect(await top()).toBe(before)
     }
@@ -261,7 +265,7 @@ test.describe("on a phone", () => {
     const { asked } = await open(page, [...shipped, { ...mine, name: "Заказы, которые ждут отгрузки со склада" }])
     const filters = page.getByRole("button", { name: /^Фильтры/ })
     const row = async () => {
-      const boxes = await Promise.all([page.getByRole("link", { name: "Создать", exact: true }), button(page), filters, page.getByRole("button", { name: "Еще" })].map((l) => l.boundingBox()))
+      const boxes = await Promise.all([page.getByRole("link", { name: "Создать", exact: true }), button(page), filters].map((l) => l.boundingBox()))
       expect(new Set(boxes.map((box) => box!.y)).size).toBe(1)
       expect(Math.max(...boxes.map((box) => box!.x + box!.width))).toBeLessThanOrEqual(375)
     }
