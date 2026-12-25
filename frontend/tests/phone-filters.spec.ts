@@ -13,6 +13,11 @@ const invoiceMeta = {
   key: "crypto_invoice", name: "CryptoInvoice", type: "document", routePrefix: "crypto-invoice", readPermission: "document:crypto_invoice:read",
   presentation: { singular: "Инвойс", plural: "Инвойсы" },
   fields: [{ name: "number", label: "Номер", type: "string" }],
+  capabilities: {
+    list: true, read: true, create: true, update: true, delete: false, setDeletionMark: true,
+    post: true, unpost: true, repost: false, copy: true, batchAction: true, batchActionByFilter: true,
+    exportList: false, printForms: false, relatedDocuments: false, movements: false,
+  },
 }
 const day = "2026-01-02T10:00:00Z"
 const invoice = {
@@ -79,6 +84,31 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("button", { name: "Развернуть панель" })).toHaveText("1")
     expect(await stored(page)).toBe("false")
   })
+
+  for (const { list, documents } of [{ list: "documents", documents: true }, { list: "a catalog", documents: false }]) {
+    test(`the buttons and the search of ${list} fit the screen`, async ({ page }) => {
+      await open(page, documents)
+      const toolbar = page.locator("[data-list-page] [data-material=workspace]").first()
+      const more = toolbar.getByRole("button", { name: "Еще", exact: true })
+      const row = page.locator("tr[data-row-id]").first()
+      for (const width of [360, 375, 430]) {
+        await page.setViewportSize({ width, height: 760 })
+        for (const control of [toolbar.getByRole("button", { name: "Обновить", exact: true }), more, toolbar.getByPlaceholder(/^Поиск/)]) {
+          await expect(control).toBeInViewport({ ratio: 1 })
+        }
+        expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}`).toBe(true)
+        // Ticking a row brings up its commands and leaves the rows where they are.
+        const top = (await row.boundingBox())?.y
+        await row.getByRole("checkbox").click()
+        await expect(page.getByRole("toolbar", { name: "Команды для выбранных строк" })).toBeInViewport({ ratio: 1 })
+        await expect(more).toBeInViewport({ ratio: 1 })
+        expect((await row.boundingBox())?.y, `${width}`).toBe(top)
+        await row.getByRole("checkbox").click()
+      }
+      await more.click()
+      await expect(page.getByRole("menuitem", { name: "Настройка списка" })).toBeInViewport({ ratio: 1 })
+    })
+  }
 
   test("the period picker fits the screen", async ({ page }) => {
     await open(page, true)

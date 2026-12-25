@@ -5,7 +5,7 @@ import { useListCount } from "@/hooks/useListCount"
 import { ListCount } from "./list-count"
 import React, { useMemo, useCallback, useRef, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks } from "lucide-react"
+import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -869,7 +869,8 @@ export function CatalogListPage<T extends { id: string }>({
         extraButtons={
           <>
             <Button variant="outline" size="sm" onClick={refresh}>
-              Обновить
+              <RefreshCw className="h-3.5 w-3.5 md:hidden" aria-hidden />
+              <span className="max-md:sr-only">Обновить</span>
             </Button>
             {error && isPrefsLoaded && !appliedQuery && <Button variant="outline" size="sm" onClick={() => handleFilterValuesChange({})}>Сбросить отбор</Button>}
             {hasAltViews && (

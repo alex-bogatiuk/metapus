@@ -63,8 +63,9 @@ export function DataToolbar({
 }: DataToolbarProps) {
   const compact = useCompactMode()
   return (
-    <div data-material="workspace" className={cn("flex items-center justify-between border-b px-4", compact ? "py-1" : "py-2")}>
-      <div className={cn("flex items-center gap-2", selectionBar && "mr-2 min-w-64 flex-1 [container-type:inline-size]")}>
+    // On a phone the search has a line of its own and the side buttons are icons, with rows ticked or not.
+    <div data-material="workspace" className={cn("flex items-center justify-between border-b px-4 max-md:flex-wrap max-md:gap-y-1.5", compact ? "py-1" : "py-2")}>
+      <div className={cn("flex items-center gap-2 max-md:min-h-8 max-md:basis-full max-md:gap-1.5", selectionBar ? "mr-2 min-w-64 flex-1 max-md:mr-0 [container-type:inline-size]" : "max-md:flex-wrap")}>
         {selectionBar ?? <>
         {onCreateHref && (
           <Button size="sm" asChild>
@@ -97,8 +98,8 @@ export function DataToolbar({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm">
-              Еще
-              <MoreHorizontal className="ml-1.5 h-3.5 w-3.5" />
+              <span className="max-md:sr-only">Еще</span>
+              <MoreHorizontal className="h-3.5 w-3.5 md:ml-1.5" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
@@ -138,7 +139,7 @@ export function DataToolbar({
       </div>
 
       {showSearch && (
-        <div className="relative w-60">
+        <div className="relative w-60 max-md:w-full">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchInputRef}
