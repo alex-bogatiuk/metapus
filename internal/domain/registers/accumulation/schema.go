@@ -347,20 +347,7 @@ func NewSchema(def Definition, movement reflect.Type) (*Schema, error) {
 			add("field %s is not exported", field.Name)
 			continue
 		}
-		tag, present := field.Tag.Lookup("json")
-		name, _, _ := strings.Cut(tag, ",")
-		switch {
-		case !present:
-			add("field %s has no json tag", field.Name)
-		case name == "-":
-			add("field %s is excluded from JSON", field.Name)
-		case name == "":
-			add("field %s has an empty JSON name", field.Name)
-		case names[name]:
-			add("JSON name %q of field %s is taken", name, field.Name)
-		default:
-			names[name] = true
-		}
+		name := registers.JSONName(field, names, add)
 		if !registers.ValidColumn(column) {
 			add("field %s has no db column", field.Name)
 			continue

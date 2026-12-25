@@ -3,6 +3,7 @@ package filter
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Masterminds/squirrel"
@@ -171,36 +172,90 @@ func buildHierarchyCondition(item filter.ResolvedItem, tableName string) squirre
 
 // BuildTablePartCondition filters a parent by an authorized child column.
 func (b Builder) BuildTablePartCondition(item filter.Item, parentTable string, tp filter.TablePartInfo, column string) (squirrel.Sqlizer, error) {
+	spec, ok := tp.Fields[column]
+	if !ok {
+		return nil, invalidRelated(item)
+	}
 	from, table := tp.TableName, tp.TableName
 	if ext := tp.ExtensionTables[column]; ext != "" {
 		from += " LEFT JOIN " + ext + " USING(line_id)"
 		table = ext
 	}
-	return b.buildRelatedCondition(item, tp.Fields, from, table, column,
-		tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id", false)
-}
-
-// BuildReferenceFieldCondition filters a parent by a registered reference column.
-func (b Builder) BuildReferenceFieldCondition(item filter.Item, parentTable string, ref filter.ReferenceFieldInfo, column string) (squirrel.Sqlizer, error) {
-	if ref.Fields[column].IsReferencePair() {
-		return nil, apperror.NewValidation("invalid related filter column").WithDetail("field", item.Field)
-	}
-	return b.buildRelatedCondition(item, ref.Fields, ref.TableName, ref.TableName, column,
-		ref.TableName+".id = "+parentTable+"."+ref.ForeignKey, false)
+	return b.buildRelatedCondition(item, spec, squirrel.Select("1").From(from).Where(tp.TableName+"."+tp.ForeignKey+" = "+parentTable+".id"),
+		table+"."+column, false)
 }
 
 // BuildExtensionCondition filters a one-to-one extension whose missing row reads as null.
 func (b Builder) BuildExtensionCondition(item filter.Item, parentTable, extensionTable string, fields map[string]filter.FieldSpec) (squirrel.Sqlizer, error) {
-	return b.buildRelatedCondition(item, fields, extensionTable, extensionTable, item.Field, extensionTable+".id = "+parentTable+".id", true)
+	spec, ok := fields[item.Field]
+	if !ok {
+		return nil, invalidRelated(item)
+	}
+	return b.buildRelatedCondition(item, spec, squirrel.Select("1").From(extensionTable).Where(extensionTable+".id = "+parentTable+".id"),
+		extensionTable+"."+item.Field, true)
 }
 
-// Negative related filters mean that no matching child exists. This preserves
-// the same NOT EXISTS semantics for table parts and nullable references.
-func (b Builder) buildRelatedCondition(item filter.Item, fields map[string]filter.FieldSpec, from, table, column, link string, missingIsNull bool) (squirrel.Sqlizer, error) {
-	spec, ok := fields[column]
-	if !ok {
-		return nil, apperror.NewValidation("invalid related filter column: "+item.Field).WithDetail("field", item.Field)
+// ReferenceAlias names, in the condition of BuildReferenceCondition, the table
+// of the i-th object of Reference.Path; its Visible is written with it.
+func ReferenceAlias(i int) string { return "ref" + strconv.Itoa(i+1) }
+
+// Reference is the way from a row of a list to a column of an object its
+// references lead to.
+type Reference struct {
+	// Column holds the first reference: in the row itself or, with Table, in the
+	// rows of Table whose column Link holds the row's id. Lines tells the lines
+	// of a table part from the one row of an add-on's extension.
+	Column, Table, Link string
+	Lines               bool
+
+	Path []ReferencedObject // the objects on the way, the nearest first
+	Spec filter.FieldSpec   // of the last Column
+}
+
+// ReferencedObject is an object a reference names.
+type ReferencedObject struct {
+	Table     string
+	Visible   squirrel.Sqlizer // which of them the reader may see
+	Column    string           // the next reference; in the last object, the column filtered by
+	Extension string           // table of Column when an add-on declares it
+}
+
+// BuildReferenceCondition filters parent, a table or its alias, by a column of
+// the object ref leads to. An empty reference and an object the reader may not
+// see, anywhere on the way, read as empty values; lines follow the rules of
+// table parts.
+func (b Builder) BuildReferenceCondition(item filter.Item, parent string, ref Reference) (squirrel.Sqlizer, error) {
+	if ref.Spec.IsReferencePair() || len(ref.Path) == 0 {
+		return nil, invalidRelated(item)
 	}
+	query, column := squirrel.Select("1"), parent+"."+ref.Column
+	if ref.Table != "" {
+		query, column = query.From(ref.Table+" src").Where("src."+ref.Link+" = "+parent+".id"), "src."+ref.Column
+	}
+	for i, object := range ref.Path {
+		alias := ReferenceAlias(i)
+		if i == 0 && ref.Table == "" {
+			query = query.From(object.Table + " " + alias).Where(alias + ".id = " + column).Where(object.Visible)
+		} else {
+			query = query.JoinClause(squirrel.Expr("LEFT JOIN "+object.Table+" "+alias+" ON "+alias+".id = "+column+" AND (?)", object.Visible))
+		}
+		column = alias + "." + object.Column
+		if object.Extension != "" {
+			query = query.LeftJoin(object.Extension + " " + alias + "_ext ON " + alias + "_ext.id = " + alias + ".id")
+			column = alias + "_ext." + object.Column
+		}
+	}
+	return b.buildRelatedCondition(item, ref.Spec, query, column, !ref.Lines)
+}
+
+func invalidRelated(item filter.Item) error {
+	return apperror.NewValidation("invalid related filter column: "+item.Field).WithDetail("field", item.Field)
+}
+
+// buildRelatedCondition filters by column of the rows query selects for the
+// parent. Negative filters mean that no matching row exists; missingIsNull
+// makes a parent without such a row read as null.
+func (b Builder) buildRelatedCondition(item filter.Item, spec filter.FieldSpec, query squirrel.SelectBuilder, column string, missingIsNull bool) (squirrel.Sqlizer, error) {
 	resolved, err := filter.Resolve(item, spec)
 	if err != nil {
 		return nil, err
@@ -208,6 +263,8 @@ func (b Builder) buildRelatedCondition(item filter.Item, fields map[string]filte
 	negate := true
 	op := resolved.Operator()
 	switch op {
+	case filter.InHierarchy, filter.NotInHierarchy:
+		return nil, invalidRelated(item)
 	case filter.NotEqual:
 		op = filter.Equal
 	case filter.NotInList:
@@ -227,13 +284,11 @@ func (b Builder) buildRelatedCondition(item filter.Item, fields map[string]filte
 	default:
 		negate = false
 	}
-	resolved = resolved.WithOperator(op)
-
-	condition, err := b.BuildSingleCondition(resolved, table+"."+column)
+	condition, err := b.BuildSingleCondition(resolved.WithOperator(op), column)
 	if err != nil {
 		return nil, err
 	}
-	query := squirrel.Select("1").From(from).Where(squirrel.Expr(link)).Where(condition)
+	query = query.Where(condition)
 	if negate {
 		return squirrel.Expr("NOT EXISTS (?)", query), nil
 	}

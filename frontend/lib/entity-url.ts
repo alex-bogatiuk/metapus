@@ -53,6 +53,11 @@ export function buildEntityUrlByRoute(
   return base
 }
 
+/** The page of a register's records: every register has one by its key. */
+export function buildRegisterUrl(key: string): string {
+  return `/registers/${key}`
+}
+
 // ── Reverse URL parsing ──────────────────────────────────────────────────
 
 /**

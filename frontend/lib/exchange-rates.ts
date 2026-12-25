@@ -23,8 +23,8 @@ const currentRatesSchema = Wire.CurrentExchangeRatesResponseSchema.transform(pag
 const currentPage = (params: URLSearchParams) => apiFetch(`/registers/exchange-rates/current?${params}`)
   .then(value => currentRatesSchema.parse(value))
 
-export function formatDecimal(value: string | null, places?: number): string {
-  if (value === null) return "—"
+export function formatDecimal(value: string | null | undefined, places?: number): string {
+  if (value == null) return "—"
   const decimal = new Decimal(value)
   const text =
     places === undefined ? decimal.toFixed() : decimal.toFixed(places, Decimal.ROUND_HALF_UP)
@@ -53,7 +53,7 @@ export const rateReasonLabels: Record<string, string> = {
   currency_missing: "Валюта недоступна",
   currency_unavailable: "Валюта недоступна"
 }
-export function rateTime(value: string | null): string {
+export function rateTime(value: string | null | undefined): string {
   return value ? new Date(value).toLocaleString("ru-RU") : "—"
 }
 export const exchangeRatesApi = {

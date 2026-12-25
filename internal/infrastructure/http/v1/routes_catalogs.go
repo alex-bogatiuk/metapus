@@ -13,7 +13,6 @@ import (
 )
 
 // registerCatalogRoutes registers catalog (reference) endpoints via the Abstract Factory registry.
-// Also populates the metadata registry and builds refEndpoints map.
 func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, eventWriter eventlog.Writer) {
 	catalogs := rg.Group("/catalog")
 
@@ -25,7 +24,6 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		ownership:    newCatalogOwnership(factoryReg),
 	}
 
-	refEndpoints := factoryReg.refEndpoints()
 	for _, factory := range factoryReg.Catalogs() {
 		handler := factory.Build(deps)
 		deps.ownership.bind(factory.EntityDefinition().Key, handler)
@@ -44,7 +42,5 @@ func registerCatalogRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fa
 		if extended, ok := factory.(CatalogSubresourceRegistration); ok {
 			extended.RegisterSubresourceRoutes(group, cfg)
 		}
-
-		bindRoutes(reg, factory.EntityName(), refEndpoints, nil)
 	}
 }

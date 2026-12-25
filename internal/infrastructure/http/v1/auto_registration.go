@@ -88,8 +88,8 @@ func (r *AutoCatalog[T, PT]) Service(build func(CatalogDeps) *domain.CatalogServ
 	return r
 }
 
-// References replaces the reference keys other models use for this catalog in
-// meta:"ref:<key>"; by default the entity key.
+// References adds reference keys other models may use for this catalog in
+// meta:"ref:<key>" besides its entity key.
 func (r *AutoCatalog[T, PT]) References(keys ...string) *AutoCatalog[T, PT] {
 	r.references = keys
 	return r
@@ -299,7 +299,7 @@ func (r *AutoDocument[T, PT]) assemble(deps DocumentDeps, shape *autoShape, spec
 	service := domain.NewBaseDocumentService(domain.BaseDocumentServiceConfig[PT]{
 		Definition: &def, Repo: repo, PostingEngine: deps.PostingEngine, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 		EntityName: def.Key,
-		Parts:      autoDocumentParts(def, repo),
+		Parts:      autoDocumentParts[T, PT](def),
 		PartNames:  partNames,
 	})
 	installOptionHook(service.GetHooks(), r.optionGate(r.presentation.Singular))
@@ -383,14 +383,12 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 }
 
 // autoDocumentParts is the store of the document's table parts, nil when the
-// Definition declares none; list filters of repo reach the parts' lines.
-func autoDocumentParts[T any, PT documentModel[T]](def entity.Definition, repo *document_repo.BaseDocumentRepo[PT]) domain.DocumentParts[PT] {
+// Definition declares none.
+func autoDocumentParts[T any, PT documentModel[T]](def entity.Definition) domain.DocumentParts[PT] {
 	if len(def.Parts) == 0 {
 		return nil
 	}
-	store := document_repo.NewPartStore[PT](def)
-	store.RegisterFilters(repo)
-	return store
+	return document_repo.NewPartStore[PT](def)
 }
 
 // autoRegistry gives a declared registration the registry it was added to, so

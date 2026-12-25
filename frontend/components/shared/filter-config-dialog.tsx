@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { indexFilterFields, isClosedReference } from "@/lib/filter-utils"
 import { cn } from "@/lib/utils"
 import type { FieldType, FilterFieldMeta } from "@/types/filter"
 import {
@@ -23,11 +24,14 @@ import {
   ChevronUp,
   FolderOpen,
   GripVertical,
+  Loader2,
   Minus,
   Plus,
   Search,
 } from "lucide-react"
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react"
+import { toast } from "sonner"
+import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 
 export type { FieldType, FilterFieldMeta } from "@/types/filter"
 
@@ -36,6 +40,8 @@ interface FilterConfigDialogProps {
     onOpenChange: (open: boolean) => void
     /** Full list of fields available for filtering */
     availableFields: FilterFieldMeta[]
+    /** Loads the fields behind a nested reference; absent when `availableFields` has them all */
+    onOpenReference?: (path: string) => Promise<void>
     /** Currently selected filter keys */
     selectedKeys: string[]
     /** Called when user confirms selection */
@@ -85,14 +91,15 @@ function FieldTypeIcon({ type }: { type: FieldType }) {
  *
  * 2. **Expandable field** (hasChildren=true, isGroupOnly=false): a reference
  *    field like "Организация" that is BOTH selectable (click/dblclick adds
- *    it to filters) AND expandable (+/- toggles its refFields children).
+ *    it to filters) AND expandable (+/- toggles its refFields children, which
+ *    a nested reference loads when it is first expanded).
  *    Single unified row — no duplication.
  *
  * 3. **Leaf field** (hasChildren=false, isGroupOnly=false): a regular scalar
  *    field like "ИНН" — only selectable.
  */
 interface TreeNode extends FilterFieldMeta {
-    /** Visual indentation depth: 0=header, 1=inside group, 2=deep nested */
+    /** Visual indentation depth: 0=header, +1 for a group and for each reference */
     depth: number
     /** This node has expandable children (refFields or table part columns) */
     hasChildren?: boolean
@@ -121,53 +128,28 @@ interface TreeNode extends FilterFieldMeta {
  *       [+] Token             (depth=1, selectable+expandable, parents=["tp:Tokens"], toggleKey="ref:items.tokenId")
  *           - Code            (depth=2, leaf, parents=["tp:Tokens", "ref:items.tokenId"])
  */
-function buildTree(fields: FilterFieldMeta[]): TreeNode[] {
+function buildTree(fields: FilterFieldMeta[], canOpen: boolean): TreeNode[] {
     const result: TreeNode[] = []
 
-    // Split into ungrouped (header) and grouped (table parts)
-    const ungrouped: FilterFieldMeta[] = []
+    // A field, then the loaded fields behind it, level by level.
+    const append = (items: FilterFieldMeta[], prefix: string, depth: number, parentToggleKeys: string[], group?: string) => {
+        for (const item of items) {
+            const key = prefix + item.key
+            const hasChildren = !!item.refFields?.length || (canOpen && isClosedReference(item))
+            const toggleKey = hasChildren ? `ref:${key}` : undefined
+            result.push({ ...item, key, group, depth, hasChildren, toggleKey, parentToggleKeys })
+            if (toggleKey && item.refFields) append(item.refFields, `${key}.`, depth + 1, [...parentToggleKeys, toggleKey], group)
+        }
+    }
+
     const groups = new Map<string, FilterFieldMeta[]>()
-
-    for (const f of fields) {
-        if (f.group) {
-            if (!groups.has(f.group)) groups.set(f.group, [])
-            groups.get(f.group)!.push(f)
-        } else {
-            ungrouped.push(f)
-        }
+    for (const field of fields) {
+        if (field.group) groups.set(field.group, [...(groups.get(field.group) ?? []), field])
     }
 
-    // ── Header fields ──
-    for (const f of ungrouped) {
-        const hasRefChildren = !!(f.refFields && f.refFields.length > 0)
-        const toggleKey = hasRefChildren ? `ref:${f.key}` : undefined
-
-        // The field itself — selectable. If it has refFields, also expandable.
-        result.push({
-            ...f,
-            depth: 0,
-            hasChildren: hasRefChildren,
-            toggleKey,
-            parentToggleKeys: [],
-        })
-
-        // Its refFields children
-        if (hasRefChildren && f.refFields) {
-            for (const rf of f.refFields) {
-                result.push({
-                    ...rf,
-                    key: `${f.key}.${rf.key}`,
-                    depth: 1,
-                    parentToggleKeys: [toggleKey!],
-                })
-            }
-        }
-    }
-
-    // ── Table part groups ──
-    for (const [group, groupFields] of groups) {
-        const tpToggle = `tp:${group}`
-
+    append(fields.filter((field) => !field.group), "", 0, [])
+    for (const [group, columns] of groups) {
+        const toggleKey = `tp:${group}`
         // Table part header — pure group (not selectable)
         result.push({
             key: `__tp__${group}`,
@@ -177,37 +159,10 @@ function buildTree(fields: FilterFieldMeta[]): TreeNode[] {
             depth: 0,
             isGroupOnly: true,
             hasChildren: true,
-            toggleKey: tpToggle,
+            toggleKey,
             parentToggleKeys: [],
         })
-
-        // Table part fields
-        for (const f of groupFields) {
-            const hasRefChildren = !!(f.refFields && f.refFields.length > 0)
-            const refToggle = hasRefChildren ? `ref:${f.key}` : undefined
-
-            // The field — selectable, optionally expandable
-            result.push({
-                ...f,
-                depth: 1,
-                hasChildren: hasRefChildren,
-                toggleKey: refToggle,
-                parentToggleKeys: [tpToggle],
-            })
-
-            // Its refFields children
-            if (hasRefChildren && f.refFields) {
-                for (const rf of f.refFields) {
-                    result.push({
-                        ...rf,
-                        key: `${f.key}.${rf.key}`,
-                        group,
-                        depth: 2,
-                        parentToggleKeys: [tpToggle, refToggle!],
-                    })
-                }
-            }
-        }
+        append(columns, "", 1, [toggleKey], group)
     }
 
     return result
@@ -219,14 +174,17 @@ export function FilterConfigDialog({
     open,
     onOpenChange,
     availableFields,
+    onOpenReference,
     selectedKeys: initialSelectedKeys,
     onApply,
 }: FilterConfigDialogProps) {
     const [selected, setSelected] = useState<string[]>(initialSelectedKeys)
+    const isDoubleClick = useSameTargetDoubleClick()
     const [availableHighlight, setAvailableHighlight] = useState<string | null>(null)
     const [selectedHighlight, setSelectedHighlight] = useState<string | null>(null)
     const [searchQuery, setSearchQuery] = useState("")
     const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
+    const allNodes = useMemo(() => buildTree(availableFields, !!onOpenReference), [availableFields, onOpenReference])
 
     // Reset internal state when dialog opens
     const resetDraft = useEffectEvent(() => {
@@ -235,12 +193,7 @@ export function FilterConfigDialog({
         setAvailableHighlight(null)
         setSelectedHighlight(null)
         // Expand only table-part groups by default (ref sub-groups stay collapsed)
-        const tree = buildTree(availableFields)
-        const groups = new Set<string>()
-        for (const n of tree) {
-            if (n.isGroupOnly && n.toggleKey) groups.add(n.toggleKey)
-        }
-        setExpandedGroups(groups)
+        setExpandedGroups(new Set(allNodes.flatMap((n) => n.isGroupOnly && n.toggleKey ? n.toggleKey : [])))
     })
     useEffect(() => {
         if (open) resetDraft()
@@ -251,14 +204,6 @@ export function FilterConfigDialog({
     }
 
     const selectedSet = useMemo(() => new Set(selected), [selected])
-
-    const allNodes = useMemo(() => buildTree(availableFields), [availableFields])
-
-    // Selectable nodes (everything except pure group headers)
-    const selectableNodes = useMemo(
-        () => allNodes.filter((n) => !n.isGroupOnly),
-        [allNodes]
-    )
 
     // Determine visibility: a node is visible if ALL its parentToggleKeys are expanded
     const isNodeVisible = useCallback(
@@ -272,23 +217,25 @@ export function FilterConfigDialog({
     const visibleTree = useMemo(() => {
         const query = searchQuery.toLowerCase()
 
-        // When searching, show matching leaves + their ancestors
+        // When searching, show matching fields, their ancestors and what the
+        // user expands in the matching references
         if (query) {
             const matchingKeys = new Set<string>()
+            const matchingToggles = new Set<string>()
             const neededToggles = new Set<string>()
 
             for (const n of allNodes) {
                 if (n.isGroupOnly) continue
                 if (!n.label.toLowerCase().includes(query)) continue
                 matchingKeys.add(n.key)
+                if (n.toggleKey) matchingToggles.add(n.toggleKey)
                 for (const pk of n.parentToggleKeys) neededToggles.add(pk)
             }
 
             return allNodes.filter((n) => {
-                if (n.isGroupOnly || n.hasChildren) {
-                    return n.toggleKey ? neededToggles.has(n.toggleKey) : false
-                }
-                return matchingKeys.has(n.key)
+                if (matchingKeys.has(n.key) || (!!n.toggleKey && neededToggles.has(n.toggleKey))) return true
+                const match = n.parentToggleKeys.findIndex((k) => matchingToggles.has(k))
+                return match >= 0 && n.parentToggleKeys.slice(match).every((k) => expandedGroups.has(k))
             })
         }
 
@@ -302,11 +249,11 @@ export function FilterConfigDialog({
         })
     }, [allNodes, searchQuery, expandedGroups, isNodeVisible])
 
-    // Selected fields for right panel
+    // Selected fields for right panel, named with the reference they belong to
     const selectedFields = useMemo(() => {
-        const nodeMap = new Map(selectableNodes.map((n) => [n.key, n]))
-        return selected.map((key) => nodeMap.get(key)).filter(Boolean) as TreeNode[]
-    }, [selectableNodes, selected])
+        const fields = indexFilterFields(availableFields)
+        return selected.flatMap((key) => fields.get(key) ?? [])
+    }, [availableFields, selected])
 
     const toggleGroup = useCallback((toggleKey: string) => {
         setExpandedGroups((prev) => {
@@ -316,6 +263,19 @@ export function FilterConfigDialog({
             return next
         })
     }, [])
+
+    const toggleNode = async (node: TreeNode) => {
+        if (!node.toggleKey) return
+        toggleGroup(node.toggleKey)
+        if (expandedGroups.has(node.toggleKey) || !isClosedReference(node)) return
+        try {
+            await onOpenReference?.(node.key)
+        } catch {
+            const toggleKey = node.toggleKey
+            setExpandedGroups((prev) => new Set([...prev].filter((k) => k !== toggleKey)))
+            toast.error(`Не удалось загрузить реквизиты поля «${node.label}». Раскройте его ещё раз.`)
+        }
+    }
 
     // ── Actions ─────
 
@@ -334,9 +294,10 @@ export function FilterConfigDialog({
         setSelectedHighlight(null)
     }
 
+    // All the fields on view: the ones of a collapsed reference stay out.
     const moveAllToSelected = () => {
-        const allKeys = selectableNodes.map((n) => n.key)
-        setSelected(allKeys)
+        const shown = visibleTree.filter((n) => !n.isGroupOnly).map((n) => n.key)
+        setSelected((prev) => [...new Set([...prev, ...shown])])
         setAvailableHighlight(null)
     }
 
@@ -428,11 +389,13 @@ export function FilterConfigDialog({
                         className="h-4 w-4 flex items-center justify-center shrink-0 rounded-sm hover:bg-accent text-muted-foreground/60 hover:text-muted-foreground"
                         onClick={(e) => {
                             e.stopPropagation()
-                            if (node.toggleKey) toggleGroup(node.toggleKey)
+                            void toggleNode(node)
                         }}
                         title={isExpanded ? "Свернуть" : "Развернуть"}
                     >
-                        {isExpanded ? (
+                        {isExpanded && isClosedReference(node) ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : isExpanded ? (
                             <Minus className="h-3 w-3" />
                         ) : (
                             <Plus className="h-3 w-3" />
@@ -453,14 +416,14 @@ export function FilterConfigDialog({
                     onClick={() => {
                         if (!isAlreadySelected) setAvailableHighlight(node.key)
                     }}
-                    onDoubleClick={() => {
-                        if (!isAlreadySelected) {
+                    onDoubleClick={(event) => {
+                        if (!isAlreadySelected && isDoubleClick(event)) {
                             setSelected((prev) => [...prev, node.key])
                         }
                     }}
                 >
                     <FieldTypeIcon type={node.fieldType} />
-                    <span className="truncate">{node.label}</span>
+                    <span className="min-w-0 break-words">{node.label}</span>
                 </button>
             </div>
         )
@@ -483,7 +446,7 @@ export function FilterConfigDialog({
                         <Input
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Поиск (Ctrl+F)"
+                            placeholder="Поиск"
                             className="h-8 pl-8 text-xs"
                         />
                     </div>
@@ -504,7 +467,10 @@ export function FilterConfigDialog({
 
                                 {visibleTree.length === 0 && (
                                     <div className="px-3 py-6 text-center text-xs text-muted-foreground/60">
-                                        Все поля уже выбраны
+                                        Ничего не найдено
+                                        {allNodes.some(isClosedReference) && (
+                                            <p className="mt-1">Реквизиты нераскрытых ссылок в поиске не участвуют</p>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -592,14 +558,15 @@ export function FilterConfigDialog({
                                             selectedHighlight === field.key && "bg-primary/10 text-primary"
                                         )}
                                         onClick={() => setSelectedHighlight(field.key)}
-                                        onDoubleClick={() => {
+                                        onDoubleClick={(event) => {
+                                            if (!isDoubleClick(event)) return
                                             setSelected((prev) => prev.filter((k) => k !== field.key))
                                             setSelectedHighlight(null)
                                         }}
                                     >
                                         <GripVertical className="h-3 w-3 text-muted-foreground/30 group-hover:text-muted-foreground/60 shrink-0" />
                                         <FieldTypeIcon type={field.fieldType} />
-                                        <span className="truncate flex-1">{field.label}</span>
+                                        <span className="min-w-0 flex-1 break-words">{field.label}</span>
                                     </button>
                                 ))}
                                 {selectedFields.length === 0 && (

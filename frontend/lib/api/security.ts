@@ -22,6 +22,12 @@ export const securityApi = {
                 method: "POST",
                 body: JSON.stringify(createSecurityProfileSchema.parse(data)),
             }),
+        /** A new profile with every restriction of `id`, rules included. */
+        copy: async (id: string, data: { code: string; name: string }) =>
+            checkedJSON(`/security/profiles/${id}/copy`, securityProfileSchema, {
+                method: "POST",
+                body: JSON.stringify(wireSchemas.CopySecurityProfileRequestSchema.parse(data)),
+            }),
         update: async (id: string, data: import("@/types/security").UpdateSecurityProfileRequest) =>
             checkedJSON(`/security/profiles/${id}`, securityProfileSchema, {
                 method: "PUT",

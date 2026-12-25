@@ -309,6 +309,11 @@ export const CancelQueryResponseSchema: z.ZodType<Wire.CancelQueryResponse> = z.
   "cancelled": z.boolean(),
 }))
 
+export const ChangeRegisterRecordRequestSchema: z.ZodType<Wire.ChangeRegisterRecordRequest> = z.lazy(() => z.strictObject({
+  "original": jsonValueSchema.optional(),
+  "record": jsonValueSchema.optional(),
+}))
+
 export const ContractCursorResponseSchema: z.ZodType<Wire.ContractCursorResponse> = z.lazy(() => z.object({
   "items": z.array(ContractListRowSchema),
   "nextCursor": z.string().optional(),
@@ -333,6 +338,7 @@ export const ContractFieldTreeNodeSchema: z.ZodType<Wire.ContractFieldTreeNode> 
   "kind": z.string(),
   "children": z.array(ContractFieldTreeNodeSchema).optional(),
   "sortable": z.boolean().optional(),
+  "filterOnly": z.boolean().optional(),
   "refRoute": z.string().optional(),
   "refCategory": z.string().optional(),
   "refPresentation": z.string().optional(),
@@ -428,6 +434,11 @@ export const ContractResponseSchema: z.ZodType<Wire.ContractResponse> = z.lazy((
   "description": z.string().optional(),
   "counterparty": PostgresRefDisplaySchema.optional(),
   "currency": PostgresRefDisplaySchema.optional(),
+}))
+
+export const CopySecurityProfileRequestSchema: z.ZodType<Wire.CopySecurityProfileRequest> = z.lazy(() => z.strictObject({
+  "code": z.string(),
+  "name": z.string(),
 }))
 
 export const CounterpartyCursorResponseSchema: z.ZodType<Wire.CounterpartyCursorResponse> = z.lazy(() => z.object({
@@ -998,6 +1009,7 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
   "name": z.string(),
   "key": z.string(),
   "type": z.string(),
+  "registerKind": z.string().optional(),
   "presentation": MetadataPresentationSchema,
   "routePrefix": z.string().optional(),
   "fields": z.array(MetadataFieldDefSchema),
@@ -1012,6 +1024,7 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
   "code": MetadataCodeAssignmentSchema.optional(),
   "hierarchy": MetadataHierarchyRuleSchema.optional(),
   "previewFields": z.array(MetadataPreviewFieldDefSchema).optional(),
+  "editable": z.boolean().optional(),
 }))
 
 export const EntityMovementColumnDefSchema: z.ZodType<Wire.EntityMovementColumnDef> = z.lazy(() => z.object({
@@ -1037,6 +1050,7 @@ export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> 
   "key": z.string(),
   "name": z.string(),
   "type": z.string(),
+  "registerKind": z.string().optional(),
   "presentation": MetadataPresentationSchema,
   "routePrefix": z.string().optional(),
   "capabilities": MetadataDocumentCapabilitiesSchema.optional(),
@@ -1128,17 +1142,17 @@ export const ExchangeRateMappingsResponseSchema: z.ZodType<Wire.ExchangeRateMapp
 
 export const ExchangeRateQuoteResponseSchema: z.ZodType<Wire.ExchangeRateQuoteResponse> = z.lazy(() => z.object({
   "id": z.string(),
-  "currency": ExchangerateCurrencyRefSchema,
-  "baseCurrency": ExchangerateCurrencyRefSchema,
-  "source": ExchangerateSourceRefSchema,
-  "rate": z.string(),
-  "multiplier": z.number().int(),
-  "providerUpdatedAt": z.string(),
-  "receivedAt": z.string(),
-  "recordedAt": z.string(),
-  "version": z.number().int(),
-  "mappingVersion": z.number().int(),
-  "feedAttemptId": z.string(),
+  "currency": ExchangerateCurrencyRefSchema.optional(),
+  "baseCurrency": ExchangerateCurrencyRefSchema.optional(),
+  "source": ExchangerateSourceRefSchema.optional(),
+  "rate": z.string().optional(),
+  "multiplier": z.number().int().optional(),
+  "providerUpdatedAt": z.string().optional(),
+  "receivedAt": z.string().optional(),
+  "recordedAt": z.string().optional(),
+  "version": z.number().int().optional(),
+  "mappingVersion": z.number().int().optional(),
+  "feedAttemptId": z.string().optional(),
 }))
 
 export const ExchangerateCurrencyRefSchema: z.ZodType<Wire.ExchangerateCurrencyRef> = z.lazy(() => z.object({
@@ -1229,6 +1243,7 @@ export const FilterFieldMetadataResponseSchema: z.ZodType<Wire.FilterFieldMetada
   "refEndpoint": z.string().optional(),
   "refEntityName": z.string().optional(),
   "refFields": z.array(FilterFieldMetadataResponseSchema).optional(),
+  "hasRefFields": z.boolean().optional(),
   "valueScale": z.number().int().optional(),
   "enumValues": z.array(MetadataEnumValueSchema).optional(),
 }))
@@ -1648,6 +1663,7 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "scale": z.number().int().optional(),
   "allowedRefTypes": z.array(z.string()).optional(),
   "valueScale": z.number().int().optional(),
+  "unitField": z.string().optional(),
   "enumValues": z.array(MetadataEnumValueSchema).optional(),
   "listHidden": z.boolean().optional(),
   "noTotal": z.boolean().optional(),
@@ -2065,6 +2081,16 @@ export const RebuildRegisterBalancesResponseSchema: z.ZodType<Wire.RebuildRegist
 
 export const RegisterIntegrityCheckResponseSchema: z.ZodType<Wire.RegisterIntegrityCheckResponse> = z.lazy(() => z.object({
   "registers": z.array(AccumulationIntegrityReportSchema),
+}))
+
+export const RegisterRecordsResponseSchema: z.ZodType<Wire.RegisterRecordsResponse> = z.lazy(() => z.object({
+  "items": z.array(z.record(z.string(), jsonValueSchema)),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
 }))
 
 export const RegisterRequestSchema: z.ZodType<Wire.RegisterRequest> = z.lazy(() => z.strictObject({
@@ -2494,6 +2520,7 @@ export const UpdateInterfacePreferencesRequestSchema: z.ZodType<Wire.UpdateInter
   "sidebarCollapsed": z.boolean().nullable().optional(),
   "sectionPanelPinned": z.boolean().nullable().optional(),
   "tablePartCellMode": z.boolean().nullable().optional(),
+  "ignoreMouseBounce": z.boolean().nullable().optional(),
   "showDeletedEntities": z.record(z.string(), z.boolean()).optional(),
   "expandedSections": z.record(z.string(), z.boolean()).optional(),
 }))
@@ -2642,6 +2669,7 @@ export const UserprefInterfacePrefsSchema: z.ZodType<Wire.UserprefInterfacePrefs
   "sidebarCollapsed": z.boolean().optional(),
   "sectionPanelPinned": z.boolean().optional(),
   "tablePartCellMode": z.boolean().optional(),
+  "ignoreMouseBounce": z.boolean().optional(),
   "showDeletedEntities": z.record(z.string(), z.boolean()).optional(),
   "expandedSections": z.record(z.string(), z.boolean()).optional(),
 }))

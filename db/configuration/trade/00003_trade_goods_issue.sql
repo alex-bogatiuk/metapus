@@ -78,6 +78,7 @@ CREATE TABLE reg_customer_settlements_movements (
 COMMENT ON TABLE reg_customer_settlements_movements IS 'Расчёты с покупателями — движения по договорам, нулевой договор означает расчёты без договора';
 CREATE INDEX idx_reg_customer_settlements_movements_recorder ON reg_customer_settlements_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_customer_settlements_movements_dimensions ON reg_customer_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
+CREATE INDEX idx_reg_customer_settlements_movements_period ON reg_customer_settlements_movements (period, line_id);
 CREATE TRIGGER trg_reg_customer_settlements_immutable BEFORE UPDATE ON reg_customer_settlements_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 

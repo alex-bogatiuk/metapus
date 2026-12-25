@@ -100,10 +100,10 @@ type movementRegisterRow struct {
 
 type movementRecord struct {
 	information.RecordBase
-	LineID   string         `db:"line_id" register:"dimension"`
-	ItemID   string         `db:"item_id" register:"resource"`
-	Quantity types.Quantity `db:"quantity" register:"resource"`
-	Note     string         `db:"note" register:"resource"`
+	LineID   string         `db:"line_id" json:"lineId" register:"dimension"`
+	ItemID   string         `db:"item_id" json:"itemId" register:"resource"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
+	Note     string         `db:"note" json:"note" register:"resource"`
 }
 
 var (

@@ -44,14 +44,6 @@ func bindCatalogOwnerMetadata(def *metadata.EntityDef, entityDef entity.Definiti
 	}
 }
 
-func (r *FactoryRegistry) bindOwnerReferenceMappings(meta *metadata.Registry) {
-	for _, catalog := range r.catalogs {
-		if key := catalog.EntityDefinition().Owner; key != "" {
-			meta.RegisterReferenceMapping(key, r.catalogByKey(key).EntityName())
-		}
-	}
-}
-
 func (r *FactoryRegistry) checkCatalogOwnership() {
 	for _, catalog := range r.catalogs {
 		def := catalog.EntityDefinition()

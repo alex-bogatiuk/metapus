@@ -222,8 +222,8 @@ func TestFieldOptionsHTTP(t *testing.T) {
 func TestFieldOptionsBaseAndInformation(t *testing.T) {
 	type record struct {
 		information.RecordBase
-		Lot   string `db:"lot" register:"dimension" meta:"option:details"`
-		Value string `db:"value" register:"resource"`
+		Lot   string `db:"lot" json:"lot" register:"dimension" meta:"option:details"`
+		Value string `db:"value" json:"value" register:"resource"`
 	}
 	independent := information.New[record](information.Definition{Key: "prices", Label: "Prices", Table: "reg_prices", Mode: information.Independent, Periodicity: information.NonPeriodic, Import: true})
 	reg := information.New[record](information.Definition{Key: "labels", Label: "Labels", Table: "reg_labels", Mode: information.Recorder, Periodicity: information.NonPeriodic})

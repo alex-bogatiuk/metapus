@@ -131,10 +131,8 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 	require.Len(t, withoutScoped["pair_register"], 1)
 	require.Empty(t, withoutScoped["pair_scoped"], "no register right, no movements")
 	alone := read(security.WithSystemScope(context.Background()))
-	require.Equal(t, []string{"pair_info"}, slices.Collect(maps.Keys(alone)), "a document right alone shows no accumulation register")
-	require.Len(t, alone["pair_info"], 1, "an information register is shown under the document's right, as before")
-	_, readable := any(newRegistrationInformation("pair_info")).(readaccess.ReadableMovementProvider)
-	require.False(t, readable, "an information register has no rights of its own")
+	require.Equal(t, []string{"pair_info"}, slices.Collect(maps.Keys(alone)), "a document right alone shows no declarative register")
+	require.Len(t, alone["pair_info"], 1, "a register without metadata is shown under the document's right")
 	admin := readAs(security.WithSystemScope(context.Background()), appctx.UserContext{UserID: id.New().String(), IsAdmin: true})
 	require.Len(t, admin["pair_scoped"], 4, "an administrator sees every movement")
 	require.Len(t, admin["pair_register"], 1)
@@ -175,8 +173,8 @@ func TestDocumentMovementsRegisterAccess(t *testing.T) {
 	require.ElementsMatch(t, []string{"open", "open B", "open"}, notes)
 }
 
-// infoMovements stands for an information register in the movements tab: a
-// provider without rights of its own.
+// infoMovements stands for a register with hand-written code in the movements
+// tab: a provider without metadata and rights of its own.
 type infoMovements struct{}
 
 func (infoMovements) Key() string          { return "pair_info" }

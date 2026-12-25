@@ -32,6 +32,11 @@ type Store interface {
 	// Load writes many records in the caller's transaction, replacing those with
 	// their keys, and deletes the other records of a non-empty scope.
 	Load(ctx context.Context, schema *Schema, scope Filter, records iter.Seq2[Record, error]) (LoadResult, error)
+	// ReplaceRecord writes record in place of original in one transaction,
+	// under the lock of Upsert; a nil original adds a record, a nil record
+	// deletes one. A register that no longer holds original as it is given
+	// answers a concurrent modification, a key another record holds is refused.
+	ReplaceRecord(ctx context.Context, schema *Schema, original, record Record) error
 	// InsertRecords writes a document's records; a key another record holds
 	// is refused.
 	InsertRecords(ctx context.Context, schema *Schema, records []Record) error
@@ -56,6 +61,7 @@ type Filter = accumulation.Filter
 type Declared interface {
 	Schema() *Schema
 	Bind(store Store)
+	Edit(ctx context.Context, original, record Record) error
 	posting.RegisterRecorder
 	entity.MovementProvider
 }
@@ -116,7 +122,7 @@ func (r *Register[R]) prepare(ctx context.Context, record *R, keyOnly bool) erro
 		return nil
 	}
 	if h.Period.IsZero() {
-		return apperror.NewValidation(fmt.Sprintf("a record of %s needs its period", r.schema.Label))
+		return apperror.NewValidation(fmt.Sprintf("«%s»: не заполнен период", r.schema.Label))
 	}
 	store, err := r.storage()
 	if err != nil {
@@ -223,6 +229,36 @@ func (r *Register[R]) Delete(ctx context.Context, key R) error {
 		return err
 	}
 	return store.DeleteKey(ctx, r.schema, any(&key).(Record))
+}
+
+// Edit is a change made by hand to an Editable register: record takes the
+// place of original, the record as the person saw it. A nil original adds a
+// record, a nil record deletes one. Both are pointers to the register's record
+// type (Schema.RecordZero).
+func (r *Register[R]) Edit(ctx context.Context, original, record Record) error {
+	if !r.schema.Editable {
+		return apperror.NewForbidden(fmt.Sprintf("Записи регистра «%s» нельзя менять вручную", r.schema.Label))
+	}
+	if original == nil && record == nil {
+		return apperror.NewValidation("Нет записи")
+	}
+	for _, row := range []Record{original, record} {
+		if row == nil {
+			continue
+		}
+		typed, ok := any(row).(*R)
+		if !ok {
+			return apperror.NewInternal(fmt.Errorf("register %s: a record has type %T", r.schema.Key, row))
+		}
+		if err := r.prepare(ctx, typed, false); err != nil {
+			return err
+		}
+	}
+	store, err := r.storage()
+	if err != nil {
+		return err
+	}
+	return store.ReplaceRecord(ctx, r.schema, original, record)
 }
 
 // Record adds record of a Recorder register to the document's records in
@@ -353,6 +389,14 @@ func (r *Register[R]) RegisterName() string { return r.schema.Label }
 // GetDocumentMovements shows the records the document wrote, in the
 // document's movements view; an Independent register shows none.
 func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID) ([]entity.DocumentMovement, error) {
+	return r.ReadableDocumentMovements(ctx, recorderID, nil)
+}
+
+// ReadableDocumentMovements is GetDocumentMovements with only the records keep
+// admits; nil keeps all. keep sees the record (a pointer to the register's
+// record type) and the IDs of its reference dimensions by column, before any
+// column is hidden from the reader.
+func (r *Register[R]) ReadableDocumentMovements(ctx context.Context, recorderID id.ID, keep func(movement any, references map[string]string) bool) ([]entity.DocumentMovement, error) {
 	if r.schema.Mode != Recorder {
 		return nil, nil
 	}
@@ -370,6 +414,17 @@ func (r *Register[R]) GetDocumentMovements(ctx context.Context, recorderID id.ID
 	result := make([]entity.DocumentMovement, 0, len(records))
 	for i := range records {
 		v := reflect.ValueOf(&records[i]).Elem()
+		if keep != nil {
+			references := map[string]string{}
+			for _, f := range r.schema.Dimensions {
+				if f.Type == registers.FieldRef {
+					references[f.Column] = v.FieldByIndex(f.index).Interface().(id.ID).String()
+				}
+			}
+			if !keep(&records[i], references) {
+				continue
+			}
+		}
 		data := make(map[string]any, len(fields))
 		for _, f := range fields {
 			value := v.FieldByIndex(f.index).Interface()

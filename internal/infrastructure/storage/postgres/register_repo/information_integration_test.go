@@ -26,17 +26,17 @@ import (
 // an order from a moment on.
 type stateRecord struct {
 	information.RecordBase
-	OrderID id.ID  `db:"order_id" meta:"label:Заказ,ref:order" register:"dimension"`
-	State   string `db:"state" meta:"label:Состояние" register:"resource"`
-	Urgent  bool   `db:"urgent" meta:"label:Срочный" register:"resource"`
+	OrderID id.ID  `db:"order_id" json:"orderId" meta:"label:Заказ,ref:order" register:"dimension"`
+	State   string `db:"state" json:"state" meta:"label:Состояние" register:"resource"`
+	Urgent  bool   `db:"urgent" json:"urgent" meta:"label:Срочный" register:"resource"`
 }
 
 // priceRecord is a register of daily prices that documents record.
 type priceRecord struct {
 	information.RecordBase
-	ItemID     id.ID            `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	Price      types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
-	CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"resource"`
+	ItemID     id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"resource"`
 }
 
 type priceDocument struct {
@@ -183,7 +183,7 @@ func TestRecorderInformationRegisterFollowsItsDocuments(t *testing.T) {
 
 	clash := &priceDocument{Document: entity.NewDocument(), register: f.prices, currency: f.currency, prices: map[id.ID]int64{f.item: 1}}
 	clash.Date = day1.Add(time.Hour)
-	require.ErrorContains(t, f.post(clash), "already has a record for this period")
+	require.ErrorContains(t, f.post(clash), "уже хранит запись с таким периодом и измерениями")
 
 	require.NoError(t, f.tenant.Tx.RunInTransaction(f.ctx, func(ctx context.Context) error {
 		return f.engine.Unpost(ctx, doc, func(context.Context) error { return nil })

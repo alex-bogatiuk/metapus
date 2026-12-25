@@ -12,7 +12,7 @@ import {
   Trash2
 } from "lucide-react"
 import { useMemo } from "react"
-import { groupSecurityEntities } from "@/lib/security-entities"
+import { securityEntities, withoutEntities } from "@/lib/security-entities"
 
 export function FlsSection({
   form,
@@ -24,11 +24,7 @@ export function FlsSection({
   const metaEntities = useMetadataStore((s) => s.entities)
 
   // Build grouped entity options using e.key (snake_case) — matches DB format
-  // Sorted alphabetically within each group
-  const { catalogs, documents, registers } = useMemo(() => groupSecurityEntities(metaEntities), [metaEntities])
-
-  const allEntities = useMemo(() => [...catalogs, ...documents, ...registers], [catalogs, documents, registers])
-  const registerKeys = useMemo(() => new Set(registers.map((e) => e.value)), [registers])
+  const { groups, registerKeys, labels } = useMemo(() => securityEntities(metaEntities), [metaEntities])
 
   // Group policies by entity
   const entityNames = [...new Set(form.fieldPolicies.map((p) => p.entityName))]
@@ -67,14 +63,7 @@ export function FlsSection({
     }))
   }
 
-  const availableCatalogs = catalogs.filter((e) => !entityNames.includes(e.value))
-  const availableDocuments = documents.filter((e) => !entityNames.includes(e.value))
-  const availableRegisters = registers.filter((e) => !entityNames.includes(e.value))
-  const groups = [
-    { title: "Документы", items: availableDocuments },
-    { title: "Справочники", items: availableCatalogs },
-    { title: "Регистры", items: availableRegisters },
-  ].filter((group) => group.items.length > 0)
+  const available = withoutEntities(groups, entityNames)
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -84,7 +73,7 @@ export function FlsSection({
       </p>
 
       {entityNames.map((entity) => {
-        const label = allEntities.find((e) => e.value === entity)?.label ?? entity
+        const label = labels[entity] ?? entity
         return (
           <div key={entity} className="rounded-md border p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -110,11 +99,11 @@ export function FlsSection({
       })}
 
       {/* Grouped "Add entity" buttons */}
-      {groups.length > 0 && (
+      {available.length > 0 && (
         <div className="space-y-3">
-          {groups.map((group) => (
-            <div key={group.title}>
-              <p className="text-[11px] font-medium text-muted-foreground mb-1.5">{group.title}</p>
+          {available.map((group) => (
+            <div key={group.id}>
+              <p className="text-[11px] font-medium text-muted-foreground mb-1.5">{group.label}</p>
               <div className="flex flex-wrap gap-2">
                 {group.items.map((e) => (
                   <Button

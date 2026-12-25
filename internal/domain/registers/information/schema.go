@@ -8,10 +8,10 @@
 //
 //	type Price struct {
 //		information.RecordBase
-//		ItemID     id.ID            `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
-//		Price      types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
-//		CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"resource"`
-//		Article    string           `db:"article" meta:"label:Артикул" register:"resource,index"`
+//		ItemID     id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+//		Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+//		CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"resource"`
+//		Article    string           `db:"article" json:"article" meta:"label:Артикул" register:"resource,index"`
 //	}
 //
 // The option index gives a reference or text field its own index, so queries
@@ -78,6 +78,17 @@ type Definition struct {
 	Mode Mode
 	// Import enables background file loading for an independent register.
 	Import bool
+	// Editable lets a person with the register's update permission add, change
+	// and delete the records of an independent register on its page. Such a
+	// record passes the checks of its declaration only: a register whose
+	// writer does more with a record is written by that code alone.
+	Editable bool
+	// ReadWith is the key of the catalog or document whose read permission
+	// covers the register: its records mean nothing without that object, as
+	// the state history of an order. Empty, the register has a permission of
+	// its own, register:<key>:read. A dimension refers to the object, or the
+	// object is the document that writes the records.
+	ReadWith string
 }
 
 // RecordBase holds the fields a record has besides its dimensions and
@@ -106,8 +117,10 @@ type Field struct {
 	Option string // functional option of a dimension
 	// Optional marks a dimension, or a composite reference among the
 	// resources, that may be empty (register:"dimension,optional").
-	Optional        bool
-	Column          string
+	Optional bool
+	Column   string
+	// JSON is the field name in metadata and CEL.
+	JSON            string
 	Label           string
 	Type            registers.FieldType
 	Ref             string
@@ -132,7 +145,12 @@ type Schema struct {
 	Dimensions  []Field
 	Resources   []Field
 	registers.RefTargets
+	record reflect.Type
 }
+
+// RecordZero is a pointer to a zero record of the register's type: the read
+// model of its CEL rules.
+func (s *Schema) RecordZero() any { return reflect.New(s.record).Interface() }
 
 // Periodic reports whether the register keeps its records in time.
 func (s *Schema) Periodic() bool { return s.Periodicity != NonPeriodic }
@@ -252,6 +270,7 @@ func (s *Schema) PeriodOf(t time.Time, loc *time.Location) time.Time {
 var (
 	baseType    = reflect.TypeFor[RecordBase]()
 	headerNames = []string{"period", "recorder_id", "recorder_type"}
+	headerJSON  = []string{"period", "recorderId", "recorderType"}
 )
 
 // NewSchema describes the register def whose records have type record. It
@@ -269,7 +288,13 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	if def.Import && def.Mode != Independent {
 		add("file import requires an independent register")
 	}
-	schema := &Schema{Definition: def}
+	if def.Editable && (def.Mode != Independent || def.ReadWith != "") {
+		add("editing by hand requires an independent register with a permission of its own")
+	}
+	if def.ReadWith != "" && (def.ReadWith == def.Key || !registers.ValidColumn(def.ReadWith)) {
+		add("ReadWith %q names no other object", def.ReadWith)
+	}
+	schema := &Schema{Definition: def, record: record}
 	if record.Kind() != reflect.Struct {
 		add("record type %s is not a struct", record)
 		return nil, describe(def, problems)
@@ -278,6 +303,10 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	seen := map[string]bool{}
 	for _, c := range headerNames {
 		seen[c] = true
+	}
+	names := map[string]bool{}
+	for _, name := range headerJSON {
+		names[name] = true
 	}
 	for i := range record.NumField() {
 		field := record.Field(i)
@@ -302,7 +331,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Option: registers.Meta(field, "option"), Column: column, Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index, goType: field.Type}
+		f := Field{Option: registers.Meta(field, "option"), Column: column, JSON: registers.JSONName(field, names, add), Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index, goType: field.Type}
 		// A dimension of a disabled functional option has nothing to fill it.
 		f.Optional = f.Optional || f.Option != ""
 		if f.Option != "" && role != "dimension" {

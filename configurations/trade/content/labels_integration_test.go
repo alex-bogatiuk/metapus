@@ -40,7 +40,7 @@ func TestPrintLabels(t *testing.T) {
 	reader := func(permissions ...string) context.Context {
 		return f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
 	}
-	clerk := reader(run, "catalog:item:read", "catalog:price_type:read")
+	clerk := reader(run, "catalog:item:read", "catalog:price_type:read", "register:item_prices:read")
 	line := func(item id.ID, quantity int) map[string]any {
 		return map[string]any{"itemId": item, "quantity": quantity}
 	}
@@ -104,9 +104,10 @@ func TestPrintLabels(t *testing.T) {
 	show(reader("catalog:item:read", "catalog:price_type:read"), 403, "item_label", nil, line(f.oil, 1))
 	show(reader(run, "catalog:price_type:read"), 403, "item_label", nil, line(f.oil, 1))
 	show(reader(run, "catalog:item:read"), 403, "price_tag", &retail, line(f.oil, 1))
-	hidden := withSecurityProfile(clerk, nil, map[string]*security.FieldPolicy{
-		"price_setting:read": {AllowedFields: []string{"*"}, TableParts: map[string][]string{"prices": {"*", "-price"}}},
-	})
+	unpriced := reader(run, "catalog:item:read", "catalog:price_type:read")
+	require.Equal(t, "Нет доступа к ценам номенклатуры", show(unpriced, 403, "price_tag", &retail, line(f.oil, 1))["message"])
+	show(unpriced, http.StatusOK, "item_label", nil, line(f.oil, 1))
+	hidden := withSecurityProfile(clerk, nil, map[string]*security.FieldPolicy{"item_prices:read": {AllowedFields: []string{"*", "-price"}}})
 	show(hidden, 403, "price_tag", &retail, line(f.oil, 1))
 	hidden = withSecurityProfile(clerk, nil, map[string]*security.FieldPolicy{"item:read": {AllowedFields: []string{"*", "-article"}}})
 	require.NotContains(t, show(hidden, http.StatusOK, "item_label", nil, line(f.oil, 1))["page"], "152648")

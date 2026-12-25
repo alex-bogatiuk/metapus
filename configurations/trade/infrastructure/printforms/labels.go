@@ -9,7 +9,6 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -19,7 +18,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/processing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/information"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/security"
 )
 
 // LabelTemplate is what a label is for; it decides its size and content.
@@ -130,7 +128,7 @@ type labelItem struct {
 func labelItems(ctx context.Context, lines []LabelLine) (map[id.ID]labelItem, error) {
 	reads, ok := readaccess.FromContext(ctx)
 	if !ok {
-		return nil, apperror.NewForbidden("authorized reference reader is unavailable")
+		return nil, apperror.NewForbidden("Печать недоступна: не удалось проверить права на чтение справочников")
 	}
 	ids := make([]id.ID, len(lines))
 	for i, line := range lines {
@@ -169,16 +167,15 @@ type priceList struct {
 	note   string // what the price leaves out
 }
 
-// labelPrices reads the prices of the chosen type valid now. Whoever may read
-// the price type gets its prices, as an order line does, unless a field policy
-// hides the prices of the documents that set them.
+// labelPrices reads the prices of the chosen type valid now, those the user
+// may read in the item prices register.
 func labelPrices(ctx context.Context, p LabelParams, now time.Time) (priceList, error) {
 	if p.PriceTypeID == nil {
 		return priceList{}, nil
 	}
 	reads, ok := readaccess.FromContext(ctx)
 	if !ok {
-		return priceList{}, apperror.NewForbidden("authorized reference reader is unavailable")
+		return priceList{}, apperror.NewForbidden("Печать недоступна: не удалось проверить права на чтение справочников")
 	}
 	found, err := reads.ReadIDs(ctx, price_type.Definition.Key, []id.ID{*p.PriceTypeID})
 	if err != nil {
@@ -186,9 +183,6 @@ func labelPrices(ctx context.Context, p LabelParams, now time.Time) (priceList, 
 	}
 	if len(found) == 0 {
 		return priceList{}, apperror.NewValidation("Вид цен не найден. Выберите другой").WithDetail("field", "priceTypeId")
-	}
-	if policy := security.GetFieldPolicy(ctx, price_setting.Definition.Key, "read"); policy != nil && !policy.IsTablePartFieldAllowed("prices", "price") {
-		return priceList{}, apperror.NewForbidden("Нет доступа к ценам номенклатуры")
 	}
 	list := priceList{values: map[id.ID]string{}}
 	if without, _ := found[0].Fields["withoutVat"].(bool); without {
@@ -201,6 +195,13 @@ func labelPrices(ctx context.Context, p LabelParams, now time.Time) (priceList, 
 	records, err := item_prices.Register.SliceLast(ctx, now, information.Filter{"price_type_id": *p.PriceTypeID, "item_id": unique(items)})
 	if err != nil {
 		return priceList{}, apperror.NewInternal(fmt.Errorf("print labels: read item prices: %w", err))
+	}
+	records, err = readaccess.ReadableRecords(ctx, reads, item_prices.Register.Key(), records, "price_type_id", "item_id", "price", "currency_id")
+	if apperror.IsForbidden(err) {
+		return priceList{}, apperror.NewForbidden("Нет доступа к ценам номенклатуры")
+	}
+	if err != nil {
+		return priceList{}, err
 	}
 	currencies := make([]id.ID, len(records))
 	for i, record := range records {

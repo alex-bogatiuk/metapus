@@ -19,6 +19,7 @@ export function newRecordTitle(typeLabel: string, mark: string, name?: string): 
 const sectionLabels: Record<string, string> = {
   catalogs: "Справочники",
   processings: "Обработки",
+  registers: "Регистры",
   documents: "Документы",
   finance: "Деньги",
   "exchange-rates": "Курсы валют",
@@ -85,7 +86,10 @@ function entityLabelForSegment(segment: string): string | undefined {
   const entity =
     metaState.getEntityByRoute(segment) ??
     (segment.endsWith("s") ? metaState.getEntityByRoute(segment.slice(0, -1)) : undefined)
-  return entity?.presentation.plural
+  if (entity) return entity.presentation.plural
+  // The page of a register is named by its key.
+  const register = metaState.getEntity(segment)
+  return register?.type === "register" ? register.presentation.plural : undefined
 }
 
 /**

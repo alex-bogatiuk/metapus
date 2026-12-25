@@ -6,6 +6,7 @@
 package platformcontent
 
 import (
+	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 )
@@ -36,4 +37,8 @@ func Register(reg *v1.FactoryRegistry, with Integrations) {
 	reg.RegisterCatalog(&IntegrationPoolRegistration{catalog: catalog, consumers: with.PoolConsumers})
 	reg.RegisterCatalog(rateSourceRegistration())
 	reg.RegisterRegister(&ExchangeRateRegisterRegistration{})
+	// Every working role reads the rates: they explain the amounts it sees.
+	for _, role := range []string{auth.RoleAccountant, auth.RoleManager, auth.RoleUser} {
+		v1.DeclareRole(reg, auth.DeclaredRole{Code: role, Grants: []string{exchangeRateRead}})
+	}
 }

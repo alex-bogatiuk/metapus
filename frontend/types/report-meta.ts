@@ -42,6 +42,8 @@ export interface FieldTreeNode {
   children?: FieldTreeNode[]
   /** Whether the field supports sorting */
   sortable?: boolean
+  /** Filtered by but not shown as a column: an amount without its currency */
+  filterOnly?: boolean
   /** Route prefix for navigation (only for type="ref") */
   refRoute?: string
   /** Kind of the referenced entity: "catalog" or "document" (root ref nodes) */

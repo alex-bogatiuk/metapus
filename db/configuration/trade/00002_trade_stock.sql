@@ -160,6 +160,7 @@ CREATE TABLE reg_stock_movements (
 COMMENT ON TABLE reg_stock_movements IS 'Запасы — движения свободного остатка (нулевой заказ) и резервов под заказы';
 CREATE INDEX idx_reg_stock_movements_recorder ON reg_stock_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_stock_movements_dimensions ON reg_stock_movements (organization_id, warehouse_id, item_id, customer_order_id, period);
+CREATE INDEX idx_reg_stock_movements_period ON reg_stock_movements (period, line_id);
 CREATE TRIGGER trg_reg_stock_immutable BEFORE UPDATE ON reg_stock_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -184,7 +185,6 @@ CREATE TRIGGER trg_reg_stock_balances_delete
 
 -- Historical checkpoints of stock balances, independent of the current
 -- balance table. The platform worker publishes complete UTC month boundaries.
-CREATE INDEX idx_reg_stock_movements_period ON reg_stock_movements (period);
 CREATE TABLE reg_stock_months (
  _boundary DATE PRIMARY KEY CHECK (extract(day FROM _boundary)=1)
 );
@@ -226,6 +226,7 @@ CREATE TABLE reg_customer_orders_movements (
 COMMENT ON TABLE reg_customer_orders_movements IS 'Заказы покупателей — заказано (приход) и отгружено (расход)';
 CREATE INDEX idx_reg_customer_orders_movements_recorder ON reg_customer_orders_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_customer_orders_movements_dimensions ON reg_customer_orders_movements (customer_order_id, order_line, item_id, organization_id, period);
+CREATE INDEX idx_reg_customer_orders_movements_period ON reg_customer_orders_movements (period, line_id);
 CREATE TRIGGER trg_reg_customer_orders_immutable BEFORE UPDATE ON reg_customer_orders_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -265,6 +266,7 @@ CREATE TABLE reg_supplier_settlements_movements (
 COMMENT ON TABLE reg_supplier_settlements_movements IS 'Расчёты с поставщиками — движения по договорам, нулевой договор означает расчёты без договора';
 CREATE INDEX idx_reg_supplier_settlements_movements_recorder ON reg_supplier_settlements_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_supplier_settlements_movements_dimensions ON reg_supplier_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
+CREATE INDEX idx_reg_supplier_settlements_movements_period ON reg_supplier_settlements_movements (period, line_id);
 CREATE TRIGGER trg_reg_supplier_settlements_immutable BEFORE UPDATE ON reg_supplier_settlements_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 

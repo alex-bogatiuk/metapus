@@ -2,9 +2,12 @@ package readaccess
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
@@ -56,7 +59,7 @@ func (s *Service) ReadMovements(ctx context.Context, key string, uid id.ID, snap
 }
 
 // ReadableMovementProvider is a register whose document movements are read
-// under its own permission, RLS and read rules (a declarative accumulation
+// under the register's permission, RLS and read rules (a declarative
 // register).
 type ReadableMovementProvider interface {
 	entity.MovementProvider
@@ -65,7 +68,7 @@ type ReadableMovementProvider interface {
 }
 
 // providerMovements reads a provider's movements of the document. A
-// registered accumulation register shows nothing to a reader without its
+// registered declarative register shows nothing to a reader without its
 // read permission, and only the movements its RLS and read rules admit; the
 // check uses the stored values, before columns are hidden. Other registers
 // show their movements under the document's permission alone.
@@ -82,9 +85,15 @@ func (s *Service) providerMovements(ctx context.Context, provider entity.Movemen
 	if _, err := s.Require(ctx, key); err != nil {
 		return nil, nil
 	}
+	return register.ReadableDocumentMovements(ctx, uid, s.recordFilter(ctx, definition))
+}
+
+// recordFilter admits the records of a register that the user's RLS and read
+// rules admit, by the record and the IDs of its reference dimensions.
+func (s *Service) recordFilter(ctx context.Context, definition Definition) func(record any, references map[string]string) bool {
 	scope := security.GetDataScope(ctx)
-	rules := security.GetApplicableRules(ctx, key, "read")
-	return register.ReadableDocumentMovements(ctx, uid, func(movement any, references map[string]string) bool {
+	rules := security.GetApplicableRules(ctx, definition.Key, "read")
+	return func(record any, references map[string]string) bool {
 		dimensions := make(map[string]string, len(definition.Dimensions))
 		for dimension, column := range definition.Dimensions {
 			value := references[column]
@@ -93,11 +102,60 @@ func (s *Service) providerMovements(ctx context.Context, provider entity.Movemen
 			}
 			dimensions[dimension] = value
 		}
-		if !scope.CanAccessRecord(key, dimensions) {
+		if !scope.CanAccessRecord(definition.Key, dimensions) {
 			return false
 		}
-		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", movement) == nil)
-	})
+		return len(rules) == 0 || (s.policies != nil && s.policies.Evaluate(ctx, rules, "read", record) == nil)
+	}
+}
+
+// ReadableRecords returns those of records, read from the information register
+// key by code, that the user may see. columns are the ones the caller shows or
+// computes with: it is refused when the user's profile hides any of them.
+// Records of a register read with another object (information.Definition.ReadWith)
+// must be selected by objects the user may read.
+func ReadableRecords[R any](ctx context.Context, s *Service, key string, records []R, columns ...string) ([]R, error) {
+	definition, err := s.Require(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	for _, column := range columns {
+		i := slices.IndexFunc(definition.Fields, func(f Field) bool { return f.Column == column })
+		if i < 0 {
+			return nil, apperror.NewInternal(fmt.Errorf("register %s has no column %s", key, column))
+		}
+		if !FieldAllowed(ctx, definition, definition.Fields[i]) {
+			return nil, apperror.NewForbidden("Профиль безопасности скрывает нужное поле регистра").WithDetail("field", column)
+		}
+	}
+	keep := s.recordFilter(ctx, definition)
+	result := make([]R, 0, len(records))
+	for i := range records {
+		if keep(&records[i], nil) {
+			result = append(result, records[i])
+		}
+	}
+	return result, nil
+}
+
+// CheckRegisterRecord refuses to change record, a pointer to the record type of
+// the information register key, when the user's profile hides or protects any
+// of its fields or does not admit the record itself.
+func (s *Service) CheckRegisterRecord(ctx context.Context, key string, record any) error {
+	definition, err := s.Require(ctx, key)
+	if err != nil {
+		return err
+	}
+	write := security.GetFieldPolicy(ctx, key, "write")
+	for _, f := range definition.Fields {
+		if !FieldAllowed(ctx, definition, f) || (write != nil && !write.IsFieldAllowed(f.Column)) {
+			return apperror.NewForbidden("Профиль безопасности ограничивает поля регистра, поэтому менять его записи нельзя").WithDetail("field", f.Column)
+		}
+	}
+	if !s.recordFilter(ctx, definition)(record, nil) {
+		return apperror.NewForbidden("Профиль безопасности не допускает такую запись")
+	}
+	return nil
 }
 
 func sourceFieldAllowed(policy *security.FieldPolicy, path string) bool {

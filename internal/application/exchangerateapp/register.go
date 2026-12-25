@@ -140,8 +140,21 @@ func (s *RegisterService) Current(ctx context.Context, req CurrentRequest) (Curr
 			last := rows[len(rows)-1]
 			out.NextCursor = encodeCursor(pageCursor{Scope: key, Code: last.Currency.Code, ID: last.Currency.ID})
 		}
+		quotes := make([]*er.Quote, 0, len(rows))
 		for _, row := range rows {
-			out.Items = append(out.Items, er.Resolve(row, cfg, out.EvaluatedAt))
+			if row.Quote != nil {
+				quotes = append(quotes, row.Quote)
+			}
+		}
+		visible, e := readable(ctx, quotes)
+		if e != nil {
+			return e
+		}
+		for _, row := range rows {
+			resolution, matches := visible.resolve(row, cfg, out.EvaluatedAt, req.Status)
+			if matches {
+				out.Items = append(out.Items, resolution)
+			}
 		}
 		return nil
 	})
@@ -180,6 +193,15 @@ func (s *RegisterService) History(ctx context.Context, req HistoryRequest) (Hist
 	if !out.From.Before(out.To) || out.To.Sub(out.From) > 31*24*time.Hour {
 		return out, apperror.NewValidation("Период истории должен быть больше нуля и не превышать 31 день")
 	}
+	// The request selects records by these fields, so a profile that hides one
+	// of them closes the history: the selection would disclose it.
+	selected := []string{"currencyId", "baseCurrencyId", "providerUpdatedAt"}
+	if req.SourceID != nil {
+		selected = append(selected, "rateSourceId")
+	}
+	if err := requireFields(ctx, selected...); err != nil {
+		return out, err
+	}
 	err = s.snapshot(ctx, func(ctx context.Context) error {
 		cfg, e := s.repo.LoadConfiguration(ctx)
 		if e != nil {
@@ -202,13 +224,37 @@ func (s *RegisterService) History(ctx context.Context, req HistoryRequest) (Hist
 			last := rows[len(rows)-1]
 			out.NextCursor = encodeCursor(pageCursor{Scope: key, From: out.From, To: out.To, At: last.ProviderUpdatedAt, Version: last.Version, ID: last.ID})
 		}
-		out.Items = rows
+		quotes := make([]*er.Quote, len(rows))
+		for i := range rows {
+			quotes[i] = &rows[i]
+		}
+		visible, e := readable(ctx, quotes)
+		if e != nil {
+			return e
+		}
+		for _, quote := range quotes {
+			if restricted := visible.quote(quote); restricted != nil {
+				out.Items = append(out.Items, *restricted)
+			}
+		}
 		return nil
 	})
 	return out, err
 }
 func (s *RegisterService) Quote(ctx context.Context, quoteID id.ID) (*er.Quote, error) {
-	return s.repo.GetQuote(ctx, quoteID)
+	quote, err := s.repo.GetQuote(ctx, quoteID)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := readable(ctx, []*er.Quote{quote})
+	if err != nil {
+		return nil, err
+	}
+	restricted := visible.quote(quote)
+	if restricted == nil {
+		return nil, apperror.NewNotFound(er.RegisterKey, quoteID.String())
+	}
+	return restricted, nil
 }
 
 type MappingPage struct {

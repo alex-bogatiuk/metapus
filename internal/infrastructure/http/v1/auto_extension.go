@@ -290,10 +290,7 @@ func (s *extensionSpec) metadataFields() []metadata.FieldDef {
 	inspected := metadata.Inspect(reflect.New(s.model).Elem().Interface(), s.model.Name(), kind)
 	fields := make([]metadata.FieldDef, 0, len(inspected.Fields))
 	for _, f := range inspected.Fields {
-		f.Extension = &metadata.ExtensionColumn{Table: s.table(), Column: f.DBColumn}
-		if f.Type == metadata.TypeTypedRef {
-			f.Extension.Model = s.model
-		}
+		f.Extension = &metadata.ExtensionColumn{Model: s.model, Table: s.table(), Column: f.DBColumn}
 		f.DBColumn = ""
 		if f.Group == "" {
 			f.Group = s.group

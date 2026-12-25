@@ -399,9 +399,10 @@ func TestPriceSettingMovementsFollowFieldPolicy(t *testing.T) {
 	path := documentPath(price_setting.Definition)
 	posted := callDocument(t, router, f.ctx, http.MethodPost, path, body, 201)
 	path += "/" + posted["id"].(string) + "/movements"
-	user := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{
-		price_setting.Definition.Permission() + ":read", "catalog:price_type:read", "catalog:item:read", "catalog:currency:read",
-	}})
+	permissions := []string{price_setting.Definition.Permission() + ":read", "catalog:price_type:read", "catalog:item:read", "catalog:currency:read"}
+	reader := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: permissions})
+	require.Empty(t, callDocument(t, router, reader, http.MethodGet, path, nil, 200)["movements"], "the document's permission does not open the prices register")
+	user := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: append(permissions, "register:item_prices:read")})
 
 	for _, hidden := range []string{"description", "price_type_id"} {
 		t.Run(hidden, func(t *testing.T) {

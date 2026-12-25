@@ -9,7 +9,8 @@ import (
 
 // BuildFieldTree builds the tree of available fields for a dataset.
 // For each Ref-typed field, it recursively resolves child fields from the
-// referenced entity via metadata.Registry, up to maxDepth levels.
+// referenced entity via metadata.Registry, through up to
+// metadata.MaxReferencePath references.
 //
 // Example output for DocumentJournal dataset:
 //
@@ -23,17 +24,13 @@ import (
 //	└── network_id (Сеть) [ref]
 //	    └── name (Наименование) [string]
 //	total_amount (Сумма) [measure]
-func BuildFieldTree(ds *schema.Dataset, reg *metadata.Registry, maxDepth int) []reportcontract.FieldTreeNode {
-	if maxDepth <= 0 {
-		maxDepth = MaxJoinDepth
-	}
-
+func BuildFieldTree(ds *schema.Dataset, reg *metadata.Registry) []reportcontract.FieldTreeNode {
 	nodes := make([]reportcontract.FieldTreeNode, 0, len(ds.Fields))
 	for _, f := range ds.Fields {
 		if f.FilterOnly {
 			continue
 		}
-		node := fieldToTreeNode(f, "", reg, maxDepth, 0)
+		node := fieldToTreeNode(f, "", reg, 0)
 		nodes = append(nodes, node)
 	}
 	return nodes
@@ -41,7 +38,7 @@ func BuildFieldTree(ds *schema.Dataset, reg *metadata.Registry, maxDepth int) []
 
 // fieldToTreeNode converts a schema.Field into a FieldTreeNode,
 // recursively resolving children for ref-type fields.
-func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, maxDepth, currentDepth int) reportcontract.FieldTreeNode {
+func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, passed int) reportcontract.FieldTreeNode {
 	key := f.OutputName()
 	if prefix != "" {
 		key = prefix + "." + f.OutputName()
@@ -67,8 +64,8 @@ func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, maxD
 
 	// Recursively resolve ref fields
 	if f.Type == schema.TypeRef && f.RefEntity != "" {
-		if currentDepth < maxDepth {
-			children := resolveRefChildren(f.RefEntity, key, reg, maxDepth, currentDepth+1)
+		if passed < metadata.MaxReferencePath {
+			children := resolveRefChildren(f.RefEntity, key, reg, passed+1)
 			if len(children) > 0 {
 				node.Children = children
 			}
@@ -107,8 +104,9 @@ func refTarget(reg *metadata.Registry, refEntity string) (category, presentation
 }
 
 // resolveRefChildren looks up a referenced entity in the registry and
-// converts its fields into child FieldTreeNodes.
-func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, maxDepth, currentDepth int) []reportcontract.FieldTreeNode {
+// converts its fields into child FieldTreeNodes: the same fields lists are
+// filtered by.
+func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, passed int) []reportcontract.FieldTreeNode {
 	if reg == nil {
 		return nil
 	}
@@ -124,24 +122,12 @@ func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, max
 		return nil
 	}
 
-	// Skip system/audit/internal fields not useful in reports
-	skipFields := map[string]bool{
-		"id": true, "version": true, "attributes": true,
-		"createdAt": true, "updatedAt": true,
-		"createdBy": true, "updatedBy": true,
-		"txid": true, "deletedAt": true,
-		"deletionMark": true, "parentId": true, "isFolder": true,
-		"imageUrl": true,
-	}
-
-	children := make([]reportcontract.FieldTreeNode, 0, len(entityDef.Fields))
-	for _, ef := range entityDef.Fields {
-		if ef.Type == metadata.TypeTypedRef || ef.Type == metadata.TypeID || skipFields[ef.Name] {
-			continue
-		}
-
+	fields := entityDef.ReferencedFields()
+	children := make([]reportcontract.FieldTreeNode, 0, len(fields))
+	for _, ef := range fields {
 		childField := metaFieldToSchemaField(ef)
-		child := fieldToTreeNode(childField, parentKey, reg, maxDepth, currentDepth)
+		child := fieldToTreeNode(childField, parentKey, reg, passed)
+		child.FilterOnly = ef.Type == metadata.TypeMoney
 		children = append(children, child)
 	}
 	return children

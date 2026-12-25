@@ -107,24 +107,11 @@ func (r *DashboardRepo) ListAdminWithdrawalRequestsPage(ctx context.Context, f d
 	if searchCondition := pgfilter.BuildSearchConditions(search, []string{"wr.number", "wr.dest_address"}); searchCondition != nil {
 		conditions = append(conditions, searchCondition)
 	}
-	trusted := postgres.ExtractFilterFields[withdrawal_request.WithdrawalRequest](
-		"number", "date", "status", "merchant_id", "token_id", "amount", "dest_address", "created_at", "approved_by",
-	)
-	for _, item := range advanced {
-		field, ok := trusted[item.Field]
-		if !ok {
-			return result, apperror.NewValidation("invalid withdrawal request filter").WithDetail("field", item.Field)
-		}
-		resolved, err := filter.Resolve(item, field)
-		if err != nil {
-			return result, apperror.NewValidation("invalid withdrawal request filter").WithCause(err)
-		}
-		condition, err := pgfilter.BuildSingleCondition(resolved, "wr."+item.Field)
-		if err != nil {
-			return result, apperror.NewValidation("invalid withdrawal request filter").WithCause(err)
-		}
-		conditions = append(conditions, condition)
+	filters, err := postgres.FilterConditions(ctx, withdrawal_request.Definition.Table, "wr", advanced)
+	if err != nil {
+		return result, err
 	}
+	conditions = append(conditions, filters...)
 
 	builder := squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
 	q := querier(ctx)

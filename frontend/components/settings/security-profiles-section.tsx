@@ -99,12 +99,9 @@ export function SecurityProfilesSection() {
 
   const handleDuplicate = async (profile: SecurityProfileResponse) => {
     try {
-      await api.security.profiles.create({
+      await api.security.profiles.copy(profile.id, {
         code: profile.code + "_copy",
         name: profile.name + " (копия)",
-        description: profile.description,
-        dimensions: profile.dimensions,
-        fieldPolicies: profile.fieldPolicies,
       })
       toast.success("Профиль скопирован")
       loadProfiles()

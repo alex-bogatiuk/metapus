@@ -17,11 +17,11 @@ import (
 
 type price struct {
 	information.RecordBase
-	ItemID     id.ID            `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	Kind       string           `db:"kind" register:"dimension"`
-	Price      types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
-	CurrencyID id.ID            `db:"currency_id" meta:"ref:currency" register:"resource"`
-	Active     bool             `db:"active" register:"resource"`
+	ItemID     id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	Kind       string           `db:"kind" json:"kind" register:"dimension"`
+	Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"resource"`
+	Active     bool             `db:"active" json:"active" register:"resource"`
 }
 
 func TestSchemaFollowsTheRecordType(t *testing.T) {
@@ -33,6 +33,8 @@ func TestSchemaFollowsTheRecordType(t *testing.T) {
 	require.Equal(t, []string{"period", "recorder_id", "recorder_type", "item_id", "kind", "price", "currency_id", "active"}, schema.Columns())
 	require.Equal(t, []string{"period", "item_id", "kind"}, schema.KeyColumns())
 	require.Equal(t, registers.FieldFlag, schema.Resources[2].Type)
+	require.Equal(t, "currencyId", schema.Resources[1].JSON)
+	require.IsType(t, &price{}, schema.RecordZero())
 	moscow, err := time.LoadLocation("Europe/Moscow")
 	require.NoError(t, err)
 	evening := time.Date(2026, 11, 26, 23, 30, 0, 0, time.UTC)
@@ -56,11 +58,11 @@ type wrongRecord struct {
 
 func TestSchemaNamesEveryMistake(t *testing.T) {
 	t.Parallel()
-	_, err := information.NewSchema(information.Definition{Key: "X", Table: "prices", Periodicity: "hour", Mode: "free"}, reflect.TypeFor[wrongRecord]())
+	_, err := information.NewSchema(information.Definition{Key: "X", Table: "prices", Periodicity: "hour", Mode: "free", ReadWith: "X"}, reflect.TypeFor[wrongRecord]())
 	for _, want := range []string{
 		`key "X" is not snake case`, "the label is empty", `table "prices"`, `periodicity "hour"`, `mode "free"`,
 		"amount amount names no currency field", "dimension Flag has type bool", "field Note has a column but no register",
-		"does not embed information.RecordBase",
+		"does not embed information.RecordBase", "field Flag has no json tag", `ReadWith "X" names no other object`,
 	} {
 		require.ErrorContains(t, err, want)
 	}
@@ -77,15 +79,31 @@ func TestImportRequiresIndependent(t *testing.T) {
 	require.True(t, schema.Import)
 }
 
+// Movements of a document and records read with another object have no right of
+// their own to change them by.
+func TestEditingRequiresAnIndependentRegisterWithItsOwnPermission(t *testing.T) {
+	t.Parallel()
+	editable := information.Definition{Key: "prices", Label: "Цены", Table: "reg_prices", Periodicity: information.Day, Mode: information.Independent, Editable: true}
+	schema, err := information.NewSchema(editable, reflect.TypeFor[price]())
+	require.NoError(t, err)
+	require.True(t, schema.Editable)
+	recorded, owned := editable, editable
+	recorded.Mode, owned.ReadWith = information.Recorder, "item"
+	for _, def := range []information.Definition{recorded, owned} {
+		_, err := information.NewSchema(def, reflect.TypeFor[price]())
+		require.ErrorContains(t, err, "editing by hand requires an independent register with a permission of its own")
+	}
+}
+
 // offer is a supplier's offer: found by the normalized article it sells and
 // by the item it was matched to.
 type offer struct {
 	information.RecordBase
-	SupplierID id.ID  `db:"supplier_id" meta:"ref:supplier" register:"dimension"`
-	Article    string `db:"article" register:"dimension,index"`
-	Normalized string `db:"normalized" register:"resource,index"`
-	ItemID     id.ID  `db:"item_id" meta:"ref:item" register:"resource,index"`
-	Note       string `db:"note" register:"resource"`
+	SupplierID id.ID  `db:"supplier_id" json:"supplierId" meta:"ref:supplier" register:"dimension"`
+	Article    string `db:"article" json:"article" register:"dimension,index"`
+	Normalized string `db:"normalized" json:"normalized" register:"resource,index"`
+	ItemID     id.ID  `db:"item_id" json:"itemId" meta:"ref:item" register:"resource,index"`
+	Note       string `db:"note" json:"note" register:"resource"`
 }
 
 // indexedColumns lists the columns the migration indexes, field by field.
@@ -113,10 +131,10 @@ func TestIndexedFieldsAreFilters(t *testing.T) {
 
 type badIndexes struct {
 	information.RecordBase
-	SupplierID id.ID            `db:"supplier_id" meta:"ref:supplier" register:"dimension,index"`
-	Price      types.MinorUnits `db:"price" register:"resource,currency=currency_id,index"`
-	CurrencyID id.ID            `db:"currency_id" meta:"ref:currency" register:"resource,index=yes"`
-	Active     bool             `db:"active" register:"resource,index"`
+	SupplierID id.ID            `db:"supplier_id" json:"supplierId" meta:"ref:supplier" register:"dimension,index"`
+	Price      types.MinorUnits `db:"price" json:"price" register:"resource,currency=currency_id,index"`
+	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"resource,index=yes"`
+	Active     bool             `db:"active" json:"active" register:"resource,index"`
 }
 
 func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
@@ -134,8 +152,8 @@ func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
 	// In a periodic register the period leads the key, so the first dimension may be indexed.
 	type periodic struct {
 		information.RecordBase
-		SupplierID id.ID  `db:"supplier_id" meta:"ref:supplier" register:"dimension,index"`
-		Note       string `db:"note" register:"resource"`
+		SupplierID id.ID  `db:"supplier_id" json:"supplierId" meta:"ref:supplier" register:"dimension,index"`
+		Note       string `db:"note" json:"note" register:"resource"`
 	}
 	def.Periodicity = information.Day
 	schema, err := information.NewSchema(def, reflect.TypeFor[periodic]())
@@ -146,8 +164,8 @@ func TestIndexNeedsAReferenceOrTextAndNotTheKeyHead(t *testing.T) {
 func TestTypedRefSchemaAndFilters(t *testing.T) {
 	type row struct {
 		information.RecordBase
-		Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:item|order"`
-		Label  string          `db:"label" register:"resource,index"`
+		Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:item|order"`
+		Label  string          `db:"label" json:"label" register:"resource,index"`
 	}
 	def := information.Definition{Key: "links", Label: "Ссылки", Table: "reg_links", Periodicity: information.NonPeriodic, Mode: information.Independent}
 	reg := information.New[row](def)
@@ -167,8 +185,8 @@ func TestTypedRefSchemaAndFilters(t *testing.T) {
 	}
 	type conflict struct {
 		information.RecordBase
-		Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:item"`
-		Kind   string          `db:"target_type" register:"resource"`
+		Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:item"`
+		Kind   string          `db:"target_type" json:"targetType" register:"resource"`
 	}
 	_, err := information.NewSchema(def, reflect.TypeFor[conflict]())
 	require.ErrorContains(t, err, "column target_type of field Kind is taken")
@@ -181,10 +199,10 @@ func TestDatesAndOptionalFields(t *testing.T) {
 	t.Parallel()
 	type lot struct {
 		information.RecordBase
-		Lot      string          `db:"lot" register:"dimension"`
-		Received types.Date      `db:"received" register:"dimension,optional"`
-		Expires  types.Date      `db:"expires" register:"resource,index"`
-		Basis    entity.TypedRef `db:"basis" meta:"refs:order" register:"resource,optional"`
+		Lot      string          `db:"lot" json:"lot" register:"dimension"`
+		Received types.Date      `db:"received" json:"received" register:"dimension,optional"`
+		Expires  types.Date      `db:"expires" json:"expires" register:"resource,index"`
+		Basis    entity.TypedRef `db:"basis" json:"basis" meta:"refs:order" register:"resource,optional"`
 	}
 	def := information.Definition{Key: "lots", Label: "Партии", Table: "reg_lots", Periodicity: information.NonPeriodic, Mode: information.Independent}
 	schema, err := information.NewSchema(def, reflect.TypeFor[lot]())
@@ -200,8 +218,8 @@ func TestDatesAndOptionalFields(t *testing.T) {
 
 	type note struct {
 		information.RecordBase
-		Lot  string `db:"lot" register:"dimension"`
-		Note string `db:"note" register:"resource,optional"`
+		Lot  string `db:"lot" json:"lot" register:"dimension"`
+		Note string `db:"note" json:"note" register:"resource,optional"`
 	}
 	def.Import = false
 	_, err = information.NewSchema(def, reflect.TypeFor[note]())

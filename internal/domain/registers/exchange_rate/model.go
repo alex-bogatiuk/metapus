@@ -21,6 +21,33 @@ const (
 	LeaseRenewInterval = 30 * time.Second
 )
 
+// RegisterKey names the register in metadata, permissions and security
+// profiles; Table keeps its records.
+const (
+	RegisterKey = "exchange_rate"
+	Table       = "reg_exchange_rates"
+)
+
+// Record is a record of the register as it is stored. Metadata, field
+// policies and read rules name its fields; pages read the wider Quote.
+type Record struct {
+	ID                id.ID           `db:"id" json:"id" meta:"type:id"`
+	CurrencyID        id.ID           `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency"`
+	BaseCurrencyID    id.ID           `db:"base_currency_id" json:"baseCurrencyId" meta:"label:Базовая валюта,ref:currency"`
+	RateSourceID      id.ID           `db:"rate_source_id" json:"rateSourceId" meta:"label:Источник,ref:rate_source"`
+	Rate              decimal.Decimal `db:"rate" json:"rate" meta:"label:Курс"`
+	Multiplier        int             `db:"multiplier" json:"multiplier" meta:"label:Кратность"`
+	ProviderUpdatedAt time.Time       `db:"provider_updated_at" json:"providerUpdatedAt" meta:"label:Курс на"`
+	ReceivedAt        time.Time       `db:"received_at" json:"receivedAt" meta:"label:Получен"`
+	RecordedAt        time.Time       `db:"recorded_at" json:"recordedAt" meta:"label:Записан"`
+	Version           int             `db:"version" json:"version" meta:"label:Версия"`
+	MappingVersion    int             `db:"mapping_version" json:"mappingVersion" meta:"label:Версия соответствия"`
+	FeedAttemptID     id.ID           `db:"feed_attempt_id" json:"feedAttemptId" meta:"label:Попытка импорта,type:id"`
+}
+
+// GetID identifies the record for reads by ID.
+func (r Record) GetID() id.ID { return r.ID }
+
 type CurrencyRef struct {
 	ID            id.ID  `json:"id"`
 	Code          string `json:"code"`
@@ -35,19 +62,62 @@ type SourceRef struct {
 	SourceType string `json:"sourceType"`
 }
 
+// Quote is a record with its references resolved. A stored quote has every
+// field; a response leaves out those a security profile hides (Restrict), so a
+// hidden rate never reads as zero.
 type Quote struct {
 	ID                id.ID           `json:"id"`
-	Currency          CurrencyRef     `json:"currency"`
-	BaseCurrency      CurrencyRef     `json:"baseCurrency"`
-	Source            SourceRef       `json:"source"`
-	Rate              decimal.Decimal `json:"rate"`
-	Multiplier        int             `json:"multiplier"`
-	ProviderUpdatedAt time.Time       `json:"providerUpdatedAt"`
-	ReceivedAt        time.Time       `json:"receivedAt"`
-	RecordedAt        time.Time       `json:"recordedAt"`
-	Version           int             `json:"version"`
-	MappingVersion    int             `json:"mappingVersion"`
-	FeedAttemptID     id.ID           `json:"feedAttemptId"`
+	Currency          CurrencyRef     `json:"currency,omitzero"`
+	BaseCurrency      CurrencyRef     `json:"baseCurrency,omitzero"`
+	Source            SourceRef       `json:"source,omitzero"`
+	Rate              decimal.Decimal `json:"rate,omitzero"`
+	Multiplier        int             `json:"multiplier,omitzero"`
+	ProviderUpdatedAt time.Time       `json:"providerUpdatedAt,omitzero"`
+	ReceivedAt        time.Time       `json:"receivedAt,omitzero"`
+	RecordedAt        time.Time       `json:"recordedAt,omitzero"`
+	Version           int             `json:"version,omitzero"`
+	MappingVersion    int             `json:"mappingVersion,omitzero"`
+	FeedAttemptID     id.ID           `json:"feedAttemptId,omitzero"`
+}
+
+// Restrict returns the quote with only the fields of the Record that allowed
+// names, by their JSON names.
+func (q Quote) Restrict(allowed func(field string) bool) Quote {
+	out := Quote{ID: q.ID}
+	if allowed("currencyId") {
+		out.Currency = q.Currency
+	}
+	if allowed("baseCurrencyId") {
+		out.BaseCurrency = q.BaseCurrency
+	}
+	if allowed("rateSourceId") {
+		out.Source = q.Source
+	}
+	if allowed("rate") {
+		out.Rate = q.Rate
+	}
+	if allowed("multiplier") {
+		out.Multiplier = q.Multiplier
+	}
+	if allowed("providerUpdatedAt") {
+		out.ProviderUpdatedAt = q.ProviderUpdatedAt
+	}
+	if allowed("receivedAt") {
+		out.ReceivedAt = q.ReceivedAt
+	}
+	if allowed("recordedAt") {
+		out.RecordedAt = q.RecordedAt
+	}
+	if allowed("version") {
+		out.Version = q.Version
+	}
+	if allowed("mappingVersion") {
+		out.MappingVersion = q.MappingVersion
+	}
+	if allowed("feedAttemptId") {
+		out.FeedAttemptID = q.FeedAttemptID
+	}
+	return out
 }
 
 // ValidatePrice rejects values PostgreSQL NUMERIC(38,18) would round or overflow.

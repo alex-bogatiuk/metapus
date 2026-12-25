@@ -63,26 +63,26 @@ func (registerImportSupplier) EntityDefinition() entity.Definition { return _sup
 
 type importOffer struct {
 	information.RecordBase
-	Supplier id.ID            `db:"supplier_id" meta:"label:Поставщик,ref:sub_supplier" register:"dimension"`
-	Article  string           `db:"article" meta:"label:Артикул" register:"dimension"`
-	Price    types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
-	Currency id.ID            `db:"currency_id" meta:"label:Валюта,ref:sub_supplier" register:"resource"`
-	Quantity types.Quantity   `db:"quantity" meta:"label:Количество" register:"resource"`
-	Flag     bool             `db:"flag" meta:"label:Признак" register:"resource"`
+	Supplier id.ID            `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:sub_supplier" register:"dimension"`
+	Article  string           `db:"article" json:"article" meta:"label:Артикул" register:"dimension"`
+	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+	Currency id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:sub_supplier" register:"resource"`
+	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	Flag     bool             `db:"flag" json:"flag" meta:"label:Признак" register:"resource"`
 }
 type importRate struct {
 	information.RecordBase
-	Supplier id.ID          `db:"supplier_id" meta:"label:Поставщик,ref:sub_supplier" register:"dimension"`
-	Quantity types.Quantity `db:"quantity" register:"resource"`
+	Supplier id.ID          `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:sub_supplier" register:"dimension"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
 }
 type importTick struct {
 	information.RecordBase
-	Name     string         `db:"name" register:"dimension"`
-	Quantity types.Quantity `db:"quantity" register:"resource"`
+	Name     string         `db:"name" json:"name" register:"dimension"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
 }
 type importIndex struct {
 	information.RecordBase
-	Quantity types.Quantity `db:"quantity" register:"resource"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" register:"resource"`
 }
 
 type registerImportFixture struct {
@@ -649,8 +649,8 @@ func (f *registerImportFixture) expireLease(uid id.ID) {
 
 type importDocumentReference struct {
 	information.RecordBase
-	Document id.ID  `db:"document_id" meta:"ref:fleet_waybill" register:"dimension"`
-	Value    string `db:"value" register:"resource"`
+	Document id.ID  `db:"document_id" json:"documentId" meta:"ref:fleet_waybill" register:"dimension"`
+	Value    string `db:"value" json:"value" register:"resource"`
 }
 
 func testRegisterImportDocumentReference(t *testing.T) {

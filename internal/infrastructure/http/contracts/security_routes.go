@@ -36,6 +36,7 @@ func securityRoutes() []RouteContract {
 	add("GET", "/security/profiles", "", "SecurityProfileListResponse")
 	add("GET", "/security/profiles/:id", "", "SecurityProfileResponse")
 	add("POST", "/security/profiles", "CreateSecurityProfileRequest", "SecurityProfileResponse")
+	add("POST", "/security/profiles/:id/copy", "CopySecurityProfileRequest", "SecurityProfileResponse")
 	add("PUT", "/security/profiles/:id", "UpdateSecurityProfileRequest", "SecurityProfileResponse")
 	add("DELETE", "/security/profiles/:id", "", "SuccessResponse")
 	add("GET", "/security/profiles/:id/users", "", "ProfileUserListResponse")

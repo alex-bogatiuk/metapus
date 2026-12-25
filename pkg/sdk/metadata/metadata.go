@@ -30,11 +30,15 @@ type (
 	// Presentation holds the human-readable display names for an entity.
 	// Used by frontend to render titles, buttons, breadcrumbs, etc.
 	Presentation = core.Presentation
+	// RegisterKind tells the two kinds of registers apart.
+	RegisterKind = core.RegisterKind
 )
 
 const (
 	EntityActionScopeCollection = core.EntityActionScopeCollection
 	EntityActionScopeItem       = core.EntityActionScopeItem
+	KindAccumulation            = core.KindAccumulation
+	KindInformation             = core.KindInformation
 	TypeCatalog                 = core.TypeCatalog
 	TypeDocument                = core.TypeDocument
 	TypeEnum                    = core.TypeEnum

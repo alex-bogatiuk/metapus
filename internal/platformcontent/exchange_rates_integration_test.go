@@ -31,7 +31,9 @@ import (
 func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
 	dsn := testsupport.ExchangeRateDSN(t)
 	require.NotEmpty(t, dsn)
-	output, err := migration.RunAll(dsn)
+	factories := v1.NewFactoryRegistry()
+	Register(factories, Integrations{})
+	output, err := migration.RunAll(dsn, migration.WithPermissions(factories.Permissions()), migration.WithRoles(factories.Roles()))
 	require.NoError(t, err, output)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
@@ -58,11 +60,13 @@ func TestExchangeRateRoutesWithPersistedReaderPermissions(t *testing.T) {
 		require.NoError(t, pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_roles r JOIN auth_role_permissions rp ON rp.role_id=r.id JOIN auth_permissions p ON p.id=rp.permission_id WHERE r.code=$1 AND p.code='register:exchange_rate:read')`, role).Scan(&granted))
 		require.True(t, granted, role)
 	}
+	reads := postgres.NewAuthorizedReadService(v1.BuildReadRegistry(factories), nil)
 	makeRouter := func(grants []string) *gin.Engine {
 		router := gin.New()
 		router.Use(middleware.ErrorHandler())
 		router.Use(func(c *gin.Context) {
-			c.Request = c.Request.WithContext(appctx.WithUser(ctx, &appctx.UserContext{UserID: userID.String(), IsAdmin: stored.IsAdmin, Permissions: grants}))
+			scoped := readaccess.WithService(security.WithDataScope(ctx, &security.DataScope{}), reads)
+			c.Request = c.Request.WithContext(appctx.WithUser(scoped, &appctx.UserContext{UserID: userID.String(), IsAdmin: stored.IsAdmin, Permissions: grants}))
 			set := map[string]struct{}{}
 			for _, p := range grants {
 				set[p] = struct{}{}

@@ -135,9 +135,9 @@ func (r *RefResolverRepo) resolveRefs(ctx context.Context, refs []domain.RefReso
 // deriveTableName determines the SQL table name from EntityDef.
 // Convention: catalogs → "cat_{key_plural}", documents → "doc_{key_plural}".
 func deriveTableName(def metadata.EntityDef) string {
-	// A declarative accumulation register is read only through its report
-	// views: it is no source or target of references and has no rows by id.
-	if def.Register != nil {
+	// A register is no source or target of references: its records belong to
+	// the documents and services that write them.
+	if def.Type == metadata.TypeRegister {
 		return ""
 	}
 	if def.TableName != "" {

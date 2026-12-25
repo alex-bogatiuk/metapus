@@ -40,8 +40,8 @@ func TestAccountingUnit(t *testing.T) {
 
 	type costRecord struct {
 		information.RecordBase
-		Code string           `db:"code" register:"dimension"`
-		Cost types.MinorUnits `db:"cost" register:"resource,currency=accounting"`
+		Code string           `db:"code" json:"code" register:"dimension"`
+		Cost types.MinorUnits `db:"cost" json:"cost" register:"resource,currency=accounting"`
 		accounting.Unit
 	}
 	info := information.New[costRecord](information.Definition{Key: "prices", Label: "Prices", Table: "reg_prices", Mode: information.Independent, Periodicity: information.NonPeriodic})
@@ -86,7 +86,7 @@ func TestRejectInvalidAccountingDeclarations(t *testing.T) {
 	}
 	type record struct {
 		information.RecordBase
-		Cost types.MinorUnits `db:"cost" register:"resource,currency=accounting"`
+		Cost types.MinorUnits `db:"cost" json:"cost" register:"resource,currency=accounting"`
 	}
 	_, err := information.NewSchema(information.Definition{Key: "prices", Label: "Prices", Table: "reg_prices", Mode: information.Independent, Periodicity: information.Day}, reflect.TypeFor[record]())
 	require.ErrorContains(t, err, "requires an embedded accounting.Unit")

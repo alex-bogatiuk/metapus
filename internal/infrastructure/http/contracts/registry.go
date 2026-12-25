@@ -67,6 +67,7 @@ func Registry(bundles ...spec.Bundle) []Contract {
 		Response[dto.IntegrationCredentialProfileResponse]("IntegrationCredentialProfileResponse"),
 		Response[dto.IntegrationCredentialURLImportResponse]("IntegrationCredentialURLImportResponse"),
 		Response[dto.IntegrationCredentialFieldResponse]("IntegrationCredentialFieldResponse"),
+		Request[dto.CopySecurityProfileRequest]("CopySecurityProfileRequest"),
 		Request[dto.CreateRoleRequest]("CreateRoleRequest"),
 		Request[dto.CreateSecurityProfileRequest]("CreateSecurityProfileRequest"),
 		Request[dto.CreateUserAdminRequest]("CreateUserAdminRequest"),

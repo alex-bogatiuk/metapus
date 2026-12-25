@@ -22,5 +22,5 @@ type Record struct {
 // Register holds recommendations by VIN and the line that made them.
 var Register = information.New[Record](information.Definition{
 	Key: "car_recommendations", Label: "Рекомендации автомобилям", Table: "reg_car_recommendations",
-	Periodicity: information.NonPeriodic, Mode: information.Recorder,
+	Periodicity: information.NonPeriodic, Mode: information.Recorder, ReadWith: "customer_order",
 })

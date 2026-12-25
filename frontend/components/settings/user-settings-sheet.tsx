@@ -41,6 +41,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { LoadError } from "@/components/shared/load-error"
 import { api, ApiError } from "@/lib/api"
 import { toast } from "sonner"
 import type {
@@ -83,11 +84,13 @@ export function UserSettingsSheet({ user, onClose }: UserSettingsSheetProps) {
   const [allRoles, setAllRoles] = useState<RoleResponse[]>([])
   const [selectedRoleCodes, setSelectedRoleCodes] = useState<Set<string>>(new Set())
   const [rolesLoading, setRolesLoading] = useState(false)
+  const [rolesFailed, setRolesFailed] = useState(false)
 
   // Security profile state
   const [allProfiles, setAllProfiles] = useState<SecurityProfileResponse[]>([])
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null)
   const [profilesLoading, setProfilesLoading] = useState(false)
+  const [profilesFailed, setProfilesFailed] = useState(false)
 
   // Block confirmation
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
@@ -109,19 +112,35 @@ export function UserSettingsSheet({ user, onClose }: UserSettingsSheetProps) {
   }, [user])
 
   // Load roles and profiles
+  const loadRoles = useCallback(async () => {
+    setRolesLoading(true)
+    setRolesFailed(false)
+    try {
+      setAllRoles((await api.roles.list()).items ?? [])
+    } catch {
+      setRolesFailed(true)
+    } finally {
+      setRolesLoading(false)
+    }
+  }, [])
+
+  const loadProfiles = useCallback(async () => {
+    setProfilesLoading(true)
+    setProfilesFailed(false)
+    try {
+      setAllProfiles((await api.security.profiles.list()).items ?? [])
+    } catch {
+      setProfilesFailed(true)
+    } finally {
+      setProfilesLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (!user) return
-    setRolesLoading(true)
-    setProfilesLoading(true)
-    api.roles.list()
-      .then((res) => setAllRoles(res.items ?? []))
-      .catch(() => {})
-      .finally(() => setRolesLoading(false))
-    api.security.profiles.list()
-      .then((res) => setAllProfiles(res.items ?? []))
-      .catch(() => {})
-      .finally(() => setProfilesLoading(false))
-  }, [user])
+    void loadRoles()
+    void loadProfiles()
+  }, [user, loadRoles, loadProfiles])
 
   const toggleRole = (code: string) => {
     setSelectedRoleCodes((prev) => {
@@ -266,6 +285,8 @@ export function UserSettingsSheet({ user, onClose }: UserSettingsSheetProps) {
                     <Loader2 className="h-3 w-3 animate-spin" />
                     Загрузка ролей...
                   </div>
+                ) : rolesFailed ? (
+                  <LoadError message="Не удалось загрузить роли." retry={loadRoles} />
                 ) : (
                   <div className="space-y-1">
                     {allRoles.map((role) => (
@@ -307,6 +328,8 @@ export function UserSettingsSheet({ user, onClose }: UserSettingsSheetProps) {
                     <Loader2 className="h-3 w-3 animate-spin" />
                     Загрузка профилей...
                   </div>
+                ) : profilesFailed ? (
+                  <LoadError message="Не удалось загрузить профили безопасности." retry={loadProfiles} />
                 ) : (
                   <Select
                     value={securityProfileSelectValue(selectedProfileId)}

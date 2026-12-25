@@ -235,11 +235,11 @@ func movementKeys(columns []entity.MovementColumnDef) []string {
 // lotRecord keeps when a lot expires; a lot without a supplier is allowed.
 type lotRecord struct {
 	information.RecordBase
-	Lot      string          `db:"lot" meta:"label:Партия" register:"dimension"`
-	Supplier id.ID           `db:"supplier_id" meta:"label:Поставщик,ref:counterparty" register:"dimension,optional"`
-	Received types.Date      `db:"received" meta:"label:Принята" register:"dimension,optional"`
-	Expires  types.Date      `db:"expires" meta:"label:Годна до" register:"resource,index"`
-	Basis    entity.TypedRef `db:"basis" meta:"label:Основание,refs:DebtTest" register:"resource,optional"`
+	Lot      string          `db:"lot" json:"lot" meta:"label:Партия" register:"dimension"`
+	Supplier id.ID           `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" register:"dimension,optional"`
+	Received types.Date      `db:"received" json:"received" meta:"label:Принята" register:"dimension,optional"`
+	Expires  types.Date      `db:"expires" json:"expires" meta:"label:Годна до" register:"resource,index"`
+	Basis    entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:DebtTest" register:"resource,optional"`
 }
 
 func TestInformationRegisterDatesAndOptionalFields(t *testing.T) {

@@ -73,6 +73,29 @@ func (h *SecurityProfileHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto.FromSecurityProfile(created))
 }
 
+// Copy creates a security profile with every restriction of another one.
+// POST /api/v1/security/profiles/:profileId/copy
+func (h *SecurityProfileHandler) Copy(c *gin.Context) {
+	profileID, err := id.Parse(c.Param("profileId"))
+	if err != nil {
+		h.Error(c, apperror.NewValidation("invalid profileId"))
+		return
+	}
+
+	var req dto.CopySecurityProfileRequest
+	if !h.BindJSON(c, &req) {
+		return
+	}
+
+	created, err := h.service.Copy(c.Request.Context(), profileID, req.Code, req.Name)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+
+	c.JSON(http.StatusCreated, dto.FromSecurityProfile(created))
+}
+
 // Update modifies an existing security profile.
 // PUT /api/v1/security/profiles/:profileId
 func (h *SecurityProfileHandler) Update(c *gin.Context) {

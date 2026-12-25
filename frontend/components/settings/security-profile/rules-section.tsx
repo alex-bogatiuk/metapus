@@ -35,8 +35,8 @@ export function RulesSection({
   rules,
   setRules,
 }: SecurityPolicyRulesProps) {
-  const { entityCatalogs, entityDocuments, entityRegisters, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression } = useSecurityPolicyRules({ profileId, rules, setRules })
-  const ruleOnRegister = entityRegisters.some((e) => e.value === newRule.entityName)
+  const { entityGroups, registerKeys, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression } = useSecurityPolicyRules({ profileId, rules, setRules })
+  const ruleOnRegister = registerKeys.has(newRule.entityName)
 
   return (
     <div className="max-w-3xl space-y-4">
@@ -63,9 +63,7 @@ export function RulesSection({
                 <EntityCombobox
                   value={sandboxEntity}
                   onChange={handleSandboxEntityChange}
-                  documents={entityDocuments}
-                  catalogs={entityCatalogs}
-                  registers={entityRegisters}
+                  groups={entityGroups}
                   placeholder="Выберите сущность…"
                   className="w-full"
                 />
@@ -268,11 +266,9 @@ export function RulesSection({
                   ...r,
                   entityName: v,
                   // A register is only read: its rule applies to reading.
-                  actions: entityRegisters.some((e) => e.value === v) ? ["read"] : r.actions,
+                  actions: registerKeys.has(v) ? ["read"] : r.actions,
                 }))}
-                documents={entityDocuments}
-                catalogs={entityCatalogs}
-                registers={entityRegisters}
+                groups={entityGroups}
                 withWildcard
                 className="w-full"
               />

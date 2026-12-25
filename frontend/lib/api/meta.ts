@@ -76,35 +76,38 @@ export function getCachedMetaEntity(entityName: string): Promise<MetadataEntityR
     return request
 }
 
-export function getCachedMetaFilters(entityName: string): Promise<FilterFieldMeta[]> {
+function metaFiltersPath(entityName: string, path: string): string {
+    const behind = path && `?path=${encodeURIComponent(path)}`
+    return `/meta/${encodeURIComponent(normalizeMetadataName(entityName))}/filters${behind}`
+}
+
+/** The filter fields of an entity or, with `path`, the ones behind its nested reference. */
+export function getCachedMetaFilters(entityName: string, path = ""): Promise<FilterFieldMeta[]> {
     const generation = getSessionGeneration()
-    const normalized = normalizeMetadataName(entityName)
-    const value = metaFiltersValueCache.get(normalized)
+    const url = metaFiltersPath(entityName, path)
+    const value = metaFiltersValueCache.get(url)
     if (value) return Promise.resolve(value)
 
-    const cached = metaFiltersCache.get(normalized)
+    const cached = metaFiltersCache.get(url)
     if (cached) return cached
 
-    const request = apiFetch<JsonValue>(
-        `/meta/${encodeURIComponent(normalized)}/filters`
-    ).then(val => z.array(filterFieldMetadataSchema).parse(val)).then((data) => {
+    const request = apiFetch<JsonValue>(url).then(val => z.array(filterFieldMetadataSchema).parse(val)).then((data) => {
         assertCurrentSession(generation)
-        if (metaFiltersCache.get(normalized) === request) metaFiltersValueCache.set(normalized, data)
+        if (metaFiltersCache.get(url) === request) metaFiltersValueCache.set(url, data)
         return data
     }).catch((err) => {
         assertCurrentSession(generation)
-        if (metaFiltersCache.get(normalized) === request) metaFiltersCache.delete(normalized)
+        if (metaFiltersCache.get(url) === request) metaFiltersCache.delete(url)
         throw err
     })
 
-    metaFiltersCache.set(normalized, request)
+    metaFiltersCache.set(url, request)
     return request
 }
 
-export function readCachedMetaFilters(entityName: string): FilterFieldMeta[] | undefined {
+export function readCachedMetaFilters(entityName: string, path = ""): FilterFieldMeta[] | undefined {
     if (!entityName.trim()) return undefined
-    const normalized = normalizeMetadataName(entityName)
-    return metaFiltersValueCache.get(normalized)
+    return metaFiltersValueCache.get(metaFiltersPath(entityName, path))
 }
 
 export function readCachedMetaEntity(entityName: string): MetadataEntityResponse | undefined {

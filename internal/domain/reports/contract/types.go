@@ -43,7 +43,7 @@ type ReportDrillDown struct {
 
 // FieldTreeNode describes a node in the field selection tree for the Report Builder UI.
 // Root nodes represent dataset fields. For reference (ref) fields, Children contains
-// the attributes of the referenced entity, resolved recursively up to MaxJoinDepth.
+// the attributes of the referenced entity, resolved recursively up to metadata.MaxReferencePath.
 type FieldTreeNode struct {
 	AllowedRefTypes []entity.RefOption `json:"allowedRefTypes,omitempty"`
 	// Key is the full dot-separated path, e.g. "product_id.brand_id.name".
@@ -60,6 +60,9 @@ type FieldTreeNode struct {
 	Children []FieldTreeNode `json:"children,omitempty"`
 	// Sortable indicates the field supports ORDER BY.
 	Sortable bool `json:"sortable,omitzero"`
+	// FilterOnly marks a field the report is filtered by but does not show: an
+	// amount behind a reference has no currency of its own there.
+	FilterOnly bool `json:"filterOnly,omitzero"`
 	// RefRoute is the route prefix for navigation (only for type="ref").
 	RefRoute string `json:"refRoute,omitempty"`
 	// RefCategory is "catalog" or "document": the kind of entity a ref

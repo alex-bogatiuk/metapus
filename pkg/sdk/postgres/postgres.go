@@ -8,6 +8,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/Masterminds/squirrel"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	core "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -96,6 +98,14 @@ func ExtractDBColumns[T any]() []string { return core.ExtractDBColumns[T]() }
 // It is used once when repositories are registered, never for each SQL row.
 func ExtractFilterFields[T any](columns ...string) map[string]filter.FieldSpec {
 	return core.ExtractFilterFields[T](columns...)
+}
+
+// FilterConditions selects the rows of a catalog's or document's table by the
+// filters its panel offers: its fields and the fields behind its references.
+// It is for a list whose query a configuration writes itself; rows is the name
+// of the table in that query. A field the profile hides is refused.
+func FilterConditions(ctx context.Context, table, rows string, items []filter.Item) ([]squirrel.Sqlizer, error) {
+	return core.FilterConditions(ctx, table, rows, items)
 }
 
 // IsUniqueViolation checks whether the error is a Postgres unique constraint violation (23505).

@@ -30,6 +30,15 @@ export function useSecurityProfile() {
   const [rules, setRules] = useTabState(tabStateKeys.rules, [])
   const hasCachedForm = useHasTabCache(tabStateKeys.form)
   const [loading, setLoading] = useState(!isNew && !hasCachedForm)
+  // Without the stored profile there is no form: saving an empty one would lift
+  // every restriction the profile sets.
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const reload = useCallback(async () => {
+    setLoadFailed(false)
+    setLoading(true)
+    setAttempt((n) => n + 1)
+  }, [])
   const [saving, setSaving] = useState(false)
   const [activeTab, setActiveTab] = useTabState(tabStateKeys.activeTab, "general")
 
@@ -72,12 +81,12 @@ export function useSecurityProfile() {
       setLoading(false)
     }).catch(() => {
       if (!cancelled) {
-        toast.error("Не удалось загрузить профиль")
+        setLoadFailed(true)
         setLoading(false)
       }
     })
     return () => { cancelled = true }
-  }, [profileId, isNew, hasCachedForm, setProfile, setFormState, setRules])
+  }, [profileId, isNew, hasCachedForm, attempt, setProfile, setFormState, setRules])
 
   const handleSave = useCallback(async () => {
     if (!form.code || !form.name) {
@@ -102,9 +111,10 @@ export function useSecurityProfile() {
         const updated = await api.security.profiles.update(profileId, {
           code: form.code,
           name: form.name,
-          description: form.description || undefined,
+          // The server keeps what is not sent: an emptied value goes out as empty.
+          description: form.description,
           dimensions: form.dimensions,
-          entityDimensions: Object.keys(form.entityDimensions).length > 0 ? form.entityDimensions : undefined,
+          entityDimensions: form.entityDimensions,
           fieldPolicies: form.fieldPolicies,
         })
         setProfile(updated)
@@ -117,5 +127,5 @@ export function useSecurityProfile() {
       setSaving(false)
     }
   }, [form, isNew, profileId, router, setProfile, markClean])
-  return { router, profileId, isNew, profile, form, setForm, rules, setRules, loading, saving, activeTab, setActiveTab, handleSave }
+  return { router, profileId, isNew, profile, form, setForm, rules, setRules, loading, loadFailed, reload, saving, activeTab, setActiveTab, handleSave }
 }

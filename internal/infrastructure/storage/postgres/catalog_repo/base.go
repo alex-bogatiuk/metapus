@@ -56,16 +56,15 @@ func NewCatalogRepoForDefinition[T any](def entity.Definition, selectCols []stri
 // - TxManager is obtained from context per-request
 // - No tenant filtering in queries (isolation is physical)
 type BaseCatalogRepo[T any] struct {
-	filterFields    map[string]filterPkg.FieldSpec
-	tableName       string
-	selectCols      []string
-	newFn           func() T
-	validCols       map[string]struct{}
-	orderCols       map[string]struct{}
-	hierarchyMeta   entity.CatalogMeta
-	hierarchical    bool // true = supports parent_id/is_folder hierarchy
-	owned           bool
-	referenceFields map[string]filterPkg.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
+	filterFields  map[string]filterPkg.FieldSpec
+	tableName     string
+	selectCols    []string
+	newFn         func() T
+	validCols     map[string]struct{}
+	orderCols     map[string]struct{}
+	hierarchyMeta entity.CatalogMeta
+	hierarchical  bool // true = supports parent_id/is_folder hierarchy
+	owned         bool
 
 	// entityName is the logical entity name (e.g. "organization") used for per-entity RLS.
 	entityName string
@@ -163,20 +162,6 @@ func (r *BaseCatalogRepo[T]) GetTxManager(ctx context.Context) *postgres.TxManag
 // Builder returns a new squirrel builder with PostgreSQL placeholder format.
 func (r *BaseCatalogRepo[T]) Builder() squirrel.StatementBuilderType {
 	return squirrel.StatementBuilder.PlaceholderFormat(squirrel.Dollar)
-}
-
-// RegisterReferenceField registers a reference field (e.g., counterpart_id)
-// so that dot-notation filters like "counterpart_id.inn" are translated into
-// EXISTS subqueries on the reference catalog table.
-func (r *BaseCatalogRepo[T]) RegisterReferenceField(fieldName, refTableName, foreignKey string, fields map[string]filterPkg.FieldSpec) {
-	if r.referenceFields == nil {
-		r.referenceFields = make(map[string]filterPkg.ReferenceFieldInfo)
-	}
-	r.referenceFields[fieldName] = filterPkg.ReferenceFieldInfo{
-		TableName:  refTableName,
-		ForeignKey: foreignKey,
-		Fields:     fields,
-	}
 }
 
 // Create inserts a new entity using its "db" tags.
@@ -634,7 +619,7 @@ func reverseSlice[T any](s []T) {
 }
 
 // buildAdvancedFilterConditions builds conditions from advanced filters.
-// Delegates to the shared filter.BuildConditions engine and handles nested reference fields.
+// Delegates to the shared filter.BuildConditions engine; a dotted field leads through a reference.
 func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, filters []filterPkg.Item) ([]squirrel.Sqlizer, error) {
 	builder := postgres.ListFilterBuilder(ctx)
 	if len(filters) == 0 {
@@ -649,18 +634,11 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, 
 			item.Field = "owner_id"
 		}
 		if strings.Contains(item.Field, ".") {
-			parts := strings.SplitN(item.Field, ".", 2)
-			prefix, subfield := parts[0], parts[1]
-
-			if ref, ok := r.referenceFields[prefix]; ok {
-				cond, err := builder.BuildReferenceFieldCondition(item, r.tableName, ref, subfield)
-				if err != nil {
-					return nil, err
-				}
-				conditions = append(conditions, cond)
-			} else {
-				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
+			cond, err := postgres.ReferenceCondition(ctx, builder, r.tableName, r.tableName, item)
+			if err != nil {
+				return nil, err
 			}
+			conditions = append(conditions, cond)
 		} else if r.extensions.Has(item.Field) {
 			cond, err := r.extensions.FilterCondition(builder, item)
 			if err != nil {

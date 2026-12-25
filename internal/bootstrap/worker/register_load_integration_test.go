@@ -43,10 +43,10 @@ import (
 
 type importComponentRow struct {
 	information.RecordBase
-	Currency id.ID      `db:"currency_id" meta:"ref:currency" register:"dimension"`
-	Received types.Date `db:"received" register:"dimension"`
-	Checked  types.Date `db:"checked" register:"resource"`
-	Value    string     `db:"value" register:"resource"`
+	Currency id.ID      `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"dimension"`
+	Received types.Date `db:"received" json:"received" register:"dimension"`
+	Checked  types.Date `db:"checked" json:"checked" register:"resource"`
+	Value    string     `db:"value" json:"value" register:"resource"`
 }
 
 const (
@@ -227,9 +227,9 @@ func TestRegisterLoadComponent(t *testing.T) {
 
 type importOptionRow struct {
 	information.RecordBase
-	Currency id.ID  `db:"currency_id" meta:"ref:currency" register:"dimension"`
-	Lot      string `db:"lot" register:"dimension" meta:"option:details"`
-	Value    string `db:"value" register:"resource"`
+	Currency id.ID  `db:"currency_id" json:"currencyId" meta:"ref:currency" register:"dimension"`
+	Lot      string `db:"lot" json:"lot" register:"dimension" meta:"option:details"`
+	Value    string `db:"value" json:"value" register:"resource"`
 }
 
 func TestRegisterLoadComponentRejectsDisabledOption(t *testing.T) {

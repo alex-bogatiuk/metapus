@@ -32,8 +32,8 @@ type movementRegistrationRow struct {
 
 type movementRegistrationRecord struct {
 	information.RecordBase
-	Code string `db:"code" register:"dimension"`
-	Note string `db:"note" register:"resource"`
+	Code string `db:"code" json:"code" register:"dimension"`
+	Note string `db:"note" json:"note" register:"resource"`
 }
 
 func TestAddMovementsRegistration(t *testing.T) {

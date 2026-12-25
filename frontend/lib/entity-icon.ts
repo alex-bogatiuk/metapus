@@ -13,6 +13,7 @@ import {
   BookOpen,
   Building2,
   Cloud,
+  Database,
   FileSignature,
   FileText,
   Gauge,
@@ -58,8 +59,8 @@ const entityIcons: Record<string, LucideIcon> = {
  * Falls back to Star for unknown entity types.
  */
 export function getEntityIcon(entityType: string): LucideIcon {
-  if (entityType === "processings" || entityType.startsWith("processing:")) return Workflow
-  return entityIcons[entityType] ?? Star
+  const fallback = entityType === "processings" || entityType.startsWith("processing:") ? Workflow : Star
+  return entityIcons[entityType] ?? fallback
 }
 
 /** Icon of a menu item with a URL: the one set for its key, otherwise that of the page it opens. */
@@ -73,6 +74,7 @@ let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/finance/exchange-rates", TrendingUp],
   ["/reports", BarChart3],
   ["/processings", Workflow],
+  ["/registers", Database],
   ["/admin/event-log", ScrollText],
   ["/admin/worker-jobs", Activity],
   ["/admin/maintenance", Gauge],
@@ -122,6 +124,7 @@ const sectionKinds: Record<string, RouteKind> = {
   catalogs: "catalog",
   reports: "report",
   finance: "report",
+  registers: "report",
 }
 
 /**

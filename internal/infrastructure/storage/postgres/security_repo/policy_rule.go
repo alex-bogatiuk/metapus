@@ -146,7 +146,7 @@ func (r *PolicyRuleRepo) ListByProfileID(ctx context.Context, profileID id.ID) (
 		Select(policyRuleCols...).
 		From(policyRuleTable).
 		Where(squirrel.Eq{"profile_id": profileID}).
-		OrderBy("priority DESC", "created_at ASC").
+		OrderBy("priority DESC", "created_at ASC", "id ASC").
 		ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build list query: %w", err)

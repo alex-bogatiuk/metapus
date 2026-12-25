@@ -35,8 +35,8 @@ func TestTypedRefDeclaration(t *testing.T) {
 	}
 	type pairRecord struct {
 		information.RecordBase
-		Target entity.TypedRef `db:"target" register:"dimension" meta:"refs:pair_target"`
-		Label  string          `db:"label" register:"resource"`
+		Target entity.TypedRef `db:"target" json:"target" register:"dimension" meta:"refs:pair_target"`
+		Label  string          `db:"label" json:"label" register:"resource"`
 	}
 	_, err := accumulation.NewSchema(accumulation.Definition{Key: "pairs", Table: "reg_pairs", Label: "Pairs", Kind: accumulation.Balances}, reflect.TypeFor[badMovement]())
 	require.ErrorContains(t, err, "resource Target has type")

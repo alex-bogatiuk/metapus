@@ -57,6 +57,10 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "catalog.delete", label: "Удаление элемента", category: "data" },
   { value: "catalog.set_deletion_mark", label: "Пометка элемента на удаление", category: "data" },
   { value: "catalog.clear_deletion_mark", label: "Снятие пометки удаления", category: "data" },
+  // Data events — information registers changed by hand
+  { value: "register.create", label: "Добавление записи регистра", category: "data" },
+  { value: "register.update", label: "Изменение записи регистра", category: "data" },
+  { value: "register.delete", label: "Удаление записи регистра", category: "data" },
   // Security events
   { value: "security.permission_denied", label: "Доступ запрещён", category: "security" },
   { value: "security.profile_changed", label: "Профиль безопасности изменён", category: "security" },

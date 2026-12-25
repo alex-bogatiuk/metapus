@@ -23,8 +23,7 @@ type ReadMetadataRegistration interface {
 
 // describeEntity is the metadata of one registered entity, the same for the
 // server, the worker and reports. Only what exists once routes are mounted, a
-// document's capabilities and the endpoints of references, is added by the
-// server (bindRoutes).
+// document's capabilities, is added by the server (bindCapabilities).
 func describeEntity(factory ReadMetadataRegistration, kind metadata.EntityType, factories *FactoryRegistry) metadata.EntityDef {
 	def := metadata.EntityDef{Name: factory.EntityName(), Type: kind}
 	inspectable, inspected := factory.(platform.Inspectable)
@@ -57,6 +56,9 @@ func describeEntity(factory ReadMetadataRegistration, kind metadata.EntityType, 
 		def.RoutePrefix = factory.RoutePrefix()
 		if table, ok := factory.(platform.TableNameProvider); ok {
 			def.TableName = table.TableName()
+		}
+		if register, ok := factory.(RegisterRegistration); ok {
+			def.RegisterKind = register.RegisterKind()
 		}
 	} else {
 		panic("readable entity requires a definition: " + factory.EntityName())
@@ -94,35 +96,14 @@ func describeDocument(def *metadata.EntityDef, factory ReadMetadataRegistration,
 	bindListViews(def, factory)
 }
 
-// bindRoutes adds to an entity's metadata what the mounted routes serve.
-func bindRoutes(reg *metadata.Registry, entityName string, refEndpoints map[string]string, caps *metadata.DocumentCapabilities) {
+// bindCapabilities adds to a document's metadata what its mounted routes serve.
+func bindCapabilities(reg *metadata.Registry, entityName string, caps metadata.DocumentCapabilities) {
 	def, ok := reg.Get(entityName)
 	if !ok {
 		panic("metadata of a mounted entity is missing: " + entityName)
 	}
-	def.SetRefEndpoints(refEndpoints)
-	def.Capabilities = caps
+	def.Capabilities = &caps
 	reg.Register(def)
-}
-
-// refEndpoints maps a reference type to the endpoint that lists its catalog.
-func (r *FactoryRegistry) refEndpoints() map[string]string {
-	endpoints := map[string]string{
-		"parent": "", // parent is self-referencing, skip
-	}
-	for _, factory := range r.catalogs {
-		if rp, ok := factory.(platform.ReferenceProvider); ok {
-			for _, refType := range rp.ReferenceTypes() {
-				endpoints[refType] = "/catalog/" + factory.RoutePrefix()
-			}
-		}
-	}
-	for _, factory := range r.catalogs {
-		if owner := factory.EntityDefinition().Owner; owner != "" {
-			endpoints[owner] = "/catalog/" + r.catalogByKey(owner).RoutePrefix()
-		}
-	}
-	return endpoints
 }
 
 func bindMovementSources(def *metadata.EntityDef, factory ReadMetadataRegistration) {
@@ -188,12 +169,10 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 		register(factory, metadata.TypeDocument)
 	}
 	for _, factory := range factories.Registers() {
-		if readable, ok := factory.(ReadMetadataRegistration); ok {
-			register(readable, metadata.TypeRegister)
-		}
+		register(factory, metadata.TypeRegister)
 	}
 	registerAccumulationMetadata(factories, registry)
-	factories.bindOwnerReferenceMappings(registry)
+	registerInformationMetadata(factories, registry)
 	return registry
 }
 
@@ -279,7 +258,7 @@ func (r *FactoryRegistry) ResolveMetadata() {
 			}
 		}
 		for _, dim := range reg.Schema().Dimensions {
-			fields = r.bindDimension(fields, reg.Schema().Key, dim.Column, dim.Column, dim.Option, currencyCols[dim.Column], false)
+			fields = r.bindDimension(fields, reg.Schema().Key, dim.Column, dim.JSON, dim.Option, currencyCols[dim.Column], false)
 		}
 		hasRefs = hasRefs || reg.Schema().HasTypedRefs()
 	}

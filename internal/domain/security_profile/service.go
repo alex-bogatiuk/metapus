@@ -54,18 +54,57 @@ func (s *Service) Create(ctx context.Context, profile *SecurityProfile) (*Securi
 	if err := s.validate(ctx, profile); err != nil {
 		return nil, err
 	}
+	return s.create(ctx, func(context.Context) (*SecurityProfile, []*PolicyRule, error) {
+		return profile, nil, nil
+	})
+}
+
+// Copy saves a new profile with every restriction of the source: dimensions,
+// field policies and rules, disabled ones too. Users stay with the source. It
+// is all or nothing: a copy that lacks a restriction would let its users see
+// more than the source does.
+func (s *Service) Copy(ctx context.Context, sourceID id.ID, code, name string) (*SecurityProfile, error) {
+	return s.create(ctx, func(ctx context.Context) (*SecurityProfile, []*PolicyRule, error) {
+		source, err := s.Profiles.Lock(ctx, sourceID)
+		if err != nil {
+			return nil, nil, err
+		}
+		profile := &SecurityProfile{
+			Code: code, Name: name, Description: source.Description,
+			Dimensions: source.Dimensions, EntityDimensions: source.EntityDimensions, FieldPolicies: source.FieldPolicies,
+		}
+		return profile, source.PolicyRules, s.validate(ctx, profile)
+	})
+}
+
+// create saves the profile that prepare returns, with copies of the rules, and
+// returns it as stored.
+func (s *Service) create(ctx context.Context, prepare func(context.Context) (*SecurityProfile, []*PolicyRule, error)) (*SecurityProfile, error) {
 	var stored *SecurityProfile
 	err := s.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+		profile, rules, err := prepare(ctx)
+		if err != nil {
+			return err
+		}
 		if err := s.Profiles.Create(ctx, profile); err != nil {
 			return err
 		}
 		if err := s.record(ctx, profile, ActionCreate, nil, profileValues(profile)); err != nil {
 			return err
 		}
+		for _, source := range rules {
+			rule := *source
+			rule.ID, rule.ProfileID = id.New(), profile.ID
+			if err := s.Rules.Create(ctx, &rule); err != nil {
+				return err
+			}
+			if err := s.record(ctx, profile, ActionAddRule, nil, ruleRecord(&rule, ruleValues(&rule))); err != nil {
+				return err
+			}
+		}
 		if err := s.clearProfiles(ctx); err != nil {
 			return err
 		}
-		var err error
 		stored, err = s.Profiles.GetByID(ctx, profile.ID)
 		return err
 	})

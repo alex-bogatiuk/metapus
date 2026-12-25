@@ -9,6 +9,7 @@ type EntitySummaryResponse struct {
 	Key          string                         `json:"key"`
 	Name         string                         `json:"name"`
 	Type         metadata.EntityType            `json:"type"`
+	RegisterKind metadata.RegisterKind          `json:"registerKind,omitempty"`
 	Presentation metadata.Presentation          `json:"presentation"`
 	RoutePrefix  string                         `json:"routePrefix,omitempty"`
 	Capabilities *metadata.DocumentCapabilities `json:"capabilities,omitempty"`

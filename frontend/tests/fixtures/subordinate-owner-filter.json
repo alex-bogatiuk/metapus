@@ -2,5 +2,14 @@
   "key": "ownerId",
   "label": "Марка",
   "fieldType": "reference",
-  "refEndpoint": "/catalog/auto-probes"
+  "refEndpoint": "/catalog/auto-probes",
+  "refEntityName": "AutoProbe",
+  "refFields": [
+    { "key": "deletionMark", "label": "Пометка удаления", "fieldType": "boolean" },
+    { "key": "code", "label": "Код", "fieldType": "string" },
+    { "key": "name", "label": "Наименование", "fieldType": "string" },
+    { "key": "plate", "label": "Госномер", "fieldType": "string" },
+    { "key": "mileage", "label": "Mileage", "fieldType": "number" },
+    { "key": "checkedAt", "label": "CheckedAt", "fieldType": "date" }
+  ]
 }

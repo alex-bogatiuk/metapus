@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/registeredit"
 	"github.com/alex-bogatiuk/metapus/internal/application/registerimport"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
@@ -28,7 +29,8 @@ var permissionActionLabels = map[string]string{
 // commands: the standard actions of each catalog (read, create, update,
 // delete), of each document as far as its capabilities expose them (read,
 // create, update, delete, post, unpost), the permissions of declared document
-// actions and of status transitions, and the read permission of each dataset.
+// actions and of status transitions, and the read permission of each register
+// and dataset.
 //
 // The list is derived from the same registry the router mounts, so adding an
 // entity to the registry is enough for its permissions to exist: migrations
@@ -79,12 +81,22 @@ func (r *FactoryRegistry) Permissions() []auth.Permission {
 			set.add(ds.Permission, ds.Name, "")
 		}
 	}
+	for _, register := range r.registers {
+		set.add(register.Permission()+":read", register.EntityPresentation().Plural, "")
+	}
 	for _, register := range r.accumulation {
 		schema := register.Schema()
 		set.add(registermeta.ReadPermission(schema.Key), schema.Label, "")
 	}
 	for _, register := range r.InformationRegisters() {
-		if schema := register.Schema(); schema.Import {
+		schema := register.Schema()
+		if schema.ReadWith == "" {
+			set.add(registermeta.ReadPermission(schema.Key), schema.Label, "")
+		}
+		if schema.Editable {
+			set.add(registeredit.Permission(schema.Key), schema.Label, "")
+		}
+		if schema.Import {
 			set.add(registerimport.Permission(schema.Key), schema.Label, "загрузка")
 		}
 	}

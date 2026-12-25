@@ -8,6 +8,7 @@ import { RlsSection } from "@/components/settings/security-profile/rls-section"
 import { RoleAffinityHint } from "@/components/settings/security-profile/role-affinity-hint"
 import { RulesSection } from "@/components/settings/security-profile/rules-section"
 import { UsersSection } from "@/components/settings/security-profile/users-section"
+import { LoadError } from "@/components/shared/load-error"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -28,12 +29,20 @@ import {
 } from "lucide-react"
 
 function SecurityProfilePageContent() {
-  const { router, profileId, isNew, profile, form, setForm, rules, setRules, loading, saving, activeTab, setActiveTab, handleSave } = useSecurityProfile()
+  const { router, profileId, isNew, profile, form, setForm, rules, setRules, loading, loadFailed, reload, saving, activeTab, setActiveTab, handleSave } = useSecurityProfile()
 
   if (loading) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="p-6">
+        <LoadError message="Не удалось загрузить профиль безопасности." retry={reload} />
       </div>
     )
   }

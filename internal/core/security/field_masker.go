@@ -560,7 +560,9 @@ func ValidateListQueryReadPolicy[T any](policy *FieldPolicy, orderBy, defaultOrd
 		}
 		if prefix, subfield, hasDot := strings.Cut(rawField, "."); hasDot {
 			if name, isPart := tableParts[prefix]; isPart {
-				if !policy.IsTablePartFieldAllowed(name, subfield) {
+				// "goods.item_id.name" reads the reference of the line.
+				column, _, _ := strings.Cut(subfield, ".")
+				if !policy.IsTablePartFieldAllowed(name, column) {
 					return apperror.NewForbidden(
 						fmt.Sprintf("filtering by restricted field '%s' is not allowed", rawField),
 					).WithDetail("field", rawField)

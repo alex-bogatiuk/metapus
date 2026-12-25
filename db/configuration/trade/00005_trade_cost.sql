@@ -29,6 +29,7 @@ CREATE TABLE reg_purchases_movements (
 COMMENT ON TABLE reg_purchases_movements IS 'Закупки — закуплено по организации, складу, номенклатуре, поставщику и валюте; НДС к вычету отдельно от стоимости';
 CREATE INDEX idx_reg_purchases_movements_recorder ON reg_purchases_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_purchases_movements_dimensions ON reg_purchases_movements (organization_id, warehouse_id, item_id, supplier_id, currency_id, period);
+CREATE INDEX idx_reg_purchases_movements_period ON reg_purchases_movements (period, line_id);
 CREATE TRIGGER trg_reg_purchases_immutable BEFORE UPDATE ON reg_purchases_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -53,6 +54,7 @@ CREATE TABLE reg_sales_movements (
 COMMENT ON TABLE reg_sales_movements IS 'Продажи — количество, выручка без НДС и НДС расходных накладных, себестоимость закрытия месяца';
 CREATE INDEX idx_reg_sales_movements_recorder ON reg_sales_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_sales_movements_dimensions ON reg_sales_movements (organization_id, warehouse_id, item_id, customer_id, currency_id, period);
+CREATE INDEX idx_reg_sales_movements_period ON reg_sales_movements (period, line_id);
 CREATE TRIGGER trg_reg_sales_immutable BEFORE UPDATE ON reg_sales_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -74,6 +76,7 @@ CREATE TABLE reg_inventory_cost_movements (
 COMMENT ON TABLE reg_inventory_cost_movements IS 'Себестоимость запасов — закупки месяца (приход) и продажи по средней (расход), пишет закрытие месяца';
 CREATE INDEX idx_reg_inventory_cost_movements_recorder ON reg_inventory_cost_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_inventory_cost_movements_dimensions ON reg_inventory_cost_movements (organization_id, warehouse_id, item_id, currency_id, period);
+CREATE INDEX idx_reg_inventory_cost_movements_period ON reg_inventory_cost_movements (period, line_id);
 CREATE TRIGGER trg_reg_inventory_cost_immutable BEFORE UPDATE ON reg_inventory_cost_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 

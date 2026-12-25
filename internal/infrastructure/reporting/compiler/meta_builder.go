@@ -141,7 +141,7 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 	}
 
 	// Auto-Discovery: build field tree
-	meta.AvailableFields = BuildFieldTree(ds, reg, MaxJoinDepth)
+	meta.AvailableFields = BuildFieldTree(ds, reg)
 	meta.DrillDown = drillDownMeta(reg, ds)
 
 	return meta
@@ -201,7 +201,7 @@ func (c *Compiler) readableMeta(ctx context.Context, ds *schema.Dataset) (report
 			return reportcontract.ReportMeta{}, err
 		}
 	}
-	meta := DatasetToMeta(c.readableDataset(ctx, ds), c.registry.VisibleFields(options.HiddenFields(ctx)))
+	meta := DatasetToMeta(c.readableDataset(ctx, ds), c.registry.VisibleFields(c.hiddenFields(ctx)))
 	// A reference whose presentation the reader may not see is shown by its ID.
 	for i, column := range meta.Columns {
 		if column.RefIdKey == "" || column.Key == column.RefIdKey {
@@ -212,6 +212,26 @@ func (c *Compiler) readableMeta(ctx context.Context, ds *schema.Dataset) (report
 		}
 	}
 	return meta, nil
+}
+
+// hiddenFields tells the fields behind the references of a dataset that a
+// report refuses its reader: switched off, hidden by the profile or of an
+// object the reader has no right to read.
+func (c *Compiler) hiddenFields(ctx context.Context) func(key, part, name string) bool {
+	disabled, refused := options.HiddenFields(ctx), map[[2]string]bool{}
+	return func(key, part, name string) bool {
+		if disabled != nil && disabled(key, part, name) {
+			return true
+		}
+		hidden, known := refused[[2]string{key, name}]
+		if !known {
+			def, _ := c.registry.ByKey(key)
+			field, ok := metadata.NamedField(def.Fields, name)
+			hidden = ok && c.reads.RequireFields(ctx, key, field.PolicyKey) != nil
+			refused[[2]string{key, name}] = hidden
+		}
+		return hidden
+	}
 }
 
 // readableDataset is the dataset as the reader may use it: the fields and

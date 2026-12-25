@@ -81,10 +81,21 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   entityKey: string
   /** The rows are not a metadata entity: they have no filter fields and no deletion marks to show. */
   withoutMetadata?: boolean
+  /**
+   * The rows are the records of a register, not objects with a page: they are
+   * not searched by text, copied, marked for deletion or exported. What a
+   * person may do with one is in these commands; `refresh` reads the list anew.
+   */
+  records?: {
+    onOpen: (item: T, refresh: () => void) => void
+    /** Undefined when the person may add no record. */
+    onCreate?: (refresh: () => void) => void
+    renderContextMenu?: (item: T, targets: T[], refresh: () => void) => React.ReactNode
+  }
   /** Route for creating a new entity. */
   createHref?: string
-  /** Route for editing an entity. */
-  editHref: (item: T) => string
+  /** Route for editing an entity; only the rows of a register have none. */
+  editHref?: (item: T) => string
   /** Column definitions for DataTable. */
   columns: Column<T>[]
   /** Which columns name a row on a phone, where it is a card; see lib/list-card. */
@@ -202,6 +213,8 @@ export function CatalogListPage<T extends { id: string }>({
   )
 
   const kanbanConfig = config.views?.kanban
+  const configuredHref = config.editHref
+  const editHref = useCallback((item: T) => configuredHref?.(item) ?? pathname, [configuredHref, pathname])
 
   // ── Column Chooser (opt-in — computed before list fetch for ?fields=) ─
   const hasColumnChooser = !!config.allColumns && !!config.defaultVisibleKeys
@@ -249,6 +262,7 @@ export function CatalogListPage<T extends { id: string }>({
     setSort,
     fieldsMeta,
     fieldsMetaLoading,
+    openReference,
     isPrefsLoaded,
     initialFilterValues,
     handleFilterValuesChange,
@@ -329,8 +343,9 @@ export function CatalogListPage<T extends { id: string }>({
   const canDocUnpost = allowed(entityActionPermission(entity, "unpost"), permissions.has) && allowsDocumentBatchAction(documentCapabilities, batchRoute, "unpost")
   const canDocBatchActionByFilter = hasDocCapability("batchActionByFilter")
     && (hasDocCapability("setDeletionMark") || hasDocCapability("post") || hasDocCapability("unpost"))
-  const canMarkItems = !isDocumentMode && !!config.basePath && mayDelete
-  const canExportList = !isDocumentMode || hasDocCapability("exportList")
+  const records = config.records
+  const canMarkItems = !isDocumentMode && !records && !!config.basePath && mayDelete
+  const canExportList = !records && (!isDocumentMode || hasDocCapability("exportList"))
   // Declared catalogs load items from a file (their import route exists).
   // A load creates and updates, so the server asks for both rights.
   const updatePermission = entityUpdatePermission(entity)
@@ -415,17 +430,17 @@ export function CatalogListPage<T extends { id: string }>({
     const targetId = focusedId ?? (selectedIds.length === 1 ? selectedIds[0] : null)
     if (targetId && config.editHref) {
       // Derive the "new" page from editHref pattern
-      const editUrl = config.editHref({ id: targetId } as T)
+      const editUrl = editHref({ id: targetId } as T)
       const listBase = editUrl.substring(0, editUrl.lastIndexOf("/"))
       router.push(`${listBase}/new?copyFrom=${targetId}`)
     }
-  }, [canCopy, focusedId, selectedIds, config, router])
+  }, [canCopy, focusedId, selectedIds, config.editHref, editHref, router])
 
   const copyFromItem = useCallback((targetItem: T) => {
-    const editUrl = config.editHref(targetItem)
+    const editUrl = editHref(targetItem)
     const listBase = editUrl.substring(0, editUrl.lastIndexOf("/"))
     router.push(`${listBase}/new?copyFrom=${targetItem.id}`)
-  }, [config, router])
+  }, [editHref, router])
 
   // ── Document mode: deletion mark handler ──────────────────────────
   const handleDocDeleteMark = useCallback(() => {
@@ -544,8 +559,11 @@ export function CatalogListPage<T extends { id: string }>({
     "insert",
     "Создать",
     "list",
-    () => { if (createHref) router.push(createHref) },
-    { enabled: !!createHref }
+    () => {
+      if (createHref) router.push(createHref)
+      else records?.onCreate?.(refresh)
+    },
+    { enabled: !!createHref || !!records?.onCreate }
   )
 
   // Handled by DataTable while focus is in the list; listed here for the help dialog.
@@ -618,7 +636,7 @@ export function CatalogListPage<T extends { id: string }>({
           </ContextMenuItem>
         )}
         {!isBatch && canDocUpdate && (
-          <ContextMenuItem onClick={() => router.push(config.editHref(item))}>
+          <ContextMenuItem onClick={() => router.push(editHref(item))}>
             <Pencil className="mr-2 h-4 w-4" />
             Изменить
             <ContextMenuShortcut>F2</ContextMenuShortcut>
@@ -630,7 +648,7 @@ export function CatalogListPage<T extends { id: string }>({
         {posting.map(menuItem)}
       </>
     )
-  }, [isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, rowCommands, selectAllByFilter, totalCount, excludedIds, config, router])
+  }, [isDocumentMode, createHref, canDocUpdate, canCopy, copyFromItem, rowCommands, selectAllByFilter, totalCount, excludedIds, editHref, router])
 
   // ── Catalog mode: context menu ────────────────────────────────────
   const renderCatalogContextMenu = useCallback((item: T, targets: T[]) => {
@@ -656,7 +674,7 @@ export function CatalogListPage<T extends { id: string }>({
           </ContextMenuItem>
         )}
         {!isBatch && (
-          <ContextMenuItem onClick={() => router.push(config.editHref(item))}>
+          <ContextMenuItem onClick={() => router.push(editHref(item))}>
             <Pencil className="mr-2 h-4 w-4" />
             Изменить
             <ContextMenuShortcut>F2</ContextMenuShortcut>
@@ -678,11 +696,14 @@ export function CatalogListPage<T extends { id: string }>({
         ))}
       </>
     )
-  }, [isDocumentMode, config, router, createHref, canCopy, copyFromItem, rowCommands, massEditKey, openMassEdit])
+  }, [isDocumentMode, editHref, router, createHref, canCopy, copyFromItem, rowCommands, massEditKey, openMassEdit])
 
   // ── Resolve effective handlers (document mode auto-generated vs catalog mode vs custom override) ──
   const hasDocContextMenu = !!createHref || canDocCopy || canDocUpdate || canDocSetDeletionMark || canDocPost || canDocUnpost
-  const renderRowMenu = (canCreate ? config.renderContextMenu : undefined) ?? (
+  const renderRecordMenu = records?.renderContextMenu
+  const renderRowMenu = records
+    ? renderRecordMenu && ((item: T, targets: T[]) => renderRecordMenu(item, targets, refresh))
+    : (canCreate ? config.renderContextMenu : undefined) ?? (
     isDocumentMode ? (hasDocContextMenu ? renderDocContextMenu : undefined) : renderCatalogContextMenu
   )
   // The row's commands, then the filter by the value of the cell under the pointer (1C "Найти: …").
@@ -706,7 +727,7 @@ export function CatalogListPage<T extends { id: string }>({
       </>
     )
   }
-  const effectiveCopyClick = !canCreate ? undefined : config.onCopyClick !== undefined
+  const effectiveCopyClick = !canCreate || records ? undefined : config.onCopyClick !== undefined
     ? config.onCopyClick
     : canCopy
       ? (focusedId || selectedIds.length === 1 ? handleCopy : null)
@@ -718,7 +739,7 @@ export function CatalogListPage<T extends { id: string }>({
   // ── Selection bar ─────────────────────────────────────────────────
   const massEditSelected = () => openMassEdit(selectedIds, (id) => items.find((item) => item.id === id) ?? selectedRecords.get(id))
   const selectionCommands = (): RowCommand[] => {
-    if (!tableActive || !(selectAllByFilter || selectedIds.length)) return []
+    if (!tableActive || records || !(selectAllByFilter || selectedIds.length)) return []
     const byId = new Map(items.map((item) => [item.id, item]))
     const targets = selectedIds.flatMap((id) => byId.get(id) ?? selectedRecords.get(id) ?? [])
     const { posting, deletion } = rowCommands(targets, selectedIds)
@@ -731,8 +752,8 @@ export function CatalogListPage<T extends { id: string }>({
 
   // ── Cards on a phone ──────────────────────────────────────────────
   const phone = useIsMobile()
-  const openItem = (item: T) => router.push(config.editHref(item))
-  const canPick = phone && tableActive
+  const openItem = (item: T) => records ? records.onOpen(item, refresh) : router.push(editHref(item))
+  const canPick = phone && tableActive && !records
     && (canMarkItems || !!massEditKey || canDocSetDeletionMark || canDocPost || canDocUnpost)
   // «Выбрать несколько» shows the ticks before anything is ticked; after that the ticks themselves keep them.
   const [pickingStarted, setPickingStarted] = useState(false)
@@ -854,9 +875,13 @@ export function CatalogListPage<T extends { id: string }>({
 
   const missing = config.genitivePlural ?? entity?.presentation.genitivePlural
   // The commands of the toolbar that put the first record into an empty list.
-  const firstRecord = createHref && (
+  const firstRecord = (createHref || records?.onCreate) && (
     <div className="flex flex-wrap items-center justify-center gap-2">
-      <Button size="sm" asChild><Link href={createHref}><Plus className="mr-1.5 h-3.5 w-3.5" />Создать</Link></Button>
+      {createHref ? (
+        <Button size="sm" asChild><Link href={createHref}><Plus className="mr-1.5 h-3.5 w-3.5" />Создать</Link></Button>
+      ) : (
+        <Button size="sm" onClick={() => records?.onCreate?.(refresh)}><Plus className="mr-1.5 h-3.5 w-3.5" />Создать</Button>
+      )}
       {canImport && (
         <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}><FileUp className="mr-1.5 h-3.5 w-3.5" />Загрузить из файла</Button>
       )}
@@ -944,6 +969,8 @@ export function CatalogListPage<T extends { id: string }>({
       <DataToolbar
         title={title}
         onCreateHref={createHref}
+        onCreate={records?.onCreate && (() => records.onCreate?.(refresh))}
+        showSearch={!records}
         // On a phone a tap opens the row, so there is no current one to copy: the command is in its menu.
         onCopyClick={phone ? undefined : effectiveCopyClick}
         crowded={listViewsHook.views.length > 0}
@@ -1027,7 +1054,7 @@ export function CatalogListPage<T extends { id: string }>({
             ...(canPick && items.length > 0 ? [{ label: "Выбрать несколько", onClick: () => setPickingStarted(true) }] : []),
             ...otherViews.map(({ mode, label }) => ({ label, onClick: () => setViewMode(mode) })),
           ] : []),
-          ...(config.withoutMetadata ? [] : [{
+          ...(config.withoutMetadata || records ? [] : [{
             label: "Помеченные на удаление",
             checked: showDeleted,
             onClick: toggleShowDeleted,
@@ -1041,6 +1068,7 @@ export function CatalogListPage<T extends { id: string }>({
         ]}
         onColumnChooserClick={hasColumnChooser ? () => setColumnChooserOpen(true) : undefined}
         onExportClick={config.basePath && canExportList ? handleExport : undefined}
+        showExport={!records}
         exporting={exporting}
       />
       {disabledOptionLabel && (
@@ -1079,7 +1107,7 @@ export function CatalogListPage<T extends { id: string }>({
                   config={kanbanConfig}
                   focusedId={focusedId}
                   onCardClick={onRowClick}
-                  onCardOpen={(item) => router.push(config.editHref(item))}
+                  onCardOpen={(item) => router.push(editHref(item))}
                   renderPrefix={config.renderPrefix}
                   rowClassName={config.rowClassName}
                 />
@@ -1091,7 +1119,7 @@ export function CatalogListPage<T extends { id: string }>({
                   focusedId={focusedId}
                   onMonthChange={clearCard}
                   onItemClick={onRowClick}
-                  onItemOpen={(item) => router.push(config.editHref(item))}
+                  onItemOpen={(item) => router.push(editHref(item))}
                   renderPrefix={config.renderPrefix}
                 />
               ) : (
@@ -1262,6 +1290,7 @@ export function CatalogListPage<T extends { id: string }>({
             showGroups={false}
             showDetails={false}
             fieldsMeta={fieldsMeta}
+            onOpenReference={openReference}
             defaultSelectedKeys={config.defaultFilterKeys}
             periodField={config.periodField}
             onFilterValuesChange={handleFilterValuesChange}

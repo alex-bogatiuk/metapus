@@ -57,7 +57,7 @@ func (a *authorizedReadAdapter) Definition(key string) (readaccess.Definition, b
 	if !ok || def.ReadModel == nil || def.TableName == "" {
 		return readaccess.Definition{}, false
 	}
-	d := readaccess.Definition{Schema: a.registry.ReadSchema(def.Key), Key: def.Key, Permission: def.ReadPermission, Table: def.TableName, Dimensions: def.RLSDimensions, MovementSources: def.MovementSources, AddOnMovementSources: def.AddOnMovementSources, Register: def.Register != nil}
+	d := readaccess.Definition{Schema: a.registry.ReadSchema(def.Key), Key: def.Key, Permission: def.ReadPermission, Table: def.TableName, Dimensions: def.RLSDimensions, MovementSources: def.MovementSources, AddOnMovementSources: def.AddOnMovementSources, Register: def.Keyless}
 	t := reflect.TypeOf(def.ReadModel)
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -111,8 +111,8 @@ func (a *authorizedReadAdapter) prepare(ctx context.Context, d readaccess.Defini
 	if !ok {
 		return nil, fmt.Errorf("read entity is no longer registered")
 	}
-	if def.Register != nil {
-		return nil, fmt.Errorf("register %s is read through its report views", d.Key)
+	if def.Keyless {
+		return nil, fmt.Errorf("records of register %s are not read by ID", d.Key)
 	}
 	modelType := reflect.TypeOf(def.ReadModel)
 	for modelType.Kind() == reflect.Pointer {

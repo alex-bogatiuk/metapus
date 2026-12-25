@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
@@ -167,7 +168,13 @@ func TestSubordinateMetadata(t *testing.T) {
 		require.Contains(t, contract, `"ownerId": string`, name)
 	}
 
+	as := func(user appctx.UserContext, policies map[string]*security.FieldPolicy) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			c.Request = c.Request.WithContext(security.WithFieldPolicies(appctx.WithUser(c.Request.Context(), &user), policies))
+		}
+	}
 	router, meta := gin.New(), BuildReadRegistry(reg)
+	router.Use(as(appctx.UserContext{IsAdmin: true}, nil))
 	registerCatalogRoutes(router.Group(""), RouterConfig{}, reg, meta, nil)
 	registerMetaRoutes(router.Group(""), meta)
 	get := func(path string) []byte {
@@ -211,18 +218,42 @@ func TestSubordinateMetadata(t *testing.T) {
 	var expected metadata.FilterFieldMeta
 	require.NoError(t, json.Unmarshal(fixture, &expected))
 	require.Equal(t, expected, filters[index])
-	require.Empty(t, filters[index].RefFields)
 
-	restricted := gin.New()
-	restricted.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(security.WithFieldPolicies(c.Request.Context(), map[string]*security.FieldPolicy{
-			"subordinate:read": {AllowedFields: []string{"*", "-owner_id"}},
-		}))
+	// The panel offers what the list accepts: no field the profile hides, and
+	// no fields of an object the reader may not read.
+	offered := func(user appctx.UserContext, policies map[string]*security.FieldPolicy) map[string]metadata.FilterFieldMeta {
+		restricted := gin.New()
+		restricted.Use(as(user, policies))
+		restricted.GET("/meta/:name/filters", handlers.NewMetadataHandler(meta).GetEntityFilters)
+		rec := httptest.NewRecorder()
+		restricted.ServeHTTP(rec, httptest.NewRequest("GET", "/meta/Subordinate/filters", nil))
+		var fields []metadata.FilterFieldMeta
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &fields))
+		result := map[string]metadata.FilterFieldMeta{}
+		for _, field := range fields {
+			result[field.Key] = field
+			for _, inner := range field.RefFields {
+				result[field.Key+"."+inner.Key] = inner
+			}
+		}
+		return result
+	}
+	reader := appctx.UserContext{Permissions: []string{"catalog:subordinate:read", "catalog:auto_probe:read"}}
+	all := offered(reader, nil)
+	require.Contains(t, all, "ownerId.name")
+	require.Contains(t, all, "name")
+	stranger := offered(appctx.UserContext{Permissions: reader.Permissions[:1]}, nil)
+	require.Contains(t, stranger, "ownerId")
+	require.NotContains(t, stranger, "ownerId.name")
+	partial := offered(reader, map[string]*security.FieldPolicy{
+		"auto_probe:read": {AllowedFields: []string{"*", "-name"}}, "subordinate:read": {AllowedFields: []string{"*", "-code"}},
 	})
-	restricted.GET("/meta/:name/filters", handlers.NewMetadataHandler(meta).GetEntityFilters)
-	rec := httptest.NewRecorder()
-	restricted.ServeHTTP(rec, httptest.NewRequest("GET", "/meta/Subordinate/filters", nil))
-	require.NotContains(t, rec.Body.String(), "ownerId")
+	require.Contains(t, partial, "ownerId.code")
+	require.NotContains(t, partial, "ownerId.name")
+	require.NotContains(t, partial, "code")
+	require.NotContains(t, offered(reader, map[string]*security.FieldPolicy{
+		"subordinate:read": {AllowedFields: []string{"*", "-owner_id"}},
+	}), "ownerId")
 }
 
 func mustReadMetadata(t *testing.T, reg *metadata.Registry) metadata.EntityDef {

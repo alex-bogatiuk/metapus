@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test'
 const chosen = process.env.E2E_CONFIGURATION
 const configuration = chosen === 'trade' || chosen === 'automotive' ? chosen : 'crypto'
 const automotiveSpecs = ['**/price-list.spec.ts']
-const tradeSpecs = ['**/document-status-history.spec.ts', '**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts', '**/table-part-catalog-pick.spec.ts', '**/order-pick-columns.spec.ts', '**/reference-create.spec.ts', '**/list-views.spec.ts', '**/list-view-menu.spec.ts', '**/trade-dashboard.spec.ts', '**/section-panel.spec.ts']
+const tradeSpecs = ['**/document-status-history.spec.ts', '**/functional-options-basis.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts', '**/table-part-catalog-pick.spec.ts', '**/order-pick-columns.spec.ts', '**/reference-create.spec.ts', '**/list-views.spec.ts', '**/list-view-menu.spec.ts', '**/trade-dashboard.spec.ts', '**/trade-menu.spec.ts', '**/section-panel.spec.ts']
 const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
 const baseURL = `http://localhost:${port}`
 

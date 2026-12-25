@@ -14,6 +14,8 @@ import (
 
 // JoinStep describes a single LEFT JOIN needed to resolve a reference field path.
 type JoinStep struct {
+	// Entity is the key of the entity whose table is joined; empty for the
+	// table of an add-on's fields, one to one with its ParentAlias.
 	Entity string
 	// Alias is the unique alias for this join, e.g. "j1", "j2".
 	Alias string
@@ -38,7 +40,6 @@ type resolver struct {
 	authorizeDatasetField func(*schema.Field) error
 	registry              *metadata.Registry
 	dataset               *schema.Dataset
-	maxDepth              int
 
 	// Deduplicated joins in order of discovery.
 	joins []JoinStep
@@ -49,7 +50,7 @@ type resolver struct {
 }
 
 // newResolver creates a resolver for a single query compilation.
-func newResolver(reg *metadata.Registry, ds *schema.Dataset, maxDepth int) *resolver {
+func newResolver(reg *metadata.Registry, ds *schema.Dataset) *resolver {
 	return &resolver{typedOutputs: map[string]bool{},
 		registry:        reg,
 		moneyOutputs:    make(map[string]bool),
@@ -58,7 +59,6 @@ func newResolver(reg *metadata.Registry, ds *schema.Dataset, maxDepth int) *reso
 		rawOutputs:      make(map[string]bool),
 		filterFields:    make(map[string]filter.FieldSpec),
 		dataset:         ds,
-		maxDepth:        maxDepth,
 		joins:           make([]JoinStep, 0),
 		joinIndex:       make(map[string]string),
 	}
@@ -113,6 +113,17 @@ func (r *resolver) ResolveForWhere(path string) (string, filter.FieldSpec, error
 	return expr, r.filterFields[path], err
 }
 
+// ResolveForFilter is ResolveForWhere that also takes an amount behind a
+// reference. It is compared in minor units, as in the filters of lists; only a
+// column needs to know its currency.
+func (r *resolver) ResolveForFilter(path string) (string, filter.FieldSpec, error) {
+	if !strings.Contains(path, ".") {
+		return r.ResolveForWhere(path)
+	}
+	expr, _, err := r.resolveReference(path, true, true)
+	return expr, r.filterFields[path], err
+}
+
 // resolvePath does the actual path resolution.
 // If bare=true, returns without AS alias (for GROUP BY / ORDER BY).
 func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
@@ -153,9 +164,15 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 		return expr, field.OutputName(), nil
 	}
 
-	// Multi-segment: walk through reference chain
-	if len(segments)-1 > r.maxDepth {
-		return "", "", fmt.Errorf("path %q exceeds max depth %d", path, r.maxDepth)
+	return r.resolveReference(path, bare, false)
+}
+
+// resolveReference walks the references of a dotted path to its last field.
+// Only a filter reads an amount there: a column has no currency for it.
+func (r *resolver) resolveReference(path string, bare, filtering bool) (string, string, error) {
+	segments := strings.Split(path, ".")
+	if len(segments)-1 > metadata.MaxReferencePath {
+		return "", "", fmt.Errorf("path %q follows more than %d references", path, metadata.MaxReferencePath)
 	}
 
 	currentAlias := "base"
@@ -220,11 +237,11 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 				return "", "", fmt.Errorf("field %q in entity %q is not a reference", segName, currentEntityDef.Name)
 			}
 
-			if refField.WriteOnly || refField.DBColumn == "" {
+			if refField.WriteOnly || refField.DBColumn == "" && refField.Extension == nil {
 				return "", "", apperror.NewForbidden("reference field is unavailable")
 			}
 			if r.authorizeField != nil {
-				if err := r.authorizeField(currentEntityDef.Key, refField.DBColumn); err != nil {
+				if err := r.authorizeField(currentEntityDef.Key, refField.PolicyKey); err != nil {
 					return "", "", err
 				}
 			}
@@ -239,9 +256,8 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 			}
 			currentEntityDef = &def
 
-			// Convert camelCase field name to snake_case column name for JOIN
-			colName := r.fieldToColumn(refField)
-			joinAlias := r.ensureJoin(currentAlias, colName, r.entityTable(currentEntityDef), currentEntityDef.Key)
+			source, colName := r.fieldSource(currentAlias, refField)
+			joinAlias := r.ensureJoin(source, colName, r.entityTable(currentEntityDef), currentEntityDef.Key)
 			currentAlias = joinAlias
 		}
 	}
@@ -265,22 +281,22 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 	}
 	// Reference metadata alone does not declare the currency of a money field.
 	// Such a projection must be registered as a dataset field with MoneySources.
-	if finalField.Type == metadata.TypeMoney {
+	if finalField.Type == metadata.TypeMoney && !filtering {
 		return "", "", apperror.NewValidation("monetary reference requires registered currency sources")
 	}
 
-	if finalField.WriteOnly || finalField.DBColumn == "" || finalField.Type == metadata.TypeJSON || finalField.Type == metadata.TypeTypedRef {
+	if finalField.WriteOnly || finalField.DBColumn == "" && finalField.Extension == nil || finalField.Type == metadata.TypeJSON || finalField.Type == metadata.TypeTypedRef {
 		return "", "", apperror.NewForbidden("reference field is unavailable")
 	}
 	if r.authorizeField != nil {
-		if err := r.authorizeField(currentEntityDef.Key, finalField.DBColumn); err != nil {
+		if err := r.authorizeField(currentEntityDef.Key, finalField.PolicyKey); err != nil {
 			return "", "", err
 		}
 	}
 	// Build the output alias: "token_id__network_id__name"
 	outputAlias := strings.Join(segments, "__")
-	colName := r.fieldToColumn(finalField)
-	expr := currentAlias + "." + colName
+	source, colName := r.fieldSource(currentAlias, finalField)
+	expr := source + "." + colName
 	if !bare {
 		expr += " AS \"" + outputAlias + "\""
 	}
@@ -330,7 +346,7 @@ func referenceFilterSpec(field *metadata.FieldDef) filter.FieldSpec {
 
 // ensureJoin registers a JOIN if not already present, returns the alias.
 func (r *resolver) ensureJoin(parentAlias, joinKey, table, entity string) string {
-	dedupKey := parentAlias + "." + joinKey
+	dedupKey := parentAlias + "." + joinKey + "." + table
 	if alias, exists := r.joinIndex[dedupKey]; exists {
 		return alias
 	}
@@ -368,9 +384,12 @@ func (r *resolver) entityTable(def *metadata.EntityDef) string {
 	return "cat_" + def.Key
 }
 
-// fieldToColumn converts a metadata FieldDef name (camelCase JSON) to DB column (snake_case).
-// E.g. "brandId" → "brand_id".
-func (r *resolver) fieldToColumn(f *metadata.FieldDef) string {
-	// DBColumn comes from trusted metadata inspection, independently of the JSON name.
-	return f.DBColumn
+// fieldSource is where the entity joined as alias keeps f: a column of its own
+// table or of the table of an add-on's fields, joined to it. The columns come
+// from trusted metadata inspection, independently of the JSON name.
+func (r *resolver) fieldSource(alias string, f *metadata.FieldDef) (source, column string) {
+	if f.Extension == nil {
+		return alias, f.DBColumn
+	}
+	return r.ensureJoin(alias, "id", f.Extension.Table, ""), f.Extension.Column
 }

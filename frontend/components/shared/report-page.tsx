@@ -1335,7 +1335,7 @@ function FieldTreeItem({
             </div>
 
             {/* Children */}
-            {hasChildren && expanded && node.children!.map((child) => (
+            {hasChildren && expanded && node.children!.filter((child) => !child.filterOnly).map((child) => (
                 <FieldTreeItem
                     key={child.key}
                     node={child}

@@ -111,8 +111,8 @@ func TestTypedRefAddOnStorage(t *testing.T) {
 func TestTypedRefInformation(t *testing.T) {
 	type record struct {
 		information.RecordBase
-		Subject entity.TypedRef `db:"subject" register:"dimension" meta:"refs:pair_cat|pair_doc"`
-		Owner   entity.TypedRef `db:"owner" register:"resource,index" meta:"refs:pair_cat|pair_doc"`
+		Subject entity.TypedRef `db:"subject" json:"subject" register:"dimension" meta:"refs:pair_cat|pair_doc"`
+		Owner   entity.TypedRef `db:"owner" json:"owner" register:"resource,index" meta:"refs:pair_cat|pair_doc"`
 	}
 	reg := information.New[record](information.Definition{Key: "links", Label: "Links", Table: "reg_links", Mode: information.Independent, Periodicity: information.Day})
 	f := newPairFixture(t, func(r *FactoryRegistry) { r.RegisterInformation(reg) })
@@ -174,8 +174,8 @@ func TestTypedRefInformation(t *testing.T) {
 func TestTypedRefInformationRecorder(t *testing.T) {
 	type record struct {
 		information.RecordBase
-		Subject entity.TypedRef `db:"subject" register:"dimension" meta:"refs:pair_doc"`
-		Owner   entity.TypedRef `db:"owner" register:"resource" meta:"refs:pair_cat"`
+		Subject entity.TypedRef `db:"subject" json:"subject" register:"dimension" meta:"refs:pair_doc"`
+		Owner   entity.TypedRef `db:"owner" json:"owner" register:"resource" meta:"refs:pair_cat"`
 	}
 	reg := information.New[record](information.Definition{Key: "linked_rows", Label: "Links", Table: "reg_linked_rows", Mode: information.Recorder, Periodicity: information.NonPeriodic})
 	f := newPairFixture(t, func(r *FactoryRegistry) { r.RegisterInformation(reg) })

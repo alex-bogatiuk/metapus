@@ -77,6 +77,26 @@ func (d Declaration) ValidateUnit(row reflect.Value) error {
 	return nil
 }
 
+// JSONName is the field's name in metadata and CEL. taken holds the names
+// already given.
+func JSONName(field reflect.StructField, taken map[string]bool, add func(string, ...any)) string {
+	tag, present := field.Tag.Lookup("json")
+	name, _, _ := strings.Cut(tag, ",")
+	switch {
+	case !present:
+		add("field %s has no json tag", field.Name)
+	case name == "-":
+		add("field %s is excluded from JSON", field.Name)
+	case name == "":
+		add("field %s has an empty JSON name", field.Name)
+	case taken[name]:
+		add("JSON name %q of field %s is taken", name, field.Name)
+	default:
+		taken[name] = true
+	}
+	return name
+}
+
 func Meta(field reflect.StructField, key string) string {
 	for part := range strings.SplitSeq(field.Tag.Get("meta"), ",") {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(part), key+":"); ok {

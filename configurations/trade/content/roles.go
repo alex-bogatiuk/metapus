@@ -23,6 +23,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -62,7 +63,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, goods...), allow(_edit, item.Definition), allow(_read, money...),
 		allow(_full, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_read, cash...), allow(_read, bank...),
-		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register),
+		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register),
 		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
@@ -71,14 +72,14 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition),
 		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register,
-			sales.Register, purchases.Register, inventory_cost.Register, funds.Register),
+			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register),
 		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка и отгрузка товаров, остатки на складах",
 		Grants: slices.Concat(
 			allow(_read, goods...), parties, allow(_read, customer_order.Definition), allow(_process, invoices...),
-			readRegisters(stock.Register, customer_orders.Register), readReports(StockBalancesReport, CustomerOrdersReport),
+			readRegisters(stock.Register, customer_orders.Register, item_prices.Register), readReports(StockBalancesReport, CustomerOrdersReport),
 			[]string{"processing:print_labels:run"},
 		),
 	})

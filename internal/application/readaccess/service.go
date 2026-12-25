@@ -33,8 +33,8 @@ type Definition struct {
 	// AddOnMovementSources selects column dependencies by register key. An
 	// empty entry hides all columns of that register under a document policy.
 	AddOnMovementSources map[string]map[string][]string
-	// Register marks a declarative accumulation register: it has no rows by
-	// id; its movements are read with its own permission, RLS and rules.
+	// Register marks a declarative register: it has no rows by id; its
+	// records are read with its permission, RLS and rules.
 	Register bool
 }
 type Registry interface {

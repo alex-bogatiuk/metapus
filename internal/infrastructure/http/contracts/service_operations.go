@@ -27,6 +27,8 @@ func serviceOperationContracts() []Contract {
 		Response[exchangerateapp.CurrentPage]("CurrentExchangeRatesResponse"),
 		Response[exchangerateapp.HistoryPage]("ExchangeRateHistoryResponse"),
 		Response[exchangerateapp.MappingPage]("ExchangeRateMappingsResponse"),
+		Response[dto.RegisterRecordsResponse]("RegisterRecordsResponse"),
+		Request[dto.ChangeRegisterRecordRequest]("ChangeRegisterRecordRequest"),
 		Response[er.Quote]("ExchangeRateQuoteResponse"),
 		Response[er.Mapping]("ExchangeRateMappingResponse"),
 		Response[er.FeedState]("ExchangeRateFeedStateResponse"),
@@ -54,6 +56,9 @@ func serviceOperationRoutes() []RouteContract {
 	add("GET", "/registers/exchange-rates/current", "", "CurrentExchangeRatesResponse")
 	add("GET", "/registers/exchange-rates/history", "", "ExchangeRateHistoryResponse")
 	add("GET", "/registers/exchange-rates/:id", "", "ExchangeRateQuoteResponse")
+	add("GET", "/registers/:key/records", "", "RegisterRecordsResponse")
+	add("GET", "/registers/:key/records/count", "", "ListCountResponse")
+	add("POST", "/registers/:key/records/changes", "ChangeRegisterRecordRequest", "")
 	add("POST", "/reports/:dataset/export", "DatasetQueryRequest", "")
 	add("POST", "/export-table-part", "ExportTablePartRequest", "")
 	return routes

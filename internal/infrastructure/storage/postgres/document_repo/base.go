@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/keyset"
 )
 
+// NewDocumentRepoForDefinition is the repository of the document def declares:
+// its table, RLS dimensions and the filters by its table parts.
 func NewDocumentRepoForDefinition[T any](def entity.Definition, selectCols []string, newFn func() T) *BaseDocumentRepo[T] {
 	if err := def.Validate(); err != nil {
 		panic(err)
@@ -46,6 +49,17 @@ func NewDocumentRepoForDefinition[T any](def entity.Definition, selectCols []str
 		repo.RegisterRLSDimension(dim, col)
 	}
 	repo.definition = def
+	model := reflect.TypeFor[T]()
+	for model.Kind() == reflect.Pointer {
+		model = model.Elem()
+	}
+	for _, part := range def.Parts {
+		field, ok := PartField(model, part)
+		if !ok || field.Type.Kind() != reflect.Slice {
+			panic(fmt.Sprintf("document %q: the model has no lines with json name %q", def.Name, part.Field))
+		}
+		repo.RegisterTablePart(part.Field, def.MustPartTable(part.Key), "document_id", postgres.ExtractFilterFieldsOf(field.Type.Elem()))
+	}
 	return repo
 }
 
@@ -62,7 +76,6 @@ type BaseDocumentRepo[T any] struct {
 	orderCols         map[string]struct{}             // whitelist for ORDER BY columns
 	tableParts        map[string]filter.TablePartInfo // JSON name → child table info (for EXISTS subqueries)
 	tablePartPrefixes entity.TablePartFilterPrefixes
-	referenceFields   map[string]filter.ReferenceFieldInfo // field name → reference catalog info (for deep filtering)
 
 	// entityName is the logical entity name (e.g. "crypto_invoice") used for per-entity RLS.
 	entityName string
@@ -172,25 +185,6 @@ func (r *BaseDocumentRepo[T]) RegisterPartReferences(part, table string, fields 
 		tp.ExtensionTables[column] = table
 	}
 	r.tableParts[part] = tp
-}
-
-// RegisterReferenceField registers a reference field (e.g., counterparty_id)
-// so that dot-notation filters like "counterparty_id.inn" are translated into
-// EXISTS subqueries on the catalog table.
-//
-// fieldName is the parent's struct field name in snake_case (e.g. "counterparty_id").
-// refTableName is the SQL table name of the catalog (e.g. "cat_counterparties").
-// foreignKey is the column name in the primary table (e.g. "counterparty_id").
-// columns are the DB column names allowed for filtering in the catalog.
-func (r *BaseDocumentRepo[T]) RegisterReferenceField(fieldName, refTableName, foreignKey string, fields map[string]filter.FieldSpec) {
-	if r.referenceFields == nil {
-		r.referenceFields = make(map[string]filter.ReferenceFieldInfo)
-	}
-	r.referenceFields[fieldName] = filter.ReferenceFieldInfo{
-		TableName:  refTableName,
-		ForeignKey: foreignKey,
-		Fields:     fields,
-	}
 }
 
 // GetTxManager returns the TxManager from context (exported for concrete repos).
@@ -672,34 +666,19 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 		headerFilters := make([]filter.Item, 0, len(advFilters))
 		for _, item := range advFilters {
 			if strings.Contains(item.Field, ".") {
-				parts := strings.SplitN(item.Field, ".", 2)
-				prefix, subfield := parts[0], parts[1]
-
-				// 1. Check if prefix is a table part
-				if name, ok := r.tablePartPrefixes[prefix]; ok {
-					tp := r.tableParts[name]
-					if _, allowed := tp.Fields[subfield]; !allowed {
-						return nil, apperror.NewValidation("invalid table part filter field").WithDetail("field", item.Field)
-					}
-					cond, err := builder.BuildTablePartCondition(item, r.tableName, tp, subfield)
-					if err != nil {
-						return nil, err
-					}
-					conditions = append(conditions, cond)
-					continue
+				prefix, subfield, _ := strings.Cut(item.Field, ".")
+				name, isPart := r.tablePartPrefixes[prefix]
+				var cond squirrel.Sqlizer
+				var err error
+				if isPart && !strings.Contains(subfield, ".") {
+					cond, err = builder.BuildTablePartCondition(item, r.tableName, r.tableParts[name], subfield)
+				} else {
+					cond, err = postgres.ReferenceCondition(ctx, builder, r.tableName, r.tableName, item)
 				}
-
-				// 2. Check if prefix is a reference field
-				if ref, ok := r.referenceFields[prefix]; ok {
-					cond, err := builder.BuildReferenceFieldCondition(item, r.tableName, ref, subfield)
-					if err != nil {
-						return nil, err
-					}
-					conditions = append(conditions, cond)
-					continue
+				if err != nil {
+					return nil, err
 				}
-
-				return nil, apperror.NewValidation("invalid related filter field").WithDetail("field", item.Field)
+				conditions = append(conditions, cond)
 			} else if r.extensions.Has(item.Field) {
 				cond, err := r.extensions.FilterCondition(builder, item)
 				if err != nil {

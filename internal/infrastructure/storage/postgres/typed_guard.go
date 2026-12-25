@@ -26,7 +26,7 @@ func (r *MarkedObjectsRepo) globalOrder() []string {
 	defs := r.registry.List()
 	names := make([]string, 0, len(defs))
 	for _, d := range defs {
-		if d.Register != nil {
+		if d.Type == metadata.TypeRegister {
 			continue
 		}
 		names = append(names, d.Name)

@@ -199,5 +199,7 @@ func TestLineExtensionMetadata(t *testing.T) {
 	column := part.Columns[len(part.Columns)-1]
 	require.Equal(t, "requestedArticle", column.Name)
 	require.Empty(t, column.DBColumn)
-	require.Equal(t, &metadata.ExtensionColumn{Table: "doc_auto_receipts__goods__shop", Column: "requested_article"}, column.Extension)
+	require.Equal(t, "doc_auto_receipts__goods__shop", column.Extension.Table)
+	require.Equal(t, "requested_article", column.Extension.Column)
+	require.NotNil(t, column.Extension.Model)
 }

@@ -211,11 +211,11 @@ export default function ExchangeRatesPage() {
                 </TableCell>
                 <TableCell>{item.status === "identity" ? 1 : (known?.multiplier ?? "—")}</TableCell>
                 <TableCell className="tabular-nums">
-                  {item.status === "identity" ? "1" : formatDecimal(known?.rate ?? null)}
+                  {item.status === "identity" ? "1" : formatDecimal(known?.rate)}
                 </TableCell>
-                <TableCell>{item.status === "identity" ? "—" : known?.source.name ?? current.data?.source?.name ?? "—"}</TableCell>
-                <TableCell>{rateTime(known?.providerUpdatedAt ?? null)}</TableCell>
-                <TableCell>{rateTime(known?.receivedAt ?? null)}</TableCell>
+                <TableCell>{item.status === "identity" ? "—" : known ? known.source?.name ?? "—" : current.data?.source?.name ?? "—"}</TableCell>
+                <TableCell>{rateTime(known?.providerUpdatedAt)}</TableCell>
+                <TableCell>{rateTime(known?.receivedAt)}</TableCell>
                 <TableCell>
                   <Badge
                     variant={
@@ -314,8 +314,8 @@ export default function ExchangeRatesPage() {
                     </Button>
                   </TableCell>
                   <TableCell>{formatDecimal(item.rate)}</TableCell>
-                  <TableCell>{item.version}</TableCell>
-                  <TableCell>{item.source.name}</TableCell>
+                  <TableCell>{item.version ?? "—"}</TableCell>
+                  <TableCell>{item.source?.name ?? "—"}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -365,10 +365,10 @@ export default function ExchangeRatesPage() {
               <>
                 <QuoteFacts quote={selected} />
                 <p className="text-xs text-muted-foreground">
-                  Версия соответствия: {selected.mappingVersion}
+                  Версия соответствия: {selected.mappingVersion ?? "—"}
                 </p>
                 <p className="break-all text-xs text-muted-foreground">
-                  Попытка импорта: {selected.feedAttemptId}
+                  Попытка импорта: {selected.feedAttemptId ?? "—"}
                 </p>
               </>
             )}

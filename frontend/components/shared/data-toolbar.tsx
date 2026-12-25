@@ -29,6 +29,8 @@ interface DataToolbarProps {
   /** What the list is of: the page's heading. */
   title: string
   onCreateHref?: string
+  /** «Создать» that opens a dialog instead of a page. */
+  onCreate?: () => void
   onCopyClick?: (() => void) | null
   showSearch?: boolean
   /** Current search text (controlled). */
@@ -54,6 +56,8 @@ interface DataToolbarProps {
   onColumnChooserClick?: () => void
   /** Called when user clicks "Экспорт в Excel". */
   onExportClick?: () => void
+  /** False when the list has no export at all. */
+  showExport?: boolean
   /** True while export is in progress. */
   exporting?: boolean
 }
@@ -61,6 +65,7 @@ interface DataToolbarProps {
 export function DataToolbar({
   title,
   onCreateHref,
+  onCreate,
   onCopyClick,
   showSearch = true,
   searchValue,
@@ -75,6 +80,7 @@ export function DataToolbar({
   menuItems,
   onColumnChooserClick,
   onExportClick,
+  showExport = true,
   exporting,
 }: DataToolbarProps) {
   const compact = useCompactMode()
@@ -98,6 +104,12 @@ export function DataToolbar({
               <Plus className="mr-1.5 h-3.5 w-3.5" />
               Создать
             </Link>
+          </Button>
+        )}
+        {onCreate && (
+          <Button size="sm" onClick={onCreate}>
+            <Plus className="mr-1.5 h-3.5 w-3.5" />
+            Создать
           </Button>
         )}
         {viewMenu}
@@ -153,13 +165,13 @@ export function DataToolbar({
               )
             )}
             {menuItems && menuItems.length > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuItem onClick={onExportClick} disabled={exporting || !onExportClick}>
+            {showExport && <DropdownMenuItem onClick={onExportClick} disabled={exporting || !onExportClick}>
               {exporting ? (
                 <><Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />Экспорт...</>
               ) : (
                 <><FileSpreadsheet className="mr-2 h-3.5 w-3.5" />Экспорт в Excel</>
               )}
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
             <DropdownMenuItem onClick={onColumnChooserClick}>Настройка списка</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

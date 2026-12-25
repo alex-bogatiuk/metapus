@@ -7,6 +7,7 @@ import (
 	"github.com/Masterminds/squirrel"
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 )
@@ -92,7 +93,7 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 						return Builder{}.BuildTablePartCondition(item, "parent", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "amount")
 					},
 					func() (squirrel.Sqlizer, error) {
-						return Builder{}.BuildReferenceFieldCondition(item, "parent", filter.ReferenceFieldInfo{TableName: "linked", ForeignKey: "reference_id", Fields: fields}, "amount")
+						return Builder{}.BuildReferenceCondition(item, "parent", Reference{Column: "reference_id", Spec: fields["amount"], Path: []ReferencedObject{{Table: "linked", Visible: squirrel.And{}, Column: "amount"}}})
 					},
 				} {
 					condition, err := build()
@@ -107,6 +108,71 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A header without the object, or with one the reader may not see, reads as
+// empty; a line filter asks for a line.
+func TestReferenceConditions(t *testing.T) {
+	item := ReferencedObject{Table: "cat_items", Visible: squirrel.Eq{"ref1.organization_id": "org"}, Column: "name"}
+	header := Reference{Column: "item_id", Path: []ReferencedObject{item}, Spec: filter.FieldSpec{Kind: filter.NativeValue}}
+	line := header
+	line.Table, line.Link, line.Lines = "doc_x__goods", "document_id", true
+	article, brand := item, item
+	article.Extension, article.Column = "cat_items__auto", "article"
+	brand.Extension, brand.Column = "cat_items__auto", "brand_id"
+	added := header
+	added.Path = []ReferencedObject{article}
+	extension := header
+	extension.Table, extension.Link = "doc_x__auto", "id"
+	far, farLine := header, line
+	far.Path = []ReferencedObject{brand, {Table: "cat_brands", Visible: squirrel.Eq{"ref2.kind": "own"}, Column: "country_id"}, {Table: "cat_countries", Visible: squirrel.And{}, Column: "name"}}
+	farLine.Path = far.Path
+	const (
+		direct  = "SELECT 1 FROM cat_items ref1 WHERE ref1.id = d.item_id AND ref1.organization_id = ? AND ref1.name "
+		goods   = "SELECT 1 FROM doc_x__goods src LEFT JOIN cat_items ref1 ON ref1.id = src.item_id AND (ref1.organization_id = ?) WHERE src.document_id = d.id AND ref1.name "
+		addOn   = "SELECT 1 FROM cat_items ref1 LEFT JOIN cat_items__auto ref1_ext ON ref1_ext.id = ref1.id WHERE ref1.id = d.item_id AND ref1.organization_id = ? AND ref1_ext.article "
+		row     = "SELECT 1 FROM doc_x__auto src LEFT JOIN cat_items ref1 ON ref1.id = src.item_id AND (ref1.organization_id = ?) WHERE src.id = d.id AND ref1.name "
+		further = " LEFT JOIN cat_items__auto ref1_ext ON ref1_ext.id = ref1.id LEFT JOIN cat_brands ref2 ON ref2.id = ref1_ext.brand_id AND (ref2.kind = ?) LEFT JOIN cat_countries ref3 ON ref3.id = ref2.country_id AND ((1=1)) WHERE "
+		country = "SELECT 1 FROM cat_items ref1" + further + "ref1.id = d.item_id AND ref1.organization_id = ? AND ref3.name "
+		origin  = "SELECT 1 FROM doc_x__goods src LEFT JOIN cat_items ref1 ON ref1.id = src.item_id AND (ref1.organization_id = ?)" + further + "src.document_id = d.id AND ref3.name "
+	)
+	for _, tt := range []struct {
+		ref  Reference
+		give filter.ComparisonType
+		want string
+	}{
+		{header, filter.Equal, "EXISTS (" + direct + "= ?)"},
+		{header, filter.NotEqual, "NOT EXISTS (" + direct + "= ?)"},
+		{header, filter.IsNull, "NOT EXISTS (" + direct + "IS NOT NULL)"},
+		{header, filter.IsNotNull, "EXISTS (" + direct + "IS NOT NULL)"},
+		{line, filter.Equal, "EXISTS (" + goods + "= ?)"},
+		{line, filter.NotEqual, "NOT EXISTS (" + goods + "= ?)"},
+		{line, filter.IsNull, "EXISTS (" + goods + "IS NULL)"},
+		{line, filter.IsNotNull, "NOT EXISTS (" + goods + "IS NULL)"},
+		{added, filter.Equal, "EXISTS (" + addOn + "= ?)"},
+		{extension, filter.IsNull, "NOT EXISTS (" + row + "IS NOT NULL)"},
+		{far, filter.NotEqual, "NOT EXISTS (" + country + "= ?)"},
+		{far, filter.IsNull, "NOT EXISTS (" + country + "IS NOT NULL)"},
+		{farLine, filter.IsNull, "EXISTS (" + origin + "IS NULL)"},
+	} {
+		item, args := filter.Item{Field: "item_id.name", Operator: tt.give}, []any{"org"}
+		if len(tt.ref.Path) > 1 && tt.ref.Lines {
+			args = []any{"org", "own"}
+		} else if len(tt.ref.Path) > 1 {
+			args = []any{"own", "org"}
+		}
+		if tt.give == filter.Equal || tt.give == filter.NotEqual {
+			item.Value, args = "x", append(args, "x")
+		}
+		condition, err := Builder{}.BuildReferenceCondition(item, "d", tt.ref)
+		require.NoError(t, err)
+		sql, got, err := condition.ToSql()
+		require.NoError(t, err)
+		require.Equal(t, tt.want, sql)
+		require.Equal(t, args, got)
+	}
+	_, err := Builder{}.BuildReferenceCondition(filter.Item{Field: "item_id.parent_id", Operator: filter.InHierarchy, Value: "x"}, "d", header)
+	require.Equal(t, 400, apperror.GetHTTPStatus(err))
 }
 
 func TestExtensionNullFilterIncludesMissingRows(t *testing.T) {
@@ -205,7 +271,7 @@ func TestRelatedCalendarFilters(t *testing.T) {
 		require.Equal(t, []any{"2024-02-29 00:00:00 Europe/Berlin", "2024-03-01 00:00:00 Europe/Berlin"}, args)
 	}
 	check(b.BuildTablePartCondition(item, "docs", filter.TablePartInfo{TableName: "lines", ForeignKey: "document_id", Fields: fields}, "created"))
-	check(b.BuildReferenceFieldCondition(item, "docs", filter.ReferenceFieldInfo{TableName: "target", ForeignKey: "target_id", Fields: fields}, "created"))
+	check(b.BuildReferenceCondition(item, "docs", Reference{Column: "target_id", Spec: fields["created"], Path: []ReferencedObject{{Table: "target", Visible: squirrel.And{}, Column: "created"}}}))
 	check(b.BuildExtensionCondition(item, "docs", "docs__extra", fields))
 	item.Value = "2025-02-29"
 	_, err := b.BuildConditions([]filter.Item{item}, fields, "docs")

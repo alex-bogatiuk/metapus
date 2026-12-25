@@ -88,7 +88,7 @@ type line struct {
 func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []line) (*printing.PrintData, error) {
 	reads, ok := readaccess.FromContext(ctx)
 	if !ok {
-		return nil, apperror.NewForbidden("authorized reference reader is unavailable")
+		return nil, apperror.NewForbidden("Печать недоступна: не удалось проверить права на чтение справочников")
 	}
 	visible := func(column string) bool { return policy == nil || policy.IsFieldAllowed(column) }
 	lineVisible := func(column string) bool { return policy == nil || policy.IsTablePartFieldAllowed("goods", column) }

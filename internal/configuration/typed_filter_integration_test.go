@@ -46,7 +46,6 @@ func TestTypedRefFilterFieldsResolved(t *testing.T) {
 	require.NoError(t, err)
 	def := filterDoc{}.EntityDefinition()
 	repo := document_repo.NewDocumentRepoForDefinition(def, postgres.ExtractDBColumns[filterDoc](), func() *filterDoc { return &filterDoc{} })
-	document_repo.NewPartStore[*filterDoc](def).RegisterFilters(repo)
 	check := func(field, value string, status int) {
 		t.Helper()
 		_, err := repo.ListIDs(ctx, domain.ListFilter{AdvancedFilters: []filter.Item{{Field: field, Operator: "eq", Value: value}}}, 10)

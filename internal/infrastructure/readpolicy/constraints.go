@@ -18,6 +18,19 @@ type SQLRegistry interface {
 // SQLConstraints performs no reads. Call it for every source before executing
 // any part of an aggregate query, including sources used only in joins.
 func SQLConstraints(ctx context.Context, s *readaccess.Service, key, alias string) (squirrel.Sqlizer, error) {
+	visible, err := SQLVisible(ctx, s, key, alias)
+	if err != nil {
+		return nil, err
+	}
+	if d, ok := s.Definition(key); ok && d.HasDeletionMark {
+		return squirrel.And{visible, squirrel.Eq{alias + ".deletion_mark": false}}, nil
+	}
+	return visible, nil
+}
+
+// SQLVisible is SQLConstraints that keeps the objects marked for deletion: a
+// document still names them.
+func SQLVisible(ctx context.Context, s *readaccess.Service, key, alias string) (squirrel.Sqlizer, error) {
 	d, err := s.Require(ctx, key)
 	if err != nil {
 		return nil, err
@@ -27,9 +40,6 @@ func SQLConstraints(ctx context.Context, s *readaccess.Service, key, alias strin
 		dimensions[dimension] = alias + "." + column
 	}
 	conditions := squirrel.And(ApplyConditions(security.GetDataScope(ctx), d.Key, dimensions))
-	if d.HasDeletionMark {
-		conditions = append(conditions, squirrel.Eq{alias + ".deletion_mark": false})
-	}
 	rules := security.GetApplicableRules(ctx, d.Key, "read")
 	if len(rules) == 0 {
 		return conditions, nil

@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand_synonym"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/price_list_load"
 	core "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/price_list"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/supplier_offers"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -26,7 +27,7 @@ func registerRoles(reg *registry.Registry) {
 		Grants: slices.Concat(read, []string{
 			part_brand.Definition.Permission() + ":create", part_brand.Definition.Permission() + ":update",
 			part_brand_synonym.Definition.Permission() + ":create", part_brand_synonym.Definition.Permission() + ":update",
-			"processing:" + core.Key + ":run",
+			"processing:" + core.Key + ":run", "register:" + supplier_offers.Register.Key() + ":read",
 			item.Definition.Permission() + ":read", "catalog:counterparty:read", "catalog:currency:read",
 		}),
 	})

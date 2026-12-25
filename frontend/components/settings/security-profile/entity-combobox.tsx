@@ -14,6 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import type { SecurityEntityGroup } from "@/lib/security-entities"
 import { cn } from "@/lib/utils"
 import {
   Check,
@@ -24,18 +25,14 @@ import { useState } from "react"
 export function EntityCombobox({
   value,
   onChange,
-  documents,
-  catalogs,
-  registers = [],
+  groups,
   placeholder = "Выберите сущность…",
   withWildcard = false,
   className,
 }: {
   value: string
   onChange: (v: string) => void
-  documents: { value: string; label: string }[]
-  catalogs: { value: string; label: string }[]
-  registers?: { value: string; label: string }[]
+  groups: SecurityEntityGroup[]
   placeholder?: string
   withWildcard?: boolean
   className?: string
@@ -44,9 +41,7 @@ export function EntityCombobox({
 
   const allItems = [
     ...(withWildcard ? [{ value: "*", label: "Все сущности" }] : []),
-    ...documents,
-    ...catalogs,
-    ...registers,
+    ...groups.flatMap((group) => group.items),
   ]
   const selectedLabel = allItems.find((e) => e.value === value)?.label
 
@@ -80,9 +75,9 @@ export function EntityCombobox({
                 </CommandItem>
               </CommandGroup>
             )}
-            {documents.length > 0 && (
-              <CommandGroup heading="Документы">
-                {documents.map((e) => (
+            {groups.map((group) => (
+              <CommandGroup key={group.id} heading={group.label}>
+                {group.items.map((e) => (
                   <CommandItem
                     key={e.value}
                     value={e.label}
@@ -94,37 +89,7 @@ export function EntityCombobox({
                   </CommandItem>
                 ))}
               </CommandGroup>
-            )}
-            {catalogs.length > 0 && (
-              <CommandGroup heading="Справочники">
-                {catalogs.map((e) => (
-                  <CommandItem
-                    key={e.value}
-                    value={e.label}
-                    onSelect={() => { onChange(e.value); setOpen(false) }}
-                    className="text-xs"
-                  >
-                    <Check className={cn("mr-2 h-3 w-3", value === e.value ? "opacity-100" : "opacity-0")} />
-                    {e.label}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-            {registers.length > 0 && (
-              <CommandGroup heading="Регистры">
-                {registers.map((e) => (
-                  <CommandItem
-                    key={e.value}
-                    value={e.label}
-                    onSelect={() => { onChange(e.value); setOpen(false) }}
-                    className="text-xs"
-                  >
-                    <Check className={cn("mr-2 h-3 w-3", value === e.value ? "opacity-100" : "opacity-0")} />
-                    {e.label}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
+            ))}
           </CommandList>
         </Command>
       </PopoverContent>

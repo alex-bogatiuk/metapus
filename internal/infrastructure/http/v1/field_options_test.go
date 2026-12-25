@@ -47,8 +47,8 @@ func TestFieldOptionRegistration(t *testing.T) {
 	require.PanicsWithValue(t, `auto_probe.article: option "details" is not declared in an eligible layer`, r.ResolveMetadata)
 	type invalid struct {
 		information.RecordBase
-		Code  string `db:"code" register:"dimension"`
-		Label string `db:"label" register:"resource" meta:"option:details"`
+		Code  string `db:"code" json:"code" register:"dimension"`
+		Label string `db:"label" json:"label" register:"resource" meta:"option:details"`
 	}
 	require.Panics(t, func() {
 		information.New[invalid](information.Definition{Key: "invalid", Label: "Invalid", Table: "reg_invalid", Mode: information.Independent, Periodicity: information.NonPeriodic})
@@ -226,7 +226,7 @@ func TestFieldOptionDeclarationGuards(t *testing.T) {
 					r.RegisterInformation(reg)
 				})
 			},
-			wantPanic: "opt_cur_info.currency_id: a field option cannot hide an amount currency dimension",
+			wantPanic: "opt_cur_info.currencyId: a field option cannot hide an amount currency dimension",
 		},
 		{
 			name: "nullable reference and typed ref allowed",

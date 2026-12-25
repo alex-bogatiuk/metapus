@@ -1003,8 +1003,8 @@ func TestTypedRefExtensionOrder(t *testing.T) {
 
 type orderInfoRow struct {
 	information.RecordBase
-	First  entity.TypedRef `db:"first" register:"dimension" meta:"refs:order_a"`
-	Second entity.TypedRef `db:"second" register:"resource" meta:"refs:order_b"`
+	First  entity.TypedRef `db:"first" json:"first" register:"dimension" meta:"refs:order_a"`
+	Second entity.TypedRef `db:"second" json:"second" register:"resource" meta:"refs:order_b"`
 }
 
 type orderPostingDoc struct {
@@ -1295,8 +1295,8 @@ func (v foreignRecorderVisitor) CollectMovements(_ context.Context, doc posting.
 
 type confirmedInfoRow struct {
 	information.RecordBase
-	Subject entity.TypedRef `db:"subject" register:"dimension" meta:"refs:pair_doc|pair_cat"`
-	Owner   entity.TypedRef `db:"owner" register:"resource" meta:"refs:pair_cat"`
+	Subject entity.TypedRef `db:"subject" json:"subject" register:"dimension" meta:"refs:pair_doc|pair_cat"`
+	Owner   entity.TypedRef `db:"owner" json:"owner" register:"resource" meta:"refs:pair_cat"`
 }
 
 type recordPairInfoVisitor struct {

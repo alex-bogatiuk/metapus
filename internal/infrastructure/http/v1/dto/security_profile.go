@@ -91,6 +91,13 @@ type CreateSecurityProfileRequest struct {
 	FieldPolicies    []FieldPolicyInput             `json:"fieldPolicies"`
 }
 
+// CopySecurityProfileRequest names the copy of a security profile; the
+// restrictions come from the source.
+type CopySecurityProfileRequest struct {
+	Code string `json:"code" binding:"required"`
+	Name string `json:"name" binding:"required"`
+}
+
 // FieldPolicyInput is the input for a field policy.
 type FieldPolicyInput struct {
 	EntityName    string              `json:"entityName" binding:"required"`

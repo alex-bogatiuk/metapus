@@ -19,8 +19,8 @@ import (
 func TestMigrationOptionsSyncPermissionsAndCheckRegisters(t *testing.T) {
 	type record struct {
 		information.RecordBase
-		Scope string `db:"scope" register:"dimension"`
-		Value bool   `db:"value" register:"resource"`
+		Scope string `db:"scope" json:"scope" register:"dimension"`
+		Value bool   `db:"value" json:"value" register:"resource"`
 	}
 	register := information.New[record](information.Definition{
 		Key: "migration_probe", Label: "Migration probe", Table: "reg_migration_probe",

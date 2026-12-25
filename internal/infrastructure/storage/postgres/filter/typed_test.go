@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Masterminds/squirrel"
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -83,16 +84,12 @@ func TestTypedRefConditions(t *testing.T) {
 }
 
 func TestReferenceFieldRejectsTypedPair(t *testing.T) {
-	ref := filter.ReferenceFieldInfo{TableName: "cat_x", ForeignKey: "x_id", Fields: map[string]filter.FieldSpec{
+	for column, spec := range map[string]filter.FieldSpec{
 		"target":      {Kind: filter.TypedRefValue, AllowedTypes: []string{"A"}},
 		"target_type": {Kind: filter.RefTypeValue, AllowedTypes: []string{"A"}},
-	}}
-	for _, column := range []string{"target", "target_type"} {
-		item := filter.Item{Field: "x_id." + column, Operator: filter.IsNotNull}
-		if column == "target_type" {
-			item = filter.Item{Field: "x_id." + column, Operator: filter.Equal, Value: "A"}
-		}
-		_, err := Builder{}.BuildReferenceFieldCondition(item, "doc_x", ref, column)
+	} {
+		item := filter.Item{Field: "x_id." + column, Operator: filter.Equal, Value: "A"}
+		_, err := Builder{}.BuildReferenceCondition(item, "doc_x", Reference{Column: "x_id", Spec: spec, Path: []ReferencedObject{{Table: "cat_x", Visible: squirrel.And{}, Column: column}}})
 		require.Error(t, err)
 		require.Equal(t, 400, apperror.GetHTTPStatus(err))
 		appErr, ok := apperror.AsAppError(err)

@@ -975,7 +975,7 @@ Broadcast не создаёт physical principal или expense platform revenue
 
 ## Регистры сведений
 
-Термин «регистр сведений» здесь описывает назначение данных. Многие таблицы `reg_*` обслуживаются специализированными API и не публикуются отдельным объектом `/api/v1/meta`.
+Термин «регистр сведений» здесь описывает назначение данных. Многие таблицы `reg_*` обслуживаются специализированными API и не публикуются отдельным объектом `/api/v1/meta`. В метаданных как объекты типа `register` описаны «Курсы валют» (`exchange_rate`) и все регистры, объявленные через `information.New` ([кто их читает](systems/auth-security.md#регистры-сведений)). У каждого из них, как и у регистра накопления, есть [экран записей](systems/posting-engine.md#просмотр-и-правка-записей).
 
 ### Курсы валют
 
@@ -996,7 +996,7 @@ Broadcast не создаёт physical principal или expense platform revenue
 | Версия соответствия валюты | `MappingVersion` / `mappingVersion` | Целое число | — |
 | Попытка загрузки | `FeedAttemptID` / `feedAttemptId` | UUID | — |
 
-В модели чтения `Currency`, `BaseCurrency`, `Source` — вложенные представления ссылок с названием и кодом; в БД им соответствуют `currency_id`, `base_currency_id`, `rate_source_id`.
+В модели чтения `Currency`, `BaseCurrency`, `Source` — вложенные представления ссылок с названием и кодом; в БД им соответствуют `currency_id`, `base_currency_id`, `rate_source_id`. Метаданные, политики полей и правила чтения описывает плоская запись `Record`: в ней эти поля называются `currencyId`, `baseCurrencyId` и `rateSourceId`.
 
 ### Соответствия валют источникам
 

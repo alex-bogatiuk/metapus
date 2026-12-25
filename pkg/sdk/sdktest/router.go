@@ -11,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/v1test"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/auth_repo"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -42,4 +43,14 @@ func RunProcessing(ctx context.Context, reg *v1.FactoryRegistry, policies *secur
 		return false, fmt.Errorf("no background command %s", command)
 	}
 	return queue.RunOne(ctx)
+}
+
+// EntityRoutes mounts the server's routes of every catalog, document and
+// register of reg, and their metadata, under group (/catalog/…, /document/…,
+// /registers/…, /meta/…) over the read registry meta. A test puts its own
+// user, reader and permissions before them.
+func EntityRoutes(group *gin.RouterGroup, reg *v1.FactoryRegistry, meta *metadata.Registry, policies *security.PolicyEngine) {
+	cfg := v1test.RouterConfig(reg)
+	cfg.PolicyEngine, cfg.MFARepo = policies, auth_repo.NewMFARepo()
+	v1.MountEntityRoutes(group, cfg, reg, meta, postgres.NewEventLogRepo())
 }

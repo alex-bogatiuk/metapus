@@ -133,7 +133,7 @@ func TestExtensionReferenceFilterMetadataAndContracts(t *testing.T) {
 	ext := Extend[extPart, extPartReference]("shop", "Магазин")
 	def := metadata.Inspect(extPart{}, "ExtPart", metadata.TypeCatalog)
 	def.Fields = append(def.Fields, ext.spec.metadataFields()...)
-	def.SetRefEndpoints(map[string]string{"part_alias": "/catalog/ext-parts"})
+	def.RoutePrefix = "ext-parts"
 	reg := metadata.NewRegistry()
 	reg.Register(def)
 	reg.RegisterReferenceMapping("part_alias", def.Name)
@@ -142,18 +142,12 @@ func TestExtensionReferenceFilterMetadataAndContracts(t *testing.T) {
 		filters[field.Key] = field
 	}
 	require.Equal(t, "/catalog/ext-parts", filters["brandId"].RefEndpoint)
-	require.Empty(t, filters["brandId"].RefFields)
-	source := metadata.EntityDef{
-		Fields:       []metadata.FieldDef{{Name: "partId", Type: metadata.TypeReference, ReferenceType: "part_alias"}},
-		RefEndpoints: def.RefEndpoints,
-	}
-	refFields := source.ToFilterMeta(reg)[0].RefFields
 	var keys []string
-	for _, field := range refFields {
+	for _, field := range filters["brandId"].RefFields {
 		keys = append(keys, field.Key)
 	}
-	require.Contains(t, keys, "article")
-	require.NotContains(t, keys, "normalized")
+	require.Contains(t, keys, "article", "an extension's reference leads to the object's fields")
+	require.Contains(t, keys, "normalized", "and to those an extension adds to it")
 
 	reads := postgres.NewAuthorizedReadService(reg, nil)
 	def.TableName = extPart{}.EntityDefinition().Table

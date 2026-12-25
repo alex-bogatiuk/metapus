@@ -45,10 +45,6 @@ import (
 )
 
 const (
-	// MaxJoinDepth is the maximum depth for reference field resolution.
-	// Paths like "token_id.blockchain_network_id.name" have depth 2.
-	MaxJoinDepth = 3
-
 	// DefaultReportLimit bounds report queries when the caller omits limit (0).
 	DefaultReportLimit = 5000
 
@@ -272,7 +268,7 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 	// 2. Resolve all field paths → collect JoinSteps and SELECT expressions
 	location := sync.OnceValue(func() *time.Location { return c.tenantLocation(ctx) })
 	builder := pgfilter.Builder{Zone: func() (string, error) { return location().String(), nil }}
-	resolver := newResolver(c.registry, ds, MaxJoinDepth)
+	resolver := newResolver(c.registry, ds)
 	resolver.authorizeField = func(entity, field string) error { return c.reads.RequireFields(ctx, entity, field) }
 	resolver.authorizeDatasetField = func(field *schema.Field) error {
 		if len(field.Access) == 0 {
@@ -409,15 +405,19 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 
 	// Resolve every SELECT/filter/group/order/export path before collecting joins.
 	for _, join := range resolver.Joins() {
-		if def, ok := c.registry.Get(join.Entity); ok && def.Register != nil {
+		on := fmt.Sprintf("LEFT JOIN %s AS %s ON %s.%s = %s.id", join.Table, join.Alias, join.ParentAlias, join.JoinKey, join.Alias)
+		if join.Entity == "" {
+			qb = qb.JoinClause(on)
+			continue
+		}
+		if def, ok := c.registry.Get(join.Entity); ok && def.Keyless {
 			return squirrel.SelectBuilder{}, apperror.NewForbidden("a register is no reference target")
 		}
 		predicate, err := readpolicy.SQLConstraints(ctx, c.reads, join.Entity, join.Alias)
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
-		clause := fmt.Sprintf("LEFT JOIN %s AS %s ON %s.%s = %s.id AND ?", join.Table, join.Alias, join.ParentAlias, join.JoinKey, join.Alias)
-		qb = qb.JoinClause(squirrel.Expr(clause, predicate))
+		qb = qb.JoinClause(squirrel.Expr(on+" AND ?", predicate))
 	}
 
 	// 8. LIMIT / OFFSET — always enforce a ceiling so unbounded requests cannot
@@ -447,7 +447,7 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
 // run reads the rows of qb, the query of req over ds.
 func (c *Compiler) run(ctx context.Context, ds *schema.Dataset, req QueryRequest, qb squirrel.SelectBuilder) (*QueryResult, error) {
 	// Resolve selected output types before acquiring a database connection.
-	outputs := newResolver(c.registry, ds, MaxJoinDepth)
+	outputs := newResolver(c.registry, ds)
 	paths := req.Select
 	if len(paths) == 0 {
 		paths = c.defaultSelect(ctx, ds)
@@ -553,7 +553,7 @@ func (c *Compiler) applyAdvancedFilters(
 
 	for _, item := range items {
 		// Resolve the field path → SQL expression + register JOINs
-		sqlExpr, spec, err := r.ResolveForWhere(item.Field)
+		sqlExpr, spec, err := r.ResolveForFilter(item.Field)
 		if err != nil {
 			return qb, reportPathError("invalid report filter field", item.Field, err)
 		}

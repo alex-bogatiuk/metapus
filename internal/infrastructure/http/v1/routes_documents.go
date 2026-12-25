@@ -3,8 +3,10 @@ package v1
 import (
 	"github.com/gin-gonic/gin"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/registeredit"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
@@ -83,12 +85,11 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		SettingsRepo:        postgres.NewSettingsRepo(),
 	}
 
-	refEndpoints := factoryReg.refEndpoints()
 	for _, factory := range factoryReg.Documents() {
 		handler := factory.Build(deps)
 		caps := documentCapabilitiesForStandardRegistration(factory, handler)
 		RegisterDocumentRoutes(docsGroup.Group("/"+factory.RoutePrefix()), handler, factory.Permission(), caps)
-		bindRoutes(reg, factory.EntityName(), refEndpoints, &caps)
+		bindCapabilities(reg, factory.EntityName(), caps)
 		if def, ok := reg.Get(factory.EntityName()); ok {
 			labels[factory.EntityDefinition().Key] = def.Presentation.Singular
 		}
@@ -97,7 +98,7 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 	for _, factory := range factoryReg.CustomDocuments() {
 		factory.RegisterRoutes(docsGroup.Group("/"+factory.RoutePrefix()), deps)
 		caps := documentCapabilitiesForCustomRegistration(factory)
-		bindRoutes(reg, factory.EntityName(), refEndpoints, &caps)
+		bindCapabilities(reg, factory.EntityName(), caps)
 		if def, ok := reg.Get(factory.EntityName()); ok {
 			labels[factory.EntityDefinition().Key] = def.Presentation.Singular
 		}
@@ -136,12 +137,25 @@ func documentActions(factory documentMetadataRegistration) []metadata.EntityActi
 	return nil
 }
 
-// registerRegisterRoutes registers accumulation register endpoints via the factory registry.
-func registerRegisterRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry) {
+// registerRegisterRoutes mounts the records of every register of reg and the
+// routes a register registers for itself.
+func registerRegisterRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, events eventlog.Writer) {
 	registers := rg.Group("/registers")
+	mountRegisterRecords(registers, factoryReg, reg, events)
 	for _, reg := range factoryReg.Registers() {
 		reg.RegisterRoutes(registers.Group("/"+reg.RoutePrefix()), cfg)
 	}
+}
+
+// mountRegisterRecords mounts the page every register has without code of its
+// own. Rights depend on the register in the path, so the reader and the editor
+// check them.
+func mountRegisterRecords(registers *gin.RouterGroup, factoryReg *FactoryRegistry, reg *metadata.Registry, events eventlog.Writer) {
+	editor := registeredit.New(tenant.ContextTxManager{}, events, postgres.TenantLocation, factoryReg.InformationRegisters())
+	handler := handlers.NewRegisterRecordsHandler(handlers.NewBaseHandler(), postgres.NewRegisterRecords(reg), editor)
+	registers.GET("/:key/records", handler.List)
+	registers.GET("/:key/records/count", handler.Count)
+	registers.POST("/:key/records/changes", handler.Change)
 }
 
 // registerReportRoutes registers report endpoints via the factory registry.
@@ -175,6 +189,23 @@ func registerReportRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *Fac
 	reportsGroup.DELETE("/variants/:id", variantHandler.Delete)
 
 	return comp
+}
+
+// registerEntityRoutes mounts the routes of every catalog, document and
+// register of factoryReg and their metadata.
+func registerEntityRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *FactoryRegistry, reg *metadata.Registry, events eventlog.Writer) documentPrinting {
+	registerCatalogRoutes(rg, cfg, factoryReg, reg, events)
+	prints := registerDocumentRoutes(rg, cfg, factoryReg, reg, events)
+	registerRegisterRoutes(rg, cfg, factoryReg, reg, events)
+	registerMetaRoutes(rg, reg)
+	return prints
+}
+
+// MountEntityRoutes mounts the server's routes of every catalog, document and
+// register of factories and their metadata under group, over the registry
+// reg. Tests of a configuration call it to reach the server's handlers.
+func MountEntityRoutes(group *gin.RouterGroup, cfg RouterConfig, factories *FactoryRegistry, reg *metadata.Registry, events eventlog.Writer) {
+	registerEntityRoutes(group, cfg, factories, reg, events)
 }
 
 // MountReportRoutes mounts the report of every dataset of factories under

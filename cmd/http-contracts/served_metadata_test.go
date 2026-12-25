@@ -139,7 +139,7 @@ func TestTheWorkerReadsTheServedMetadata(t *testing.T) {
 			for _, want := range served.registry.List() {
 				got, ok := worker.Get(want.Name)
 				require.True(t, ok, want.Name)
-				want.RefEndpoints, want.Capabilities = nil, nil
+				want.Capabilities = nil
 				require.Equal(t, want, got, want.Name)
 			}
 		})

@@ -18,8 +18,8 @@ import (
 
 type importReferenceRow struct {
 	information.RecordBase
-	Target id.ID  `db:"target_id" meta:"ref:target" register:"dimension"`
-	Value  string `db:"value" register:"resource"`
+	Target id.ID  `db:"target_id" json:"targetId" meta:"ref:target" register:"dimension"`
+	Value  string `db:"value" json:"value" register:"resource"`
 }
 
 func TestPlanRequiresCatalogReference(t *testing.T) {

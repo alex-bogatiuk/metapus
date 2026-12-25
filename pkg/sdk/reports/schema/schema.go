@@ -54,6 +54,9 @@ const (
 	TypeDate      = core.TypeDate
 	TypeInteger   = core.TypeInteger
 	TypeMoney     = core.TypeMoney
-	TypeString    = core.TypeString
-	TypeTypedRef  = core.TypeTypedRef
+	// TypeRef is a reference to the object RefEntity names; the fields of that
+	// object are offered in columns and filters.
+	TypeRef      = core.TypeRef
+	TypeString   = core.TypeString
+	TypeTypedRef = core.TypeTypedRef
 )

@@ -83,7 +83,7 @@ func (s *InformationStore) InsertRecords(ctx context.Context, schema *informatio
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return apperror.NewBusinessRule(apperror.CodeDuplicate,
-			fmt.Sprintf("«%s» already has a record for this period and these dimensions", schema.Label)).WithCause(err)
+			fmt.Sprintf("«%s» уже хранит запись с таким периодом и измерениями", schema.Label)).WithCause(err)
 	}
 	return err
 }
@@ -180,8 +180,14 @@ func LockInformationRegister(ctx context.Context, schema *information.Schema, sh
 }
 
 func (s *InformationStore) writeIndependent(ctx context.Context, schema *information.Schema, q squirrel.Sqlizer) error {
+	return s.underWriterLock(ctx, schema, func(ctx context.Context) error { return s.exec(ctx, q) })
+}
+
+// underWriterLock runs write so that it does not meet a file being loaded
+// into an Import register.
+func (s *InformationStore) underWriterLock(ctx context.Context, schema *information.Schema, write func(context.Context) error) error {
 	if !schema.Import {
-		return s.exec(ctx, q)
+		return write(ctx)
 	}
 	return postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
 		if err := LockInformationRegister(ctx, schema, true); err != nil {
@@ -190,7 +196,42 @@ func (s *InformationStore) writeIndependent(ctx context.Context, schema *informa
 			}
 			return err
 		}
-		return s.exec(ctx, q)
+		return write(ctx)
+	})
+}
+
+// ReplaceRecord deletes original, compared in every column, and inserts record.
+func (s *InformationStore) ReplaceRecord(ctx context.Context, schema *information.Schema, original, record information.Record) error {
+	return postgres.MustGetTxManager(ctx).RunInTransaction(ctx, func(ctx context.Context) error {
+		return s.underWriterLock(ctx, schema, func(ctx context.Context) error {
+			if original != nil {
+				same := squirrel.Eq{}
+				for i, value := range schema.Values(original) {
+					same[quote(schema.Columns()[i])] = value
+				}
+				sql, args, err := s.builder.Delete(quote(schema.Table)).Where(same).ToSql()
+				if err != nil {
+					return fmt.Errorf("build statement: %w", err)
+				}
+				deleted, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, sql, args...)
+				if err != nil {
+					return fmt.Errorf("delete %s record: %w", schema.Key, err)
+				}
+				if deleted.RowsAffected() == 0 {
+					conflict := apperror.NewConcurrentModification(schema.Key, "")
+					conflict.Message = "Запись уже изменена или удалена. Обновите список и повторите правку."
+					return conflict
+				}
+			}
+			if record == nil {
+				return nil
+			}
+			err := s.InsertRecords(ctx, schema, []information.Record{record})
+			if postgres.IsForeignKeyViolation(err) {
+				return apperror.NewValidation("Запись ссылается на объект, которого нет").WithCause(err)
+			}
+			return err
+		})
 	})
 }
 

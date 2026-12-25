@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useResolvedRef } from "@/lib/ref-resolver"
-import { selectTypedFilter, typedFilterLabel } from "@/lib/filter-utils"
+import { selectTypedFilter, shortFieldLabel, typedFilterLabel } from "@/lib/filter-utils"
 import { pairSchema } from "@/lib/schemas/filters"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -89,7 +89,7 @@ function StringValue({ field, entry, onChange, className, autoFocus }: {
         <Input
             autoFocus={autoFocus}
             className={cn("h-7 text-xs", className)}
-            placeholder={field.label}
+            placeholder={shortFieldLabel(field)}
             value={typeof entry.value === "string" ? entry.value : ""}
             onChange={(e) => onChange(setValue(entry, e.target.value || undefined))}
         />
@@ -111,7 +111,7 @@ function NumberValue({ field, entry, onChange, className, autoFocus }: {
             inputMode={field.fieldType === "money" ? "numeric" : "decimal"}
             aria-label={field.label}
             aria-invalid={!!exactFilterEntryError(field, entry)}
-            placeholder={field.label}
+            placeholder={shortFieldLabel(field)}
             value={entry.value !== undefined && entry.value !== null ? String(entry.value) : ""}
             onChange={(e) => onChange(setValue(entry, e.target.value || undefined))}
         />
@@ -205,7 +205,7 @@ function ReferenceSingle({ field, entry, onChange, className }: {
             value={ref?.id ?? ""}
             displayName={ref?.name ?? ""}
             apiEndpoint={field.refEndpoint ?? ""}
-            placeholder={field.label}
+            placeholder={shortFieldLabel(field)}
             compact
             className={className}
             onChange={(id, name) => onChange(setValue(entry, id ? { id, name } : undefined))}

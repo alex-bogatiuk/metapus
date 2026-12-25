@@ -27,7 +27,7 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 			fail("register %s is read through its key %s", source.Entity, physical)
 		}
 		for _, relation := range source.Relations {
-			if related, ok := reg.Get(relation.Entity); ok && related.Register != nil {
+			if related, ok := reg.Get(relation.Entity); ok && related.Keyless {
 				fail("register %s cannot be joined", relation.Entity)
 			}
 			if _, ok := registerTable(reg, relation.Entity); ok {
@@ -35,7 +35,7 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 			}
 		}
 		switch {
-		case source.View == "" && isRegister:
+		case source.View == "" && known && def.Keyless:
 			fail("register source %s has no view", source.Entity)
 		case source.View == "":
 			continue
@@ -52,7 +52,7 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 	}
 	for _, field := range ds.Fields {
 		if field.Type == schema.TypeRef {
-			if target, ok := reg.Get(field.RefEntity); ok && target.Register != nil {
+			if target, ok := reg.Get(field.RefEntity); ok && target.Keyless {
 				fail("field %s refers to register %s", field.Name, field.RefEntity)
 			}
 		}
@@ -175,7 +175,10 @@ func registerRecorder(reg *metadata.Registry, ds *schema.Dataset, field schema.F
 // register is named by its key, never by a table.
 func registerTable(reg *metadata.Registry, name string) (string, bool) {
 	for _, def := range reg.List() {
-		if def.Register != nil && def.Key != name && (def.TableName == name || def.Register.MovementsTable == name || def.Register.BalancesTable == name) {
+		if !def.Keyless || def.Key == name {
+			continue
+		}
+		if def.TableName == name || def.Register != nil && (def.Register.MovementsTable == name || def.Register.BalancesTable == name) {
 			return def.Key, true
 		}
 	}

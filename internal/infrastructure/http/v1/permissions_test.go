@@ -139,7 +139,7 @@ func TestPermissionResourceAction(t *testing.T) {
 	}
 }
 
-func TestRegisterImportPermissions(t *testing.T) {
+func TestInformationRegisterPermissions(t *testing.T) {
 	registry := NewFactoryRegistry()
 	registry.RegisterInformation(newRegistrationInformation("readonly_register"))
 	registry.RegisterInformation(information.New[movementRegistrationRecord](information.Definition{
@@ -150,12 +150,26 @@ func TestRegisterImportPermissions(t *testing.T) {
 		Key: "file_register", Table: "reg_file_register", Label: "Прайсы",
 		Mode: information.Independent, Periodicity: information.Day, Import: true,
 	}))
+	registry.RegisterInformation(information.New[movementRegistrationRecord](information.Definition{
+		Key: "history_register", Table: "reg_history_register", Label: "История",
+		Mode: information.Independent, Periodicity: information.Day, ReadWith: "perm_doc",
+	}))
+	registry.RegisterInformation(information.New[movementRegistrationRecord](information.Definition{
+		Key: "hand_register", Table: "reg_hand_register", Label: "Ставки",
+		Mode: information.Independent, Periodicity: information.Day, Editable: true,
+	}))
 	ResolvePoints(registry)
-	permissions := registry.Permissions()
-	require.Len(t, permissions, 2)
-	require.Equal(t, "processing:load_register:run", permissions[0].Code)
-	require.Equal(t, "register:file_register:import", permissions[1].Code)
-	require.Equal(t, "Прайсы: загрузка", permissions[1].Name)
-	require.Equal(t, "file_register", permissions[1].Resource)
-	require.Equal(t, "import", permissions[1].Action)
+	names := map[string][3]string{}
+	for _, p := range registry.Permissions() {
+		names[p.Code] = [3]string{p.Resource, p.Action, p.Name}
+	}
+	require.Equal(t, map[string][3]string{
+		"register:hand_register:read":     {"hand_register", "read", "Ставки: чтение"},
+		"register:hand_register:update":   {"hand_register", "update", "Ставки: изменение"},
+		"processing:load_register:run":    {"processing_load_register", "run", "Загрузка регистров сведений: запуск"},
+		"register:readonly_register:read": {"readonly_register", "read", "readonly_register: чтение"},
+		"register:code_register:read":     {"code_register", "read", "Прочий: чтение"},
+		"register:file_register:read":     {"file_register", "read", "Прайсы: чтение"},
+		"register:file_register:import":   {"file_register", "import", "Прайсы: загрузка"},
+	}, names, "a register read with its document has no permission of its own")
 }

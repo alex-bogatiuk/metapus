@@ -11,7 +11,7 @@ import type {
 import type { PolicyRuleFieldsResponse } from "@/types/generated/http-contracts"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { groupSecurityEntities } from "@/lib/security-entities"
+import { securityEntities } from "@/lib/security-entities"
 
 export interface SecurityPolicyRulesProps {
   profileId?: string
@@ -31,15 +31,9 @@ export function useSecurityPolicyRules({
 }: SecurityPolicyRulesProps) {
   const metaEntities = useMetadataStore((s) => s.entities)
 
-  const { entityCatalogs, entityDocuments, entityRegisters, allEntities, entityLabelMap } = useMemo(() => {
-    const groups = groupSecurityEntities(metaEntities)
-    return {
-      entityCatalogs: groups.catalogs,
-      entityDocuments: groups.documents,
-      entityRegisters: groups.registers,
-      allEntities: [...groups.documents, ...groups.catalogs, ...groups.registers],
-      entityLabelMap: { "*": "Все сущности", ...groups.labels } as Record<string, string>,
-    }
+  const { entityGroups, registerKeys, entityLabelMap } = useMemo(() => {
+    const { groups, registerKeys, labels } = securityEntities(metaEntities)
+    return { entityGroups: groups, registerKeys, entityLabelMap: { "*": "Все сущности", ...labels } as Record<string, string> }
   }, [metaEntities])
 
   const defaultEntityKey = "*"
@@ -237,5 +231,5 @@ export function useSecurityPolicyRules({
       setSandboxTesting(false)
     }
   }
-  return { entityCatalogs, entityDocuments, entityRegisters, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression }
+  return { entityGroups, registerKeys, entityLabelMap, adding, setAdding, editingRuleId, setEditingRuleId, saving, validationResult, setValidationResult, ruleFields, newRule, setNewRule, sandboxOpen, setSandboxOpen, sandboxEntity, sandboxExpr, setSandboxExpr, sandboxDoc, setSandboxDoc, sandboxAction, setSandboxAction, sandboxResult, setSandboxResult, sandboxTesting, sandboxMockLoading, sandboxFields, sandboxCheatOpen, setSandboxCheatOpen, handleSandboxEntityChange, handleEditRule, handleSaveRule, handleDeleteRule, handleToggleRule, handleTestExpression }
 }

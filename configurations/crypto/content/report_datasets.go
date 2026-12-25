@@ -32,7 +32,7 @@ var DocumentJournalDataset = schema.Dataset{
 		{Name: "posted", Access: journalAccess("posted"), Label: "Проведён", Kind: schema.FieldAttribute, Type: schema.TypeBoolean, Sortable: true},
 		{Name: "counterparty_name", Access: journalMerchantAccess(), Label: "Мерчант", Kind: schema.FieldAttribute, Type: schema.TypeString, Sortable: true},
 		{Name: "total_amount", Access: journalAmountAccess(), Label: "Сумма", Kind: schema.FieldMeasure, Type: schema.TypeMoney, Agg: schema.AggSum, Sortable: true, Money: &contract.MoneySources{AmountType: contract.AmountTypeRaw, CurrencyID: "currency_id", CurrencyCode: "currency", DecimalPlaces: "currency_decimal_places"}},
-		{Name: "currency_id", Access: journalRefAccess("token_id", "token", "id"), Label: "ID токена", Kind: schema.FieldDimension, Type: schema.TypeString, Hidden: true},
+		{Name: "currency_id", Access: journalRefAccess("token_id", "token", "id"), Label: "Токен (из справочника)", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "token", Hidden: true},
 		{Name: "currency_decimal_places", Access: journalRefAccess("token_id", "token", "decimal_places"), Label: "Точность токена", Kind: schema.FieldDimension, Type: schema.TypeInteger, Hidden: true},
 		{Name: "currency", Access: journalRefAccess("token_id", "token", "symbol"), Label: "Токен", Kind: schema.FieldAttribute, Type: schema.TypeString},
 		{Name: "description", Access: journalAccess("description"), Label: "Комментарий", Kind: schema.FieldAttribute, Type: schema.TypeString, Hidden: true},
@@ -69,7 +69,7 @@ func (e *documentJournalExecutor) BuildQuery(ctx context.Context, params map[str
 			merchant = "NULL::text"
 		}
 		q = q.Columns(
-			"d.id",
+			"d.id::text AS id",
 			"'"+key+"' AS document_type",
 			"d.number",
 			"d.date",

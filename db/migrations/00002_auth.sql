@@ -347,7 +347,6 @@ INSERT INTO auth_role_permissions(role_id,permission_id)
 SELECT 'b0000000-0000-0000-0000-000000000001',id FROM auth_permissions WHERE resource IN ('integration_account','integration_pool');
 
 INSERT INTO auth_permissions(code,name,resource,action) VALUES
- ('register:exchange_rate:read','Чтение курсов валют','exchange_rate','read'),
  ('catalog:rate_source:read','Чтение источников курсов','rate_source','read'),
  ('catalog:rate_source:create','Создание источников курсов','rate_source','create'),
  ('catalog:rate_source:update','Настройка источников курсов','rate_source','update'),
@@ -356,8 +355,7 @@ ON CONFLICT(code) DO NOTHING;
 
 INSERT INTO auth_role_permissions(role_id,permission_id)
 SELECT r.id,p.id FROM auth_roles r CROSS JOIN auth_permissions p
-WHERE (r.code IN ('admin','accountant','manager','user') AND p.code='register:exchange_rate:read')
- OR (r.code='admin' AND p.resource='rate_source')
+WHERE r.code='admin' AND p.resource='rate_source'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_roles (id, code, name, description, is_system) VALUES

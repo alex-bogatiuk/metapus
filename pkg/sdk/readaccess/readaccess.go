@@ -17,4 +17,11 @@ type (
 	Service    = core.Service
 )
 
+// ReadableRecords returns those of records, read from the information register
+// key by code, that the user may see; it is refused without the register's
+// permission or when the user's profile hides one of columns.
+func ReadableRecords[R any](ctx context.Context, s *Service, key string, records []R, columns ...string) ([]R, error) {
+	return core.ReadableRecords(ctx, s, key, records, columns...)
+}
+
 func FromContext(ctx context.Context) (*core.Service, bool) { return core.FromContext(ctx) }

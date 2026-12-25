@@ -23,5 +23,5 @@ type Record struct {
 // Register is the order state history (reg_order_state_history).
 var Register = information.New[Record](information.Definition{
 	Key: "order_state_history", Label: "История состояний заказов", Table: "reg_order_state_history",
-	Periodicity: information.Second, Mode: information.Independent,
+	Periodicity: information.Second, Mode: information.Independent, ReadWith: "customer_order",
 })

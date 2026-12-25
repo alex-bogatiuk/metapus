@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,6 +50,55 @@ func TestMovementMoneyRequiresAuthorizedCurrencyUnits(t *testing.T) {
 		require.NotContains(t, rows[index].Data, "amount")
 	}
 	require.NotContains(t, rows[2].Data, "currency")
+}
+
+type fixturePrice struct {
+	Item  string `json:"item"`
+	Price int64  `json:"price"`
+}
+
+type priceRegistry struct{}
+
+func (priceRegistry) Definition(key string) (Definition, bool) {
+	return Definition{Key: key, Permission: "register:prices:read", Register: true, Fields: []Field{{Name: "item", Column: "item"}, {Name: "price", Column: "price"}}}, key == "prices"
+}
+
+func TestReadableRecordsFollowPermissionFieldsAndRules(t *testing.T) {
+	engine, err := security.NewPolicyEngine()
+	require.NoError(t, err)
+	t.Cleanup(engine.Stop)
+	service := New(priceRegistry{}, nil, engine)
+	records := []fixturePrice{{"oil", 100}, {"secret", 200}}
+	scoped := security.WithSystemScope(context.Background())
+	reader := appctx.WithUser(scoped, &appctx.UserContext{Permissions: []string{"register:prices:read"}})
+
+	_, err = ReadableRecords(appctx.WithUser(scoped, &appctx.UserContext{}), service, "prices", records, "price")
+	require.True(t, apperror.IsForbidden(err))
+	rows, err := ReadableRecords(reader, service, "prices", records, "price")
+	require.NoError(t, err)
+	require.Equal(t, records, rows)
+	_, err = ReadableRecords(reader, service, "prices", records, "cost")
+	require.Error(t, err, "a column the register does not have is a mistake of the code")
+	require.False(t, apperror.IsForbidden(err))
+
+	hidden := security.WithFieldPolicies(reader, map[string]*security.FieldPolicy{"prices:read": {AllowedFields: []string{"*", "-price"}}})
+	_, err = ReadableRecords(hidden, service, "prices", records, "price")
+	require.True(t, apperror.IsForbidden(err))
+	rows, err = ReadableRecords(hidden, service, "prices", records, "item")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+
+	ruled := security.WithPolicyRules(reader, []security.PolicyRule{&security_profile.PolicyRule{
+		ID: id.New(), EntityName: "prices", Expression: "doc.item == 'secret'", Effect: "deny", Actions: []string{"read"}, Enabled: true,
+	}})
+	rows, err = ReadableRecords(ruled, service, "prices", records, "price")
+	require.NoError(t, err)
+	require.Equal(t, records[:1], rows)
+
+	unscoped := appctx.WithUser(context.Background(), &appctx.UserContext{Permissions: []string{"register:prices:read"}})
+	rows, err = ReadableRecords(unscoped, service, "prices", records, "price")
+	require.NoError(t, err)
+	require.Empty(t, rows, "without a data scope nothing is shown")
 }
 
 type movementProvider struct {

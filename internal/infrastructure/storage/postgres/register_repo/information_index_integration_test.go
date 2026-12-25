@@ -22,17 +22,17 @@ import (
 // offerRecord is a supplier's offer by day, found by its normalized article.
 type offerRecord struct {
 	information.RecordBase
-	SupplierID id.ID  `db:"supplier_id" meta:"ref:supplier" register:"dimension"`
-	Article    string `db:"article" register:"dimension"`
-	Normalized string `db:"normalized" register:"resource,index"`
-	ItemID     id.ID  `db:"item_id" meta:"ref:item" register:"resource,index"`
-	Note       string `db:"note" register:"resource"`
+	SupplierID id.ID  `db:"supplier_id" json:"supplierId" meta:"ref:supplier" register:"dimension"`
+	Article    string `db:"article" json:"article" register:"dimension"`
+	Normalized string `db:"normalized" json:"normalized" register:"resource,index"`
+	ItemID     id.ID  `db:"item_id" json:"itemId" meta:"ref:item" register:"resource,index"`
+	Note       string `db:"note" json:"note" register:"resource"`
 }
 
 // sourceRecord is a register without dimensions: one series of values.
 type sourceRecord struct {
 	information.RecordBase
-	Source string `db:"source" register:"resource,index"`
+	Source string `db:"source" json:"source" register:"resource,index"`
 }
 
 func TestIndexedResourcesSelectRecords(t *testing.T) {

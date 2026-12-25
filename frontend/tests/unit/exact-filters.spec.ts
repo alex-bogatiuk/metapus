@@ -1,8 +1,10 @@
 import { test, expect } from "@playwright/test"
-import { buildFilterItems, hasConditions, sameConditions } from "../../lib/filter-utils"
+import { buildFilterItems, closedReferences, hasConditions, sameConditions, indexFilterFields, openReference, shortFieldLabel } from "../../lib/filter-utils"
 import { exactFilterEntryError } from "../../lib/filter-numbers"
 import { extractFilterValue, isColumnFilterValueReady } from "../../lib/list-column-filter"
+import { reportMetaToFilterFieldsMeta } from "../../lib/report-filter-adapter"
 import type { FilterFieldMeta } from "../../types/filter"
+import type { FieldTreeNode, ReportMeta } from "../../types/report-meta"
 
 const money: FilterFieldMeta = { key: "totalAmount", label: "Сумма", fieldType: "money" }
 const quantity: FilterFieldMeta = { key: "quantity", label: "Количество", fieldType: "number", valueScale: 10000 }
@@ -42,6 +44,65 @@ test("a multiword table part and its reference column use snake case in filters"
     const field: FilterFieldMeta = { key: "visitReasons.itemId", label: "Номенклатура", fieldType: "reference" }
     expect(buildFilterItems({ [field.key]: { operator: "eq", value: "item" } }, [field])).toEqual([
         { field: "visit_reasons.item_id", fieldType: "reference", operator: "eq", value: "item" },
+    ])
+})
+
+test("a field of the referenced object keeps its type in a header and in a table part", () => {
+    const name: FilterFieldMeta = { key: "name", label: "Наименование", fieldType: "string" }
+    const fields: FilterFieldMeta[] = [
+        { key: "counterpartyId", label: "Контрагент", fieldType: "reference", refFields: [name] },
+        { key: "goods.itemId", label: "Номенклатура", fieldType: "reference", refFields: [name] },
+    ]
+    expect(buildFilterItems({
+        "counterpartyId.name": { operator: "contains", value: "Ромашка" },
+        "goods.itemId.name": { operator: "null" },
+    }, fields)).toEqual([
+        { field: "counterparty_id.name", fieldType: "string", operator: "contains", value: "Ромашка" },
+        { field: "goods.item_id.name", fieldType: "string", operator: "null" },
+    ])
+})
+
+test("fields behind nested references open level by level and keep their path, name and type", () => {
+    const amount: FilterFieldMeta = { key: "limit", label: "Лимит", fieldType: "money" }
+    const customer: FilterFieldMeta = { key: "counterpartyId", label: "Контрагент", fieldType: "reference", hasRefFields: true }
+    const parent: FilterFieldMeta = { key: "parentId", label: "Родитель", fieldType: "reference", hasRefFields: true }
+    let fields: FilterFieldMeta[] = [
+        { key: "contractId", label: "Договор", fieldType: "reference", refFields: [customer] },
+        { key: "goods.contractId", label: "Договор", fieldType: "reference", refFields: [customer] },
+    ]
+    const key = "goods.contractId.counterpartyId.parentId.limit"
+    const values = { [key]: { operator: "eq", value: "100" }, "contractId.counterpartyId": { operator: "null" } } as const
+    expect(closedReferences(fields, Object.keys(values))).toEqual(["goods.contractId.counterpartyId", "goods.contractId.counterpartyId.parentId"])
+
+    fields = openReference(fields, "goods.contractId.counterpartyId", [parent])
+    expect(closedReferences(fields, Object.keys(values))).toEqual(["goods.contractId.counterpartyId.parentId"])
+    fields = openReference(fields, "goods.contractId.counterpartyId.parentId", [amount])
+    expect(closedReferences(fields, Object.keys(values))).toEqual([])
+    expect(closedReferences(fields, ["contractId.counterpartyId.parentId"])).toEqual(["contractId.counterpartyId"])
+
+    const field = indexFilterFields(fields).get(key)
+    expect(field).toMatchObject({ key, label: "Договор → Контрагент → Родитель → Лимит", fieldType: "money" })
+    expect(shortFieldLabel(field!)).toBe("Лимит")
+    expect(buildFilterItems(values, fields)).toEqual([
+        { field: "goods.contract_id.counterparty_id.parent_id.limit", fieldType: "money", operator: "eq", value: "100" },
+        { field: "contract_id.counterparty_id", fieldType: "reference", operator: "null" },
+    ])
+    // The reader has no access any more: the answer is empty and nothing is asked for again.
+    expect(closedReferences(openReference(fields, "contractId.counterpartyId", []), ["contractId.counterpartyId.parentId"])).toEqual([])
+})
+
+test("a report is filtered through as many references as a list", () => {
+    const name = { name: "name", label: "Наименование", type: "string", kind: "attribute" }
+    const ref = (key: string, label: string, children: FieldTreeNode[]): FieldTreeNode =>
+        ({ key, name: key.split(".").at(-1)!, label, type: "ref", kind: "dimension", refCategory: "catalog", refRoute: "x", refPresentation: "name", children })
+    const path = "customer_order_id.contractId.counterpartyId"
+    const report: ReportMeta = { key: "x", name: "X", filters: [], columns: [], groupBy: [], totals: [], exportFormats: [], availableFields: [] }
+    const fields = reportMetaToFilterFieldsMeta({ ...report, availableFields: [ref("customer_order_id", "Заказ", [
+        ref("customer_order_id.contractId", "Договор", [ref(path, "Контрагент", [{ ...name, key: `${path}.name` }])]),
+    ])] })
+    expect(indexFilterFields(fields).get(`${path}.name`)).toMatchObject({ label: "Заказ → Договор → Контрагент → Наименование", fieldType: "string" })
+    expect(buildFilterItems({ [`${path}.name`]: { operator: "contains", value: "Альфа" } }, fields, undefined, true)).toEqual([
+        { field: `${path}.name`, fieldType: "string", operator: "contains", value: "Альфа" },
     ])
 })
 

@@ -23,14 +23,24 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/register_repo"
+	"github.com/alex-bogatiuk/metapus/internal/platform"
 )
 
-// RouteRegistration is a generic interface for route groups that don't follow
-// the standard CRUD pattern (registers, reports). Each registration builds its
-// handler and registers its own routes on the provided gin.RouterGroup.
-type RouteRegistration interface {
-	// RoutePrefix returns the register's URL path segment.
-	RoutePrefix() string
+// RegisterRegistration is a register with a table and routes of its own, for
+// one no declarative kind (accumulation, information) fits. Its description is
+// mandatory: metadata, the role editor and security profiles know the register
+// only from it. The routes check Permission()+":read" and read records through
+// readaccess, which applies the profile's field policies and rules.
+type RegisterRegistration interface {
+	// ReadMetadataRegistration names the register, its URL path segment and
+	// its permission base "register:<key>".
+	ReadMetadataRegistration
+	// Inspectable gives the record whose fields the metadata describes.
+	platform.Inspectable
+	platform.Presentable
+	platform.TableNameProvider
+	// RegisterKind is the kind the register is listed under.
+	RegisterKind() metadata.RegisterKind
 	// RegisterRoutes builds the handler and mounts routes on the group.
 	RegisterRoutes(group *gin.RouterGroup, cfg RouterConfig)
 }
@@ -55,7 +65,7 @@ type FactoryRegistry struct {
 	catalogs           []CatalogRegistration
 	documents          []DocumentRegistration
 	customDocuments    []CustomDocumentRegistration
-	registers          []RouteRegistration
+	registers          []RegisterRegistration
 	accumulation       []accumulation.Declared
 	information        []information.Declared
 	settings           []settings.DeclaredGroup
@@ -189,8 +199,11 @@ func (r *FactoryRegistry) validateEntity(reg entityIdentity, kind entity.Kind) {
 	}
 }
 
-// RegisterRegister adds an accumulation register route registration.
-func (r *FactoryRegistry) RegisterRegister(reg RouteRegistration) {
+// RegisterRegister adds a register with a table and routes of its own.
+func (r *FactoryRegistry) RegisterRegister(reg RegisterRegistration) {
+	if kind := reg.RegisterKind(); kind != metadata.KindAccumulation && kind != metadata.KindInformation {
+		panic(fmt.Sprintf("register %q has unknown kind %q", reg.EntityName(), kind))
+	}
 	r.registers = append(r.registers, reg)
 }
 
@@ -270,8 +283,8 @@ func (r *FactoryRegistry) CustomDocuments() []CustomDocumentRegistration {
 	return r.customDocuments
 }
 
-// Registers returns all registered accumulation register route registrations.
-func (r *FactoryRegistry) Registers() []RouteRegistration {
+// Registers returns the registers with routes of their own.
+func (r *FactoryRegistry) Registers() []RegisterRegistration {
 	return r.registers
 }
 

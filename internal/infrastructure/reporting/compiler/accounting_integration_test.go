@@ -59,8 +59,8 @@ func TestAccountingRegisterAmounts(t *testing.T) {
 	type price struct {
 		information.RecordBase
 		accounting.Unit
-		Code string           `db:"code" register:"dimension"`
-		Cost types.MinorUnits `db:"cost" register:"resource,currency=accounting"`
+		Code string           `db:"code" json:"code" register:"dimension"`
+		Cost types.MinorUnits `db:"cost" json:"cost" register:"resource,currency=accounting"`
 	}
 	reg := accumulation.New[movement](accumulation.Definition{Key: "valued", Label: "Оценка", Table: "reg_valued", Kind: accumulation.Balances})
 	reg.Bind(register_repo.NewAccumulationStore())
@@ -261,8 +261,8 @@ type accountingNonNegMove struct {
 type accountingRecorderPrice struct {
 	information.RecordBase
 	accounting.Unit
-	Code string           `db:"code" register:"dimension" meta:"label:Код"`
-	Cost types.MinorUnits `db:"cost" register:"resource,currency=accounting" meta:"label:Себестоимость"`
+	Code string           `db:"code" json:"code" register:"dimension" meta:"label:Код"`
+	Cost types.MinorUnits `db:"cost" json:"cost" register:"resource,currency=accounting" meta:"label:Себестоимость"`
 }
 
 func (d *accountingPostingDoc) RegisterMovements(_ context.Context, out *accumulation.Movements) error {

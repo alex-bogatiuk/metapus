@@ -20,6 +20,18 @@ const (
 	TypeSettings EntityType = "settings"
 )
 
+// RegisterKind tells the two kinds of registers apart.
+type RegisterKind string
+
+const (
+	// KindAccumulation is a register of movements that add up to balances or
+	// turnovers.
+	KindAccumulation RegisterKind = "accumulation"
+	// KindInformation is a register of records found by their dimensions:
+	// prices, rates, a history of states.
+	KindInformation RegisterKind = "information"
+)
+
 // FieldWidget names a dedicated form input for a field.
 type FieldWidget string
 
@@ -165,8 +177,9 @@ type EntityDef struct {
 	Name           string       `json:"name"`
 	Key            string       `json:"key"` // snake_case identifier, e.g. "counterparty", "crypto_invoice"
 	Type           EntityType   `json:"type"`
-	Presentation   Presentation `json:"presentation"`          // rich display names
-	RoutePrefix    string       `json:"routePrefix,omitempty"` // URL path segment, e.g. "counterparties"
+	RegisterKind   RegisterKind `json:"registerKind,omitempty"` // of a register only
+	Presentation   Presentation `json:"presentation"`           // rich display names
+	RoutePrefix    string       `json:"routePrefix,omitempty"`  // URL path segment, e.g. "counterparties"
 	TableName      string       `json:"-"`
 	ReadPermission string       `json:"-"`
 	ReadModel      any          `json:"-"`
@@ -210,11 +223,6 @@ type EntityDef struct {
 	// (except parent, organization — org is always shown via self).
 	PreviewFields []PreviewFieldDef `json:"previewFields,omitempty"`
 
-	// RefEndpoints maps referenceType → API endpoint path for filter UI.
-	// E.g. "merchant" → "/catalogs/merchants".
-	// Set via SetRefEndpoints(); used by ToFilterMeta().
-	RefEndpoints map[string]string `json:"-"`
-
 	// RLSDimensions maps security dimension names to DB column names.
 	// Used by global search to inject WHERE conditions from DataScope.
 	// E.g. {"organization": "organization_id"}.
@@ -233,8 +241,23 @@ type EntityDef struct {
 	// Set by the Search declaration of a catalog.
 	SearchColumns *SearchColumns `json:"-"`
 
+	// Keyless marks a declarative register: its records have no ID, so it is
+	// not read by ID, joined or taken as a report table.
+	Keyless bool `json:"-"`
+
+	// KeyColumns identify a register's record and give its page an order.
+	KeyColumns []string `json:"-"`
+	// ReadWith is the key of the object whose rights cover the register's
+	// records (information.Definition.ReadWith), ReadWithColumn the column of
+	// a record that holds the object.
+	ReadWith       string `json:"-"`
+	ReadWithColumn string `json:"-"`
+	// Editable marks an information register a person may change by hand.
+	Editable bool `json:"editable,omitzero"`
+
 	// Register describes a declarative accumulation register (Type ==
-	// TypeRegister); report views read it. Nil for every other entity.
+	// TypeRegister); report views read it. Nil for every other entity, an
+	// information register included.
 	Register *RegisterMeta `json:"-"`
 }
 
@@ -308,6 +331,10 @@ type FieldDef struct {
 	// A client copy of this hint never controls server-side filter conversion.
 	ValueScale int `json:"valueScale,omitzero"`
 
+	// UnitField names the sibling field with the currency of a register's
+	// amount. Other entities pair an amount with its unit by their form layout.
+	UnitField string `json:"unitField,omitempty"`
+
 	// Dropdown choices and label hints strictly for the frontend Filter Sidebar Select component
 	EnumValues []EnumValue `json:"enumValues,omitempty"`
 
@@ -359,6 +386,7 @@ type FilterFieldMeta struct {
 	RefEndpoint     string             `json:"refEndpoint,omitempty"`   // API path for reference fields
 	RefEntityName   string             `json:"refEntityName,omitempty"` // referenced entity name, e.g. "Counterparty"
 	RefFields       []FilterFieldMeta  `json:"refFields,omitempty"`     // filterable fields of the referenced entity
+	HasRefFields    bool               `json:"hasRefFields,omitzero"`   // they are not sent: ReferenceFilterMeta lists them by path
 	ValueScale      int                `json:"valueScale,omitzero"`     // storage multiplier
 	EnumValues      []EnumValue        `json:"enumValues,omitempty"`
 }
@@ -368,7 +396,7 @@ func filterFieldType(ft FieldType) string {
 	switch ft {
 	case TypeString:
 		return "string"
-	case TypeInteger, TypeNumber:
+	case TypeInteger, TypeNumber, TypeDecimal:
 		return "number"
 	case TypeMoney:
 		return "money"
@@ -396,102 +424,103 @@ var skipFilterFields = map[string]bool{
 	"txid":          true, "deletedAt": true,
 }
 
-// ToFilterMeta converts EntityDef into a flat list of FilterFieldMeta
-// suitable for the frontend filter configuration dialog.
-// If reg is provided, reference fields are eagerly enriched with
-// RefEntityName and RefFields from the referenced entity.
+// ToFilterMeta lists the fields the records of d are selected by: its own, the
+// columns of its table parts and, through every reference, the fields of the
+// object it names. The fields behind the references of that object are listed
+// by ReferenceFilterMeta. Without reg references are left bare.
 func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 	result := make([]FilterFieldMeta, 0, len(d.Fields))
-
-	// Header fields (no group)
 	for _, f := range d.Fields {
-		if skipFilterFields[f.Name] || f.WriteOnly || f.Type == TypeID {
-			continue
+		if f.filterable() {
+			result = append(result, reg.filterMeta(*d, f))
 		}
-		meta := FilterFieldMeta{
-			Key:       f.Name,
-			Label:     f.Label,
-			FieldType: filterFieldType(f.Type), AllowedRefTypes: reg.RefOptions(f.AllowedRefTypes),
-			ValueScale: f.ValueScale,
-			EnumValues: f.EnumValues,
-		}
-		if f.Type == TypeReference && d.RefEndpoints != nil {
-			meta.RefEndpoint = d.RefEndpoints[f.ReferenceType]
-			// Eagerly inline ref entity fields
-			if reg != nil && f.Extension == nil && (d.Owner == "" || f.Name != "ownerId") {
-				meta.enrichRefFields(f.ReferenceType, reg)
-			}
-		}
-		result = append(result, meta)
 	}
-
 	// Table parts → each column becomes a filter field with group = table part label
 	for _, tp := range d.TableParts {
-		groupLabel := tp.Label
 		for _, col := range tp.Columns {
-			if skipFilterFields[col.Name] || col.WriteOnly || col.Type == TypeID || (col.Extension != nil && col.Type != TypeTypedRef) {
+			if !col.filterable() || col.Extension != nil && col.Type != TypeTypedRef {
 				continue
 			}
-			meta := FilterFieldMeta{
-				Key:       tp.Name + "." + col.Name,
-				Label:     col.Label,
-				FieldType: filterFieldType(col.Type), AllowedRefTypes: reg.RefOptions(col.AllowedRefTypes),
-				Group:      groupLabel,
-				ValueScale: col.ValueScale,
-			}
-			if col.Type == TypeReference && d.RefEndpoints != nil {
-				meta.RefEndpoint = d.RefEndpoints[col.ReferenceType]
-				if reg != nil {
-					meta.enrichRefFields(col.ReferenceType, reg)
-				}
-			}
+			meta := reg.filterMeta(*d, col)
+			meta.Key, meta.Group = tp.Name+"."+col.Name, tp.Label
 			result = append(result, meta)
 		}
 	}
 	return result
 }
 
-// enrichRefFields looks up the referenced entity in the registry and populates
-// RefEntityName and RefFields with the referee’s own filterable scalar fields.
-// Only non-reference, non-system fields are included (no recursive nesting).
-func (m *FilterFieldMeta) enrichRefFields(refType string, reg *Registry) {
-	// Look up entity name from reference mapping first
-	entityName, ok := reg.refMappings[refType]
+// ReferenceFilterMeta lists the fields the records of d are selected by behind
+// the references of path, "contractId.counterpartyId"; none when the path leads
+// nowhere or the view of the registry hides its fields.
+func (d *EntityDef) ReferenceFilterMeta(reg *Registry, path string) []FilterFieldMeta {
+	_, steps, ok := reg.ReferencePath(*d, path)
 	if !ok {
-		return
+		return []FilterFieldMeta{}
 	}
-
-	refDef, ok := reg.Get(entityName)
-	if !ok {
-		return
-	}
-
-	m.RefEntityName = entityName
-	refFields := make([]FilterFieldMeta, 0)
-	for _, f := range refDef.Fields {
-		if f.Type == TypeTypedRef || f.Type == TypeID || skipFilterFields[f.Name] || f.WriteOnly || f.Extension != nil {
-			continue
-		}
-		// Only include scalar fields (not references — no recursive nesting)
-		if f.Type == TypeReference {
-			continue
-		}
-		refFields = append(refFields, FilterFieldMeta{
-			Key:       f.Name,
-			Label:     f.Label,
-			FieldType: filterFieldType(f.Type), AllowedRefTypes: reg.RefOptions(f.AllowedRefTypes),
-			ValueScale: f.ValueScale,
-		})
-	}
-	if len(refFields) > 0 {
-		m.RefFields = refFields
-	}
+	return reg.referencedMeta(steps[len(steps)-1].Target, len(steps))
 }
 
-// SetRefEndpoints configures the referenceType → API endpoint mapping.
-// Called during registry setup so that ToFilterMeta() can emit refEndpoint for reference fields.
-func (d *EntityDef) SetRefEndpoints(endpoints map[string]string) {
-	d.RefEndpoints = endpoints
+// filterMeta describes f, a field of d, with the fields of the object it names.
+func (r *Registry) filterMeta(d EntityDef, f FieldDef) FilterFieldMeta {
+	meta, target, ok := r.filterField(d, f)
+	if ok {
+		meta.RefFields = r.referencedMeta(target, 1)
+	}
+	return meta
+}
+
+// referencedMeta describes the fields of target, reached by passed references.
+func (r *Registry) referencedMeta(target EntityDef, passed int) []FilterFieldMeta {
+	inner := target.ReferencedFields()
+	fields := make([]FilterFieldMeta, len(inner))
+	for i, f := range inner {
+		field, next, ok := r.filterField(target, f)
+		field.HasRefFields = ok && passed < MaxReferencePath && len(next.ReferencedFields()) > 0
+		fields[i] = field
+	}
+	return fields
+}
+
+func (r *Registry) filterField(d EntityDef, f FieldDef) (FilterFieldMeta, EntityDef, bool) {
+	meta := FilterFieldMeta{
+		Key:       f.Name,
+		Label:     f.Label,
+		FieldType: filterFieldType(f.Type), AllowedRefTypes: r.RefOptions(f.AllowedRefTypes),
+		ValueScale: f.ValueScale,
+		EnumValues: f.EnumValues,
+	}
+	target, ok := r.ReferenceTarget(d, f)
+	if ok {
+		meta.RefEntityName, meta.RefEndpoint = target.Name, target.listEndpoint()
+	}
+	return meta, target, ok
+}
+
+// ReferencedFields are the fields of d by which records referring to it are
+// selected ("Контрагент → ИНН").
+func (d EntityDef) ReferencedFields() []FieldDef {
+	return slices.DeleteFunc(slices.Clone(d.Fields), func(f FieldDef) bool {
+		return !f.filterable() || f.Type == TypeTypedRef
+	})
+}
+
+// filterable reports whether records are selected by f: a business value
+// stored in a column of its own.
+func (f FieldDef) filterable() bool {
+	return !skipFilterFields[f.Name] && !f.WriteOnly && f.Type != TypeID && f.Type != TypeJSON && (f.DBColumn != "" || f.Extension != nil)
+}
+
+// listEndpoint is the API path that lists the objects of d; empty when none does.
+func (d EntityDef) listEndpoint() string {
+	switch {
+	case d.RoutePrefix == "" || d.Capabilities != nil && !d.Capabilities.List:
+		return ""
+	case d.Type == TypeCatalog:
+		return "/catalog/" + d.RoutePrefix
+	case d.Type == TypeDocument:
+		return "/document/" + d.RoutePrefix
+	}
+	return ""
 }
 
 func policyKey(f FieldDef) string {
@@ -578,9 +607,8 @@ func (r *Registry) Register(def EntityDef) {
 	}
 }
 
-// RegisterReferenceMapping maps a reference type to its entity name.
-// E.g. RegisterReferenceMapping("supplier", "Counterparty").
-// This is used by ToFilterMeta() to eagerly inline ref entity fields.
+// RegisterReferenceMapping adds a reference type of an entity besides its key,
+// e.g. RegisterReferenceMapping("supplier", "Counterparty").
 func (r *Registry) RegisterReferenceMapping(refType, entityName string) {
 	r.refMappings[refType] = entityName
 }
@@ -618,12 +646,83 @@ func (r *Registry) List() []EntityDef {
 	return list
 }
 
-// GetEntityByRefType resolves a reference type (e.g. "supplier", "merchant")
-// to its entity name (e.g. "Counterparty", "Merchant").
-// Uses the refMappings registered via RegisterReferenceMapping().
+// GetEntityByRefType resolves a reference type to its entity name: the
+// entity's key ("counterparty" → "Counterparty") or another type registered
+// for it by RegisterReferenceMapping.
 func (r *Registry) GetEntityByRefType(refType string) (string, bool) {
-	name, ok := r.refMappings[refType]
-	return name, ok
+	if name, ok := r.refMappings[refType]; ok {
+		return name, true
+	}
+	def, ok := r.byKey[refType]
+	return def.Name, ok
+}
+
+// ReferenceTarget is the entity the reference f of d names. The parent of a
+// hierarchical catalog is an item of d itself.
+func (r *Registry) ReferenceTarget(d EntityDef, f FieldDef) (EntityDef, bool) {
+	if r == nil || f.Type != TypeReference {
+		return EntityDef{}, false
+	}
+	if f.ReferenceType == "parent" {
+		return r.Get(d.Name)
+	}
+	name, ok := r.GetEntityByRefType(f.ReferenceType)
+	if !ok {
+		return EntityDef{}, false
+	}
+	return r.Get(name)
+}
+
+// MaxReferencePath is how many references in a row a field path follows, in the
+// filters of lists and registers and in the fields of reports alike:
+// "contract_id.counterparty_id.parent_id.name".
+const MaxReferencePath = 3
+
+// ReferenceStep is a reference of a field path and the entity it names.
+type ReferenceStep struct {
+	Field  FieldDef
+	Target EntityDef
+}
+
+// ReferencePath follows the references of path from the records of d,
+// "contract_id.counterparty_id" or, from the lines of a table part it returns,
+// "goods.item_id". ok is false when a name is no reference records are
+// selected by or the path is longer than MaxReferencePath.
+func (r *Registry) ReferencePath(d EntityDef, path string) (part *TablePartDef, steps []ReferenceStep, ok bool) {
+	names, fields := strings.Split(path, "."), d.Fields
+	for i, tp := range d.TableParts {
+		if len(names) > 1 && (names[0] == tp.Name || names[0] == entity.SnakeCase(tp.Name)) {
+			part, names, fields = &d.TableParts[i], names[1:], tp.Columns
+			break
+		}
+	}
+	if len(names) > MaxReferencePath {
+		return nil, nil, false
+	}
+	for _, name := range names {
+		field, ok := NamedField(fields, name)
+		if !ok || !field.filterable() {
+			return nil, nil, false
+		}
+		target, ok := r.ReferenceTarget(d, field)
+		if !ok {
+			return nil, nil, false
+		}
+		steps = append(steps, ReferenceStep{Field: field, Target: target})
+		d, fields = target, target.ReferencedFields()
+	}
+	return part, steps, true
+}
+
+// NamedField finds a field by the name a filter gives it: its JSON name, the
+// same in snake case, as lists send it, or its column.
+func NamedField(fields []FieldDef, name string) (FieldDef, bool) {
+	for _, f := range fields {
+		if name == f.Name || name == entity.SnakeCase(f.Name) || name == f.DBColumn || f.Extension != nil && name == f.Extension.Column {
+			return f, name != ""
+		}
+	}
+	return FieldDef{}, false
 }
 
 func (r *Registry) RefOptions(names []string) []entity.RefOption {

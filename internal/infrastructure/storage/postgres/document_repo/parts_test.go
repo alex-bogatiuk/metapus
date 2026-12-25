@@ -13,16 +13,6 @@ import (
 )
 
 func TestRegisterTablePartRejectsConflictingPrefixes(t *testing.T) {
-	type line struct {
-		LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
-		LineNo int   `db:"line_no" json:"lineNo"`
-	}
-	type document struct {
-		entity.Document
-		Camel []line `db:"-" json:"visitReasons"`
-		Snake []line `db:"-" json:"visit_reasons"`
-		Goods []line `db:"-" json:"goods"`
-	}
 	for _, tt := range []struct {
 		name string
 		give []entity.Part
@@ -34,17 +24,45 @@ func TestRegisterTablePartRejectsConflictingPrefixes(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			def := entity.Definition{Kind: entity.DocumentKind, Key: "visit", Name: "Visit", Route: "visits", Table: "doc_visits", Parts: tt.give}
-			store := NewPartStore[*document](def)
-			repo := &BaseDocumentRepo[*document]{tableName: def.Table}
+			repo := &BaseDocumentRepo[*entity.Document]{tableName: def.Table}
+			register := func() {
+				for _, part := range def.Parts {
+					repo.RegisterTablePart(part.Field, def.MustPartTable(part.Key), "document_id", nil)
+				}
+			}
 			if tt.want == "" {
 				require.NoError(t, def.Validate())
-				require.NotPanics(t, func() { store.RegisterFilters(repo) })
+				require.NotPanics(t, register)
 				return
 			}
-			require.PanicsWithValue(t, `document "doc_visits": `+tt.want, func() { store.RegisterFilters(repo) })
+			require.PanicsWithValue(t, `document "doc_visits": `+tt.want, register)
 			require.ErrorContains(t, def.Validate(), tt.want)
 		})
 	}
+}
+
+// A repository filters by the lines of every part its Definition declares,
+// whoever builds it.
+func TestDocumentRepoFiltersByDeclaredParts(t *testing.T) {
+	type line struct {
+		LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
+		LineNo int    `db:"line_no" json:"lineNo"`
+		Reason string `db:"reason" json:"reason"`
+	}
+	type document struct {
+		entity.Document
+		Reasons []line `db:"-" json:"visitReasons"`
+	}
+	def := entity.Definition{Kind: entity.DocumentKind, Key: "visit", Name: "Visit", Route: "visits", Table: "doc_visits",
+		Parts: []entity.Part{{Key: "reasons", Field: "visitReasons"}}}
+	repo := NewDocumentRepoForDefinition(def, []string{"id"}, func() *document { return new(document) })
+	require.Equal(t, "doc_visits__reasons", repo.tableParts["visitReasons"].TableName)
+	require.Contains(t, repo.tableParts["visitReasons"].Fields, "reason")
+
+	def.Parts[0].Field = "missing"
+	require.PanicsWithValue(t, `document "Visit": the model has no lines with json name "missing"`, func() {
+		NewDocumentRepoForDefinition(def, []string{"id"}, func() *document { return new(document) })
+	})
 }
 
 func TestStoredPartWriteErrorConfirmsForeignKeyColumn(t *testing.T) {

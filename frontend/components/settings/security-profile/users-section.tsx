@@ -1,5 +1,6 @@
 "use client"
 
+import { LoadError } from "@/components/shared/load-error"
 import { api } from "@/lib/api"
 import {
   Loader2
@@ -9,6 +10,8 @@ import { useEffect, useState } from "react"
 export function UsersSection({ profileId }: { profileId: string }) {
   const [users, setUsers] = useState<{ id: string; email: string; fullName: string }[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -18,10 +21,19 @@ export function UsersSection({ profileId }: { profileId: string }) {
         setLoading(false)
       }
     }).catch(() => {
-      if (!cancelled) setLoading(false)
+      if (!cancelled) {
+        setFailed(true)
+        setLoading(false)
+      }
     })
     return () => { cancelled = true }
-  }, [profileId])
+  }, [profileId, attempt])
+
+  const reload = async () => {
+    setFailed(false)
+    setLoading(true)
+    setAttempt((n) => n + 1)
+  }
 
   if (loading) {
     return (
@@ -29,6 +41,10 @@ export function UsersSection({ profileId }: { profileId: string }) {
         <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
       </div>
     )
+  }
+
+  if (failed) {
+    return <LoadError message="Не удалось загрузить пользователей профиля." retry={reload} />
   }
 
   if (users.length === 0) {

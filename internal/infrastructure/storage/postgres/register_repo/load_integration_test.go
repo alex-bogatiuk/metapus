@@ -25,12 +25,12 @@ import (
 
 type priceOffer struct {
 	information.RecordBase
-	SupplierID id.ID            `db:"supplier_id" meta:"label:Поставщик,ref:counterparty" register:"dimension"`
-	Article    string           `db:"article" meta:"label:Артикул" register:"dimension"`
-	Price      types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
-	CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"resource"`
-	Stock      types.Quantity   `db:"stock" meta:"label:Остаток" register:"resource"`
-	ActualOn   types.Date       `db:"actual_on" meta:"label:Дата" register:"resource"`
+	SupplierID id.ID            `db:"supplier_id" json:"supplierId" meta:"label:Поставщик,ref:counterparty" register:"dimension"`
+	Article    string           `db:"article" json:"article" meta:"label:Артикул" register:"dimension"`
+	Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"resource"`
+	Stock      types.Quantity   `db:"stock" json:"stock" meta:"label:Остаток" register:"resource"`
+	ActualOn   types.Date       `db:"actual_on" json:"actualOn" meta:"label:Дата" register:"resource"`
 }
 
 func offers(records ...priceOffer) iter.Seq2[priceOffer, error] {

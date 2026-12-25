@@ -1,41 +1,40 @@
 /**
  * Entities a security profile restricts, grouped as the profile editor
  * shows them. Registers are read-only: their field policies, RLS overrides
- * and rules apply to reading their movements and reports.
+ * and rules apply to reading their movements, records and reports.
  */
+
+import { entityGroupId, groupEntities, type EntityGroup, type EntityGroupId } from "@/lib/entity-groups"
+import type { EntityMeta } from "@/types/metadata"
 
 export interface SecurityEntityOption {
   value: string
   label: string
+  group: EntityGroupId
 }
 
-export interface SecurityEntityGroups {
-  catalogs: SecurityEntityOption[]
-  documents: SecurityEntityOption[]
-  registers: SecurityEntityOption[]
+export type SecurityEntityGroup = EntityGroup<SecurityEntityOption>
+
+export interface SecurityEntities {
+  groups: SecurityEntityGroup[]
+  registerKeys: Set<string>
   labels: Record<string, string>
 }
 
-interface EntityLike {
-  key: string
-  name: string
-  type: string
-  presentation: { singular?: string }
+type EntityLike = Pick<EntityMeta, "key" | "name" | "type" | "registerKind"> & { presentation: { singular?: string } }
+
+export function securityEntities(entities: readonly EntityLike[]): SecurityEntities {
+  const options = entities.map((e) => ({ value: e.key, label: e.presentation.singular || e.name, group: entityGroupId(e) }))
+  return {
+    groups: groupEntities(options),
+    registerKeys: new Set(entities.filter((e) => e.type === "register").map((e) => e.key)),
+    labels: Object.fromEntries(options.map((e) => [e.value, e.label])),
+  }
 }
 
-export function groupSecurityEntities(entities: readonly EntityLike[]): SecurityEntityGroups {
-  const groups: SecurityEntityGroups = { catalogs: [], documents: [], registers: [], labels: {} }
-  for (const e of entities) {
-    const label = e.presentation.singular || e.name
-    const item = { value: e.key, label }
-    groups.labels[e.key] = label
-    if (e.type === "catalog") groups.catalogs.push(item)
-    else if (e.type === "register") groups.registers.push(item)
-    else groups.documents.push(item)
-  }
-  const byLabel = (a: SecurityEntityOption, b: SecurityEntityOption) => a.label.localeCompare(b.label, "ru")
-  groups.catalogs.sort(byLabel)
-  groups.documents.sort(byLabel)
-  groups.registers.sort(byLabel)
+/** The groups without the entities that are already chosen. */
+export function withoutEntities(groups: SecurityEntityGroup[], chosen: readonly string[]): SecurityEntityGroup[] {
   return groups
+    .map((group) => ({ ...group, items: group.items.filter((e) => !chosen.includes(e.value)) }))
+    .filter((group) => group.items.length > 0)
 }

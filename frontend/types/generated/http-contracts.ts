@@ -305,6 +305,11 @@ export type CancelQueryResponse = {
   "cancelled": boolean
 }
 
+export type ChangeRegisterRecordRequest = {
+  "original"?: JsonValue
+  "record"?: JsonValue
+}
+
 export type ContractCursorResponse = {
   "items": Array<ContractListRow>
   "nextCursor"?: string
@@ -329,6 +334,7 @@ export type ContractFieldTreeNode = {
   "kind": string
   "children"?: Array<ContractFieldTreeNode>
   "sortable"?: boolean
+  "filterOnly"?: boolean
   "refRoute"?: string
   "refCategory"?: string
   "refPresentation"?: string
@@ -424,6 +430,11 @@ export type ContractResponse = {
   "description"?: string
   "counterparty"?: PostgresRefDisplay
   "currency"?: PostgresRefDisplay
+}
+
+export type CopySecurityProfileRequest = {
+  "code": string
+  "name": string
 }
 
 export type CounterpartyCursorResponse = {
@@ -994,6 +1005,7 @@ export type EntityMetadataResponse = {
   "name": string
   "key": string
   "type": string
+  "registerKind"?: string
   "presentation": MetadataPresentation
   "routePrefix"?: string
   "fields": Array<MetadataFieldDef>
@@ -1008,6 +1020,7 @@ export type EntityMetadataResponse = {
   "code"?: MetadataCodeAssignment
   "hierarchy"?: MetadataHierarchyRule
   "previewFields"?: Array<MetadataPreviewFieldDef>
+  "editable"?: boolean
 }
 
 export type EntityMovementColumnDef = {
@@ -1033,6 +1046,7 @@ export type EntitySummaryResponse = {
   "key": string
   "name": string
   "type": string
+  "registerKind"?: string
   "presentation": MetadataPresentation
   "routePrefix"?: string
   "capabilities"?: MetadataDocumentCapabilities
@@ -1124,17 +1138,17 @@ export type ExchangeRateMappingsResponse = {
 
 export type ExchangeRateQuoteResponse = {
   "id": string
-  "currency": ExchangerateCurrencyRef
-  "baseCurrency": ExchangerateCurrencyRef
-  "source": ExchangerateSourceRef
-  "rate": string
-  "multiplier": number
-  "providerUpdatedAt": string
-  "receivedAt": string
-  "recordedAt": string
-  "version": number
-  "mappingVersion": number
-  "feedAttemptId": string
+  "currency"?: ExchangerateCurrencyRef
+  "baseCurrency"?: ExchangerateCurrencyRef
+  "source"?: ExchangerateSourceRef
+  "rate"?: string
+  "multiplier"?: number
+  "providerUpdatedAt"?: string
+  "receivedAt"?: string
+  "recordedAt"?: string
+  "version"?: number
+  "mappingVersion"?: number
+  "feedAttemptId"?: string
 }
 
 export type ExchangerateCurrencyRef = {
@@ -1225,6 +1239,7 @@ export type FilterFieldMetadataResponse = {
   "refEndpoint"?: string
   "refEntityName"?: string
   "refFields"?: Array<FilterFieldMetadataResponse>
+  "hasRefFields"?: boolean
   "valueScale"?: number
   "enumValues"?: Array<MetadataEnumValue>
 }
@@ -1644,6 +1659,7 @@ export type MetadataFieldDef = {
   "scale"?: number
   "allowedRefTypes"?: Array<string>
   "valueScale"?: number
+  "unitField"?: string
   "enumValues"?: Array<MetadataEnumValue>
   "listHidden"?: boolean
   "noTotal"?: boolean
@@ -2061,6 +2077,16 @@ export type RebuildRegisterBalancesResponse = {
 
 export type RegisterIntegrityCheckResponse = {
   "registers": Array<AccumulationIntegrityReport>
+}
+
+export type RegisterRecordsResponse = {
+  "items": Array<Record<string, JsonValue>>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
 }
 
 export type RegisterRequest = {
@@ -2490,6 +2516,7 @@ export type UpdateInterfacePreferencesRequest = {
   "sidebarCollapsed"?: boolean | null
   "sectionPanelPinned"?: boolean | null
   "tablePartCellMode"?: boolean | null
+  "ignoreMouseBounce"?: boolean | null
   "showDeletedEntities"?: Record<string, boolean>
   "expandedSections"?: Record<string, boolean>
 }
@@ -2638,6 +2665,7 @@ export type UserprefInterfacePrefs = {
   "sidebarCollapsed"?: boolean
   "sectionPanelPinned"?: boolean
   "tablePartCellMode"?: boolean
+  "ignoreMouseBounce"?: boolean
   "showDeletedEntities"?: Record<string, boolean>
   "expandedSections"?: Record<string, boolean>
 }

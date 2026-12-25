@@ -113,7 +113,7 @@ const balance = {
   ]
 }
 
-async function ratesRoutes(page: Page, permissions: string[]) {
+async function ratesRoutes(page: Page, permissions: string[], rates: JsonObject = current) {
   await installSession(page)
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url())
@@ -121,7 +121,7 @@ async function ratesRoutes(page: Page, permissions: string[]) {
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: permissions })
     const common = commonAPIResponse(path)
     if (common !== undefined) return json(route, common)
-    if (path.endsWith("/exchange-rates/current")) return json(route, current)
+    if (path.endsWith("/exchange-rates/current")) return json(route, rates)
     if (path.endsWith("/exchange-rates/history"))
       return json(route, {
         items: [quote, { ...quote, id: ids.outflow, version: 2 }],
@@ -155,6 +155,19 @@ test("ERP reader sees rates, URL filters and all history versions by keyboard", 
     .click()
   await expect(page).toHaveURL(new RegExp(`quote=${quote.id}`))
   await expect(page.getByRole("dialog")).toContainText("Версия соответствия: 2")
+})
+test("fields hidden by the security profile show a dash, not a zero rate", async ({ page }) => {
+  const visible = { id: quote.id, currency: usdt, baseCurrency: usd, version: 3 }
+  await ratesRoutes(page, ["register:exchange_rate:read"], {
+    ...current,
+    items: [{ ...current.items[0], selectedQuote: visible, lastKnownQuote: visible, freshUntil: null }]
+  })
+  await page.goto("/finance/exchange-rates")
+  const row = page.getByRole("row", { name: /USDT/ })
+  await expect(row.getByRole("cell")).toHaveText([/USDT/, "—", "—", "—", "—", "—", /Актуален/, /История/])
+  await page.getByRole("button", { name: "USDT", exact: true }).click()
+  await expect(page.getByRole("dialog")).toContainText("— USDT = — USD")
+  await expect(page.getByRole("dialog")).toContainText("Версия соответствия: —")
 })
 test("ERP user without register permission cannot load rates", async ({ page }) => {
   await ratesRoutes(page, [])

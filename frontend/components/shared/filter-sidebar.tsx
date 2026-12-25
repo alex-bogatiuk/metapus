@@ -69,6 +69,8 @@ interface FilterSidebarProps {
   showDetails?: boolean
   /** Full list of document fields available for filtering */
   fieldsMeta?: FilterFieldMeta[]
+  /** Loads the fields behind a nested reference; absent when `fieldsMeta` has them all */
+  onOpenReference?: (path: string) => Promise<void>
   /** Default selected filter keys (used when filters prop is not provided) */
   defaultSelectedKeys?: string[]
   /**
@@ -202,6 +204,7 @@ export function FilterSidebar({
   showGroups = true,
   showDetails = true,
   fieldsMeta = [],
+  onOpenReference,
   defaultSelectedKeys,
   periodField,
   onFilterConfigChange,
@@ -859,6 +862,7 @@ export function FilterSidebar({
                   open={filterDialogOpen}
                   onOpenChange={setFilterDialogOpen}
                   availableFields={fieldsMeta}
+                  onOpenReference={onOpenReference}
                   selectedKeys={selectedFilterKeys}
                   onApply={(keys) => {
                     setSelectedFilterKeys(keys)

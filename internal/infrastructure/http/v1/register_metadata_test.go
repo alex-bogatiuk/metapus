@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -23,14 +24,63 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
-type fixtureRateRoutes struct{}
+type fixtureRate struct {
+	ID       id.ID `db:"id" json:"id" meta:"type:id"`
+	SourceID id.ID `db:"source_id" json:"sourceId" meta:"label:Источник,ref:currency"`
+	Rate     int   `db:"rate" json:"rate" meta:"label:Курс"`
+}
 
-func (fixtureRateRoutes) RoutePrefix() string                           { return "fixture-rates" }
-func (fixtureRateRoutes) RegisterRoutes(*gin.RouterGroup, RouterConfig) {}
+type fixtureRates struct{}
 
-type fixtureKeyedRoutes struct{ fixtureRateRoutes }
+func (fixtureRates) EntityName() string  { return "FixtureRate" }
+func (fixtureRates) Permission() string  { return "register:fixture_rate" }
+func (fixtureRates) RoutePrefix() string { return "fixture-rates" }
+func (fixtureRates) TableName() string   { return "reg_fixture_rates" }
+func (fixtureRates) EntityStruct() any   { return fixtureRate{} }
+func (fixtureRates) RegisterKind() metadata.RegisterKind {
+	return metadata.KindInformation
+}
+func (fixtureRates) EntityPresentation() metadata.Presentation {
+	return metadata.Presentation{Singular: "Пробные курсы", Plural: "Пробные курсы"}
+}
+func (fixtureRates) RegisterRoutes(*gin.RouterGroup, RouterConfig) {}
 
-func (fixtureKeyedRoutes) RegisterKey() string { return "fixture_rate" }
+// A register with routes of its own is described like any other object:
+// metadata and the permission come from its registration.
+func TestRegisterWithOwnRoutesIsDescribed(t *testing.T) {
+	reg := NewFactoryRegistry()
+	reg.RegisterRegister(fixtureRates{})
+	def, ok := BuildReadRegistry(reg).Get("fixture_rate")
+	require.True(t, ok)
+	require.Equal(t, metadata.TypeRegister, def.Type)
+	require.Equal(t, metadata.KindInformation, def.RegisterKind)
+	require.Equal(t, "FixtureRate", def.Name)
+	require.Equal(t, "Пробные курсы", def.Presentation.Singular)
+	require.Equal(t, "register:fixture_rate:read", def.ReadPermission)
+	require.Equal(t, "reg_fixture_rates", def.TableName)
+	require.Nil(t, def.Register, "it has no report views")
+	columns := map[string]string{}
+	for _, field := range def.Fields {
+		columns[field.DBColumn] = field.Label
+	}
+	require.Equal(t, "Источник", columns["source_id"])
+	require.Equal(t, "Курс", columns["rate"])
+	permissions := reg.Permissions()
+	require.Len(t, permissions, 1)
+	require.Equal(t, "register:fixture_rate:read", permissions[0].Code)
+	require.Equal(t, "fixture_rate", permissions[0].Resource)
+	require.Equal(t, "Пробные курсы: чтение", permissions[0].Name)
+}
+
+type kindlessRates struct{ fixtureRates }
+
+func (kindlessRates) RegisterKind() metadata.RegisterKind { return "" }
+
+func TestRegisterWithOwnRoutesNeedsAKind(t *testing.T) {
+	require.PanicsWithValue(t, `register "FixtureRate" has unknown kind ""`, func() {
+		NewFactoryRegistry().RegisterRegister(kindlessRates{})
+	})
+}
 
 func TestPermissionsIncludeRegisterRead(t *testing.T) {
 	reg := NewFactoryRegistry()
@@ -53,18 +103,17 @@ func TestRegisterKeyCollision(t *testing.T) {
 		reg.RegisterAccumulation(newRegistrationAccumulation("auto_probe"))
 		require.PanicsWithValue(t, `accumulation register "auto_probe" conflicts with catalog "AutoProbe"`, func() { BuildReadRegistry(reg) })
 	})
-	t.Run("register route", func(t *testing.T) {
+	t.Run("information register", func(t *testing.T) {
 		reg := NewFactoryRegistry()
-		reg.RegisterRegister(fixtureRateRoutes{})
-		reg.RegisterAccumulation(newRegistrationAccumulation("fixture_rates"))
-		require.Panics(t, func() { BuildReadRegistry(reg) })
+		reg.RegisterCatalog(Catalog[autoProbe](metadata.Presentation{}))
+		reg.RegisterInformation(newRegistrationInformation("auto_probe"))
+		require.PanicsWithValue(t, `information register "auto_probe" conflicts with catalog "AutoProbe"`, func() { BuildReadRegistry(reg) })
 	})
-	t.Run("register route key", func(t *testing.T) {
-		// exchange-rates checks register:exchange_rate:read.
+	t.Run("register with routes of its own", func(t *testing.T) {
 		reg := NewFactoryRegistry()
-		reg.RegisterRegister(fixtureKeyedRoutes{})
+		reg.RegisterRegister(fixtureRates{})
 		reg.RegisterAccumulation(newRegistrationAccumulation("fixture_rate"))
-		require.PanicsWithValue(t, `accumulation register "fixture_rate" conflicts with register route "fixture-rates"`, func() { BuildReadRegistry(reg) })
+		require.PanicsWithValue(t, `accumulation register "fixture_rate" conflicts with register "FixtureRate"`, func() { BuildReadRegistry(reg) })
 	})
 }
 
@@ -75,6 +124,7 @@ func TestServerRegistryHasAccumulationRegisters(t *testing.T) {
 		def, ok := registry.Get("fixture_stock")
 		require.True(t, ok)
 		require.Equal(t, metadata.TypeRegister, def.Type)
+		require.Equal(t, metadata.KindAccumulation, def.RegisterKind)
 		require.Equal(t, "register:fixture_stock:read", def.ReadPermission)
 		require.Equal(t, "reg_fixture_stock_movements", def.TableName)
 		require.NotNil(t, def.Register)
@@ -82,6 +132,56 @@ func TestServerRegistryHasAccumulationRegisters(t *testing.T) {
 		require.Empty(t, def.RoutePrefix, "a register has no list of its own")
 	}
 	check(BuildReadRegistry(reg))
+}
+
+// ownedRegistrationRecord is a record about an item of autoProbe.
+type ownedRegistrationRecord struct {
+	information.RecordBase
+	ProbeID id.ID  `db:"probe_id" json:"probeId" meta:"label:Объект,ref:auto_probe" register:"dimension"`
+	Note    string `db:"note" json:"note" meta:"label:Заметка" register:"resource"`
+}
+
+// An information register is described like any other object. One that is
+// read with another object takes the permission of that object.
+func TestInformationRegistersAreDescribed(t *testing.T) {
+	build := func(readWith string, owned bool) *metadata.Registry {
+		reg := NewFactoryRegistry()
+		reg.RegisterCatalog(Catalog[autoProbe](metadata.Presentation{}))
+		info := information.Definition{
+			Key: "fixture_info", Table: "reg_fixture_info", Label: "Сведения", ReadWith: readWith,
+			Mode: information.Recorder, Periodicity: information.Day,
+		}
+		if owned {
+			reg.RegisterInformation(information.New[ownedRegistrationRecord](info))
+		} else {
+			reg.RegisterInformation(information.New[movementRegistrationRecord](info))
+		}
+		return BuildReadRegistry(reg)
+	}
+	def, ok := build("", false).Get("fixture_info")
+	require.True(t, ok)
+	require.Equal(t, metadata.TypeRegister, def.Type)
+	require.Equal(t, metadata.KindInformation, def.RegisterKind)
+	require.Equal(t, "Сведения", def.Presentation.Singular)
+	require.Equal(t, "register:fixture_info:read", def.ReadPermission)
+	require.Equal(t, "reg_fixture_info", def.TableName)
+	require.True(t, def.Keyless)
+	require.Nil(t, def.Register, "it has no report views")
+	columns := make([]string, 0, len(def.Fields))
+	for _, field := range def.Fields {
+		columns = append(columns, field.DBColumn)
+	}
+	require.Equal(t, []string{"period", "recorder", "code", "note"}, columns)
+
+	registry := build("auto_probe", true)
+	def, _ = registry.Get("fixture_info")
+	owner, _ := registry.ByKey("auto_probe")
+	require.NotEmpty(t, owner.ReadPermission)
+	require.Equal(t, owner.ReadPermission, def.ReadPermission)
+	require.Equal(t, "probe_id", def.ReadWithColumn)
+
+	require.PanicsWithValue(t, `information register "fixture_info" is read with "nobody", which is no catalog or document`, func() { build("nobody", false) })
+	require.PanicsWithValue(t, `information register "fixture_info" is read with "auto_probe", but neither a dimension nor the recorder of a record is one`, func() { build("auto_probe", false) })
 }
 
 type registerProfiles struct {

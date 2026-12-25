@@ -207,12 +207,9 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		})
 		protected := v1.Group("", protectedChain...)
 
-		registerCatalogRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
-		prints := registerDocumentRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
-		registerRegisterRoutes(protected, cfg, factoryReg)
+		prints := registerEntityRoutes(protected, cfg, factoryReg, reg, eventLogRepo)
 		RegisterProcessingRoutes(protected, factoryReg, cfg.MFARepo, eventLogRepo)
 		reportCompiler := registerReportRoutes(protected, cfg, factoryReg, reg)
-		registerMetaRoutes(protected, reg)
 		registerRefResolverRoutes(protected, reg)
 		registerUserPrefsRoutes(protected)
 		registerListViewRoutes(protected, reg)

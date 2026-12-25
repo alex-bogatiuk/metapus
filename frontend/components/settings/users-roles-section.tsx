@@ -303,8 +303,9 @@ function RolesGrid({ search, createRole, onCreateConsumed }: { search: string; c
       setSelectedRolePerms(new Set((res.items ?? []).map((p) => p.code)))
       setSelectedRole(detailed)
     } catch {
-      setSelectedRolePerms(new Set())
-      setSelectedRole(role)
+      // The editor saves the whole set: opened without the role's permissions,
+      // it would take them away.
+      toast.error(`Не удалось загрузить права роли «${role.name}»`)
     }
   }, [])
 

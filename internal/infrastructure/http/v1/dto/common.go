@@ -6,6 +6,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/json"
 )
 
 // StatusResponse acknowledges a command whose only result is its status.
@@ -24,6 +25,18 @@ type CursorListResponse struct {
 	HasPrev     bool   `json:"hasPrev"`
 	TargetIndex *int   `json:"targetIndex,omitempty"`
 	TotalCount  *int64 `json:"totalCount"`
+}
+
+// RegisterRecordsResponse is a page of the stored records of a register by the
+// names of its metadata fields; references come with their displays.
+type RegisterRecordsResponse = TypedCursorListResponse[map[string]any]
+
+// ChangeRegisterRecordRequest changes one record of an information register
+// open to editing by hand. Original is the record as the person saw it; without
+// it Record is new. Without Record the original is deleted.
+type ChangeRegisterRecordRequest struct {
+	Original json.RawMessage `json:"original,omitempty"`
+	Record   json.RawMessage `json:"record,omitempty"`
 }
 
 // --- Base DTOs ---

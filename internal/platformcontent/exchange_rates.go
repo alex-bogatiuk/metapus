@@ -6,6 +6,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/exchangerateapp"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/rate_source"
+	"github.com/alex-bogatiuk/metapus/internal/domain/registers/exchange_rate"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
@@ -49,16 +50,43 @@ func exchangeRatesHandler() *handlers.ExchangeRatesHandler {
 	return handlers.NewExchangeRatesHandler(exchangerateapp.NewRegisterService(register_repo.NewExchangeRateRepo(), register_repo.RateSnapshot))
 }
 
+// ExchangeRateRegisterRegistration is the register of exchange rates. It is
+// not a declarative information register: its records are never replaced, each
+// observation of a provider adds a version.
 type ExchangeRateRegisterRegistration struct{}
 
-// exchangeRateRead is the permission to read the exchange rate register.
-const exchangeRateRead = "register:exchange_rate:read"
+// exchangeRatePermission is the permission base of the register.
+const exchangeRatePermission = "register:" + exchange_rate.RegisterKey
 
+// exchangeRateRead is the permission to read the exchange rate register.
+const exchangeRateRead = exchangeRatePermission + ":read"
+
+// EntityName is the metadata name of the register.
+func (*ExchangeRateRegisterRegistration) EntityName() string { return "ExchangeRate" }
+
+// Permission is the permission base of the register.
+func (*ExchangeRateRegisterRegistration) Permission() string { return exchangeRatePermission }
+
+// RegisterKind is the kind of the register: rates are looked up, not summed.
+func (*ExchangeRateRegisterRegistration) RegisterKind() metadata.RegisterKind {
+	return metadata.KindInformation
+}
+
+// RoutePrefix is the URL path segment of the register.
 func (*ExchangeRateRegisterRegistration) RoutePrefix() string { return "exchange-rates" }
 
-// RegisterKey is the key of the register's permissions: no accumulation
-// register may take it.
-func (*ExchangeRateRegisterRegistration) RegisterKey() string { return "exchange_rate" }
+// TableName is the table of the register.
+func (*ExchangeRateRegisterRegistration) TableName() string { return exchange_rate.Table }
+
+// EntityStruct is the record whose fields the metadata describes.
+func (*ExchangeRateRegisterRegistration) EntityStruct() any { return exchange_rate.Record{} }
+
+// EntityPresentation names the register.
+func (*ExchangeRateRegisterRegistration) EntityPresentation() metadata.Presentation {
+	return metadata.Presentation{Singular: "Курсы валют", Plural: "Курсы валют"}
+}
+
+// RegisterRoutes mounts the pages of the register.
 func (*ExchangeRateRegisterRegistration) RegisterRoutes(group *gin.RouterGroup, _ v1.RouterConfig) {
 	h := exchangeRatesHandler()
 	group.GET("/current", middleware.RequirePermission(exchangeRateRead), h.Current)

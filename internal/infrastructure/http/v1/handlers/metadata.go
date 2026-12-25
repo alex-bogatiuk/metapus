@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -23,24 +24,6 @@ func NewMetadataHandler(registry *metadata.Registry) *MetadataHandler {
 
 func (h *MetadataHandler) visible(c *gin.Context) *metadata.Registry {
 	return h.registry.VisibleFields(options.HiddenFields(c.Request.Context()))
-}
-
-// readableFields is the registry without the header fields of the entity name
-// that an option or the reader's profile hides.
-func readableFields(ctx context.Context, registry *metadata.Registry, name string) *metadata.Registry {
-	disabled := options.HiddenFields(ctx)
-	listed, _ := registry.Get(name)
-	policy := security.GetFieldPolicy(ctx, listed.Key, "read")
-	return registry.VisibleFields(func(key, part, name string) bool {
-		if disabled != nil && disabled(key, part, name) {
-			return true
-		}
-		if policy == nil || key != listed.Key || part != "" {
-			return false
-		}
-		i := slices.IndexFunc(listed.Fields, func(f metadata.FieldDef) bool { return f.Name == name })
-		return i >= 0 && !policy.IsFieldAllowed(listed.Fields[i].PolicyKey)
-	})
 }
 
 // ListEntities returns a list of all registered entities (summarized).
@@ -63,6 +46,7 @@ func (h *MetadataHandler) ListEntitiesSummary(c *gin.Context) {
 			Key:            e.Key,
 			Name:           e.Name,
 			Type:           e.Type,
+			RegisterKind:   e.RegisterKind,
 			Presentation:   e.Presentation,
 			RoutePrefix:    e.RoutePrefix,
 			Capabilities:   e.Capabilities,
@@ -91,21 +75,60 @@ func (h *MetadataHandler) GetEntity(c *gin.Context) {
 
 // GetEntityFilters returns a flat list of FilterFieldMeta for a specific entity.
 // This is the contract between backend and frontend for the filter configuration dialog.
-// GET /api/v1/meta/:name/filters
+// GET /api/v1/meta/:name/filters, the fields behind a nested reference:
+// GET /api/v1/meta/:name/filters?path=contractId.counterpartyId
 func (h *MetadataHandler) GetEntityFilters(c *gin.Context) {
-	name := c.Param("name")
-	visible := h.visible(c)
-	def, ok := visible.Get(name)
+	readable := h.readable(c)
+	def, ok := readable.Get(c.Param("name"))
 	if !ok {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	fields := def.ToFilterMeta(visible)
-	if def.Owner != "" {
-		policy := security.GetFieldPolicy(c.Request.Context(), def.Key, "read")
-		if policy != nil && !policy.IsFieldAllowed("owner_id") {
-			fields = slices.DeleteFunc(fields, func(field metadata.FilterFieldMeta) bool { return field.Key == "ownerId" })
+	if path := c.Query("path"); path != "" {
+		c.JSON(http.StatusOK, def.ReferenceFilterMeta(readable, path))
+		return
+	}
+	c.JSON(http.StatusOK, def.ToFilterMeta(readable))
+}
+
+// readable is the registry without the fields a list refuses to filter by:
+// those the reader's profile hides and, behind a reference, those of an object
+// the reader has no right to read.
+func (h *MetadataHandler) readable(c *gin.Context) *metadata.Registry {
+	return readableFields(c.Request.Context(), h.registry, c.Param("name"))
+}
+
+func readableFields(ctx context.Context, registry *metadata.Registry, name string) *metadata.Registry {
+	disabled := options.HiddenFields(ctx)
+	listed, _ := registry.Get(name)
+	user := appctx.GetUser(ctx)
+	return registry.VisibleFields(func(key, part, name string) bool {
+		if disabled != nil && disabled(key, part, name) {
+			return true
+		}
+		def, ok := registry.ByKey(key)
+		if !ok {
+			return false
+		}
+		if key != listed.Key && def.ReadPermission != "" && (user == nil || !user.IsAdmin && !slices.Contains(user.Permissions, def.ReadPermission)) {
+			return true
+		}
+		policy := security.GetFieldPolicy(ctx, key, "read")
+		return policy != nil && !fieldAllowed(policy, def, part, name)
+	})
+}
+
+func fieldAllowed(policy *security.FieldPolicy, def metadata.EntityDef, part, name string) bool {
+	named := func(f metadata.FieldDef) bool { return f.Name == name }
+	if part == "" {
+		i := slices.IndexFunc(def.Fields, named)
+		return i < 0 || policy.IsFieldAllowed(def.Fields[i].PolicyKey)
+	}
+	for _, tp := range def.TableParts {
+		if tp.Name == part {
+			i := slices.IndexFunc(tp.Columns, named)
+			return i < 0 || policy.IsTablePartFieldAllowed(part, tp.Columns[i].PolicyKey)
 		}
 	}
-	c.JSON(http.StatusOK, fields)
+	return true
 }

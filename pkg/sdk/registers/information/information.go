@@ -4,9 +4,9 @@
 //
 //	type Price struct {
 //		information.RecordBase
-//		ItemID     id.ID            `db:"item_id" meta:"label:Номенклатура,ref:item" register:"dimension"`
-//		Price      types.MinorUnits `db:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
-//		CurrencyID id.ID            `db:"currency_id" meta:"label:Валюта,ref:currency" register:"resource"`
+//		ItemID     id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+//		Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена" register:"resource,currency=currency_id"`
+//		CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"resource"`
 //	}
 //
 //	var Prices = information.New[Price](information.Definition{
@@ -29,7 +29,8 @@ import (
 type (
 	// Register is an information register whose records have type R.
 	Register[R any] = core.Register[R]
-	// Definition names a register: key, label, table, periodicity, mode.
+	// Definition names a register: key, label, table, periodicity, mode and
+	// whose permission reads it.
 	Definition = core.Definition
 	// Periodicity is NonPeriodic, Second or Day.
 	Periodicity = core.Periodicity

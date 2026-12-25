@@ -1,7 +1,26 @@
 import { useFieldMetadataRevision } from "@/stores/useOptionsStore"
-import { useState, useEffect } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { api, readCachedMetaFilters } from "@/lib/api"
-import type { FilterFieldMeta } from "@/components/shared/filter-config-dialog"
+import { closedReferences, openReference as withReferenceFields } from "@/lib/filter-utils"
+import type { FilterFieldMeta } from "@/types/filter"
+
+type ReferenceFields = Record<string, FilterFieldMeta[]>
+
+const NO_KEYS: readonly string[] = []
+
+/** The nested references on the way to `keys` whose fields are already cached. */
+function cachedReferences(entityName: string, keys: readonly string[]): ReferenceFields {
+    const cached: ReferenceFields = {}
+    for (const key of keys) {
+        const names = key.split(".")
+        for (let i = 2; i < names.length; i++) {
+            const path = names.slice(0, i).join(".")
+            const fields = readCachedMetaFilters(entityName, path)
+            if (fields) cached[path] = fields
+        }
+    }
+    return cached
+}
 
 /**
  * Fetches filter field metadata for a given entity from the backend.
@@ -9,9 +28,13 @@ import type { FilterFieldMeta } from "@/components/shared/filter-config-dialog"
  * the backend drives the structure, so adding a new field to the Go struct
  * + label map is enough; the frontend adapts automatically.
  *
+ * The fields behind a nested reference ("Договор → Контрагент → …") come when
+ * the user opens it (`openReference`) or a saved filter needs them.
+ *
  * @param entityName - metadata registry name, e.g. "GoodsReceipt"
+ * @param keys - the filters in use; the metadata loads until all are known
  */
-export function useEntityFiltersMeta(entityName: string, retry = 0) {
+export function useEntityFiltersMeta(entityName: string, retry = 0, keys: readonly string[] = NO_KEYS) {
     const metadataRevision = useFieldMetadataRevision()
     const initialEntityName = entityName.trim()
     const initialFieldsMeta = initialEntityName
@@ -20,9 +43,13 @@ export function useEntityFiltersMeta(entityName: string, retry = 0) {
 
     const token = JSON.stringify([entityName, metadataRevision, retry])
     const [loadedToken, setLoadedToken] = useState(token)
-    const [fieldsMeta, setFieldsMeta] = useState<FilterFieldMeta[]>(() => initialFieldsMeta ?? [])
+    const [ownFields, setFieldsMeta] = useState<FilterFieldMeta[]>(() => initialFieldsMeta ?? [])
     const [loading, setLoading] = useState(() => Boolean(initialEntityName) && initialFieldsMeta === undefined)
     const [error, setError] = useState<string | null>(null)
+    const [opened, setOpened] = useState<Record<string, ReferenceFields>>(() => ({
+        [token]: initialEntityName ? cachedReferences(initialEntityName, keys) : {},
+    }))
+    const [openError, setOpenError] = useState<{ token: string; message: string } | null>(null)
 
     useEffect(() => {
         let cancelled = false
@@ -68,7 +95,36 @@ export function useEntityFiltersMeta(entityName: string, retry = 0) {
         return () => { cancelled = true }
     }, [entityName, metadataRevision, token])
 
-    return loadedToken === token ? { fieldsMeta, loading, error } : { fieldsMeta: [], loading: true, error: null }
+    const current = loadedToken === token
+    // A parent has a shorter path than the references behind it.
+    const fieldsMeta = useMemo(() => Object.entries(opened[token] ?? {})
+        .sort(([a], [b]) => a.length - b.length)
+        .reduce((tree, [path, fields]) => withReferenceFields(tree, path, fields), current ? ownFields : []),
+    [current, opened, ownFields, token])
+
+    const openReference = useCallback(async (path: string) => {
+        const fields = await api.meta.getFilters(entityName, path)
+        setOpened((all) => ({ ...all, [token]: { ...all[token], [path]: fields } }))
+    }, [entityName, token])
+
+    const wanted = keys.join("\n")
+    const missing = useMemo(() => closedReferences(fieldsMeta, wanted.split("\n")).join("\n"), [fieldsMeta, wanted])
+    useEffect(() => {
+        if (!missing) return
+        let cancelled = false
+        Promise.all(missing.split("\n").map(openReference)).catch((err) => {
+            if (!cancelled) setOpenError({ token, message: err instanceof Error ? err.message : "Failed to load filter metadata" })
+        })
+        return () => { cancelled = true }
+    }, [missing, openReference, token])
+
+    const failure = openError?.token === token ? openError.message : null
+    return {
+        fieldsMeta,
+        loading: !current || loading || (missing !== "" && !failure),
+        error: current ? error ?? (missing ? failure : null) : null,
+        openReference,
+    }
 }
 
 /**

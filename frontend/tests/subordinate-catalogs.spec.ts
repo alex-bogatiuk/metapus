@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import type { EntityMetadataResponse, EntitySummaryResponse, OptionResponse } from "@/types/generated/http-contracts"
 import type { AdvancedFilterItem } from "@/types/common"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, erpUser, ids, installSession, json, press } from "./helpers"
 import { makeRoute, modelRoute } from "./fixtures/subordinate-contracts"
 import ownerFilter from "./fixtures/subordinate-owner-filter.json"
 
@@ -31,11 +31,23 @@ const modelMeta: CatalogMeta = {
     fields: [...makeMeta.fields, { name: "ownerId", label: "Марка", type: "reference", referenceType: makeKey, required: true }],
 }
 
+// «Марка → Завод → Страна → Наименование»: the references behind the first one load by path.
+const plantField = { key: "plantId", label: "Завод", fieldType: "reference", refEndpoint: makeAPI, refEntityName: "Plant", hasRefFields: true }
+const nestedFields: Record<string, object[]> = {
+    "ownerId.plantId": [
+        { key: "city", label: "Город", fieldType: "string" },
+        { key: "countryId", label: "Страна", fieldType: "reference", refEndpoint: makeAPI, refEntityName: "Country", hasRefFields: true },
+    ],
+    "ownerId.plantId.countryId": [{ key: "title", label: "Название страны", fieldType: "string" }],
+}
+
 type Setup = {
     option?: "free" | "enabled" | "disabled" | "pending" | "error"
     read?: boolean
     create?: boolean
     filter?: boolean
+    saved?: Record<string, object>
+    nested?: { fail: boolean }
 }
 
 async function setup(page: Page, flags: Setup = {}) {
@@ -43,6 +55,7 @@ async function setup(page: Page, flags: Setup = {}) {
     await page.addInitScript(() => localStorage.setItem("metapus-filter-sidebar-collapsed", "false"))
     const releaseOption = Promise.withResolvers<void>()
     const queries: AdvancedFilterItem[][] = []
+    const opened: string[] = []
     const writes: { name: string; ownerId: string; code?: string }[] = []
     const entities = [makeMeta, { ...modelMeta, option: flags.option && flags.option !== "free" ? option.key : undefined }]
     const models = [modelA, modelB]
@@ -64,8 +77,14 @@ async function setup(page: Page, flags: Setup = {}) {
         if (path.startsWith("/meta/")) {
             const name = decodeURIComponent(path.split("/")[2])
             const entity = entities.find((entry) => entry.key === name || entry.name === name)
+            const behind = searchParams.get("path")
+            if (behind) {
+                opened.push(behind)
+                if (flags.nested?.fail) return json(route, { code: "INTERNAL_ERROR", message: "Недоступно" }, 500)
+                return json(route, nestedFields[behind] ?? [])
+            }
             if (entity && path.endsWith("/filters")) return json(route, entity.owner && flags.filter !== false
-                ? [{ ...ownerFilter, refEndpoint: makeAPI }] : [])
+                ? [{ ...ownerFilter, refEndpoint: makeAPI, refFields: [...ownerFilter.refFields, ...(flags.nested ? [plantField] : [])] }] : [])
             if (entity) {
                 const { readPermission: _readPermission, ...body } = entity
                 return json(route, body)
@@ -92,9 +111,12 @@ async function setup(page: Page, flags: Setup = {}) {
             if (item) return json(route, item)
         }
         if (path.startsWith("/me/list-views/")) return json(route, [])
+        if (path === "/me/preferences" && flags.saved) return json(route, {
+            ...commonAPIResponse(pathname, erpUser) as object, listFilters: { [modelKey]: flags.saved },
+        })
         return json(route, commonAPIResponse(pathname, erpUser) ?? list([]))
     })
-    return { queries, writes, releaseOption: releaseOption.resolve }
+    return { queries, opened, writes, releaseOption: releaseOption.resolve }
 }
 
 const section = (page: Page) => page.getByRole("region", { name: groupTitle, exact: true })
@@ -149,7 +171,7 @@ test("creating from two owner cards keeps separate drafts and submits the select
     const fixture = await setup(page, { option: "enabled" })
     await page.goto(makePath)
     const open = async (item: typeof a) => {
-        await page.getByRole("cell", { name: item.name, exact: true }).dblclick()
+        await page.getByRole("cell", { name: item.name, exact: true }).dblclick({ delay: 50 })
         await expect(nameField(page)).toHaveValue(item.name)
         await section(page).getByRole("link", { name: "Создать" }).click()
         await expect(page).toHaveURL(new RegExp(`/new\\?ownerId=${item.id}$`))
@@ -171,6 +193,127 @@ test("creating from two owner cards keeps separate drafts and submits the select
     await expect(ownerField(page)).toContainText(a.name)
 })
 
+test("the picker takes a record only when both clicks land on it", async ({ page }) => {
+    await setup(page)
+    await page.goto(`${modelPath}/new`)
+    await ownerField(page).click()
+    await page.getByText("Показать все…").click()
+    const dialog = page.getByRole("dialog")
+    const record = (item: typeof a) => dialog.locator(`tr[data-row-id="${item.id}"]`)
+    const current = /(^| )ring-1( |$)/
+
+    await press(page, record(a), 1)
+    await expect(record(a)).toHaveClass(current)
+    await press(page, record(b), 2)
+    await expect(record(b)).toHaveClass(current)
+    await expect(page.locator('[data-field="ownerId"]')).not.toContainText(b.name)
+
+    // The first click only activated the window, so the page has the second one alone.
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")))
+    await press(page, record(b), 2)
+    await expect(dialog).toHaveAttribute("data-state", "open")
+
+    await record(b).dblclick({ delay: 50 })
+    await expect(dialog).toBeHidden()
+    await expect(ownerField(page)).toContainText(b.name)
+})
+
+test("the filter settings move a field only when both clicks land on it", async ({ page }) => {
+    await setup(page)
+    await page.goto(modelPath)
+    await page.getByRole("button", { name: "Добавить фильтр", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Настройка фильтров" })
+    const elsewhere = dialog.getByRole("heading", { name: "Настройка фильтров" })
+    const none = dialog.getByText("Нет выбранных фильтров")
+    const field = dialog.getByRole("button").filter({ hasText: /Марка$/ })
+    await press(page, elsewhere, 1)
+    await press(page, field, 2)
+    await expect(none).toBeVisible()
+    await field.dblclick({ delay: 50 })
+    await expect(none).toHaveCount(0)
+    await press(page, elsewhere, 1)
+    await press(page, field.last(), 2)
+    await expect(none).toHaveCount(0)
+    await field.last().dblclick({ delay: 50 })
+    await expect(none).toBeVisible()
+})
+
+test("the list is filtered by a field of the referenced object", async ({ page }) => {
+    const fixture = await setup(page)
+    await page.goto(modelPath)
+    await page.getByRole("button", { name: "Добавить фильтр", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Настройка фильтров" })
+    const field = dialog.getByText("Марка", { exact: true })
+    const plate = dialog.getByText("Госномер", { exact: true })
+    const search = dialog.getByRole("textbox")
+    await search.fill("марка")
+    await expect(field).toBeVisible()
+    await expect(plate).toHaveCount(0)
+    await search.fill("госномер")
+    await expect(field).toBeVisible()
+    await expect(plate).toBeVisible()
+    await search.fill("")
+    await expect(plate).toHaveCount(0)
+
+    await dialog.getByTitle("Добавить все", { exact: true }).click()
+    await expect(dialog.getByText("Марка → Госномер")).toHaveCount(0)
+    await dialog.getByTitle("Убрать все", { exact: true }).click()
+
+    await search.fill("госномер")
+    await plate.dblclick({ delay: 50 })
+    await expect(dialog.getByText("Марка → Госномер", { exact: true })).toBeVisible()
+    await dialog.getByRole("button", { name: "Завершить редактирование" }).click()
+    const panel = page.getByRole("tabpanel", { name: "Фильтры" })
+    await expect(panel.getByText("Марка → Госномер", { exact: true })).toBeVisible()
+    await panel.getByRole("textbox").fill("А001")
+    await page.getByRole("button", { name: "Применить фильтры", exact: true }).click()
+    await expect.poll(() => fixture.queries.at(-1)).toMatchObject([{ fieldType: "string", value: "А001" }])
+    expect(String(fixture.queries.at(-1)?.[0]?.field)).toMatch(/^owner_?id\.plate$/i)
+})
+
+test("the list is filtered through three references, each opened on demand", async ({ page }) => {
+    const nested = { fail: true }
+    const fixture = await setup(page, { nested })
+    await page.goto(modelPath)
+    await page.getByRole("button", { name: "Добавить фильтр", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Настройка фильтров" })
+    const expand = (label: string) => dialog.getByText(label, { exact: true }).locator("xpath=../..").getByTitle("Развернуть", { exact: true }).click()
+    await expand("Марка")
+    expect(fixture.opened).toEqual([])
+    await expand("Завод")
+    await expect(page.getByText("Не удалось загрузить реквизиты поля «Завод». Раскройте его ещё раз.")).toBeVisible()
+    nested.fail = false
+    await expand("Завод")
+    await expect(dialog.getByText("Город", { exact: true })).toBeVisible()
+
+    // What the search finds can be expanded further; what is not loaded is not searched.
+    const search = dialog.getByRole("textbox")
+    await search.fill("название страны")
+    await expect(dialog.getByText("Реквизиты нераскрытых ссылок в поиске не участвуют")).toBeVisible()
+    await search.fill("страна")
+    await expand("Страна")
+    await dialog.getByText("Название страны", { exact: true }).dblclick({ delay: 50 })
+    const label = "Марка → Завод → Страна → Название страны"
+    await expect(dialog.getByText(label, { exact: true })).toBeVisible()
+    expect(fixture.opened).toEqual(["ownerId.plantId", "ownerId.plantId", "ownerId.plantId.countryId"])
+
+    await dialog.getByRole("button", { name: "Завершить редактирование" }).click()
+    const panel = page.getByRole("tabpanel", { name: "Фильтры" })
+    await expect(panel.getByText(label, { exact: true })).toBeVisible()
+    await panel.getByPlaceholder("Название страны", { exact: true }).fill("Япон")
+    await page.getByRole("button", { name: "Применить фильтры", exact: true }).click()
+    await expect.poll(() => fixture.queries.at(-1)).toEqual([{ field: "owner_id.plant_id.country_id.title", fieldType: "string", operator: "contains", value: "Япон" }])
+})
+
+test("a saved filter behind nested references opens them before the first request", async ({ page }) => {
+    const fixture = await setup(page, { nested: { fail: false }, saved: { "ownerId.plantId.countryId.title": { operator: "contains", value: "Япон" } } })
+    await page.goto(modelPath)
+    await expect(page.getByRole("tabpanel", { name: "Фильтры" }).getByText("Марка → Завод → Страна → Название страны", { exact: true })).toBeVisible()
+    await expect.poll(() => fixture.queries).not.toHaveLength(0)
+    expect(new Set(fixture.queries.map((query) => query.map((item) => item.field).join()))).toEqual(new Set(["owner_id.plant_id.country_id.title"]))
+    expect(fixture.opened.toSorted()).toEqual(["ownerId.plantId", "ownerId.plantId.countryId"])
+})
+
 test("copy preserves the owner in the POST body", async ({ page }) => {
     const fixture = await setup(page)
     await page.goto(`${modelPath}/new?copyFrom=${modelA.id}`)
@@ -189,7 +332,7 @@ test("standalone list displays the owner column and applies and clears the owner
     await expect(page.getByRole("row").filter({ hasText: modelB.name })).toContainText(b.name)
     await page.getByRole("button", { name: "Добавить фильтр", exact: true }).click()
     const dialog = page.getByRole("dialog", { name: "Настройка фильтров" })
-    await dialog.getByText("Марка", { exact: true }).dblclick()
+    await dialog.getByText("Марка", { exact: true }).dblclick({ delay: 50 })
     await dialog.getByRole("button", { name: "Завершить редактирование" }).click()
     await page.getByRole("tabpanel", { name: "Фильтры" }).getByRole("combobox").filter({ hasText: /^Марка$/ }).click()
     await page.getByRole("option", { name: /Марка А/ }).click()

@@ -16,7 +16,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
-	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
@@ -130,13 +129,6 @@ func deriveStoredPart(name, table string, model reflect.Type) (storedPart, error
 	return p, nil
 }
 
-// RegisterFilters lets list filters reach parts by collection name and line column.
-func (s *PartStore[T]) RegisterFilters(repo *BaseDocumentRepo[T]) {
-	for _, p := range s.parts {
-		p.registerFilters(repo.RegisterTablePart)
-	}
-}
-
 // LoadParts reads every table part of doc, ordered by line number.
 func (s *PartStore[T]) LoadParts(ctx context.Context, doc T) error {
 	target := reflect.ValueOf(doc).Elem()
@@ -172,7 +164,7 @@ func NewAddedPartStore[T PartDocument](inner domain.DocumentParts[T], name, tabl
 	if err != nil {
 		panic(fmt.Sprintf("table part %s: %v", name, err))
 	}
-	rows.registerFilters(repo.RegisterTablePart)
+	repo.RegisterTablePart(rows.json, rows.table, "document_id", postgres.ExtractFilterFieldsOf(rows.elem))
 	return &AddedPartStore[T]{inner: inner, rows: rows}
 }
 
@@ -220,10 +212,6 @@ func (s *AddedPartStore[T]) SaveParts(ctx context.Context, doc T) error {
 		return s.rows.save(ctx, doc.GetID(), lines)
 	}
 	return nil
-}
-
-func (p storedPart) registerFilters(register func(string, string, string, map[string]filter.FieldSpec)) {
-	register(p.json, p.table, "document_id", postgres.ExtractFilterFieldsOf(p.elem))
 }
 
 func (p storedPart) load(ctx context.Context, docID id.ID) (reflect.Value, error) {

@@ -49,6 +49,7 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 	fmt.Fprintf(&b, "COMMENT ON TABLE %s IS '%s — движения';\n", movements, escapeLiteral(schema.Label))
 	fmt.Fprintf(&b, "CREATE INDEX idx_%s_recorder ON %s (recorder_id, recorder_version);\n", movements, movements)
 	fmt.Fprintf(&b, "CREATE INDEX idx_%s_dimensions ON %s (%s, period);\n", movements, movements, strings.Join(schema.DimensionColumns(), ", "))
+	fmt.Fprintf(&b, "CREATE INDEX idx_%s_period ON %s (period, line_id);\n", movements, movements)
 	fmt.Fprintf(&b, "CREATE TRIGGER trg_%s_immutable BEFORE UPDATE ON %s\n    FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();\n", schema.Table, movements)
 	if schema.Kind != accumulation.Balances {
 		return b.String()
@@ -78,8 +79,7 @@ func AccumulationDDL(schema *accumulation.Schema) string {
 func monthlyTotalsDDL(schema *accumulation.Schema) string {
 	var b strings.Builder
 	movements, months, totals, dirty := schema.MovementsTable(), schema.MonthlyBoundariesTable(), schema.MonthlyTotalsTable(), schema.MonthlyDirtyTable()
-	fmt.Fprintf(&b, "\nCREATE INDEX idx_%s_period ON %s (period);\n", movements, movements)
-	fmt.Fprintf(&b, "CREATE TABLE %s (_boundary DATE PRIMARY KEY CHECK (extract(day FROM _boundary)=1));\n", months)
+	fmt.Fprintf(&b, "\nCREATE TABLE %s (_boundary DATE PRIMARY KEY CHECK (extract(day FROM _boundary)=1));\n", months)
 	fmt.Fprintf(&b, "CREATE TABLE %s (\n _boundary DATE NOT NULL REFERENCES %s(_boundary) ON DELETE CASCADE,\n", totals, months)
 	for _, field := range schema.PhysicalDimensions() {
 		fmt.Fprintf(&b, " %s %s NOT NULL,\n", field.Column, strings.ToUpper(field.SQLType))

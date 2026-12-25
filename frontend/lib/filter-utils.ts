@@ -28,22 +28,57 @@ export function periodRange(value: FilterValue, now = new Date()): { from?: stri
     return value ? value as { from?: string; to?: string } : undefined
 }
 
-/** Index header fields and nested `parent.child` ref fields for lookup. */
+const PATH_SEPARATOR = " → "
+
+/** The field's own name, without the references that lead to it. */
+export function shortFieldLabel(field: FilterFieldMeta): string {
+    return field.label.split(PATH_SEPARATOR).at(-1) ?? field.label
+}
+
+/** Index the fields and, as `parent.child`, the loaded fields behind their references. */
 export function indexFilterFields(fields: FilterFieldMeta[]): Map<string, FilterFieldMeta> {
     const map = new Map<string, FilterFieldMeta>()
-    for (const field of fields) {
-        map.set(field.key, field)
-        if (!field.refFields) continue
-        for (const child of field.refFields) {
-            const compositeKey = `${field.key}.${child.key}`
-            map.set(compositeKey, {
-                ...child,
-                key: compositeKey,
-                label: `${field.label} → ${child.label}`,
-            })
+    const add = (items: FilterFieldMeta[], parent?: FilterFieldMeta) => {
+        for (const item of items) {
+            const field = parent ? { ...item, key: `${parent.key}.${item.key}`, label: parent.label + PATH_SEPARATOR + item.label } : item
+            map.set(field.key, field)
+            if (field.refFields) add(field.refFields, field)
         }
     }
+    add(fields)
     return map
+}
+
+/** A nested reference whose fields are not loaded yet. */
+export function isClosedReference(field: FilterFieldMeta): boolean {
+    return !!field.hasRefFields && !field.refFields
+}
+
+/** Put the loaded fields behind the reference `path` of the tree. */
+export function openReference(fields: FilterFieldMeta[], path: string, refFields: FilterFieldMeta[], prefix = ""): FilterFieldMeta[] {
+    return fields.map((field) => {
+        const key = prefix + field.key
+        if (key === path) return { ...field, refFields }
+        if (!field.refFields || !path.startsWith(`${key}.`)) return field
+        return { ...field, refFields: openReference(field.refFields, path, refFields, `${key}.`) }
+    })
+}
+
+/** The references to open before the filters saved under `keys` are known. */
+export function closedReferences(fields: FilterFieldMeta[], keys: readonly string[]): string[] {
+    const indexed = indexFilterFields(fields)
+    const paths = new Set<string>()
+    for (const key of keys) {
+        const names = key.split(".")
+        let closed = false
+        for (let i = 1; i < names.length; i++) {
+            const path = names.slice(0, i).join(".")
+            const field = indexed.get(path)
+            closed ||= !!field && isClosedReference(field)
+            if (closed) paths.add(path)
+        }
+    }
+    return [...paths]
 }
 
 // ── Key Mapping ─────────────────────────────────────────────────────────
@@ -263,6 +298,7 @@ export function buildFilterItems(
     report = false,
 ): AdvancedFilterItem[] {
     const items: AdvancedFilterItem[] = []
+    const indexed = indexFilterFields(_fieldsMeta)
 
     for (const [key, entry] of Object.entries(restoreTypedFilters(values, _fieldsMeta))) {
         if (!entry) continue
@@ -279,16 +315,7 @@ export function buildFilterItems(
         if (key === PERIOD_FILTER_KEY) {
             fieldType = "date"
         } else {
-            let meta = _fieldsMeta.find(m => m.key === key)
-            // If not found directly, it might be a nested reference field (e.g., counterpartyId.inn)
-            if (!meta && key.includes(".")) {
-                const [parentKey, childKey] = key.split(".")
-                const parentMeta = _fieldsMeta.find(m => m.key === parentKey)
-                if (parentMeta?.refFields) {
-                    meta = parentMeta.refFields.find(m => m.key === childKey)
-                }
-            }
-            fieldType = meta?.fieldType
+            fieldType = indexed.get(key)?.fieldType
         }
 
         // Nullary operators — no value required

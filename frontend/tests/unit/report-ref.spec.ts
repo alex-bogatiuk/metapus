@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { buildDisplayRows } from "../../lib/report-grouping"
 import { refListEndpoint, refPagePath, refPresentationPath } from "../../lib/report-ref"
-import { groupSecurityEntities } from "../../lib/security-entities"
 
 const id = "10000000-0000-4000-8000-000000000008"
 
@@ -16,18 +15,6 @@ test("a reference in a report is shown by its target's presentation and opens th
 
   expect(refListEndpoint("customer-order", "document")).toBe("/document/customer-order")
   expect(refListEndpoint("item", "catalog")).toBe("/catalog/item")
-})
-
-test("security entities are grouped into catalogs, documents and registers", () => {
-  const groups = groupSecurityEntities([
-    { key: "item", name: "Item", type: "catalog", presentation: { singular: "Номенклатура" } },
-    { key: "goods_issue", name: "GoodsIssue", type: "document", presentation: { singular: "Расходная накладная" } },
-    { key: "stock", name: "stock", type: "register", presentation: { singular: "Запасы" } },
-  ])
-  expect(groups.catalogs.map(e => e.value)).toEqual(["item"])
-  expect(groups.documents.map(e => e.value)).toEqual(["goods_issue"])
-  expect(groups.registers).toEqual([{ value: "stock", label: "Запасы" }])
-  expect(groups.labels.stock).toBe("Запасы")
 })
 
 test("a reference groups by its ID and is labelled by its presentation", () => {

@@ -55,6 +55,10 @@ export function registerCryptoLabels(): void {
     register_crypto_balance: "Регистр балансов кошельков",
     report_document_journal: "Журнал документов",
     report_crypto_turnover: "Отчёт по криптообороту",
+    crypto_network: "Криптосети",
+    crypto_receipt: "Невыясненные поступления",
+    crypto_reconciliation: "Криптосверка",
+    crypto_custody_adjustment: "Корректировки хранения",
   })
 
   registerWorkerJobs({

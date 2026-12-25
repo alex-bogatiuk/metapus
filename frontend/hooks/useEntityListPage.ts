@@ -152,6 +152,8 @@ interface UseEntityListPageReturn<T extends { id: string }> {
   // Filters
   fieldsMeta: FilterFieldMeta[]
   fieldsMetaLoading: boolean
+  /** Load the filter fields behind a nested reference. */
+  openReference: (path: string) => Promise<void>
   isPrefsLoaded: boolean
   initialFilterValues: FilterValues
   handleFilterValuesChange: (values: FilterValues) => void
@@ -226,13 +228,6 @@ export function useEntityListPage<T extends { id: string }>(
   // ── Sorting (read early — orderBy needed by fetch callbacks) ───────
   const { sortColumn, sortDirection, handleSort, setSort, orderBy } = useUrlSort()
 
-  // ── Filter metadata from backend ─────────────────────────────────────
-  const [metadataRetry, setMetadataRetry] = useState(0)
-  const { fieldsMeta: storedFieldsMeta, loading: fieldsMetaLoading, error: metadataError } = useEntityFiltersMeta(options.withoutMetadata ? "" : entityKey, metadataRetry)
-  const fieldsMeta = useMemo(() => options.additionalFilterFields?.length
-    ? [...storedFieldsMeta, ...options.additionalFilterFields]
-    : storedFieldsMeta, [storedFieldsMeta, options.additionalFilterFields])
-
   // ── Tab-cached bounded page window (persists across tab switches) ────
   const emptyWindow = useMemo(() => createEmptyWindow<T>(), [])
   const [pageWindow, setPageWindow] = useTabState(options.windowState, emptyWindow)
@@ -285,6 +280,14 @@ export function useEntityListPage<T extends { id: string }>(
   )
   const updateInterface = useUserPrefsStore((s) => s.updateInterface)
   const values = savedFilters ?? initialListFilters ?? {}
+
+  // ── Filter metadata from backend, down to the fields of the filters in use ──
+  const [metadataRetry, setMetadataRetry] = useState(0)
+  const { fieldsMeta: storedFieldsMeta, loading: fieldsMetaLoading, error: metadataError, openReference } =
+    useEntityFiltersMeta(options.withoutMetadata ? "" : entityKey, metadataRetry, Object.keys(values))
+  const fieldsMeta = useMemo(() => options.additionalFilterFields?.length
+    ? [...storedFieldsMeta, ...options.additionalFilterFields]
+    : storedFieldsMeta, [storedFieldsMeta, options.additionalFilterFields])
   const needsMeta = Object.keys(values).some((key) => key !== PERIOD_FILTER_KEY && values[key] != null)
   const ready = isPrefsLoaded && (!needsMeta || !fieldsMetaLoading)
   const query = ready && !prefsFailed && !(needsMeta && metadataError)
@@ -618,6 +621,7 @@ export function useEntityListPage<T extends { id: string }>(
     setSort,
     fieldsMeta,
     fieldsMetaLoading,
+    openReference,
     isPrefsLoaded: isPrefsLoaded && !prefsFailed,
     initialFilterValues: values,
     handleFilterValuesChange,

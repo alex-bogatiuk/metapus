@@ -27,7 +27,7 @@ import {
   X
 } from "lucide-react"
 import { useMemo, useState } from "react"
-import { groupSecurityEntities } from "@/lib/security-entities"
+import { securityEntities, withoutEntities, type SecurityEntityGroup } from "@/lib/security-entities"
 
 export function RlsSection({
   form,
@@ -45,10 +45,7 @@ export function RlsSection({
   )
 
   // Build entity options for per-entity overrides
-  const { entityCatalogs, entityDocuments, entityRegisters, allEntityMap } = useMemo(() => {
-    const groups = groupSecurityEntities(metaEntities)
-    return { entityCatalogs: groups.catalogs, entityDocuments: groups.documents, entityRegisters: groups.registers, allEntityMap: groups.labels }
-  }, [metaEntities])
+  const { groups, labels } = useMemo(() => securityEntities(metaEntities), [metaEntities])
 
   // ── Global dimensions ─────────────────────────────────────────────
 
@@ -131,10 +128,6 @@ export function RlsSection({
     }))
   }
 
-  const availableEntitiesForOverride = [...entityDocuments, ...entityCatalogs, ...entityRegisters].filter(
-    (e) => !entityDimKeys.includes(e.value)
-  )
-
   const hasAny = Object.keys(form.dimensions).length > 0 || entityDimKeys.length > 0
 
   return (
@@ -210,7 +203,7 @@ export function RlsSection({
         </div>
 
         {entityDimKeys.map((entityKey) => {
-          const entityLabel = allEntityMap[entityKey] ?? entityKey
+          const entityLabel = labels[entityKey] ?? entityKey
           const entityDims = form.entityDimensions[entityKey] ?? {}
           const availableDimsForEntity = KNOWN_DIMENSIONS.filter(
             (d) => !(d.key in entityDims)
@@ -287,14 +280,7 @@ export function RlsSection({
         })}
 
         {/* Add entity override */}
-        {availableEntitiesForOverride.length > 0 && (
-          <EntityOverrideAdder
-            documents={entityDocuments.filter((e) => !entityDimKeys.includes(e.value))}
-            catalogs={entityCatalogs.filter((e) => !entityDimKeys.includes(e.value))}
-            registers={entityRegisters.filter((e) => !entityDimKeys.includes(e.value))}
-            onAdd={addEntityOverride}
-          />
-        )}
+        <EntityOverrideAdder groups={withoutEntities(groups, entityDimKeys)} onAdd={addEntityOverride} />
 
         {entityDimKeys.length === 0 && (
           <div className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
@@ -316,19 +302,15 @@ export function RlsSection({
 }
 
 export function EntityOverrideAdder({
-  documents,
-  catalogs,
-  registers = [],
+  groups,
   onAdd,
 }: {
-  documents: { value: string; label: string }[]
-  catalogs: { value: string; label: string }[]
-  registers?: { value: string; label: string }[]
+  groups: SecurityEntityGroup[]
   onAdd: (entityKey: string) => void
 }) {
   const [open, setOpen] = useState(false)
 
-  if (documents.length === 0 && catalogs.length === 0 && registers.length === 0) return null
+  if (groups.length === 0) return null
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -343,12 +325,8 @@ export function EntityOverrideAdder({
           <CommandInput placeholder="Поиск…" className="h-8 text-xs" />
           <CommandList>
             <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">Не найдено</CommandEmpty>
-            {[
-              { heading: "Документы", items: documents },
-              { heading: "Справочники", items: catalogs },
-              { heading: "Регистры", items: registers },
-            ].filter((group) => group.items.length > 0).map((group) => (
-              <CommandGroup key={group.heading} heading={group.heading}>
+            {groups.map((group) => (
+              <CommandGroup key={group.id} heading={group.label}>
                 {group.items.map((e) => (
                   <CommandItem
                     key={e.value}

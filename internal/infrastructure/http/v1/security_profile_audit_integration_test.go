@@ -225,6 +225,75 @@ func TestSecurityProfileHistory(t *testing.T) {
 	})
 }
 
+// What the profile form sends after the last restriction and the description
+// are removed takes them off the profile.
+func TestSecurityProfileCanBeEmptied(t *testing.T) {
+	f := newProfileAudit(t)
+	profile := f.do(http.StatusCreated, http.MethodPost, "/security/profiles", `{"code":"STORE","name":"Склад","description":"Только свой склад",
+		"dimensions":{"organization":["`+id.New().String()+`"]},"entityDimensions":{"audited_note":{"organization":["`+id.New().String()+`"]}},
+		"fieldPolicies":[{"entityName":"audited_note","action":"read","allowedFields":["*","-name"]}]}`)
+	f.do(http.StatusOK, http.MethodPut, "/security/profiles/"+profile, `{"code":"STORE","name":"Склад","description":"","dimensions":{},"entityDimensions":{},"fieldPolicies":[]}`)
+
+	w := f.send("admin", http.MethodGet, "/security/profiles/"+profile, "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var stored dto.SecurityProfileResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &stored))
+	require.Empty(t, stored.Description)
+	require.Empty(t, stored.Dimensions)
+	require.Empty(t, stored.EntityDimensions)
+	require.Empty(t, stored.FieldPolicies)
+}
+
+// A copy restricts its users exactly as the source does, or is not made.
+func TestSecurityProfileCopy(t *testing.T) {
+	f := newProfileAudit(t)
+	org, noteOrg := id.New().String(), id.New().String()
+	source := f.do(http.StatusCreated, http.MethodPost, "/security/profiles", `{"code":"STORE","name":"Склад","description":"Только свой склад",
+		"dimensions":{"organization":["`+org+`"]},"entityDimensions":{"audited_note":{"organization":["`+noteOrg+`"]}},
+		"fieldPolicies":[{"entityName":"audited_note","action":"read","allowedFields":["*","-name"]}]}`)
+	path := "/security/profiles/" + source
+	// Of rules with one priority the first created wins, so their order is copied too.
+	for _, name := range []string{"Без удаления", "Выключенное", "Третье"} {
+		f.do(http.StatusCreated, http.MethodPost, path+"/rules", strings.Replace(noteRule, "Без удаления", name, 1))
+	}
+	_, err := f.db.Pool.Exec(t.Context(), `UPDATE auth_security_policy_rules SET enabled = FALSE WHERE name = 'Выключенное'`)
+	require.NoError(t, err)
+	f.do(http.StatusOK, http.MethodPost, path+"/users", `{"userId":"`+f.user("clerk@example.test")+`"}`)
+
+	get := func(profile string) (p dto.SecurityProfileResponse) {
+		w := f.send("admin", http.MethodGet, "/security/profiles/"+profile, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p))
+		return p
+	}
+	restrictions := func(p dto.SecurityProfileResponse) dto.SecurityProfileResponse {
+		for i := range p.PolicyRules {
+			p.PolicyRules[i].ID, p.PolicyRules[i].ProfileID = "", ""
+			p.PolicyRules[i].CreatedAt, p.PolicyRules[i].UpdatedAt = time.Time{}, time.Time{}
+		}
+		return dto.SecurityProfileResponse{Description: p.Description, Dimensions: p.Dimensions, EntityDimensions: p.EntityDimensions, FieldPolicies: p.FieldPolicies, PolicyRules: p.PolicyRules}
+	}
+
+	copied := get(f.do(http.StatusCreated, http.MethodPost, path+"/copy", `{"code":"STORE_copy","name":"Склад (копия)"}`))
+	require.Equal(t, "STORE_copy", copied.Code)
+	require.Equal(t, "Склад (копия)", copied.Name)
+	require.Zero(t, copied.UserCount, "users stay with the source")
+	require.Len(t, copied.PolicyRules, 3)
+	require.NotEmpty(t, copied.EntityDimensions)
+	require.NotEmpty(t, copied.FieldPolicies)
+	require.Equal(t, []string{"create", "add_rule", "add_rule", "add_rule"}, f.actions(copied.ID))
+	require.Equal(t, restrictions(get(source)), restrictions(copied))
+	require.Equal(t, 1, get(source).UserCount)
+
+	f.do(http.StatusNotFound, http.MethodPost, "/security/profiles/"+id.New().String()+"/copy", `{"code":"X","name":"X"}`)
+
+	// A rule that cannot be saved leaves no weaker profile behind.
+	_, err = f.db.Pool.Exec(t.Context(), `ALTER TABLE auth_security_policy_rules ADD CONSTRAINT one_third CHECK (name <> 'Третье') NOT VALID`)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusInternalServerError, f.send("admin", http.MethodPost, path+"/copy", `{"code":"STORE_half","name":"Половина"}`).Code)
+	require.Equal(t, "0", f.scalar(`SELECT count(*)::text FROM auth_security_profiles WHERE code = 'STORE_half'`))
+}
+
 // A change whose record cannot be written does not happen, and caches are
 // cleared only by a change that does.
 func TestSecurityProfileChangeNeedsItsRecord(t *testing.T) {

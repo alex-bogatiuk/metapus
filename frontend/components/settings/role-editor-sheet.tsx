@@ -3,12 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   Shield,
-  BookOpen,
-  FileText,
-  Database,
-  BarChart3,
-  Workflow,
-  Settings,
   ChevronRight,
   Loader2,
   Save,
@@ -54,7 +48,8 @@ import { api, ApiError } from "@/lib/api"
 import { toast } from "sonner"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import type { RoleResponse, PermissionResponse } from "@/types/security"
-import { getResourceLabel } from "@/lib/security-registry"
+import { groupEntities, permissionGroupId, type EntityGroup, type EntityGroupId } from "@/lib/entity-groups"
+import { comparePermissionActions, permissionActionLabel, permissionResourceLabel } from "@/lib/permission-actions"
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -69,37 +64,21 @@ interface RoleEditorSheetProps {
 interface EntityActions {
   id: string
   label: string
+  group: EntityGroupId
   actions: { action: string; label: string; permId: string; code: string; has: boolean }[]
   allGranted: boolean
   noneGranted: boolean
 }
 
-interface CategoryBlock {
-  id: string
-  label: string
-  icon: React.ElementType
-  entities: EntityActions[]
+interface CategoryBlock extends EntityGroup<EntityActions> {
   totalGranted: number
   totalActions: number
 }
 
 // ── Constants ────────────────────────────────────────────────────────
 
-const ACTION_ORDER = ["run", "list", "read", "create", "update", "delete", "post", "unpost", "manage", "users", "roles"]
-
-const ACTION_LABELS: Record<string, string> = {
-  run: "Запуск",
-  list: "Список",
-  read: "Чтение",
-  create: "Создание",
-  update: "Изменение",
-  delete: "Удаление",
-  post: "Проведение",
-  unpost: "Отмена пров.",
-  manage: "Управление",
-  users: "Пользователи",
-  roles: "Роли",
-}
+/** Keeps the six standard actions of a document on one line; the tooltip has the full name. */
+const COMPACT_LABELS: Record<string, string> = { unpost: "Отмена пров." }
 
 const ACTION_STYLE: Record<string, string> = {
   create: "text-emerald-600",
@@ -110,32 +89,6 @@ const ACTION_STYLE: Record<string, string> = {
   post: "text-violet-600",
   unpost: "text-orange-600",
   manage: "text-pink-600",
-}
-
-const CATEGORY_ORDER = ["catalog", "document", "register", "report", "processing", "admin"] as const
-
-const CATEGORY_META: Record<string, { label: string; icon: React.ElementType }> = {
-  catalog:  { label: "Справочники",       icon: BookOpen },
-  document: { label: "Документы",          icon: FileText },
-  register: { label: "Регистры",           icon: Database },
-  report:   { label: "Отчёты",             icon: BarChart3 },
-  processing: { label: "Обработки",          icon: Workflow },
-  admin:    { label: "Администрирование",  icon: Settings },
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────
-
-function categorizeResource(
-  resource: string,
-  getEntity: (key: string) => import("@/types/metadata").EntityMeta | undefined,
-): string {
-  const meta = getEntity(resource)
-  if (meta) return meta.type // "catalog" | "document"
-  if (resource.startsWith("register")) return "register"
-  if (resource.startsWith("processing_")) return "processing"
-  if (resource.startsWith("report")) return "report"
-  if (resource === "admin") return "admin"
-  return "admin"
 }
 
 // ── Component ────────────────────────────────────────────────────────
@@ -226,66 +179,42 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
       }
     }
 
-    const groupMap = new Map<string, EntityActions[]>()
+    const rows: EntityActions[] = []
 
     for (const [resource, { actions }] of entityMap) {
-      const cat = categorizeResource(resource, getEntity)
-      if (!groupMap.has(cat)) groupMap.set(cat, [])
-
       // Role managers can grant commands they cannot run themselves.
       // Resolve captions from the permission catalog, not the filtered menu.
-      let label = cat === "processing" ? actions.get("run")?.name.replace(/: [^:]*$/, "") : undefined
-      if (!label && metaLoaded) {
-        const metaLabel = getLabel(resource, "plural")
-        if (metaLabel !== resource) label = metaLabel
-      }
-      if (!label) label = getResourceLabel(resource) ?? resource
+      const label = permissionResourceLabel(
+        resource, [...actions].map(([action, { name }]) => ({ action, name })), metaLoaded ? getLabel : undefined,
+      )
 
       const sortedActions = [...actions.entries()]
         .map(([action, { permId, code, name }]) => ({
           action, permId, code,
-          label: cat === "processing" && action !== "run" && name.startsWith(`${label}: `)
-            ? name.slice(label.length + 2) : ACTION_LABELS[action] ?? action,
+          label: permissionActionLabel({ action, name }, label),
         }))
-        .sort((a, b) => {
-          const ai = ACTION_ORDER.indexOf(a.action)
-          const bi = ACTION_ORDER.indexOf(b.action)
-          return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
-        })
+        .sort(comparePermissionActions)
 
       const mapped = sortedActions.map((a) => ({
         ...a,
         has: grantedPerms.has(a.code),
       }))
 
-      groupMap.get(cat)!.push({
+      rows.push({
         id: resource,
         label,
+        group: permissionGroupId([...actions.values()][0].code, getEntity(resource)),
         actions: mapped,
         allGranted: mapped.every((a) => a.has),
         noneGranted: mapped.every((a) => !a.has),
       })
     }
 
-    for (const [, entities] of groupMap) {
-      entities.sort((a, b) => a.label.localeCompare(b.label, "ru"))
-    }
-
-    return CATEGORY_ORDER
-      .filter((cat) => groupMap.has(cat))
-      .map((cat) => {
-        const entities = groupMap.get(cat)!
-        const totalActions = entities.reduce((s, e) => s + e.actions.length, 0)
-        const totalGranted = entities.reduce((s, e) => s + e.actions.filter((a) => a.has).length, 0)
-        return {
-          id: cat,
-          label: CATEGORY_META[cat].label,
-          icon: CATEGORY_META[cat].icon,
-          entities,
-          totalGranted,
-          totalActions,
-        }
-      })
+    return groupEntities(rows).map((group) => ({
+      ...group,
+      totalActions: group.items.reduce((s, e) => s + e.actions.length, 0),
+      totalGranted: group.items.reduce((s, e) => s + e.actions.filter((a) => a.has).length, 0),
+    }))
   }, [permissions, grantedPerms, metaLoaded, getLabel, getEntity])
 
   // ── Dirty check ──
@@ -472,7 +401,7 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
                             </CollapsibleTrigger>
                             <CollapsibleContent>
                               <div className="ml-3 border-l pl-3 space-y-0.5 mb-2">
-                                {cat.entities.map((entity) => (
+                                {cat.items.map((entity) => (
                                   <div
                                     key={entity.id}
                                     className="px-2 py-2 rounded-md hover:bg-muted/30 transition-colors"
@@ -520,7 +449,7 @@ export function RoleEditorSheet({ role, permissions, rolePerms, onClose }: RoleE
                                                   ? ACTION_STYLE[action] ?? "text-foreground"
                                                   : "text-muted-foreground/50"
                                               )}>
-                                                {actionLabel}
+                                                {COMPACT_LABELS[action] ?? actionLabel}
                                               </span>
                                             </label>
                                           </TooltipTrigger>

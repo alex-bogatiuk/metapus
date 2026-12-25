@@ -614,7 +614,7 @@ func (r *ProfileRepo) loadPolicyRules(ctx context.Context, querier postgres.Quer
 			"created_at", "updated_at").
 		From("auth_security_policy_rules").
 		Where(squirrel.Eq{"profile_id": profile.ID}).
-		OrderBy("priority DESC", "created_at ASC").
+		OrderBy("priority DESC", "created_at ASC", "id ASC").
 		ToSql()
 	if err != nil {
 		return fmt.Errorf("build policy rules query: %w", err)
@@ -635,7 +635,7 @@ func (r *ProfileRepo) loadPolicyRulesBatch(ctx context.Context, querier postgres
 			"created_at", "updated_at").
 		From("auth_security_policy_rules").
 		Where(squirrel.Eq{"profile_id": profileIDs}).
-		OrderBy("priority DESC", "created_at ASC").
+		OrderBy("priority DESC", "created_at ASC", "id ASC").
 		ToSql()
 	if err != nil {
 		return fmt.Errorf("build policy rules query: %w", err)

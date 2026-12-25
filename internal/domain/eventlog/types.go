@@ -73,6 +73,13 @@ const (
 	EventCatalogClearDeletionMark EventType = "catalog.clear_deletion_mark"
 )
 
+// Data events — records of an information register changed by hand
+const (
+	EventRegisterCreate EventType = "register.create"
+	EventRegisterUpdate EventType = "register.update"
+	EventRegisterDelete EventType = "register.delete"
+)
+
 // Security events
 const (
 	EventSecurityPermissionDenied EventType = "security.permission_denied"

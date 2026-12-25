@@ -87,6 +87,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
 		// Security profile CRUD
 		secGroup.GET("/profiles", profileHandler.List)
 		secGroup.POST("/profiles", requireStepUp("security.profiles.create"), profileHandler.Create)
+		secGroup.POST("/profiles/:profileId/copy", requireStepUp("security.profiles.create"), profileHandler.Copy)
 		secGroup.GET("/profiles/:profileId", profileHandler.Get)
 		secGroup.PUT("/profiles/:profileId", requireStepUp("security.profiles.update"), profileHandler.Update)
 		secGroup.DELETE("/profiles/:profileId", requireStepUp("security.profiles.delete"), profileHandler.Delete)
@@ -103,7 +104,7 @@ func registerSecurityRoutes(rg *gin.RouterGroup, cfg RouterConfig, reg *metadata
 		if cfg.PolicyEngine != nil {
 			policyRuleHandler := handlers.NewPolicyRuleHandler(policyRuleRepo, service, cfg.PolicyEngine, reg).WithReadOnlyEntities(func(entity string) bool {
 				def, ok := reg.Get(entity)
-				return ok && def.Register != nil
+				return ok && def.Type == metadata.TypeRegister
 			})
 
 			// CEL expression validation and testing (no profile context needed)

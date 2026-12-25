@@ -122,6 +122,7 @@ CREATE TABLE reg_funds_movements (
 COMMENT ON TABLE reg_funds_movements IS 'Деньги в кассах и на счетах — движения';
 CREATE INDEX idx_reg_funds_movements_recorder ON reg_funds_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_funds_movements_dimensions ON reg_funds_movements (organization_id, account_type, account_id, currency_id, period);
+CREATE INDEX idx_reg_funds_movements_period ON reg_funds_movements (period, line_id);
 CREATE TRIGGER trg_reg_funds_immutable BEFORE UPDATE ON reg_funds_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
