@@ -36,6 +36,7 @@ type resolver struct {
 	enumOutputs           map[string][]metadata.EnumValue
 	rawOutputs            map[string]bool
 	filterFields          map[string]filter.FieldSpec
+	filterTargets         map[string]metadata.EntityDef // what the references among them name
 	authorizeField        func(entity, field string) error
 	authorizeDatasetField func(*schema.Field) error
 	registry              *metadata.Registry
@@ -58,6 +59,7 @@ func newResolver(reg *metadata.Registry, ds *schema.Dataset) *resolver {
 		enumOutputs:     make(map[string][]metadata.EnumValue),
 		rawOutputs:      make(map[string]bool),
 		filterFields:    make(map[string]filter.FieldSpec),
+		filterTargets:   make(map[string]metadata.EntityDef),
 		dataset:         ds,
 		joins:           make([]JoinStep, 0),
 		joinIndex:       make(map[string]string),
@@ -161,6 +163,11 @@ func (r *resolver) resolvePath(path string, bare bool) (string, string, error) {
 		}
 		r.rawOutputs[field.OutputName()] = field.Type == schema.TypeMoney && field.Money != nil && field.Money.AmountType == reportcontract.AmountTypeRaw
 		r.filterFields[path] = datasetFilterSpec(field)
+		if field.Type == schema.TypeRef {
+			if target, ok := referencedEntity(r.registry, field.RefEntity); ok {
+				r.filterTargets[path] = target
+			}
+		}
 		return expr, field.OutputName(), nil
 	}
 
@@ -197,22 +204,11 @@ func (r *resolver) resolveReference(path string, bare, filtering bool) (string, 
 					return "", "", err
 				}
 			}
-			// Resolve the entity from registry
-			entityName, ok := r.registry.GetEntityByRefType(field.RefEntity)
-			if !ok {
-				// Fallback: try direct entity lookup by RefEntity key
-				def, found := r.registry.Get(field.RefEntity)
-				if !found {
-					return "", "", fmt.Errorf("entity %q not found in registry for field %q", field.RefEntity, segName)
-				}
-				currentEntityDef = &def
-			} else {
-				def, found := r.registry.Get(entityName)
-				if !found {
-					return "", "", fmt.Errorf("entity %q not found in registry", entityName)
-				}
-				currentEntityDef = &def
+			def, found := referencedEntity(r.registry, field.RefEntity)
+			if !found {
+				return "", "", fmt.Errorf("entity %q not found in registry for field %q", field.RefEntity, segName)
 			}
+			currentEntityDef = &def
 
 			// Register JOIN
 			joinAlias := r.ensureJoin(currentAlias, field.Name, r.entityTable(currentEntityDef), currentEntityDef.Key)
@@ -245,14 +241,9 @@ func (r *resolver) resolveReference(path string, bare, filtering bool) (string, 
 					return "", "", err
 				}
 			}
-			// Resolve next entity
-			entityName, ok := r.registry.GetEntityByRefType(refField.ReferenceType)
-			if !ok {
-				return "", "", fmt.Errorf("entity for ref type %q not found", refField.ReferenceType)
-			}
-			def, found := r.registry.Get(entityName)
+			def, found := r.registry.ReferenceTarget(*currentEntityDef, *refField)
 			if !found {
-				return "", "", fmt.Errorf("entity %q not found in registry", entityName)
+				return "", "", fmt.Errorf("entity for ref type %q not found", refField.ReferenceType)
 			}
 			currentEntityDef = &def
 
@@ -307,6 +298,9 @@ func (r *resolver) resolveReference(path string, bare, filtering bool) (string, 
 		r.enumOutputs[outputAlias] = finalField.EnumValues
 	}
 	r.filterFields[path] = referenceFilterSpec(finalField)
+	if target, ok := r.registry.ReferenceTarget(*currentEntityDef, *finalField); ok {
+		r.filterTargets[path] = target
+	}
 	return expr, outputAlias, nil
 }
 

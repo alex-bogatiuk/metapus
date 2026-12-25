@@ -105,6 +105,8 @@ func (b Builder) BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) 
 			squirrel.NotILike{sqlExpr: "%" + escaped + "%"},
 			squirrel.Eq{sqlExpr: nil},
 		}, nil
+	case filter.InHierarchy, filter.NotInHierarchy:
+		return b.treeCondition(item, sqlExpr)
 	default:
 		return nil, fmt.Errorf("unsupported operator for BuildSingleCondition: %s", item.Operator())
 	}
@@ -113,11 +115,10 @@ func (b Builder) BuildSingleCondition(item filter.ResolvedItem, sqlExpr string) 
 // BuildConditions translates []filter.Item into []squirrel.Sqlizer.
 //
 // fields is the server-declared column whitelist and storage semantics.
-// tableName is needed for InHierarchy/NotInHierarchy operators (recursive CTE).
 //
 // This is the shared core of the filtering engine, used by both
 // BaseCatalogRepo and BaseDocumentRepo.
-func (b Builder) BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec, tableName string) ([]squirrel.Sqlizer, error) {
+func (b Builder) BuildConditions(items []filter.Item, fields map[string]filter.FieldSpec) ([]squirrel.Sqlizer, error) {
 	conditions := make([]squirrel.Sqlizer, 0, len(items))
 	for _, item := range items {
 		spec, ok := fields[item.Field]
@@ -128,10 +129,6 @@ func (b Builder) BuildConditions(items []filter.Item, fields map[string]filter.F
 		if err != nil {
 			return nil, err
 		}
-		if resolved.Operator() == filter.InHierarchy || resolved.Operator() == filter.NotInHierarchy {
-			conditions = append(conditions, buildHierarchyCondition(resolved, tableName))
-			continue
-		}
 		condition, err := b.BuildSingleCondition(resolved, item.Field)
 		if err != nil {
 			return nil, err
@@ -141,33 +138,37 @@ func (b Builder) BuildConditions(items []filter.Item, fields map[string]filter.F
 	return conditions, nil
 }
 
-// buildHierarchyCondition generates a recursive CTE condition for InHierarchy/NotInHierarchy.
-func buildHierarchyCondition(item filter.ResolvedItem, tableName string) squirrel.Sqlizer {
-	if item.Operator() == filter.InHierarchy {
-		cteSQL := fmt.Sprintf(`
-                id IN (
-                    WITH RECURSIVE hierarchy AS (
-                        SELECT id FROM %s WHERE id = ? 
-                        UNION
-                        SELECT t.id FROM %s t JOIN hierarchy h ON t.parent_id = h.id
-                    ) 
-                    SELECT id FROM hierarchy
-                )
-            `, tableName, tableName)
-		return squirrel.Expr(cteSQL, item.Value())
+// Tree is the hierarchy of a catalog a filter "in a group" looks through.
+type Tree struct {
+	Table   string
+	Visible squirrel.Sqlizer // which of its objects the reader may see, written with TreeAlias
+}
+
+// TreeAlias names the table of a Tree in its condition.
+const TreeAlias = "node"
+
+// Within is b that compares a reference to an object of tree by its place in
+// it: InHierarchy and NotInHierarchy need one.
+func (b Builder) Within(tree Tree) Builder {
+	b.tree = &tree
+	return b
+}
+
+// treeCondition selects the references of column to the object of item and to
+// everything nested in it. An object the reader may not see is in no group, and
+// neither is what only it holds.
+func (b Builder) treeCondition(item filter.ResolvedItem, column string) (squirrel.Sqlizer, error) {
+	if b.tree == nil {
+		return nil, apperror.NewValidation("the filtered field has no hierarchy").WithDetail("field", item.Field())
 	}
-	// NotInHierarchy
-	cteSQL := fmt.Sprintf(`
-                (id NOT IN (
-                    WITH RECURSIVE hierarchy AS (
-                        SELECT id FROM %s WHERE id = ? 
-                        UNION
-                        SELECT t.id FROM %s t JOIN hierarchy h ON t.parent_id = h.id
-                    ) 
-                    SELECT id FROM hierarchy
-                ) OR id IS NULL)
-            `, tableName, tableName)
-	return squirrel.Expr(cteSQL, item.Value())
+	nodes := "SELECT " + TreeAlias + ".id FROM " + b.tree.Table + " " + TreeAlias
+	nested := squirrel.Expr("(WITH RECURSIVE tree AS ("+nodes+" WHERE "+TreeAlias+".id = ? AND (?)"+
+		" UNION "+nodes+" JOIN tree ON "+TreeAlias+".parent_id = tree.id WHERE (?)) SELECT id FROM tree)",
+		item.Value(), b.tree.Visible, b.tree.Visible)
+	if item.Operator() == filter.NotInHierarchy {
+		return squirrel.Expr("("+column+" NOT IN ? OR "+column+" IS NULL)", nested), nil
+	}
+	return squirrel.Expr(column+" IN ?", nested), nil
 }
 
 // BuildTablePartCondition filters a parent by an authorized child column.
@@ -200,16 +201,17 @@ func (b Builder) BuildExtensionCondition(item filter.Item, parentTable, extensio
 func ReferenceAlias(i int) string { return "ref" + strconv.Itoa(i+1) }
 
 // Reference is the way from a row of a list to a column of an object its
-// references lead to.
+// references lead to or, without a Path, to a column of the row itself.
 type Reference struct {
-	// Column holds the first reference: in the row itself or, with Table, in the
+	// Column holds the first reference, the column filtered by without a Path:
+	// in the row itself or, with Table, in the
 	// rows of Table whose column Link holds the row's id. Lines tells the lines
 	// of a table part from the one row of an add-on's extension.
 	Column, Table, Link string
 	Lines               bool
 
 	Path []ReferencedObject // the objects on the way, the nearest first
-	Spec filter.FieldSpec   // of the last Column
+	Spec filter.FieldSpec   // of the column filtered by
 }
 
 // ReferencedObject is an object a reference names.
@@ -225,8 +227,15 @@ type ReferencedObject struct {
 // see, anywhere on the way, read as empty values; lines follow the rules of
 // table parts.
 func (b Builder) BuildReferenceCondition(item filter.Item, parent string, ref Reference) (squirrel.Sqlizer, error) {
-	if ref.Spec.IsReferencePair() || len(ref.Path) == 0 {
+	if ref.Spec.IsReferencePair() {
 		return nil, invalidRelated(item)
+	}
+	if len(ref.Path) == 0 && ref.Table == "" {
+		resolved, err := filter.Resolve(item, ref.Spec)
+		if err != nil {
+			return nil, err
+		}
+		return b.BuildSingleCondition(resolved, parent+"."+ref.Column)
 	}
 	query, column := squirrel.Select("1"), parent+"."+ref.Column
 	if ref.Table != "" {
@@ -263,8 +272,8 @@ func (b Builder) buildRelatedCondition(item filter.Item, spec filter.FieldSpec, 
 	negate := true
 	op := resolved.Operator()
 	switch op {
-	case filter.InHierarchy, filter.NotInHierarchy:
-		return nil, invalidRelated(item)
+	case filter.NotInHierarchy:
+		op = filter.InHierarchy
 	case filter.NotEqual:
 		op = filter.Equal
 	case filter.NotInList:

@@ -665,12 +665,12 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 		builder := postgres.ListFilterBuilder(ctx)
 		headerFilters := make([]filter.Item, 0, len(advFilters))
 		for _, item := range advFilters {
-			if strings.Contains(item.Field, ".") {
+			if postgres.ByReference(item) {
 				prefix, subfield, _ := strings.Cut(item.Field, ".")
 				name, isPart := r.tablePartPrefixes[prefix]
 				var cond squirrel.Sqlizer
 				var err error
-				if isPart && !strings.Contains(subfield, ".") {
+				if isPart && !strings.Contains(subfield, ".") && !item.Operator.Hierarchical() {
 					cond, err = builder.BuildTablePartCondition(item, r.tableName, r.tableParts[name], subfield)
 				} else {
 					cond, err = postgres.ReferenceCondition(ctx, builder, r.tableName, r.tableName, item)
@@ -690,7 +690,7 @@ func (r *BaseDocumentRepo[T]) buildWhereConditions(ctx context.Context, f domain
 			}
 		}
 		if len(headerFilters) > 0 {
-			advConditions, err := builder.BuildConditions(headerFilters, r.filterFields, r.tableName)
+			advConditions, err := builder.BuildConditions(headerFilters, r.filterFields)
 			if err != nil {
 				return nil, err
 			}

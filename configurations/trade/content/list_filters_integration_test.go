@@ -75,11 +75,14 @@ func TestOrdersFilteredThroughReferences(t *testing.T) {
 	}
 }
 
-// A filter passes several references: a contract, its customer and the group of
-// the customer. Every object on the way must be readable; one closed by a rule
-// reads as an empty reference. A report filters by the same path.
-func TestFiltersPassSeveralReferences(t *testing.T) {
-	f := newStockFixture(t)
+// referredOrders are three orders told apart by what they refer to: DEALER of a
+// customer in the group dealers, with its contract and an item in the group
+// tires; PLAIN and BARE, the latter without a contract, of a customer and an
+// item in no group.
+type referredOrders struct{ dealers, alpha, tires id.ID }
+
+func (f *stockFixture) addReferredOrders(t *testing.T) referredOrders {
+	t.Helper()
 	dealers, alpha, retail, tires := id.New(), id.New(), id.New(), id.New()
 	f.exec(t, `INSERT INTO cat_counterparties(id,code,name,is_folder) VALUES ($1,'G-D','Дилеры',TRUE)`, dealers)
 	f.exec(t, `INSERT INTO cat_counterparties(id,code,name,parent_id) VALUES ($1,'C-A','Альфа',$2)`, alpha, dealers)
@@ -102,13 +105,28 @@ func TestFiltersPassSeveralReferences(t *testing.T) {
 			VALUES ($1,$2,1,1,$3,10000,100,100)`, id.New(), orderID, order.item)
 		require.NoError(t, f.post(doc))
 	}
+	return referredOrders{dealers: dealers, alpha: alpha, tires: tires}
+}
+
+// filterQuery is a request for the orders selected by one condition.
+func filterQuery(t *testing.T, path, field, operator string, value any) string {
+	t.Helper()
+	raw, err := json.Marshal([]map[string]any{{"field": field, "operator": operator, "value": value}})
+	require.NoError(t, err)
+	return path + "?filter=" + url.QueryEscape(string(raw))
+}
+
+// A filter passes several references: a contract, its customer and the group of
+// the customer. Every object on the way must be readable; one closed by a rule
+// reads as an empty reference. A report filters by the same path.
+func TestFiltersPassSeveralReferences(t *testing.T) {
+	f := newStockFixture(t)
+	alpha := f.addReferredOrders(t).alpha
 	router := f.reportRouter(t)
 	sdktest.EntityRoutes(router.Group(""), f.reg, sdktest.BuildReadRegistry(f.reg), nil)
 	reader := f.reportReader("report:"+content.CustomerOrdersReport+":read", "register:customer_orders:read", "catalog:price_type:read")
 	query := func(field, operator string, value any) string {
-		raw, err := json.Marshal([]map[string]any{{"field": field, "operator": operator, "value": value}})
-		require.NoError(t, err)
-		return "/document/customer-order?filter=" + url.QueryEscape(string(raw))
+		return filterQuery(t, "/document/customer-order", field, operator, value)
 	}
 	orders := func(ctx context.Context, field, operator string, value any) []string {
 		t.Helper()
@@ -190,4 +208,126 @@ func TestFiltersPassSeveralReferences(t *testing.T) {
 	require.Empty(t, orders(ruled, "contract_id.counterparty_id.parent_id.name", "eq", "Дилеры"))
 	require.ElementsMatch(t, []string{"DEALER", "BARE"}, orders(ruled, "contract_id.counterparty_id.name", "null", nil), "a closed customer reads as empty")
 	require.Empty(t, report(ruled, 200, "customer_order_id.contractId.counterpartyId.name", "Альфа"))
+}
+
+// Records are selected by the group a reference is in, whatever leads to the
+// reference: a group holds its subgroups and their items. An empty reference
+// and an object closed to the reader are in no group.
+func TestFiltersByGroup(t *testing.T) {
+	f := newStockFixture(t)
+	refs, south, beta := f.addReferredOrders(t), id.New(), id.New()
+	f.exec(t, `INSERT INTO cat_counterparties(id,code,name,is_folder,parent_id) VALUES ($1,'G-S','Юг',TRUE,$2)`, south, refs.dealers)
+	f.exec(t, `INSERT INTO cat_counterparties(id,code,name,parent_id) VALUES ($1,'C-B','Бета',$2)`, beta, refs.dealers)
+	f.exec(t, `UPDATE cat_counterparties SET parent_id=$1 WHERE id=$2`, south, refs.alpha)
+	router := f.reportRouter(t)
+	policies, err := sdktest.NewPolicyEngine()
+	require.NoError(t, err)
+	t.Cleanup(policies.Stop)
+	sdktest.EntityRoutes(router.Group(""), f.reg, sdktest.BuildReadRegistry(f.reg), policies)
+	reader := f.reportReader("report:"+content.CustomerOrdersReport+":read", "register:customer_orders:read")
+
+	// found are the values of the column of the rows of path a condition selects.
+	found := func(ctx context.Context, path, column, field, operator string, value any) []string {
+		t.Helper()
+		got := []string{}
+		for _, item := range callDocument(t, router, ctx, http.MethodGet, filterQuery(t, path, field, operator, value), nil, 200)["items"].([]any) {
+			got = append(got, item.(map[string]any)[column].(string))
+		}
+		return got
+	}
+	const orders, partners, register = "/document/customer-order", "/catalog/counterparties", "/registers/customer_orders/records"
+	for _, tt := range []struct {
+		field string
+		group id.ID
+		in    bool // the group holds what DEALER refers to
+	}{
+		{"customer_id", refs.dealers, true},
+		{"customer_id", south, true},
+		{"customer_id", refs.alpha, true},
+		{"customer_id", beta, false},
+		{"customer_id.parent_id", refs.dealers, true},
+		{"customer_id.parent_id", refs.alpha, false},
+		{"contract_id.counterparty_id", refs.dealers, true},
+		{"contract_id.counterparty_id.parent_id.parent_id", refs.dealers, true},
+		{"contract_id.counterparty_id.parent_id.parent_id", south, false},
+		{"goods.item_id", refs.tires, true},
+		{"goods.item_id.parent_id", refs.tires, true},
+	} {
+		in, out := []string{}, []string{"DEALER", "PLAIN", "BARE"}
+		if tt.in {
+			in, out = out[:1], out[1:]
+		}
+		require.ElementsMatch(t, in, found(reader, orders, "number", tt.field, "in_hierarchy", tt.group), "%s in", tt.field)
+		require.ElementsMatch(t, out, found(reader, orders, "number", tt.field, "nin_hierarchy", tt.group), "%s not in", tt.field)
+	}
+	// Of the catalog itself: what a group holds, without the group, and every
+	// object but a branch.
+	require.ElementsMatch(t, []string{"G-S", "C-B", "C-A"}, found(reader, partners, "code", "parent_id", "in_hierarchy", refs.dealers))
+	require.ElementsMatch(t, []string{"C-A"}, found(reader, partners, "code", "parent_id", "in_hierarchy", south))
+	rest := found(reader, partners, "code", "id", "nin_hierarchy", south)
+	require.Subset(t, rest, []string{"G-D", "C-B"})
+	require.NotContains(t, rest, "C-A")
+	require.NotContains(t, rest, "G-S")
+	// A register.
+	require.Len(t, found(reader, register, "itemId", "item_id", "in_hierarchy", refs.tires), 1)
+	require.Len(t, found(reader, register, "itemId", "item_id", "nin_hierarchy", refs.tires), 2)
+	require.Len(t, found(reader, register, "itemId", "customer_order_id.customer_id", "in_hierarchy", refs.dealers), 1)
+
+	refused := map[string]any{"currency_id": refs.dealers, "number": refs.dealers, "goods.item_id.name": refs.tires, "customer_id": "x", "contract_id.counterparty_id": nil,
+		"contract_id.counterparty_id.parent_id.parent_id.parent_id": refs.dealers}
+	for field, value := range refused {
+		callDocument(t, router, reader, http.MethodGet, filterQuery(t, orders, field, "in_hierarchy", value), nil, 400)
+	}
+
+	report := func(ctx context.Context, want int, field, operator string, value any) []string {
+		t.Helper()
+		data := callReport(t, router, ctx, http.MethodPost, "/reports/"+content.CustomerOrdersReport, map[string]any{
+			"filters": map[string]any{"from_date": "2026-11-01", "to_date": "2026-12-01"}, "select": []string{"customer_order_id.number"},
+			"advancedFilters": []map[string]any{{"field": field, "operator": operator, "value": value}},
+		}, want)
+		numbers := []string{}
+		if want == http.StatusOK {
+			for _, row := range reportItems(t, data) {
+				numbers = append(numbers, row["customer_order_id__number"].(string))
+			}
+		}
+		return numbers
+	}
+	for field, group := range map[string]id.ID{
+		"item_id": refs.tires, "item_id.parentId": refs.tires, "customer_order_id.customerId": refs.dealers,
+		"customer_order_id.contractId.counterpartyId": south, "customer_order_id.contractId.counterpartyId.parentId": refs.dealers,
+	} {
+		require.Equal(t, []string{"DEALER"}, report(reader, 200, field, "in_hierarchy", group), field)
+		require.ElementsMatch(t, []string{"PLAIN", "BARE"}, report(reader, 200, field, "nin_hierarchy", group), field)
+	}
+	report(reader, 400, "customer_order_id.currencyId", "in_hierarchy", refs.dealers)
+	report(reader, 400, "item_id", "in_hierarchy", "x")
+
+	// offered is what the panel is told of the customer of an order and of the
+	// customer of its contract in the report.
+	offered := func(ctx context.Context) string {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/meta/customer_order/filters?path=contractId", nil))
+		require.Equal(t, 200, rec.Code)
+		return rec.Body.String()
+	}
+	const grouped = `"refHierarchy":{"type":"groups_and_items","folderParentOnly":true}`
+	require.Contains(t, offered(reader), grouped)
+	stranger := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: slices.DeleteFunc(slices.Clone(appctx.GetUser(reader).Permissions), func(p string) bool { return p == "catalog:counterparty:read" })})
+	hidden := sdktest.WithFieldPolicies(reader, map[string]*security.FieldPolicy{"counterparty:read": {AllowedFields: []string{"*", "-parent_id"}}})
+	for name, ctx := range map[string]context.Context{"no right to customers": stranger, "their groups are hidden": hidden} {
+		require.NotContains(t, offered(ctx), grouped, name)
+		for _, field := range []string{"customer_id", "contract_id.counterparty_id"} {
+			callDocument(t, router, ctx, http.MethodGet, filterQuery(t, orders, field, "in_hierarchy", refs.dealers), nil, 403)
+		}
+		report(ctx, 403, "customer_order_id.customerId", "in_hierarchy", refs.dealers)
+	}
+	callDocument(t, router, hidden, http.MethodGet, filterQuery(t, partners, "id", "nin_hierarchy", south), nil, 403)
+
+	rule := &security_profile.PolicyRule{ID: id.New(), EntityName: "counterparty", Expression: "doc.code == 'G-S'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
+	ruled := sdktest.WithPolicyRules(reader, []security.PolicyRule{rule})
+	require.Equal(t, []string{"C-B"}, found(ruled, partners, "code", "parent_id", "in_hierarchy", refs.dealers), "a closed group holds nothing")
+	require.Empty(t, found(ruled, orders, "number", "customer_id", "in_hierarchy", refs.dealers))
+	require.Empty(t, report(ruled, 200, "customer_order_id.customerId", "in_hierarchy", refs.dealers))
+	require.Len(t, found(ruled, orders, "number", "customer_id", "nin_hierarchy", refs.dealers), 3)
 }

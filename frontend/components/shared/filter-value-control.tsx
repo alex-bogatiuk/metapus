@@ -20,11 +20,13 @@ import { ReferenceField, type ReferenceOption } from "@/components/shared/refere
 import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { exactFilterEntryError, isExactFilterField } from "@/lib/filter-numbers"
+import { FOLDERS_ONLY } from "@/lib/group-tree"
 import type { FilterFieldMeta } from "@/types/filter"
 import { filterRangeSchema, filterReferenceSchema, type FilterValue } from "@/lib/schemas/filters"
 import {
     formatLocalYYYYMMDD,
     isBetweenOperator,
+    isGroupOperator,
     isListOperator,
     isNullaryOperator,
     type FilterEntry,
@@ -200,12 +202,16 @@ function ReferenceSingle({ field, entry, onChange, className }: {
     className?: string
 }) {
     const ref = filterReferenceSchema.safeParse(entry.value).data
+    // Where only a group holds others, only a group is offered; elsewhere any item may be one.
+    const groups = isGroupOperator(entry.operator) && !!field.refHierarchy?.folderParentOnly
     return (
         <ReferenceField
+            key={groups ? "group" : "item"}
             value={ref?.id ?? ""}
             displayName={ref?.name ?? ""}
             apiEndpoint={field.refEndpoint ?? ""}
-            placeholder={shortFieldLabel(field)}
+            filter={groups ? FOLDERS_ONLY : undefined}
+            placeholder={groups ? "Выберите группу…" : shortFieldLabel(field)}
             compact
             className={className}
             onChange={(id, name) => onChange(setValue(entry, id ? { id, name } : undefined))}

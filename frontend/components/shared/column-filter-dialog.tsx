@@ -24,7 +24,7 @@ import type { ComparisonOperator } from "@/types/common"
 import { isColumnFilterValueReady } from "@/lib/list-column-filter"
 import {
     getDefaultOperator,
-    getOperatorsForType,
+    getOperators,
     valueAfterOperatorChange,
     type FilterEntry,
 } from "@/lib/filter-utils"
@@ -51,7 +51,7 @@ export function ColumnFilterDialog({
         value: initialValue,
     }))
 
-    const operators = field ? getOperatorsForType(field.fieldType) : []
+    const operators = field ? getOperators(field) : []
     const showOperatorSelect = operators.length > 1
 
     const canApply = useMemo(

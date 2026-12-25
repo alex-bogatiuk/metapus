@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { apiFetch } from "@/lib/api"
 import { SCOPED_STORAGE_PREFIX } from "@/lib/auth-scope"
 import { cacheGroups, cachedGroups, groupGeneration, subscribeGroups, type GroupPage } from "@/lib/catalog-group-cache"
-import { buildGroupTree, groupPath, visibleGroups } from "@/lib/group-tree"
+import { buildGroupTree, FOLDERS_ONLY, groupPath, visibleGroups } from "@/lib/group-tree"
 import { withReferenceListParams } from "@/lib/reference-utils"
 import type { AdvancedFilterItem, CursorListResponse } from "@/types/common"
 import type { PickerItemRow } from "./useCatalogPickerData"
@@ -14,7 +14,7 @@ function storedGroup(key: string) {
 }
 
 async function fetchGroups(endpoint: string, conditions: AdvancedFilterItem[], signal: AbortSignal, previous?: GroupPage): Promise<GroupPage> {
-    const filter: AdvancedFilterItem[] = [...conditions, { field: "is_folder", operator: "eq", value: true }]
+    const filter: AdvancedFilterItem[] = [...conditions, ...FOLDERS_ONLY]
     const folders = new Map(previous?.folders.map((folder) => [folder.id, folder]))
     let after = previous?.after
     const seen = new Set([after])

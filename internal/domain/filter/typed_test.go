@@ -51,4 +51,14 @@ func TestResolveTypedRef(t *testing.T) {
 	for _, op := range []ComparisonType{IsNull, IsNotNull} {
 		check(RefTypeValue, op, nil, nil)
 	}
+	for _, op := range []ComparisonType{InHierarchy, NotInHierarchy} {
+		check(NativeValue, op, a.ID, a.ID)
+		check(NativeValue, op, a.ID.String(), a.ID)
+		for _, give := range []any{nil, "", "x", 1, id.Nil(), []any{a.ID.String()}, object} {
+			check(NativeValue, op, give, nil)
+		}
+		for _, kind := range []ValueKind{MoneyValue, QuantityValue, RawAmountValue, DateValue} {
+			check(kind, op, a.ID, nil)
+		}
+	}
 }

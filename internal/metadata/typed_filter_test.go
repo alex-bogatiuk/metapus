@@ -112,6 +112,7 @@ func TestReferenceFilterMetaByPath(t *testing.T) {
 		require.NotNil(t, fields, "a list in the answer")
 		require.Empty(t, fields, path)
 	}
+	require.Nil(t, order.ToFilterMeta(reg)[0].RefHierarchy, "a flat catalog has no groups")
 	hidden := reg.VisibleFields(func(key, _, field string) bool { return key == "item" && field == "brandId" })
 	require.Empty(t, order.ReferenceFilterMeta(hidden, "itemId.brandId"))
 }
@@ -122,4 +123,37 @@ func filterKeys(fields []FilterFieldMeta) []string {
 		keys[i] = f.Key
 	}
 	return keys
+}
+
+// A reference to a hierarchical catalog is filtered by a group of it wherever
+// the reader sees the parent of its items, at the end of the longest path too.
+func TestGroupFilterMeta(t *testing.T) {
+	rule := &HierarchyRule{Type: entity.HierarchyGroupsAndItems, FolderParentOnly: true}
+	reg := NewRegistry()
+	item := FieldDef{Name: "itemId", DBColumn: "item_id", Type: TypeReference, ReferenceType: "item"}
+	reg.Register(EntityDef{Name: "Item", Key: "item", Type: TypeCatalog, Hierarchy: rule, Fields: []FieldDef{
+		{Name: "name", DBColumn: "name", Type: TypeString}, {Name: "parentId", DBColumn: "parent_id", Type: TypeReference, ReferenceType: "parent"}}})
+	order := EntityDef{Name: "Order", Key: "order", Type: TypeDocument, Fields: []FieldDef{item}, TableParts: []TablePartDef{{Name: "goods", Columns: []FieldDef{item}}}}
+	reg.Register(order)
+
+	grouped := func(reg *Registry) map[string]*HierarchyRule {
+		got := map[string]*HierarchyRule{}
+		for _, f := range order.ToFilterMeta(reg) {
+			got[f.Key] = f.RefHierarchy
+			for _, inner := range f.RefFields {
+				got[f.Key+"."+inner.Key] = inner.RefHierarchy
+			}
+		}
+		for _, f := range order.ReferenceFilterMeta(reg, "itemId.parentId.parentId") {
+			got["last."+f.Key] = f.RefHierarchy
+		}
+		return got
+	}
+	require.Equal(t, map[string]*HierarchyRule{
+		"itemId": rule, "itemId.name": nil, "itemId.parentId": rule,
+		"goods.itemId": rule, "goods.itemId.name": nil, "goods.itemId.parentId": rule,
+		"last.name": nil, "last.parentId": rule,
+	}, grouped(reg))
+	hidden := reg.VisibleFields(func(key, _, field string) bool { return key == "item" && field == "parentId" })
+	require.Equal(t, map[string]*HierarchyRule{"itemId": nil, "itemId.name": nil, "goods.itemId": nil, "goods.itemId.name": nil}, grouped(hidden))
 }

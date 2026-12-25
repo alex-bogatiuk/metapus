@@ -4,7 +4,10 @@
 // Used by both the Compiler (Dataset-based Query Engine) and the frontend.
 package contract
 
-import "github.com/alex-bogatiuk/metapus/internal/core/entity"
+import (
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
+)
 
 // ---------------------------------------------------------------------------
 // Report Metadata (returned by GET /reports/{key}/metadata)
@@ -71,6 +74,9 @@ type FieldTreeNode struct {
 	// RefPresentation is the target field that names it: "name" for a
 	// catalog, "number" for a document.
 	RefPresentation string `json:"refPresentation,omitempty"`
+	// RefHierarchy tells how the objects a ref node refers to nest, to filter
+	// by a group of them; absent for a flat catalog.
+	RefHierarchy *metadata.HierarchyRule `json:"refHierarchy,omitempty"`
 	// EnumValues holds allowed options for type="enum" fields.
 	EnumValues []EnumValue `json:"enumValues,omitempty"`
 }

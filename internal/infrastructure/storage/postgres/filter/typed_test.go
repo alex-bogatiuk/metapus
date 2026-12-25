@@ -48,7 +48,7 @@ func TestTypedRefConditions(t *testing.T) {
 					want = "target_id IS NOT NULL"
 				}
 			}
-			conditions, err := Builder{}.BuildConditions([]filter.Item{item}, fields, "docs")
+			conditions, err := Builder{}.BuildConditions([]filter.Item{item}, fields)
 			require.NoError(t, err)
 			sql, args, err := conditions[0].ToSql()
 			require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestTypedRefConditions(t *testing.T) {
 	for col, value := range map[string]any{"target": nil, "price": "x", "qty": "x", "raw": "x", "target_type": "C", "bad": "x", "unbound": "x"} {
 		for _, give := range []any{value, "x"} {
 			item := filter.Item{Field: col, Operator: "eq", Value: give}
-			_, header := Builder{}.BuildConditions([]filter.Item{item}, fields, "docs")
+			_, header := Builder{}.BuildConditions([]filter.Item{item}, fields)
 			item.Field = "lines." + col
 			_, line := Builder{}.BuildTablePartCondition(item, "docs", tp, col)
 			for field, err := range map[string]error{col: header, item.Field: line} {

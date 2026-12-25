@@ -7,10 +7,11 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { fieldToInput, FOLDERS_ONLY } from "@/components/shared/auto-form"
+import { fieldToInput } from "@/components/shared/auto-form"
 import { api } from "@/lib/api"
 import { processingsApi } from "@/lib/api/processings"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { FOLDERS_ONLY } from "@/lib/group-tree"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import {
     initialMassEditValue, massEditCellText, massEditOutcomes, massEditParams, massEditPreview, previewedItems,

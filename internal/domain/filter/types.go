@@ -15,14 +15,17 @@ const (
 	Contains       ComparisonType = "contains"  // Contains (ILIKE %val%)
 	NotContains    ComparisonType = "ncontains" // Does not contain (NOT ILIKE %val%)
 
-	// Hierarchical filters
-	InHierarchy    ComparisonType = "in_hierarchy"  // In hierarchy (in group or subgroups)
-	NotInHierarchy ComparisonType = "nin_hierarchy" // Not in hierarchy
+	// A reference to a hierarchical catalog compared with one object of it.
+	InHierarchy    ComparisonType = "in_hierarchy"  // The object or anything nested in it, at any depth
+	NotInHierarchy ComparisonType = "nin_hierarchy" // Neither, or an empty reference
 
 	// Additional
 	IsNull    ComparisonType = "null"     // Not filled (null)
 	IsNotNull ComparisonType = "not_null" // Filled (not null)
 )
+
+// Hierarchical reports whether the comparison looks through a hierarchy.
+func (c ComparisonType) Hierarchical() bool { return c == InHierarchy || c == NotInHierarchy }
 
 // SearchFieldName is the special pseudo-field name used by the frontend
 // to pass a fuzzy search query. It is NOT a real column — it must be

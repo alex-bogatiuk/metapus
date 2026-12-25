@@ -43,7 +43,7 @@ import {
   type FilterEntry,
   PERIOD_FILTER_KEY,
   periodRange,
-  getOperatorsForType,
+  getOperators,
   getDefaultOperator,
   isEntryActive,
   isNullaryOperator,
@@ -415,7 +415,7 @@ export function FilterSidebar({
   // ── Operator selector (shared across all types) ─────────────────────
 
   function renderOperatorSelect(meta: FilterFieldMeta, entry: FilterEntry) {
-    const operators = getOperatorsForType(meta.fieldType)
+    const operators = getOperators(meta)
     if (operators.length <= 1) return null
     return (
       <Select

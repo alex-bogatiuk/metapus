@@ -17,7 +17,7 @@ func TestReportCalendarConditions(t *testing.T) {
 	builder := pgfilter.Builder{Zone: func() (string, error) { return "Europe/Berlin", nil }}
 	qb, err := c.applySimpleFilters(builder, squirrel.Select("*").From("sample base"), ds, map[string]any{"issued": "2025-03-30"})
 	require.NoError(t, err)
-	qb, err = c.applyAdvancedFilters(builder, qb, newResolver(nil, ds), []filter.Item{
+	qb, err = c.applyAdvancedFilters(t.Context(), builder, qb, newResolver(nil, ds), []filter.Item{
 		{Field: "issued", FieldType: "string", Operator: filter.LessOrEqual, Value: "2025-03-30"},
 	})
 	require.NoError(t, err)

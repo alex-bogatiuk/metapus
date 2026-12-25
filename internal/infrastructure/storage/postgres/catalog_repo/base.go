@@ -619,7 +619,7 @@ func reverseSlice[T any](s []T) {
 }
 
 // buildAdvancedFilterConditions builds conditions from advanced filters.
-// Delegates to the shared filter.BuildConditions engine; a dotted field leads through a reference.
+// Delegates to the shared filter.BuildConditions engine; a dotted field and a group lead through a reference.
 func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, filters []filterPkg.Item) ([]squirrel.Sqlizer, error) {
 	builder := postgres.ListFilterBuilder(ctx)
 	if len(filters) == 0 {
@@ -633,7 +633,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, 
 		if r.owned && item.Field == "ownerId" {
 			item.Field = "owner_id"
 		}
-		if strings.Contains(item.Field, ".") {
+		if postgres.ByReference(item) {
 			cond, err := postgres.ReferenceCondition(ctx, builder, r.tableName, r.tableName, item)
 			if err != nil {
 				return nil, err
@@ -651,7 +651,7 @@ func (r *BaseCatalogRepo[T]) buildAdvancedFilterConditions(ctx context.Context, 
 	}
 
 	if len(baseFilters) > 0 {
-		advConditions, err := builder.BuildConditions(baseFilters, r.filterFields, r.tableName)
+		advConditions, err := builder.BuildConditions(baseFilters, r.filterFields)
 		if err != nil {
 			return nil, err
 		}

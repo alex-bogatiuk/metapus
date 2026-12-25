@@ -342,6 +342,7 @@ export const ContractFieldTreeNodeSchema: z.ZodType<Wire.ContractFieldTreeNode> 
   "refRoute": z.string().optional(),
   "refCategory": z.string().optional(),
   "refPresentation": z.string().optional(),
+  "refHierarchy": MetadataHierarchyRuleSchema.optional(),
   "enumValues": z.array(ContractEnumValueSchema).optional(),
 }))
 
@@ -1245,6 +1246,7 @@ export const FilterFieldMetadataResponseSchema: z.ZodType<Wire.FilterFieldMetada
   "refEntityName": z.string().optional(),
   "refFields": z.array(FilterFieldMetadataResponseSchema).optional(),
   "hasRefFields": z.boolean().optional(),
+  "refHierarchy": MetadataHierarchyRuleSchema.optional(),
   "valueScale": z.number().int().optional(),
   "enumValues": z.array(MetadataEnumValueSchema).optional(),
 }))

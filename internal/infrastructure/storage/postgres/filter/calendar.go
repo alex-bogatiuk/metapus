@@ -13,6 +13,7 @@ import (
 // Without a tenant (the standalone SDK function) PostgreSQL uses its session zone.
 type Builder struct {
 	Zone func() (string, error)
+	tree *Tree // see Within
 }
 
 // Let PostgreSQL infer each bind type from the actual column. A date reads

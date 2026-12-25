@@ -112,6 +112,14 @@ const REF_OPERATORS: OperatorOption[] = [
     { value: "not_null", label: "Заполнено" },
 ]
 
+// A group holds its subgroups and their items; an empty reference is in none.
+const GROUP_OPERATORS: OperatorOption[] = [
+    { value: "in_hierarchy", label: "В группе" },
+    { value: "nin_hierarchy", label: "Не в группе" },
+]
+
+const GROUPED_REF_OPERATORS = [...REF_OPERATORS.slice(0, 4), ...GROUP_OPERATORS, ...REF_OPERATORS.slice(4)]
+
 const STRING_OPERATORS: OperatorOption[] = [
     { value: "contains", label: "Содержит" },
     { value: "ncontains", label: "Не содержит" },
@@ -158,11 +166,11 @@ const ENUM_OPERATORS: OperatorOption[] = [
     { value: "not_null", label: "Заполнено" },
 ]
 
-/** Get available operators for a field type. */
-export function getOperatorsForType(fieldType: FieldType): OperatorOption[] {
-    switch (fieldType) {
-        case "typed_ref":
-        case "reference": return REF_OPERATORS
+/** The operators a field is filtered by; a reference to a hierarchical catalog has those of a group too. */
+export function getOperators(field: Pick<FilterFieldMeta, "fieldType" | "refHierarchy">): OperatorOption[] {
+    switch (field.fieldType) {
+        case "typed_ref": return REF_OPERATORS
+        case "reference": return field.refHierarchy ? GROUPED_REF_OPERATORS : REF_OPERATORS
         case "string": return STRING_OPERATORS
         case "number": return NUMBER_OPERATORS
         case "money": return NUMBER_OPERATORS
@@ -203,7 +211,12 @@ export function isBetweenOperator(op: ComparisonOperator): boolean {
     return op === "between"
 }
 
-/** Reset the value when the new operator cannot reuse the old shape. */
+/** Operators that compare a reference with a group of its catalog. */
+export function isGroupOperator(op: ComparisonOperator): boolean {
+    return op === "in_hierarchy" || op === "nin_hierarchy"
+}
+
+/** Reset the value when the new operator cannot reuse the old one: its shape or, for a group, what is chosen. */
 export function valueAfterOperatorChange(
     oldOp: ComparisonOperator,
     newOp: ComparisonOperator,
@@ -213,6 +226,7 @@ export function valueAfterOperatorChange(
         isNullaryOperator(newOp) ||
         isListOperator(newOp) !== isListOperator(oldOp) ||
         isNullaryOperator(oldOp) ||
+        isGroupOperator(newOp) !== isGroupOperator(oldOp) ||
         isBetweenOperator(newOp) !== isBetweenOperator(oldOp)
     ) {
         if (isListOperator(newOp)) return []

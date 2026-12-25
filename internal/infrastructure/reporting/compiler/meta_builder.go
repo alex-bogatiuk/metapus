@@ -48,14 +48,8 @@ func DatasetToMeta(ds *schema.Dataset, reg *metadata.Registry) reportcontract.Re
 			colType = "reference" // keep as reference so frontend knows it's navigable
 
 			// Resolve route prefix for navigation
-			if reg != nil {
-				entityName, ok := reg.GetEntityByRefType(f.RefEntity)
-				if !ok {
-					entityName = f.RefEntity
-				}
-				if entityDef, found := reg.Get(entityName); found && entityDef.RoutePrefix != "" {
-					refRoute = entityDef.RoutePrefix
-				}
+			if target, ok := referencedEntity(reg, f.RefEntity); ok {
+				refRoute = target.RoutePrefix
 			}
 		}
 
@@ -278,11 +272,7 @@ func (c *Compiler) presentable(ctx context.Context, refEntity string) bool {
 	if c.reads == nil || c.registry == nil {
 		return true
 	}
-	name, ok := c.registry.GetEntityByRefType(refEntity)
-	if !ok {
-		name = refEntity
-	}
-	def, ok := c.registry.Get(name)
+	def, ok := referencedEntity(c.registry, refEntity)
 	if !ok {
 		return false
 	}

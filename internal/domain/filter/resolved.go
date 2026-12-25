@@ -101,6 +101,22 @@ func resolveItem(item Item, spec FieldSpec) (ResolvedItem, error) {
 			return ResolvedItem{}, fmt.Errorf("operator %q is not supported for an exact numeric field", item.Operator)
 		}
 	}
+	if item.Operator.Hierarchical() {
+		if spec.Kind != NativeValue {
+			return ResolvedItem{}, fmt.Errorf("operator %q needs a reference", item.Operator)
+		}
+		group, ok := item.Value.(id.ID)
+		if text, isText := item.Value.(string); isText {
+			var err error
+			group, err = id.Parse(text)
+			ok = err == nil
+		}
+		if !ok || id.IsNil(group) {
+			return ResolvedItem{}, fmt.Errorf("operator %q needs the id of an object", item.Operator)
+		}
+		resolved.value = group
+		return resolved, nil
+	}
 	list := item.Operator == InList || item.Operator == NotInList
 	value := reflect.ValueOf(item.Value)
 	if list {

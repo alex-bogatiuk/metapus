@@ -350,7 +350,7 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 	// appending JOINs, because filter resolution may register additional JOINs.
 	if len(req.AdvancedFilters) > 0 {
 		var err error
-		qb, err = c.applyAdvancedFilters(builder, qb, resolver, req.AdvancedFilters)
+		qb, err = c.applyAdvancedFilters(ctx, builder, qb, resolver, req.AdvancedFilters)
 		if err != nil {
 			return squirrel.SelectBuilder{}, err
 		}
@@ -542,6 +542,7 @@ func (c *Compiler) run(ctx context.Context, ds *schema.Dataset, req QueryRequest
 //
 // All filtering happens at the SQL level (push-down) — zero post-fetch filtering.
 func (c *Compiler) applyAdvancedFilters(
+	ctx context.Context,
 	builder pgfilter.Builder,
 	qb squirrel.SelectBuilder,
 	r *resolver,
@@ -563,8 +564,16 @@ func (c *Compiler) applyAdvancedFilters(
 			return qb, err
 		}
 
+		compile := builder
+		if item.Operator.Hierarchical() {
+			tree, err := postgres.ReferenceTree(ctx, c.reads, r.filterTargets[item.Field], item)
+			if err != nil {
+				return qb, err
+			}
+			compile = builder.Within(tree)
+		}
 		// Delegate operator→SQL to the shared filter package
-		cond, err := builder.BuildSingleCondition(resolved, sqlExpr)
+		cond, err := compile.BuildSingleCondition(resolved, sqlExpr)
 		if err != nil {
 			return qb, apperror.NewValidation("invalid report filter").WithDetail("field", item.Field).WithCause(err)
 		}

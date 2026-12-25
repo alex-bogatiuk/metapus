@@ -26,7 +26,8 @@ import (
 // filter its lists and reports offer: each field of each catalog, document,
 // register and dataset, and each field behind their references. A field of the
 // record itself or of the object it names is tried by the operators the panel
-// has for its type, a further one, which differs only by its path, by one.
+// has for its type, a further one, which differs only by its path, by one; a
+// reference to a hierarchical catalog is also compared with a group.
 func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -53,12 +54,16 @@ func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 		require.Equal(t, http.StatusOK, response.Code, "%s: %s", path, response.Body)
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), into))
 	}
-	checked := map[int]int{}
+	checked, grouped := map[int]int{}, 0
 	// check tries the field key behind passed references of source.
-	check := func(source, key, fieldType string, passed int, run func(filter.Item) *httptest.ResponseRecorder) {
+	check := func(source, key, fieldType string, hierarchy *metadata.HierarchyRule, passed int, run func(filter.Item) *httptest.ResponseRecorder) {
 		predicates := samplePredicates(fieldType)
 		if passed > 1 {
 			predicates = map[filter.ComparisonType]any{filter.IsNotNull: nil}
+		}
+		if hierarchy != nil {
+			predicates[filter.InHierarchy], predicates[filter.NotInHierarchy] = id.New(), id.New()
+			grouped++
 		}
 		for operator, value := range predicates {
 			if response := run(filter.Item{Field: key, FieldType: fieldType, Operator: operator, Value: value}); response.Code != http.StatusOK {
@@ -85,7 +90,7 @@ func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 		walk = func(prefix string, fields []metadata.FilterFieldMeta, passed int) {
 			for _, field := range fields {
 				key := prefix + field.Key
-				check(def.Key, key, field.FieldType, passed, list)
+				check(def.Key, key, field.FieldType, field.RefHierarchy, passed, list)
 				inner := field.RefFields
 				if field.HasRefFields {
 					read("/meta/"+def.Key+"/filters?path="+url.QueryEscape(key), &inner)
@@ -109,7 +114,7 @@ func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 				if passed == 0 && node.Kind == string(schema.FieldMeasure) {
 					continue // a computed total is no filter
 				}
-				check("report "+dataset.Key, node.Key, reportFilterType(node.Type), passed, report)
+				check("report "+dataset.Key, node.Key, reportFilterType(node.Type), node.RefHierarchy, passed, report)
 				walk(node.Children, passed+1)
 			}
 		}
@@ -118,7 +123,8 @@ func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 		walk(description.AvailableFields, 0)
 	}
 	require.NotZero(t, checked[0])
-	t.Logf("requests by the references passed: %v", checked)
+	require.NotZero(t, grouped, "the counterparties of the platform have groups")
+	t.Logf("requests by the references passed: %v; references filtered by a group: %d", checked, grouped)
 }
 
 // reportFilterType is the filter type the panel gives a field of a report.

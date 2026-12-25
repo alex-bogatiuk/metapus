@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/domain/filter"
 )
@@ -22,7 +23,7 @@ func TestBuildConditions(t *testing.T) {
 		{Field: "amount", Operator: filter.Greater, Value: "10050"},
 	}
 
-	conds, err := Builder{}.BuildConditions(items, fields, "test_table")
+	conds, err := Builder{}.BuildConditions(items, fields)
 	require.NoError(t, err)
 	require.Len(t, conds, 2)
 }
@@ -83,7 +84,7 @@ func TestExactFiltersIgnoreClientStorageHints(t *testing.T) {
 				item := filter.Item{Field: "amount", Operator: filter.Equal, FieldType: hint, Value: tc.value}
 				for _, build := range []func() (squirrel.Sqlizer, error){
 					func() (squirrel.Sqlizer, error) {
-						items, err := Builder{}.BuildConditions([]filter.Item{item}, fields, "parent")
+						items, err := Builder{}.BuildConditions([]filter.Item{item}, fields)
 						if err != nil {
 							return nil, err
 						}
@@ -171,7 +172,48 @@ func TestReferenceConditions(t *testing.T) {
 		require.Equal(t, tt.want, sql)
 		require.Equal(t, args, got)
 	}
-	_, err := Builder{}.BuildReferenceCondition(filter.Item{Field: "item_id.parent_id", Operator: filter.InHierarchy, Value: "x"}, "d", header)
+}
+
+// A group holds what is nested in it at any depth, as far as the reader sees it.
+// An empty reference is in no group; lines follow the rules of table parts.
+func TestGroupConditions(t *testing.T) {
+	const (
+		tree = "(WITH RECURSIVE tree AS (SELECT node.id FROM cat_items node WHERE node.id = ? AND (node.kind = ?)" +
+			" UNION SELECT node.id FROM cat_items node JOIN tree ON node.parent_id = tree.id WHERE (node.kind = ?)) SELECT id FROM tree)"
+		goods    = "EXISTS (SELECT 1 FROM doc_x__goods src WHERE src.document_id = d.id AND src.item_id IN "
+		row      = "EXISTS (SELECT 1 FROM doc_x__auto src WHERE src.id = d.id AND src.item_id IN "
+		contract = "EXISTS (SELECT 1 FROM cat_contracts ref1 WHERE ref1.id = d.contract_id AND (1=1) AND ref1.item_id IN "
+	)
+	own := Reference{Column: "item_id", Spec: filter.FieldSpec{Kind: filter.NativeValue}}
+	line, added, behind := own, own, own
+	line.Table, line.Link, line.Lines = "doc_x__goods", "document_id", true
+	added.Table, added.Link = "doc_x__auto", "id"
+	behind.Column, behind.Path = "contract_id", []ReferencedObject{{Table: "cat_contracts", Visible: squirrel.And{}, Column: "item_id"}}
+	b, group := Builder{}.Within(Tree{Table: "cat_items", Visible: squirrel.Eq{TreeAlias + ".kind": "own"}}), id.New()
+	for _, tt := range []struct {
+		ref     Reference
+		in, out string
+	}{
+		{own, "d.item_id IN " + tree, "(d.item_id NOT IN " + tree + " OR d.item_id IS NULL)"},
+		{line, goods + tree + ")", "NOT " + goods + tree + ")"},
+		{added, row + tree + ")", "NOT " + row + tree + ")"},
+		{behind, contract + tree + ")", "NOT " + contract + tree + ")"},
+	} {
+		for operator, want := range map[filter.ComparisonType]string{filter.InHierarchy: tt.in, filter.NotInHierarchy: tt.out} {
+			condition, err := b.BuildReferenceCondition(filter.Item{Field: "item_id", Operator: operator, Value: group.String()}, "d", tt.ref)
+			require.NoError(t, err)
+			sql, args, err := condition.ToSql()
+			require.NoError(t, err)
+			require.Equal(t, want, sql)
+			require.Equal(t, []any{group, "own", "own"}, args)
+		}
+	}
+	item := filter.Item{Field: "item_id", Operator: filter.InHierarchy, Value: group}
+	for _, ref := range []Reference{own, line} {
+		_, err := Builder{}.BuildReferenceCondition(item, "d", ref)
+		require.Equal(t, 400, apperror.GetHTTPStatus(err), "a field without a hierarchy")
+	}
+	_, err := Builder{}.BuildConditions([]filter.Item{item}, map[string]filter.FieldSpec{"item_id": own.Spec})
 	require.Equal(t, 400, apperror.GetHTTPStatus(err))
 }
 
@@ -274,6 +316,6 @@ func TestRelatedCalendarFilters(t *testing.T) {
 	check(b.BuildReferenceCondition(item, "docs", Reference{Column: "target_id", Spec: fields["created"], Path: []ReferencedObject{{Table: "target", Visible: squirrel.And{}, Column: "created"}}}))
 	check(b.BuildExtensionCondition(item, "docs", "docs__extra", fields))
 	item.Value = "2025-02-29"
-	_, err := b.BuildConditions([]filter.Item{item}, fields, "docs")
+	_, err := b.BuildConditions([]filter.Item{item}, fields)
 	require.Error(t, err)
 }

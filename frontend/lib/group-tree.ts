@@ -3,6 +3,11 @@
  * built from its folders: each folder under its parent, siblings by name.
  */
 
+import type { AdvancedFilterItem } from "@/types/common"
+
+/** The list filter that leaves only the groups of a catalog. */
+export const FOLDERS_ONLY: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
+
 export interface GroupFolder {
     id: string
     name: string

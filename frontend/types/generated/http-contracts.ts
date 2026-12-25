@@ -338,6 +338,7 @@ export type ContractFieldTreeNode = {
   "refRoute"?: string
   "refCategory"?: string
   "refPresentation"?: string
+  "refHierarchy"?: MetadataHierarchyRule
   "enumValues"?: Array<ContractEnumValue>
 }
 
@@ -1241,6 +1242,7 @@ export type FilterFieldMetadataResponse = {
   "refEntityName"?: string
   "refFields"?: Array<FilterFieldMetadataResponse>
   "hasRefFields"?: boolean
+  "refHierarchy"?: MetadataHierarchyRule
   "valueScale"?: number
   "enumValues"?: Array<MetadataEnumValue>
 }

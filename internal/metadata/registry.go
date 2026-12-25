@@ -390,6 +390,7 @@ type FilterFieldMeta struct {
 	RefEntityName   string             `json:"refEntityName,omitempty"` // referenced entity name, e.g. "Counterparty"
 	RefFields       []FilterFieldMeta  `json:"refFields,omitempty"`     // filterable fields of the referenced entity
 	HasRefFields    bool               `json:"hasRefFields,omitzero"`   // they are not sent: ReferenceFilterMeta lists them by path
+	RefHierarchy    *HierarchyRule     `json:"refHierarchy,omitempty"`  // how the referenced objects nest, to filter by a group of them
 	ValueScale      int                `json:"valueScale,omitzero"`     // storage multiplier
 	EnumValues      []EnumValue        `json:"enumValues,omitempty"`
 }
@@ -456,11 +457,16 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 // the references of path, "contractId.counterpartyId"; none when the path leads
 // nowhere or the view of the registry hides its fields.
 func (d *EntityDef) ReferenceFilterMeta(reg *Registry, path string) []FilterFieldMeta {
-	_, steps, ok := reg.ReferencePath(*d, path)
+	_, steps, ok := reg.FieldPath(*d, path)
+	if !ok || len(steps) > MaxReferencePath {
+		return []FilterFieldMeta{}
+	}
+	last := steps[len(steps)-1]
+	target, ok := reg.ReferenceTarget(last.Owner, last.Field)
 	if !ok {
 		return []FilterFieldMeta{}
 	}
-	return reg.referencedMeta(steps[len(steps)-1].Target, len(steps))
+	return reg.referencedMeta(target, len(steps))
 }
 
 // filterMeta describes f, a field of d, with the fields of the object it names.
@@ -494,7 +500,7 @@ func (r *Registry) filterField(d EntityDef, f FieldDef) (FilterFieldMeta, Entity
 	}
 	target, ok := r.ReferenceTarget(d, f)
 	if ok {
-		meta.RefEntityName, meta.RefEndpoint = target.Name, target.listEndpoint()
+		meta.RefEntityName, meta.RefEndpoint, meta.RefHierarchy = target.Name, target.listEndpoint(), target.FilterHierarchy()
 	}
 	return meta, target, ok
 }
@@ -505,6 +511,25 @@ func (d EntityDef) ReferencedFields() []FieldDef {
 	return slices.DeleteFunc(slices.Clone(d.Fields), func(f FieldDef) bool {
 		return !f.filterable() || f.Type == TypeTypedRef
 	})
+}
+
+// FilterHierarchy tells how the objects of d nest, so that references to them
+// are filtered by a group; nil for a flat entity and where the view of the
+// registry hides the parent of an object.
+func (d EntityDef) FilterHierarchy() *HierarchyRule {
+	if _, ok := d.ParentField(); !ok {
+		return nil
+	}
+	return d.Hierarchy
+}
+
+// ParentField is the reference of a hierarchical catalog to its own object that
+// holds the item.
+func (d EntityDef) ParentField() (FieldDef, bool) {
+	if d.Hierarchy == nil {
+		return FieldDef{}, false
+	}
+	return NamedField(d.Fields, "parentId")
 }
 
 // filterable reports whether records are selected by f: a business value
@@ -681,17 +706,18 @@ func (r *Registry) ReferenceTarget(d EntityDef, f FieldDef) (EntityDef, bool) {
 // "contract_id.counterparty_id.parent_id.name".
 const MaxReferencePath = 3
 
-// ReferenceStep is a reference of a field path and the entity it names.
-type ReferenceStep struct {
-	Field  FieldDef
-	Target EntityDef
+// FieldStep is a field of a path and the entity it belongs to.
+type FieldStep struct {
+	Owner EntityDef
+	Field FieldDef
 }
 
-// ReferencePath follows the references of path from the records of d,
-// "contract_id.counterparty_id" or, from the lines of a table part it returns,
-// "goods.item_id". ok is false when a name is no reference records are
-// selected by or the path is longer than MaxReferencePath.
-func (r *Registry) ReferencePath(d EntityDef, path string) (part *TablePartDef, steps []ReferenceStep, ok bool) {
+// FieldPath finds the field path names for the records of d: one of their own,
+// one of the lines of a table part it returns, "goods.item_id", or the last of
+// several, "contract_id.counterparty_id.inn", where each but the last is a
+// reference to the owner of the next. ok is false when records are not selected
+// by one of them or the path follows more than MaxReferencePath references.
+func (r *Registry) FieldPath(d EntityDef, path string) (part *TablePartDef, steps []FieldStep, ok bool) {
 	names, fields := strings.Split(path, "."), d.Fields
 	for i, tp := range d.TableParts {
 		if len(names) > 1 && (names[0] == tp.Name || names[0] == entity.SnakeCase(tp.Name)) {
@@ -699,20 +725,21 @@ func (r *Registry) ReferencePath(d EntityDef, path string) (part *TablePartDef, 
 			break
 		}
 	}
-	if len(names) > MaxReferencePath {
+	if len(names)-1 > MaxReferencePath {
 		return nil, nil, false
 	}
-	for _, name := range names {
+	for i, name := range names {
+		if i > 0 {
+			if d, ok = r.ReferenceTarget(d, steps[i-1].Field); !ok {
+				return nil, nil, false
+			}
+			fields = d.ReferencedFields()
+		}
 		field, ok := NamedField(fields, name)
 		if !ok || !field.filterable() {
 			return nil, nil, false
 		}
-		target, ok := r.ReferenceTarget(d, field)
-		if !ok {
-			return nil, nil, false
-		}
-		steps = append(steps, ReferenceStep{Field: field, Target: target})
-		d, fields = target, target.ReferencedFields()
+		steps = append(steps, FieldStep{Owner: d, Field: field})
 	}
 	return part, steps, true
 }

@@ -37,7 +37,7 @@ func FilterConditions(ctx context.Context, table, rows string, items []filter.It
 	fields := ExtractFilterFieldsOf(reflect.TypeOf(def.ReadModel))
 	conditions := make([]squirrel.Sqlizer, 0, len(items))
 	for _, item := range items {
-		if strings.Contains(item.Field, ".") {
+		if ByReference(item) {
 			condition, err := ReferenceCondition(ctx, b, table, rows, item)
 			if err != nil {
 				return nil, err
@@ -57,9 +57,6 @@ func FilterConditions(ctx context.Context, table, rows string, items []filter.It
 		if err != nil {
 			return nil, err
 		}
-		if op := resolved.Operator(); op == filter.InHierarchy || op == filter.NotInHierarchy {
-			return nil, apperror.NewValidation("the list has no hierarchy").WithDetail("field", item.Field)
-		}
 		condition, err := b.BuildSingleCondition(resolved, rows+"."+field.DBColumn)
 		if err != nil {
 			return nil, err
@@ -69,10 +66,18 @@ func FilterConditions(ctx context.Context, table, rows string, items []filter.It
 	return conditions, nil
 }
 
+// ByReference reports whether ReferenceCondition filters by item: its field lies
+// behind a reference, or a reference is compared with a group.
+func ByReference(item filter.Item) bool {
+	return item.Operator.Hierarchical() || strings.Contains(item.Field, ".")
+}
+
 // ReferenceCondition selects the rows of a catalog's or document's table by a
 // field of an object their references lead to: "currency_id.code" of a header,
 // "goods.item_id.name" of a table part, "contract_id.counterparty_id.inn"
-// through metadata.MaxReferencePath references at most. The metadata gives the
+// through metadata.MaxReferencePath references at most. A reference to a
+// hierarchical catalog, one of the row itself too, is also compared with a group
+// of it, and so is the "id" of an object of such a catalog. The metadata gives the
 // references, their targets and the fields, the same ones it offers to the
 // filter panel (EntityDef.ToFilterMeta), so a repository registers nothing.
 // rows is the name of the table in the query.
@@ -116,16 +121,20 @@ func invalidReferenceFilter(item filter.Item) error {
 // rows. It needs the right to read every object on the way and every field it
 // passes: the ones the reader may not see neither match nor show that they exist.
 func referenceCondition(ctx context.Context, b pgfilter.Builder, reads *readaccess.Service, registry *metadata.Registry, def metadata.EntityDef, rows string, item filter.Item) (squirrel.Sqlizer, error) {
-	dot := strings.LastIndex(item.Field, ".")
-	if dot < 0 {
-		return nil, invalidReferenceFilter(item)
+	grouped := item.Operator.Hierarchical()
+	if grouped && item.Field == "id" {
+		tree, err := ReferenceTree(ctx, reads, def, item)
+		if err != nil {
+			return nil, err
+		}
+		return b.Within(tree).BuildReferenceCondition(item, rows, pgfilter.Reference{Column: "id", Spec: groupSpec})
 	}
-	part, steps, ok := registry.ReferencePath(def, item.Field[:dot])
-	if !ok {
+	part, steps, ok := registry.FieldPath(def, item.Field)
+	if !ok || len(steps) == 1 && !grouped {
 		return nil, invalidReferenceFilter(item)
 	}
 	first, policy := steps[0].Field, security.GetFieldPolicy(ctx, def.Key, "read")
-	ref, allowed := pgfilter.Reference{Column: first.DBColumn}, policy == nil
+	ref, allowed := pgfilter.Reference{Column: first.DBColumn, Spec: groupSpec}, policy == nil
 	if part != nil {
 		if part.SQLTable == "" || first.DBColumn == "" {
 			return nil, invalidReferenceFilter(item)
@@ -141,14 +150,8 @@ func referenceCondition(ctx context.Context, b pgfilter.Builder, reads *readacce
 	if !allowed {
 		return nil, restrictedFilter(item)
 	}
-	for i, step := range steps {
-		target := step.Target
-		var field metadata.FieldDef
-		if i+1 < len(steps) {
-			field = steps[i+1].Field
-		} else if field, ok = metadata.NamedField(target.ReferencedFields(), item.Field[dot+1:]); !ok {
-			return nil, invalidReferenceFilter(item)
-		}
+	for i, step := range steps[1:] {
+		target, field := step.Owner, step.Field
 		if target.TableName == "" || target.ReadModel == nil {
 			return nil, invalidReferenceFilter(item)
 		}
@@ -168,5 +171,38 @@ func referenceCondition(ctx context.Context, b pgfilter.Builder, reads *readacce
 		}
 		ref.Path = append(ref.Path, object)
 	}
+	if grouped {
+		last := steps[len(steps)-1]
+		target, ok := registry.ReferenceTarget(last.Owner, last.Field)
+		if !ok {
+			return nil, invalidReferenceFilter(item)
+		}
+		tree, err := ReferenceTree(ctx, reads, target, item)
+		if err != nil {
+			return nil, err
+		}
+		b = b.Within(tree)
+	}
 	return b.BuildReferenceCondition(item, rows, ref)
+}
+
+// groupSpec is the reference a group is compared with.
+var groupSpec = filter.FieldSpec{Kind: filter.NativeValue}
+
+// ReferenceTree is the hierarchy of target, the catalog a reference names, for
+// the filter item "in a group". It needs the right to read the catalog and the
+// parent of its items: a group tells what they hold.
+func ReferenceTree(ctx context.Context, reads *readaccess.Service, target metadata.EntityDef, item filter.Item) (pgfilter.Tree, error) {
+	parent, ok := target.ParentField()
+	if !ok || target.TableName == "" {
+		return pgfilter.Tree{}, invalidReferenceFilter(item)
+	}
+	if policy := security.GetFieldPolicy(ctx, target.Key, "read"); policy != nil && !policy.IsFieldAllowed(parent.PolicyKey) {
+		return pgfilter.Tree{}, restrictedFilter(item)
+	}
+	visible, err := readpolicy.SQLVisible(ctx, reads, target.Key, pgfilter.TreeAlias)
+	if err != nil {
+		return pgfilter.Tree{}, err
+	}
+	return pgfilter.Tree{Table: target.TableName, Visible: visible}, nil
 }

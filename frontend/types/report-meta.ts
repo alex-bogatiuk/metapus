@@ -50,6 +50,8 @@ export interface FieldTreeNode {
   refCategory?: "catalog" | "document"
   /** Field that presents the referenced entity: "name" or "number" */
   refPresentation?: string
+  /** How the referenced objects nest, to filter by a group of them; absent for a flat catalog */
+  refHierarchy?: import("@/types/generated/http-contracts").MetadataHierarchyRule
   allowedRefTypes?: import("@/types/generated/http-contracts").EntityRefOption[]
   /** Allowed options for type="enum" fields (dropdown values) */
   enumValues?: { value: string; label: string }[]

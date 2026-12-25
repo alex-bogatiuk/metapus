@@ -83,6 +83,7 @@ import { useCloseTab } from "@/hooks/useCloseTab"
 import { useHasTabCache, useTabState } from "@/hooks/useTabState"
 import type { DocumentCapabilities, EntityActionDef } from "@/types/metadata"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { FOLDERS_ONLY } from "@/lib/group-tree"
 import { buildCatalogFormPayload } from "@/lib/catalog-form-payload"
 import { createTabStateKey } from "@/stores/useTabStateStore"
 import { majorToMinor, minorUnitsSchema } from "@/lib/money"
@@ -257,8 +258,6 @@ interface ParentPicker {
     /** The stored record: neither it nor its descendants may be its parent. */
     exclude?: string
 }
-
-export const FOLDERS_ONLY: AdvancedFilterItem[] = [{ field: "is_folder", operator: "eq", value: true }]
 
 export function fieldToInput(
     field: FieldDef,

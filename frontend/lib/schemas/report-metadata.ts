@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MetadataHierarchyRuleSchema } from "@/lib/generated/http-contract-schemas"
 import { jsonObjectSchema, jsonValueSchema } from "@/lib/json-value"
 import type { FieldTreeNode, ReportMeta } from "@/types/report-meta"
 import type { ReportDrillDownResponse, ReportMetadataResponse } from "@/types/generated/http-contracts"
@@ -8,7 +9,7 @@ const moneySources = z.object({ amountType: z.literal("raw").optional(), currenc
 const enumValue = z.object({ value: z.string(), label: z.string() })
 const fieldTreeNode: z.ZodType<FieldTreeNode> = z.lazy(() => z.object({
     key: z.string(), name: z.string(), label: z.string(), type: z.string(), kind: z.string(),
-    children: z.array(fieldTreeNode).optional(), sortable: z.boolean().optional(), filterOnly: z.boolean().optional(), refRoute: z.string().optional(), refCategory: z.enum(["catalog", "document"]).optional(), refPresentation: z.string().min(1).optional(), allowedRefTypes, enumValues: z.array(enumValue).optional(),
+    children: z.array(fieldTreeNode).optional(), sortable: z.boolean().optional(), filterOnly: z.boolean().optional(), refRoute: z.string().optional(), refCategory: z.enum(["catalog", "document"]).optional(), refPresentation: z.string().min(1).optional(), refHierarchy: MetadataHierarchyRuleSchema.optional(), allowedRefTypes, enumValues: z.array(enumValue).optional(),
 }).refine(node => node.type !== "ref" || !!node.refPresentation, {
     path: ["refPresentation"], message: "Не задано поле представления ссылки",
 }))

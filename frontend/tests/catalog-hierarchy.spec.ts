@@ -73,7 +73,9 @@ async function serve(page: Page) {
             const { fields: _fields, ...summary } = metadata
             return json(route, [summary])
         }
-        if (path === "/meta/Counterparty/filters" || path === "/meta/counterparty/filters") return json(route, [])
+        if (path === "/meta/Counterparty/filters" || path === "/meta/counterparty/filters") return json(route, [
+            { key: "parentId", label: "Родитель", fieldType: "reference", refEndpoint: api, refEntityName: "Counterparty", refHierarchy: metadata.hierarchy },
+        ])
         if (path === "/meta/Counterparty" || path === "/meta/counterparty") return json(route, metadata)
         if ((path === api || path === api + "/lookup") && request.method() === "GET") {
             const filter: AdvancedFilterItem[] = JSON.parse(searchParams.get("filter") ?? "[]")
@@ -84,6 +86,10 @@ async function serve(page: Page) {
                 if (condition.field === "id" && condition.operator === "nin_hierarchy") {
                     const excluded = subtree(String(condition.value))
                     found = found.filter((row) => !excluded.has(row.id))
+                }
+                if (condition.field === "parent_id" && condition.operator === "in_hierarchy") {
+                    const group = subtree(String(condition.value))
+                    found = found.filter((row) => row.parentId && group.has(row.parentId))
                 }
             }
             if (path === api + "/lookup") return json(route, { items: found, hasMore: false })
@@ -214,4 +220,35 @@ test("parent suggestions use lookup and display an allowed code when the name is
     await expect(offered(page)).toHaveText(["ONLY-CODE"])
     await offered(page).click()
     await expect(parentField(page)).toContainText("ONLY-CODE")
+})
+
+test("the list is filtered by a group, chosen among the groups", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("metapus-filter-sidebar-collapsed", "false"))
+    const fixture = await serve(page)
+    await page.goto("/catalogs/counterparties")
+    await page.getByRole("button", { name: "Добавить фильтр", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Настройка фильтров" })
+    await dialog.getByText("Родитель", { exact: true }).dblclick({ delay: 50 })
+    await dialog.getByRole("button", { name: "Завершить редактирование" }).click()
+
+    const panel = page.getByRole("tabpanel", { name: "Фильтры" })
+    const operator = (label: string) => panel.getByRole("combobox").filter({ hasText: new RegExp(`^${label}$`) })
+    await operator("Равно").click()
+    await page.getByRole("option", { name: "В группе", exact: true }).click()
+    await panel.getByRole("combobox").filter({ hasText: "Выберите группу…" }).click()
+    await expect(offered(page)).toHaveText([/Группа А/, /Подгруппа Б/, /Группа В/])
+    expect(fixture.lists.at(-1)?.filter).toEqual(foldersOnly)
+    await offered(page).filter({ hasText: "Группа В" }).click()
+    await page.getByRole("button", { name: "Применить фильтры", exact: true }).click()
+    await expect.poll(() => fixture.lists.at(-1)?.filter).toEqual([{ field: "parent_id", fieldType: "reference", operator: "in_hierarchy", value: groupC }])
+    await expect(page.getByRole("cell", { name: "Элемент Э", exact: true })).toBeVisible()
+    await expect(page.getByRole("cell", { name: "Подгруппа Б", exact: true })).toHaveCount(0)
+
+    // The opposite condition keeps the group, a plain comparison takes any item instead.
+    await operator("В группе").click()
+    await page.getByRole("option", { name: "Не в группе", exact: true }).click()
+    await expect(panel.getByRole("combobox").filter({ hasText: "Группа В" })).toBeVisible()
+    await operator("Не в группе").click()
+    await page.getByRole("option", { name: "Равно", exact: true }).click()
+    await expect(panel.getByRole("combobox").filter({ hasText: "Группа В" })).toHaveCount(0)
 })

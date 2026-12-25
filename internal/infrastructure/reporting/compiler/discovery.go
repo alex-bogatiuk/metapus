@@ -71,15 +71,9 @@ func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, pass
 			}
 		}
 
-		// Resolve route prefix for UI navigation
-		if reg != nil {
-			entityName, ok := reg.GetEntityByRefType(f.RefEntity)
-			if !ok {
-				entityName = f.RefEntity
-			}
-			if entityDef, found := reg.Get(entityName); found && entityDef.RoutePrefix != "" {
-				node.RefRoute = entityDef.RoutePrefix
-			}
+		// The route opens the object, the hierarchy filters by a group of them.
+		if target, ok := referencedEntity(reg, f.RefEntity); ok {
+			node.RefRoute, node.RefHierarchy = target.RoutePrefix, target.FilterHierarchy()
 		}
 		// At any depth, so that a nested document opens and shows its number.
 		node.RefCategory, node.RefPresentation = refTarget(reg, f.RefEntity)
@@ -91,33 +85,30 @@ func fieldToTreeNode(f schema.Field, prefix string, reg *metadata.Registry, pass
 // refTarget names the kind of entity refEntity is and the field that
 // presents it: a document by its number, a catalog by its name.
 func refTarget(reg *metadata.Registry, refEntity string) (category, presentation string) {
-	if reg != nil {
-		name, ok := reg.GetEntityByRefType(refEntity)
-		if !ok {
-			name = refEntity
-		}
-		if def, found := reg.Get(name); found && def.Type == metadata.TypeDocument {
-			return string(metadata.TypeDocument), "number"
-		}
+	if def, ok := referencedEntity(reg, refEntity); ok && def.Type == metadata.TypeDocument {
+		return string(metadata.TypeDocument), "number"
 	}
 	return string(metadata.TypeCatalog), "name"
+}
+
+// referencedEntity is the entity refEntity, a reference type or the name of an
+// entity, names.
+func referencedEntity(reg *metadata.Registry, refEntity string) (metadata.EntityDef, bool) {
+	if reg == nil {
+		return metadata.EntityDef{}, false
+	}
+	name, ok := reg.GetEntityByRefType(refEntity)
+	if !ok {
+		name = refEntity
+	}
+	return reg.Get(name)
 }
 
 // resolveRefChildren looks up a referenced entity in the registry and
 // converts its fields into child FieldTreeNodes: the same fields lists are
 // filtered by.
 func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, passed int) []reportcontract.FieldTreeNode {
-	if reg == nil {
-		return nil
-	}
-
-	// Resolve entity: first via reference mapping, then by direct name
-	entityName, ok := reg.GetEntityByRefType(refEntity)
-	if !ok {
-		entityName = refEntity
-	}
-
-	entityDef, ok := reg.Get(entityName)
+	entityDef, ok := referencedEntity(reg, refEntity)
 	if !ok {
 		return nil
 	}
@@ -126,6 +117,9 @@ func resolveRefChildren(refEntity, parentKey string, reg *metadata.Registry, pas
 	children := make([]reportcontract.FieldTreeNode, 0, len(fields))
 	for _, ef := range fields {
 		childField := metaFieldToSchemaField(ef)
+		if target, ok := reg.ReferenceTarget(entityDef, ef); ok {
+			childField.RefEntity = target.Key // the parent of an item is an item of the same catalog
+		}
 		child := fieldToTreeNode(childField, parentKey, reg, passed)
 		child.FilterOnly = ef.Type == metadata.TypeMoney
 		children = append(children, child)

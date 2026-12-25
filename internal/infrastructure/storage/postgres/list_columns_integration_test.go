@@ -99,7 +99,7 @@ func TestCalendarBoundsUsePhysicalColumnType(t *testing.T) {
 					case filter.InList, filter.NotInList:
 						item.Value = []string{day, "2031-02-02"}
 					}
-					conds, err := builder.BuildConditions([]filter.Item{item}, map[string]filter.FieldSpec{col: {Kind: filter.DateValue}}, "calendar_sample")
+					conds, err := builder.BuildConditions([]filter.Item{item}, map[string]filter.FieldSpec{col: {Kind: filter.DateValue}})
 					require.NoError(t, err)
 					sql, args, err := squirrel.Select("array_agg(n ORDER BY n)").From("calendar_sample").Where(conds[0]).PlaceholderFormat(squirrel.Dollar).ToSql()
 					require.NoError(t, err)

@@ -132,10 +132,7 @@ func (r *RegisterRecords) prepare(ctx context.Context, key string, items []filte
 	builder := ListFilterBuilder(ctx)
 	own := make([]filter.Item, 0, len(items))
 	for _, item := range items {
-		if item.Operator == filter.InHierarchy || item.Operator == filter.NotInHierarchy {
-			return nil, apperror.NewValidation("Отбор по группе в регистре не поддерживается").WithDetail("field", item.Field)
-		}
-		if strings.Contains(item.Field, ".") {
+		if ByReference(item) {
 			condition, err := referenceCondition(ctx, builder, reads, registry, def, registerAlias, item)
 			if err != nil {
 				return nil, err
@@ -148,7 +145,7 @@ func (r *RegisterRecords) prepare(ctx context.Context, key string, items []filte
 		}
 		own = append(own, item)
 	}
-	selected, err := builder.BuildConditions(own, allowed, def.TableName)
+	selected, err := builder.BuildConditions(own, allowed)
 	if err != nil {
 		return nil, err
 	}

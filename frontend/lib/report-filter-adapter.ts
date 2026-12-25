@@ -78,6 +78,7 @@ function fieldTreeNodeToFilterMeta(
 
     if (refEndpoint) {
         meta.refEndpoint = refEndpoint
+        meta.refHierarchy = node.refHierarchy
     }
 
     // Recursively convert children → refFields (for reference field drill-down)
