@@ -99,7 +99,8 @@ function AutomationRulesListPageContent() {
         allColumns: ALL_COLUMNS,
         defaultVisibleKeys: DEFAULT_VISIBLE_KEYS,
         fetcher: async (params) => localListPage(await api.automation.rules.list(), params, LIST_VALUES),
-        emptyMessage: "Нет правил автоматизации. Создайте первое правило.",
+        genitivePlural: "правил автоматизации",
+        description: "Правило срабатывает по событию или расписанию: отправляет уведомление, вызывает вебхук или готовит отчёт.",
       }}
     />
   )

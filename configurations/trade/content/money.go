@@ -30,25 +30,41 @@ func registerMoney(reg *registry.Registry) {
 		{Value: payments.Other, Label: "Прочее списание"},
 	})
 	reg.RegisterAccumulation(funds.Register)
-	reg.RegisterCatalog(registry.Catalog[cash_desk.CashDesk](registry.Presentation{Singular: "Касса", Plural: "Кассы", NewLabel: "Новая касса", Genitive: "кассу"}).
+	reg.RegisterCatalog(registry.Catalog[cash_desk.CashDesk](registry.Presentation{
+		Singular: "Касса", Plural: "Кассы", NewLabel: "Новая касса", Genitive: "кассу",
+		GenitivePlural: "касс",
+		Description:    "Кассы ваших организаций. У каждой своя валюта и свой остаток наличных.",
+	}).
 		Configure(func(s *domain.CatalogService[*cash_desk.CashDesk]) {
 			s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(s.GetByID))
 		}))
 	reg.RegisterDocument(paymentDocument[cash_receipt.CashReceipt](registry.Presentation{
 		Singular: "Приходный кассовый ордер", Plural: "Приходные кассовые ордера", NewLabel: "Новый приходный кассовый ордер", Genitive: "приходный кассовый ордер",
+		GenitivePlural: "приходных кассовых ордеров",
+		Description:    "Поступления наличных в кассу: оплаты от покупателей, возвраты от поставщиков и прочие.",
 	}, "cash_desk_id"))
 	reg.RegisterDocument(paymentDocument[cash_payment.CashPayment](registry.Presentation{
 		Singular: "Расходный кассовый ордер", Plural: "Расходные кассовые ордера", NewLabel: "Новый расходный кассовый ордер", Genitive: "расходный кассовый ордер",
+		GenitivePlural: "расходных кассовых ордеров",
+		Description:    "Выдачи наличных из кассы: оплаты поставщикам, возвраты покупателям и прочие.",
 	}, "cash_desk_id"))
-	reg.RegisterCatalog(registry.Catalog[bank_account.BankAccount](registry.Presentation{Singular: "Банковский счёт", Plural: "Банковские счета", NewLabel: "Новый банковский счёт", Genitive: "банковский счёт"}).
+	reg.RegisterCatalog(registry.Catalog[bank_account.BankAccount](registry.Presentation{
+		Singular: "Банковский счёт", Plural: "Банковские счета", NewLabel: "Новый банковский счёт", Genitive: "банковский счёт",
+		GenitivePlural: "банковских счетов",
+		Description:    "Счета ваших организаций в банках. У каждого своя валюта и свой остаток денег.",
+	}).
 		Configure(func(s *domain.CatalogService[*bank_account.BankAccount]) {
 			s.Hooks().OnBeforeUpdate(payments.BeforeUpdate(s.GetByID))
 		}))
 	reg.RegisterDocument(paymentDocument[bank_receipt.BankReceipt](registry.Presentation{
 		Singular: "Поступление на счёт", Plural: "Поступления на счёт", NewLabel: "Новое поступление на счёт", Genitive: "поступление на счёт",
+		GenitivePlural: "поступлений на счёт",
+		Description:    "Безналичные поступления: оплаты от покупателей, возвраты от поставщиков и прочие.",
 	}, "bank_account_id"))
 	reg.RegisterDocument(paymentDocument[bank_payment.BankPayment](registry.Presentation{
 		Singular: "Списание со счёта", Plural: "Списания со счёта", NewLabel: "Новое списание со счёта", Genitive: "списание со счёта",
+		GenitivePlural: "списаний со счёта",
+		Description:    "Безналичные списания: оплаты поставщикам, возвраты покупателям и прочие.",
 	}, "bank_account_id"))
 }
 

@@ -54,6 +54,11 @@ type Presentation struct {
 	Plural   string `json:"plural"`             // e.g. "Counterparties"
 	NewLabel string `json:"new,omitempty"`      // e.g. "New Counterparty"
 	Genitive string `json:"genitive,omitempty"` // e.g. "counterparty" (for delete confirmations)
+	// GenitivePlural names what is missing: "Здесь пока нет расходных накладных".
+	GenitivePlural string `json:"genitivePlural,omitempty"`
+	// Description says in a sentence or two what the objects are and what they
+	// are for. The list shows it while it has no records.
+	Description string `json:"description,omitempty"`
 }
 
 // DocumentCapabilities describes which generic document operations are

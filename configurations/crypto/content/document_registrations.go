@@ -127,7 +127,9 @@ type CryptoNetworkOperationRegistration struct {
 func (r *CryptoNetworkOperationRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
 		Singular: "Сетевая криптооперация", Plural: "Сетевые криптооперации",
-		Genitive: "сетевой криптооперации",
+		Genitive:       "сетевой криптооперации",
+		GenitivePlural: "сетевых криптоопераций",
+		Description:    "Операции самой системы в блокчейне, например активация кошелька. Создаются автоматически.",
 	}
 }
 func (r *CryptoNetworkOperationRegistration) RLSDimensions() map[string]string {
@@ -155,7 +157,11 @@ type CryptoProviderBalanceOperationRegistration struct {
 }
 
 func (r *CryptoProviderBalanceOperationRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Операция баланса провайдера", Plural: "Операции баланса провайдера", NewLabel: "Новая операция", Genitive: "операции баланса провайдера"}
+	return metadata.Presentation{
+		Singular: "Операция баланса провайдера", Plural: "Операции баланса провайдера", NewLabel: "Новая операция", Genitive: "операции баланса провайдера",
+		GenitivePlural: "операций баланса провайдера",
+		Description:    "Движения предоплаты на балансе внешнего провайдера.",
+	}
 }
 func (r *CryptoProviderBalanceOperationRegistration) RLSDimensions() map[string]string {
 	return map[string]string{}
@@ -190,7 +196,11 @@ type CryptoResourceRentalRegistration struct {
 }
 
 func (r *CryptoResourceRentalRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Аренда TRON-ресурсов", Plural: "Аренды TRON-ресурсов", Genitive: "аренды TRON-ресурсов"}
+	return metadata.Presentation{
+		Singular: "Аренда TRON-ресурсов", Plural: "Аренды TRON-ресурсов", Genitive: "аренды TRON-ресурсов",
+		GenitivePlural: "аренд TRON-ресурсов",
+		Description:    "Аренда ресурсов сети TRON у провайдеров. Документы создаются автоматически.",
+	}
 }
 func (r *CryptoResourceRentalRegistration) RLSDimensions() map[string]string {
 	return map[string]string{}
@@ -225,10 +235,12 @@ type CryptoInvoiceRegistration struct {
 
 func (r *CryptoInvoiceRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Крипто-инвойс",
-		Plural:   "Крипто-инвойсы",
-		NewLabel: "Новый крипто-инвойс",
-		Genitive: "крипто-инвойса",
+		Singular:       "Крипто-инвойс",
+		Plural:         "Крипто-инвойсы",
+		NewLabel:       "Новый крипто-инвойс",
+		Genitive:       "крипто-инвойса",
+		GenitivePlural: "крипто-инвойсов",
+		Description:    "Счета мерчантов покупателям на оплату криптовалютой.",
 	}
 }
 
@@ -276,10 +288,12 @@ type CryptoPaymentRegistration struct {
 
 func (r *CryptoPaymentRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Крипто-платёж",
-		Plural:   "Крипто-платежи",
-		NewLabel: "Новый крипто-платёж",
-		Genitive: "крипто-платежа",
+		Singular:       "Крипто-платёж",
+		Plural:         "Крипто-платежи",
+		NewLabel:       "Новый крипто-платёж",
+		Genitive:       "крипто-платежа",
+		GenitivePlural: "крипто-платежей",
+		Description:    "Подтверждённые в блокчейне оплаты инвойсов. Создаются автоматически.",
 	}
 }
 func (r *CryptoPaymentRegistration) DocumentCapabilities() metadata.DocumentCapabilities {
@@ -319,10 +333,12 @@ type CryptoWithdrawalRegistration struct {
 
 func (r *CryptoWithdrawalRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Крипто-вывод",
-		Plural:   "Крипто-выводы",
-		NewLabel: "Новый крипто-вывод",
-		Genitive: "крипто-вывода",
+		Singular:       "Крипто-вывод",
+		Plural:         "Крипто-выводы",
+		NewLabel:       "Новый крипто-вывод",
+		Genitive:       "крипто-вывода",
+		GenitivePlural: "крипто-выводов",
+		Description:    "Выводы средств мерчантов на внешние адреса.",
 	}
 }
 func (r *CryptoWithdrawalRegistration) DocumentCapabilities() metadata.DocumentCapabilities {
@@ -362,10 +378,12 @@ type CryptoSweepRegistration struct {
 
 func (r *CryptoSweepRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Крипто-свип",
-		Plural:   "Крипто-свипы",
-		NewLabel: "Новый крипто-свип",
-		Genitive: "крипто-свипа",
+		Singular:       "Крипто-свип",
+		Plural:         "Крипто-свипы",
+		NewLabel:       "Новый крипто-свип",
+		Genitive:       "крипто-свипа",
+		GenitivePlural: "крипто-свипов",
+		Description:    "Сборы средств с кошельков инвойсов на горячий кошелёк. Создаются автоматически.",
 	}
 }
 func (r *CryptoSweepRegistration) DocumentCapabilities() metadata.DocumentCapabilities {
@@ -412,10 +430,12 @@ type TreasuryWithdrawalRegistration struct {
 
 func (r *TreasuryWithdrawalRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Казначейский вывод",
-		Plural:   "Казначейские выводы",
-		NewLabel: "Новый казначейский вывод",
-		Genitive: "казначейского вывода",
+		Singular:       "Казначейский вывод",
+		Plural:         "Казначейские выводы",
+		NewLabel:       "Новый казначейский вывод",
+		Genitive:       "казначейского вывода",
+		GenitivePlural: "казначейских выводов",
+		Description:    "Выводы собственных средств платформы.",
 	}
 }
 func (r *TreasuryWithdrawalRegistration) RLSDimensions() map[string]string {
@@ -546,10 +566,12 @@ type WithdrawalRequestRegistration struct {
 
 func (r *WithdrawalRequestRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Заявка на вывод",
-		Plural:   "Заявки на вывод",
-		NewLabel: "Новая заявка на вывод",
-		Genitive: "заявки на вывод",
+		Singular:       "Заявка на вывод",
+		Plural:         "Заявки на вывод",
+		NewLabel:       "Новая заявка на вывод",
+		Genitive:       "заявки на вывод",
+		GenitivePlural: "заявок на вывод",
+		Description:    "Запросы мерчантов на вывод средств. Сумма блокируется на балансе, как только заявка создана.",
 	}
 }
 func (r *WithdrawalRequestRegistration) DocumentCapabilities() metadata.DocumentCapabilities {

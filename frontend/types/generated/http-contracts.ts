@@ -1662,6 +1662,8 @@ export type MetadataPresentation = {
   "plural": string
   "new"?: string
   "genitive"?: string
+  "genitivePlural"?: string
+  "description"?: string
 }
 
 export type MetadataPreviewFieldDef = {

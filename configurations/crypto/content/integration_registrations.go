@@ -18,7 +18,11 @@ func (*CryptoRPCEndpointRegistration) ReferenceTypes() []string {
 	return []string{"crypto_rpc_endpoint"}
 }
 func (*CryptoRPCEndpointRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Подключение RPC", Plural: "Подключения RPC", NewLabel: "Новое подключение", Genitive: "подключения RPC"}
+	return metadata.Presentation{
+		Singular: "Подключение RPC", Plural: "Подключения RPC", NewLabel: "Новое подключение", Genitive: "подключения RPC",
+		GenitivePlural: "подключений RPC",
+		Description:    "Серверы, через которые система читает блокчейн и отправляет транзакции.",
+	}
 }
 func (*CryptoRPCEndpointRegistration) SensitiveMutationAction() string {
 	return "system.integrations.write"

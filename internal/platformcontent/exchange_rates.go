@@ -28,6 +28,8 @@ type RateSourceRegistration struct {
 func rateSourceRegistration() *RateSourceRegistration {
 	return &RateSourceRegistration{v1.Catalog[rate_source.RateSource](metadata.Presentation{
 		Singular: "Источник курсов", Plural: "Источники курсов", NewLabel: "Новый источник курсов", Genitive: "источника курсов",
+		GenitivePlural: "источников курсов",
+		Description:    "Сервисы, из которых загружаются курсы валют. Курсы можно вводить и вручную.",
 	}).
 		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*rate_source.RateSource] {
 			return rate_source.NewService(catalog_repo.NewRateSourceRepo(), deps.Numerator).CatalogService

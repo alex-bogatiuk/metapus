@@ -27,7 +27,11 @@ type CryptoCustodyReceiptRegistration struct {
 }
 
 func (r *CryptoCustodyReceiptRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Поступление на кошелёк", Plural: "Поступления на кошельки", Genitive: "поступления на кошелёк"}
+	return metadata.Presentation{
+		Singular: "Поступление на кошелёк", Plural: "Поступления на кошельки", Genitive: "поступления на кошелёк",
+		GenitivePlural: "поступлений на кошельки",
+		Description:    "Поступления, которые система увидела в блокчейне, до того как определено их назначение.",
+	}
 }
 func (r *CryptoCustodyReceiptRegistration) RLSDimensions() map[string]string {
 	return map[string]string{}
@@ -60,7 +64,11 @@ type CryptoMerchantCreditRegistration struct {
 }
 
 func (r *CryptoMerchantCreditRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Ручное зачисление мерчанту", Plural: "Ручные зачисления мерчантам", Genitive: "ручного зачисления"}
+	return metadata.Presentation{
+		Singular: "Ручное зачисление мерчанту", Plural: "Ручные зачисления мерчантам", Genitive: "ручного зачисления",
+		GenitivePlural: "ручных зачислений мерчантам",
+		Description:    "Нераспознанные поступления, которые оператор зачислил мерчанту.",
+	}
 }
 func (r *CryptoMerchantCreditRegistration) DocumentCapabilities() metadata.DocumentCapabilities {
 	return readOnlyCryptoDocument
@@ -90,7 +98,11 @@ type CryptoPlatformFundingRegistration struct {
 }
 
 func (r *CryptoPlatformFundingRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Пополнение платформы", Plural: "Пополнения платформы", Genitive: "пополнения платформы"}
+	return metadata.Presentation{
+		Singular: "Пополнение платформы", Plural: "Пополнения платформы", Genitive: "пополнения платформы",
+		GenitivePlural: "пополнений платформы",
+		Description:    "Нераспознанные поступления, которые оператор признал средствами платформы.",
+	}
 }
 func (r *CryptoPlatformFundingRegistration) RLSDimensions() map[string]string {
 	return map[string]string{}

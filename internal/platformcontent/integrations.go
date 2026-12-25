@@ -34,7 +34,11 @@ func (*IntegrationAccountRegistration) ReferenceTypes() []string {
 	return []string{"integration_account"}
 }
 func (*IntegrationAccountRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Аккаунт интеграции", Plural: "Аккаунты интеграций", NewLabel: "Создать", Genitive: "интеграции"}
+	return metadata.Presentation{
+		Singular: "Аккаунт интеграции", Plural: "Аккаунты интеграций", NewLabel: "Создать", Genitive: "интеграции",
+		GenitivePlural: "аккаунтов интеграций",
+		Description:    "Учётные записи во внешних сервисах, к которым подключается система.",
+	}
 }
 func (*IntegrationAccountRegistration) SensitiveMutationAction() string {
 	return "system.integrations.write"
@@ -68,7 +72,11 @@ type IntegrationPoolRegistration struct {
 
 func (*IntegrationPoolRegistration) ReferenceTypes() []string { return []string{"integration_pool"} }
 func (*IntegrationPoolRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Пул аккаунтов", Plural: "Пулы аккаунтов", NewLabel: "Создать", Genitive: "интеграции"}
+	return metadata.Presentation{
+		Singular: "Пул аккаунтов", Plural: "Пулы аккаунтов", NewLabel: "Создать", Genitive: "интеграции",
+		GenitivePlural: "пулов аккаунтов",
+		Description:    "Группы аккаунтов одного сервиса. Система распределяет между ними запросы.",
+	}
 }
 func (*IntegrationPoolRegistration) SensitiveMutationAction() string {
 	return "system.integrations.write"

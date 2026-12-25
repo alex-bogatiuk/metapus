@@ -138,10 +138,12 @@ func (r *BlockchainNetworkRegistration) ReferenceTypes() []string {
 }
 func (r *BlockchainNetworkRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Блокчейн-сеть",
-		Plural:   "Блокчейн-сети",
-		NewLabel: "Новая блокчейн-сеть",
-		Genitive: "блокчейн-сети",
+		Singular:       "Блокчейн-сеть",
+		Plural:         "Блокчейн-сети",
+		NewLabel:       "Новая блокчейн-сеть",
+		Genitive:       "блокчейн-сети",
+		GenitivePlural: "блокчейн-сетей",
+		Description:    "Блокчейны, с которыми работает система, например TRON или Ethereum.",
 	}
 }
 func (r *BlockchainNetworkRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler {
@@ -176,6 +178,8 @@ func (r *BlockchainNetworkRegistration) Build(deps v1.CatalogDeps) v1.CatalogRou
 func tokenRegistration() v1.CatalogRegistration {
 	return registry.Catalog[token.Token](registry.Presentation{
 		Singular: "Токен", Plural: "Токены", NewLabel: "Новый токен", Genitive: "токена",
+		GenitivePlural: "токенов",
+		Description:    "Криптовалюты, в которых принимают оплату, например USDT в сети TRON.",
 	}).
 		// TokenResponse is the platform's auth token contract.
 		ResponseName("CryptoTokenResponse").
@@ -195,10 +199,12 @@ type MerchantRegistration struct {
 func (r *MerchantRegistration) ReferenceTypes() []string { return []string{"merchant"} }
 func (r *MerchantRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Мерчант",
-		Plural:   "Мерчанты",
-		NewLabel: "Новый мерчант",
-		Genitive: "мерчанта",
+		Singular:       "Мерчант",
+		Plural:         "Мерчанты",
+		NewLabel:       "Новый мерчант",
+		Genitive:       "мерчанта",
+		GenitivePlural: "мерчантов",
+		Description:    "Компании, которые принимают криптоплатежи через вашу систему.",
 	}
 }
 func (r *MerchantRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler {
@@ -233,10 +239,12 @@ type WalletRegistration struct {
 func (r *WalletRegistration) ReferenceTypes() []string { return []string{"wallet"} }
 func (r *WalletRegistration) EntityPresentation() metadata.Presentation {
 	return metadata.Presentation{
-		Singular: "Кошелёк",
-		Plural:   "Кошельки",
-		NewLabel: "Новый кошелёк",
-		Genitive: "кошелька",
+		Singular:       "Кошелёк",
+		Plural:         "Кошельки",
+		NewLabel:       "Новый кошелёк",
+		Genitive:       "кошелька",
+		GenitivePlural: "кошельков",
+		Description:    "Адреса в блокчейне, на которые поступают и с которых отправляются средства.",
 	}
 }
 func (r *WalletRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler {
@@ -292,7 +300,11 @@ func (r *CryptoProviderAccountRegistration) ReferenceTypes() []string {
 	return []string{"crypto_provider_account"}
 }
 func (r *CryptoProviderAccountRegistration) EntityPresentation() metadata.Presentation {
-	return metadata.Presentation{Singular: "Аккаунт крипто-провайдера", Plural: "Аккаунты крипто-провайдеров", NewLabel: "Новый аккаунт", Genitive: "аккаунта крипто-провайдера"}
+	return metadata.Presentation{
+		Singular: "Аккаунт крипто-провайдера", Plural: "Аккаунты крипто-провайдеров", NewLabel: "Новый аккаунт", Genitive: "аккаунта крипто-провайдера",
+		GenitivePlural: "аккаунтов крипто-провайдеров",
+		Description:    "Учётные записи у внешних провайдеров криптоинфраструктуры.",
+	}
 }
 func (r *CryptoProviderAccountRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler {
 	repo := crypto_catalog_repo.NewCryptoProviderAccountRepo()

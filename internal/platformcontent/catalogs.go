@@ -55,6 +55,8 @@ func init() {
 func counterpartyRegistration() v1.CatalogRegistration {
 	return v1.Catalog[counterparty.Counterparty](metadata.Presentation{
 		Singular: "Контрагент", Plural: "Контрагенты", NewLabel: "Новый контрагент", Genitive: "контрагента",
+		GenitivePlural: "контрагентов",
+		Description:    "Покупатели, поставщики и другие компании и люди, с которыми вы работаете.",
 	}).
 		References("supplier", "customer").
 		MassEdit("parentId", "type").
@@ -67,6 +69,8 @@ func counterpartyRegistration() v1.CatalogRegistration {
 func currencyRegistration() v1.CatalogRegistration {
 	return v1.Catalog[currency.Currency](metadata.Presentation{
 		Singular: "Валюта", Plural: "Валюты", NewLabel: "Новая валюта", Genitive: "валюты",
+		GenitivePlural: "валют",
+		Description:    "Валюты, в которых вы ведёте учёт и расчёты.",
 	}).
 		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*currency.Currency] {
 			return currency.NewService(catalog_repo.NewCurrencyRepo(), deps.Numerator).CatalogService
@@ -76,6 +80,8 @@ func currencyRegistration() v1.CatalogRegistration {
 func organizationRegistration() v1.CatalogRegistration {
 	return v1.Catalog[organization.Organization](metadata.Presentation{
 		Singular: "Организация", Plural: "Организации", NewLabel: "Новая организация", Genitive: "организации",
+		GenitivePlural: "организаций",
+		Description:    "Ваши юридические лица и предприниматели. От их имени оформляют документы.",
 	}).
 		Service(func(deps v1.CatalogDeps) *domain.CatalogService[*organization.Organization] {
 			return organization.NewService(catalog_repo.NewOrganizationRepo(), deps.Numerator).CatalogService
@@ -85,5 +91,7 @@ func organizationRegistration() v1.CatalogRegistration {
 func contractRegistration() v1.CatalogRegistration {
 	return v1.Catalog[contract.Contract](metadata.Presentation{
 		Singular: "Договор", Plural: "Договоры", NewLabel: "Новый договор", Genitive: "договора",
+		GenitivePlural: "договоров",
+		Description:    "Договоры с контрагентами: срок действия, валюта и срок оплаты.",
 	}).MassEdit("validTo", "paymentTermDays")
 }

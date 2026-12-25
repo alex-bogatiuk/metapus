@@ -1666,6 +1666,8 @@ export const MetadataPresentationSchema: z.ZodType<Wire.MetadataPresentation> = 
   "plural": z.string(),
   "new": z.string().optional(),
   "genitive": z.string().optional(),
+  "genitivePlural": z.string().optional(),
+  "description": z.string().optional(),
 }))
 
 export const MetadataPreviewFieldDefSchema: z.ZodType<Wire.MetadataPreviewFieldDef> = z.lazy(() => z.object({

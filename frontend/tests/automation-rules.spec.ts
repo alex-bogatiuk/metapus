@@ -38,7 +38,7 @@ test("the rule list is searched and sorted and asks for no entity filters", asyn
   await search.fill("отключено")
   await expect(names).toHaveText(["Альфа"])
   await search.fill("нет такого")
-  await expect(page.getByText("По этим условиям ничего не найдено.")).toBeVisible()
+  await expect(page.getByText("По этим условиям ничего не найдено")).toBeVisible()
   await page.getByRole("button", { name: "Сбросить поиск и отбор" }).click()
   await expect(names).toHaveText(["Гамма", "Бета", "Альфа"])
 

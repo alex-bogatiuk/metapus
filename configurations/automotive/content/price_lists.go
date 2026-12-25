@@ -35,6 +35,8 @@ func registerPriceLists(reg *registry.Registry) {
 	})
 	brands := registry.Catalog[part_brand.PartBrand](registry.Presentation{
 		Singular: "Бренд запчастей", Plural: "Бренды запчастей", NewLabel: "Новый бренд", Genitive: "бренд",
+		GenitivePlural: "брендов запчастей",
+		Description:    "Производители запчастей. По ним сопоставляются артикулы в прайс-листах поставщиков.",
 	}).Configure(func(s *domain.CatalogService[*part_brand.PartBrand]) {
 		hook := part_brand.BeforeSave(part_brand_repo.Spellings{})
 		s.Hooks().OnBeforeCreate(hook)
@@ -42,6 +44,8 @@ func registerPriceLists(reg *registry.Registry) {
 	}).MassEdit("country", "original", "quality")
 	synonyms := registry.Catalog[part_brand_synonym.PartBrandSynonym](registry.Presentation{
 		Singular: "Синоним бренда", Plural: "Синонимы брендов", NewLabel: "Новый синоним", Genitive: "синоним бренда",
+		GenitivePlural: "синонимов брендов",
+		Description:    "Как поставщики пишут название бренда в прайс-листах: по синониму находится нужный бренд.",
 	}).Configure(func(s *domain.CatalogService[*part_brand_synonym.PartBrandSynonym]) {
 		hook := part_brand_synonym.BeforeSave(part_brand_repo.Spellings{})
 		s.Hooks().OnBeforeCreate(hook)
@@ -50,6 +54,8 @@ func registerPriceLists(reg *registry.Registry) {
 	reg.RegisterInformation(supplier_offers.Register)
 	loads := registry.Document[price_list_load.PriceListLoad](registry.Presentation{
 		Singular: "Загрузка прайс-листа", Plural: "Загрузки прайс-листов", NewLabel: "Новая загрузка прайс-листа", Genitive: "загрузку прайс-листа",
+		GenitivePlural: "загрузок прайс-листов",
+		Description:    "Загруженные прайс-листы поставщиков. Их создаёт обработка «Загрузка прайсов поставщиков».",
 	}).ReadOnly().Configure(func(s *domain.BaseDocumentService[*price_list_load.PriceListLoad]) {
 		s.GetHooks().OnBeforeCreate(func(ctx context.Context, doc *price_list_load.PriceListLoad) error {
 			audit.EnrichCreatedByDirect(ctx, &doc.CreatedBy, &doc.UpdatedBy)

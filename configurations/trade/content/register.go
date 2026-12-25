@@ -61,6 +61,8 @@ func register(reg *registry.Registry) {
 	})
 	reg.RegisterCatalog(registry.Catalog[vat_rate.VATRate](registry.Presentation{
 		Singular: "Ставка НДС", Plural: "Ставки НДС", NewLabel: "Новая ставка НДС", Genitive: "ставку НДС",
+		GenitivePlural: "ставок НДС",
+		Description:    "Ставки налога для строк документов. Основная ставка действует для номенклатуры, у которой нет своей.",
 	}).Configure(func(s *domain.CatalogService[*vat_rate.VATRate]) {
 		hook := vat_rate.BeforeSave(vat_repo.Writer{})
 		s.Hooks().OnBeforeCreate(hook)
@@ -68,9 +70,13 @@ func register(reg *registry.Registry) {
 	}))
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
+		GenitivePlural: "номенклатуры",
+		Description:    "Товары и услуги, которые вы покупаете и продаёте. Их выбирают в заказах и накладных.",
 	}).MassEdit("parentId", "manufacturer", "vatRateId"))
 	reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 		Singular: "Склад", Plural: "Склады", NewLabel: "Новый склад", Genitive: "склад",
+		GenitivePlural: "складов",
+		Description:    "Места, где хранятся товары. Остатки учитываются по каждому складу отдельно.",
 	}))
 	statuses := make([]metadata.EnumValue, len(order_state.Values))
 	for i, v := range order_state.Values {
@@ -79,10 +85,14 @@ func register(reg *registry.Registry) {
 	metadata.RegisterEnum[order_state.Status](statuses)
 	reg.RegisterCatalog(registry.Catalog[order_state.State](registry.Presentation{
 		Singular: "Состояние заказа", Plural: "Состояния заказов покупателей", NewLabel: "Новое состояние", Genitive: "состояние заказа",
+		GenitivePlural: "состояний заказов покупателей",
+		Description:    "Ваши названия для этапов заказа, например «Ожидает предоплаты» или «Готов к выдаче».",
 	}))
 	priceTypes := price_type_repo.Reader{}
 	reg.RegisterCatalog(registry.Catalog[price_type.PriceType](registry.Presentation{
 		Singular: "Вид цен", Plural: "Виды цен", NewLabel: "Новый вид цен", Genitive: "вид цен",
+		GenitivePlural: "видов цен",
+		Description:    "Розничные, оптовые и другие цены продажи. У каждого вида своя валюта.",
 	}).Configure(func(s *domain.CatalogService[*price_type.PriceType]) {
 		hook := price_type.BeforeSave(price_type_repo.Writer{})
 		s.Hooks().OnBeforeCreate(hook)
@@ -109,6 +119,8 @@ func register(reg *registry.Registry) {
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
+		GenitivePlural: "заказов покупателей",
+		Description:    "Что заказал покупатель и сколько товара для него зарезервировано.",
 	}).Print(printforms.CustomerOrder, printforms.CustomerOrderForm).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
@@ -126,6 +138,8 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
+		GenitivePlural: "приходных накладных",
+		Description:    "Поступления товаров от поставщиков. Проведённая накладная увеличивает остатки на складе.",
 	}).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
@@ -133,6 +147,8 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
+		GenitivePlural: "расходных накладных",
+		Description:    "Продажи покупателям. Проведённая накладная списывает товар со склада.",
 	}).Print(printforms.GoodsIssue, printforms.GoodsIssueForm).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
@@ -143,6 +159,8 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
+		GenitivePlural: "установок цен номенклатуры",
+		Description:    "Цены продажи, которые начинают действовать с даты документа.",
 	}).Configure(func(s *domain.BaseDocumentService[*price_setting.PriceSetting]) {
 		hook := price_setting.BeforeSave(priceTypes)
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *price_setting.PriceSetting) error {
@@ -155,6 +173,8 @@ func register(reg *registry.Registry) {
 	})})
 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
+		GenitivePlural: "закрытий месяца",
+		Description:    "Расчёт себестоимости продаж за месяц по средней стоимости товаров.",
 	}).Configure(func(s *domain.BaseDocumentService[*month_closing.MonthClosing]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		s.GetHooks().OnBeforeCreate(month_closing.BeforeCreate(func(ctx context.Context) (id.ID, error) {

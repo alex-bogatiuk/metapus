@@ -4,8 +4,9 @@ import { useShallow } from "zustand/react/shallow"
 import { useListCount } from "@/hooks/useListCount"
 import { ListCount } from "./list-count"
 import React, { useMemo, useCallback, useRef, useState } from "react"
+import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks, RefreshCw } from "lucide-react"
+import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks, RefreshCw, FileUp } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -84,8 +85,10 @@ export interface CatalogListPageConfig<T extends { id: string }> {
   /** API fetcher function (e.g. api.counterparties.list). */
   prepareQuery?: (params?: CursorListParams) => CursorListParams
   fetcher: (params?: CursorListParams) => Promise<CursorListResponse<T>>
-  /** Empty state message. */
-  emptyMessage?: string
+  /** What the list is for, shown while it is empty; an entity's own comes from its metadata. */
+  description?: string
+  /** What is missing from the empty list, in the genitive: «правил автоматизации». */
+  genitivePlural?: string
   /** Max items per fetch. Default 100. */
   limit?: number
   /** Default selected filter keys. */
@@ -321,9 +324,11 @@ export function CatalogListPage<T extends { id: string }>({
   const canMarkItems = !isDocumentMode && !!config.basePath && mayDelete
   const canExportList = !isDocumentMode || hasDocCapability("exportList")
   // Declared catalogs load items from a file (their import route exists).
-  const canImport = !isDocumentMode && !!config.basePath && !!findHTTPContract("api", "POST", `${config.basePath}/import`)
-  const [importOpen, setImportOpen] = useState(false)
+  // A load creates and updates, so the server asks for both rights.
   const updatePermission = entityUpdatePermission(entity)
+  const canImport = !isDocumentMode && !!config.basePath && !!findHTTPContract("api", "POST", `${config.basePath}/import`)
+    && allowed(entityCreatePermission(entity), permissions.has) && allowed(updatePermission, permissions.has)
+  const [importOpen, setImportOpen] = useState(false)
   const canMassEdit = !!config.massEdit && optionAllowed && !!entity && !!updatePermission
     && permissions.has(MASS_EDIT_PERMISSION) && permissions.has(updatePermission)
   const massEditKey = canMassEdit ? entity.key : undefined
@@ -818,6 +823,17 @@ export function CatalogListPage<T extends { id: string }>({
     setViewResetKey((k) => k + 1)
   }
 
+  const missing = config.genitivePlural ?? entity?.presentation.genitivePlural
+  // The commands of the toolbar that put the first record into an empty list.
+  const firstRecord = createHref && (
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      <Button size="sm" asChild><Link href={createHref}><Plus className="mr-1.5 h-3.5 w-3.5" />Создать</Link></Button>
+      {canImport && (
+        <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}><FileUp className="mr-1.5 h-3.5 w-3.5" />Загрузить из файла</Button>
+      )}
+    </div>
+  )
+
   const listViewsHook = useListViews({
     entityType: config.entityKey,
     onApplyConfig: handleApplyViewConfig,
@@ -954,10 +970,9 @@ export function CatalogListPage<T extends { id: string }>({
               error={error}
               isEmpty={!appliedQuery || (tableActive && items.length === 0 && !hasMore)}
               onRetry={refresh}
-              emptyMessage={narrowed
-                ? "По этим условиям ничего не найдено."
-                : config.emptyMessage ?? (createHref ? "Здесь пока нет записей. Чтобы добавить первую, нажмите «Создать»." : undefined)}
-              emptyAction={narrowed && <Button variant="outline" size="sm" onClick={showEverything}>Сбросить поиск и отбор</Button>}
+              emptyMessage={narrowed ? "По этим условиям ничего не найдено" : missing && `Здесь пока нет ${missing}`}
+              emptyDescription={narrowed ? undefined : config.description ?? entity?.presentation.description}
+              emptyAction={narrowed ? <Button variant="outline" size="sm" onClick={showEverything}>Сбросить поиск и отбор</Button> : firstRecord}
             >
               {viewMode === "kanban" && kanbanConfig ? (
                 <ListKanbanView

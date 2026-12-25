@@ -466,7 +466,7 @@ test("around consumes one page without a recount, a stale count cannot overwrite
   await page.getByPlaceholder(/Поиск/).first().fill("no rows")
   await expect.poll(() => urls.length).toBe(2)
   // An empty result has no further pages: it needs no count and shows no status line.
-  await expect(page.getByText("По этим условиям ничего не найдено.")).toBeVisible()
+  await expect(page.getByText("По этим условиям ничего не найдено")).toBeVisible()
   await expect(page.locator("[data-list-status]")).toHaveCount(0)
   delayed.release()
   await page.waitForTimeout(100)
@@ -1171,7 +1171,7 @@ test("an empty list tells nothing found from nothing yet and drops the search", 
   await expect(page.locator(`tr[data-row-id="${order(1, "open").id}"]`)).toBeVisible()
   const search = page.getByPlaceholder(/Поиск/).first()
   await search.fill("нет такого")
-  await expect(page.getByText("По этим условиям ничего не найдено.")).toBeVisible()
+  await expect(page.getByText("По этим условиям ничего не найдено")).toBeVisible()
   await page.getByRole("button", { name: "Сбросить поиск и отбор", exact: true }).click()
   await expect(search).toHaveValue("")
   await expect(page.locator(`tr[data-row-id="${order(1, "open").id}"]`)).toBeVisible()

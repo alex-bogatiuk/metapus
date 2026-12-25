@@ -13,6 +13,8 @@ interface ListContentProps {
   isEmpty: boolean
   onRetry?: () => void
   emptyMessage?: React.ReactNode
+  /** What the list is for, under the message. */
+  emptyDescription?: string
   /** What to do about an empty list, under its message. */
   emptyAction?: React.ReactNode
   children: React.ReactNode
@@ -24,7 +26,8 @@ export function ListContent({
   error,
   isEmpty,
   onRetry,
-  emptyMessage = "Здесь пока нет записей.",
+  emptyMessage = "Здесь пока нет записей",
+  emptyDescription,
   emptyAction,
   children,
 }: ListContentProps) {
@@ -48,7 +51,10 @@ export function ListContent({
   if (isEmpty) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 px-4 py-20 text-center text-muted-foreground">
-        <p>{emptyMessage}</p>
+        <div className="flex flex-col gap-1">
+          <p className="font-medium text-foreground">{emptyMessage}</p>
+          {emptyDescription && <p className="max-w-md text-balance text-sm">{emptyDescription}</p>}
+        </div>
         {emptyAction}
       </div>
     )
