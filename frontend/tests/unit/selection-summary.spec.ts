@@ -97,6 +97,10 @@ test("the footer totals quantities and amounts, not prices or rates", () => {
     expect(isSummableField({ name: "vatRate", type: "decimal" })).toBe(false)
     expect(isSummableField({ name: "discountPercent", type: "number" })).toBe(false)
     expect(isSummableField({ name: "comment", type: "string" })).toBe(false)
+    // The code of a line is a number that names it.
+    const code = { name: "code", type: "integer", noTotal: true }
+    expect(isSummableField(code)).toBe(false)
+    expect(fieldSummaryExtractor(code, "code")).toBeUndefined()
     expect(summaryGroupText({ unit: "USDT", count: 2, sum: "1234.5", average: "617.25" })).toBe("1\u00a0234,5 USDT")
     expect(summaryGroupText({ unit: "", count: 2, sum: "26", average: "13" })).toBe("26")
 })

@@ -1649,6 +1649,7 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "valueScale": z.number().int().optional(),
   "enumValues": z.array(MetadataEnumValueSchema).optional(),
   "listHidden": z.boolean().optional(),
+  "noTotal": z.boolean().optional(),
   "widget": z.string().optional(),
   "group": z.string().optional(),
   "massEdit": z.boolean().optional(),

@@ -19,6 +19,7 @@ import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 
 import { Button } from "@/components/ui/button"
 import { DateInput } from "@/components/ui/date-input"
+import { useIsMobile } from "@/hooks/use-mobile"
 import {
   Popover,
   PopoverContent,
@@ -280,6 +281,8 @@ function AccountingPeriodPicker({
   className,
 }: AccountingPeriodPickerProps) {
   const [open, setOpen] = React.useState(false)
+  // Three years side by side do not fit a phone.
+  const isPhone = useIsMobile()
 
   // React hydration safety for persisted Zustand store
   const dateFormat = useUserPrefsStore((s) => s.interface.dateFormat) ?? "dd.MM.yyyy"
@@ -291,7 +294,7 @@ function AccountingPeriodPicker({
   // Track range selection step: "start" = next click picks from, "end" = next click picks to
   const [rangeStep, setRangeStep] = React.useState<"start" | "end">("start")
 
-  // Central year for the 3-column grid
+  // Central year of the grid, the only one on a phone
   const currentYear = new Date().getFullYear()
   const [baseYear, setBaseYear] = React.useState(currentYear)
 
@@ -425,9 +428,10 @@ function AccountingPeriodPicker({
       </PopoverTrigger>
 
       <PopoverContent
-        className="w-auto p-0"
+        className="w-auto max-w-[calc(100vw-1rem)] p-0"
         align="start"
         sideOffset={4}
+        collisionPadding={8}
       >
         <div className="flex flex-col gap-4 p-4">
           {/* ── Top block: manual inputs + clear ── */}
@@ -466,10 +470,10 @@ function AccountingPeriodPicker({
             <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("thisYear")}>Этот год</Button>
           </div>
 
-          {/* ── Middle block: 3-column month grid ── */}
+          {/* ── Middle block: months by year ── */}
           <div className="border border-border rounded-md p-3">
-            <div className="grid grid-cols-3 gap-4">
-              {[baseYear - 1, baseYear, baseYear + 1].map((year, idx) => (
+            <div className={cn("grid gap-4", !isPhone && "grid-cols-3")}>
+              {(isPhone ? [baseYear] : [baseYear - 1, baseYear, baseYear + 1]).map((year, idx, years) => (
                 <YearColumn
                   key={year}
                   year={year}
@@ -479,7 +483,7 @@ function AccountingPeriodPicker({
                   onPrevYear={() => setBaseYear((y) => y - 1)}
                   onNextYear={() => setBaseYear((y) => y + 1)}
                   isFirst={idx === 0}
-                  isLast={idx === 2}
+                  isLast={idx === years.length - 1}
                 />
               ))}
             </div>

@@ -1645,6 +1645,7 @@ export type MetadataFieldDef = {
   "valueScale"?: number
   "enumValues"?: Array<MetadataEnumValue>
   "listHidden"?: boolean
+  "noTotal"?: boolean
   "widget"?: string
   "group"?: string
   "massEdit"?: boolean

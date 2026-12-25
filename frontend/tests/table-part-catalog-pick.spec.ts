@@ -35,7 +35,7 @@ const issueMeta: EntityMetadataResponse = {
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура", required: true },
     { name: "quantity", type: "number", valueScale: 10000, label: "Количество" },
     { name: "price", type: "money", label: "Цена" },
-    { name: "orderLine", type: "integer", label: "Строка заказа" },
+    { name: "orderLine", type: "integer", label: "Строка заказа", noTotal: true },
   ] }],
 }
 const itemMeta = {
@@ -114,6 +114,13 @@ test("a quantity typed in the catalog sets what the document holds and keeps the
     { lineId: "l3", itemId: oil.id, quantity: 6, price: money("9000"), orderLine: 7 },
     { itemId: nut.id, quantity: 2.5 },
   ])
+})
+
+test("«Итого» adds up the quantities, not the codes of the order's lines", async ({ page }) => {
+  await open(page, [])
+  const totals = page.locator("tr", { has: page.getByRole("cell", { name: "Итого", exact: true }) }).getByRole("cell")
+  // №, item, quantity, price, order line.
+  await expect(totals).toHaveText(["Итого", "", "6", "", ""])
 })
 
 test("Enter that confirms an input method's candidate adds nothing from the catalog", async ({ page }) => {

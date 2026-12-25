@@ -89,6 +89,8 @@ export interface PairableField {
     name: string
     type: string
     referenceType?: string | null
+    /** A number that names something, such as the code of a line: it never adds up. */
+    noTotal?: boolean
 }
 
 function isAmount(field: PairableField): boolean {

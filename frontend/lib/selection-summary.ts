@@ -95,10 +95,11 @@ const NON_ADDITIVE = /(price|rate|percent|pct|ratio|coef|factor|multiplier)/i
 
 /**
  * Whether a column's values add up to a meaningful total (1C "Подвал"): a
- * number or money, not a per-unit value such as a price or a rate.
+ * number or money, not a per-unit value such as a price or a rate, nor a
+ * number that names something (meta:"total:false").
  */
 export function isSummableField(field: PairableField): boolean {
-    return (field.type === "money" || NUMERIC_TYPES.has(field.type)) && !NON_ADDITIVE.test(field.name)
+    return !field.noTotal && (field.type === "money" || NUMERIC_TYPES.has(field.type)) && !NON_ADDITIVE.test(field.name)
 }
 
 /** A total group as shown: "1 234,5" or "1 234,5 USDT". */
@@ -108,13 +109,14 @@ export function summaryGroupText(group: SummaryGroup): string {
 
 /**
  * The extractor of a metadata field, or undefined when the field is not a
- * number. Money is minor units in the row's currency; another number takes
+ * number to count with. Money is minor units in the row's currency; another number takes
  * its unit from the paired currency or token field, when there is one.
  */
 /** The currency all rows share (a document's lines): true when only that they share one is known. */
 export type SharedCurrency = { decimalPlaces: number; symbol: string } | true
 
 export function fieldSummaryExtractor(field: PairableField, key: string, unit?: PairableField, sameCurrency?: SharedCurrency): SummaryExtractor | undefined {
+    if (field.noTotal) return undefined
     if (field.type === "money") {
         return (row) => {
             const minor = minorUnitsSchema.safeParse(row[key])

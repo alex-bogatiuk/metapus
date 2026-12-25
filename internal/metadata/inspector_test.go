@@ -38,6 +38,31 @@ func TestInspect_ListHiddenFromMetaTag(t *testing.T) {
 	}
 }
 
+func TestInspect_NoTotalFromMetaTag(t *testing.T) {
+	type line struct {
+		Code     int `json:"code" meta:"label:Code,total:false"`
+		Quantity int `json:"quantity" meta:"label:Quantity"`
+	}
+	type sample struct {
+		Batch int    `json:"batch" meta:"label:Batch,total:false"`
+		Count int    `json:"count" meta:"label:Count"`
+		Lines []line `json:"lines" meta:"label:Lines"`
+	}
+
+	def := Inspect(sample{}, "Sample", TypeDocument)
+
+	noTotal := map[string]bool{}
+	for _, f := range append(def.Fields, def.TableParts[0].Columns...) {
+		noTotal[f.Name] = f.NoTotal
+	}
+	if !noTotal["batch"] || !noTotal["code"] {
+		t.Fatalf("total:false must mark header fields and columns, got %v", noTotal)
+	}
+	if noTotal["count"] || noTotal["quantity"] {
+		t.Fatalf("a number adds up unless the tag says otherwise, got %v", noTotal)
+	}
+}
+
 // Every catalog write request requires the name, so forms must mark it.
 func TestInspect_CatalogNameIsRequired(t *testing.T) {
 	type sample struct {

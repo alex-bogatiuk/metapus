@@ -115,6 +115,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 			ReadOnly:   isReadOnly(field),
 			WriteOnly:  metaHasWriteOnlyTrue(field),
 			ListHidden: metaHasListFalse(field),
+			NoTotal:    metaValue(field, "total") == "false",
 			Group:      metaValue(field, "group"),
 			Calc:       metaValue(field, "calc"),
 		}
@@ -194,6 +195,7 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			Required:   isRequired(field),
 			ReadOnly:   isReadOnly(field),
 			ListHidden: metaHasListFalse(field),
+			NoTotal:    metaValue(field, "total") == "false",
 			Calc:       metaValue(field, "calc"),
 			Recalc:     metaValue(field, "recalc"),
 			RecalcOn:   metaValue(field, "recalcOn"),

@@ -289,6 +289,10 @@ type FieldDef struct {
 	// in GET /meta/:name so forms still render it. Set via meta:"list:false".
 	ListHidden bool `json:"listHidden,omitzero"`
 
+	// NoTotal marks a number that names something, such as the code of a line:
+	// lists and table parts do not add it up. Set via meta:"total:false".
+	NoTotal bool `json:"noTotal,omitzero"`
+
 	// Widget asks forms for a dedicated input instead of the default one for
 	// Type; consumers that do not know it fall back to Type. Set from the Go type.
 	Widget FieldWidget `json:"widget,omitempty"`

@@ -27,6 +27,8 @@ import {
 import { Filter, FolderOpen, FileText, PanelRightClose, PanelRightOpen, X, RotateCcw, Search, Bookmark, Save, MoreHorizontal, Check, Pencil, Trash2, RefreshCw, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { AccountingPeriodPicker, type DateRangeValue } from "@/components/ui/accounting-period-picker"
 import { FilterConfigDialog } from "@/components/shared/filter-config-dialog"
 import { SaveViewDialog } from "@/components/shared/save-view-dialog"
@@ -108,6 +110,41 @@ interface FilterSidebarProps {
 
 const STORAGE_KEY = "metapus-filter-sidebar-collapsed"
 
+/** The panel's contents: beside the list, or over it on a phone, where both do not fit. */
+function PanelBody({ phone, open, onClose, openerRef, children }: {
+  phone: boolean
+  open: boolean
+  onClose: () => void
+  /** What opened the panel on a phone: focus goes back to it. */
+  openerRef: React.RefObject<HTMLElement | null>
+  children: React.ReactNode
+}) {
+  if (phone) {
+    return (
+      <Sheet open={open} onOpenChange={(next) => { if (!next) onClose() }}>
+        <SheetContent side="right" className="flex w-[min(20rem,calc(100vw-2rem))] flex-col gap-0 p-0"
+          onCloseAutoFocus={() => openerRef.current?.focus()}>
+          <SheetHeader className="border-b px-4 py-3 pr-12 text-left">
+            <SheetTitle className="text-base">Фильтры</SheetTitle>
+            <SheetDescription className="sr-only">Условия отбора и сохранённые виды.</SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        </SheetContent>
+      </Sheet>
+    )
+  }
+  return (
+    <ScrollArea
+      className={cn(
+        "flex-1 transition-opacity duration-200 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0",
+        open ? "opacity-100" : "opacity-0 pointer-events-none"
+      )}
+    >
+      {children}
+    </ScrollArea>
+  )
+}
+
 export function FilterSidebar({
   showGroups = true,
   showDetails = true,
@@ -132,11 +169,16 @@ export function FilterSidebar({
 }: FilterSidebarProps) {
   const user = useAuthStore(state => state.user)
   const canEditActiveView = canEditSavedView(savedViews.find(view => view.id === activeViewId), user)
-  const [isCollapsed, setIsCollapsed] = useState(() => {
+  const isPhone = useIsMobile()
+  // On a phone the panel covers the list, so it opens only when asked and is not remembered.
+  const [phoneOpen, setPhoneOpen] = useState(false)
+  const phoneOpenerRef = useRef<HTMLElement | null>(null)
+  const [storedCollapsed, setStoredCollapsed] = useState(() => {
     if (typeof window === "undefined") return true
     const stored = window.localStorage.getItem(STORAGE_KEY)
     return stored !== null ? stored === "true" : true
   })
+  const isCollapsed = isPhone || storedCollapsed
   const [filterDialogOpen, setFilterDialogOpen] = useState(false)
   const [saveViewDialogOpen, setSaveViewDialogOpen] = useState(false)
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null)
@@ -182,12 +224,12 @@ export function FilterSidebar({
     filterValuesRef.current = next
     setFilterValues(next)
     setHasPendingChanges(false)
-    setIsCollapsed(false)
-    if (typeof window !== "undefined") {
+    if (!isPhone) {
+      setStoredCollapsed(false)
       localStorage.setItem(STORAGE_KEY, "false")
     }
     onFilterValuesChange?.(next)
-  }, [onFilterConfigChange, onFilterValuesChange])
+  }, [isPhone, onFilterConfigChange, onFilterValuesChange])
   useImperativeHandle(addFilterRef, () => upsertFilter, [upsertFilter])
 
   const columnFilterEnabled = columnFilterContext !== undefined
@@ -224,6 +266,7 @@ export function FilterSidebar({
     }
     onFilterValuesChange?.(filterValuesRef.current)
     setHasPendingChanges(false)
+    setPhoneOpen(false)
   }, [fieldsMeta, onFilterValuesChange])
 
   const updateFilterEntry = useCallback(
@@ -282,9 +325,14 @@ export function FilterSidebar({
     setHasPendingChanges(false)
   }
 
-  const toggleCollapse = () => {
+  const toggleCollapse = (event: React.MouseEvent<HTMLElement>) => {
+    if (isPhone) {
+      phoneOpenerRef.current = event.currentTarget
+      setPhoneOpen(true)
+      return
+    }
     const next = !isCollapsed
-    setIsCollapsed(next)
+    setStoredCollapsed(next)
     localStorage.setItem(STORAGE_KEY, String(next))
   }
 
@@ -455,6 +503,7 @@ export function FilterSidebar({
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-transparent"
+                aria-label="Развернуть панель"
                 onClick={toggleCollapse}
               >
                 <Filter className="h-4 w-4" />
@@ -471,36 +520,34 @@ export function FilterSidebar({
       </div>
 
       {/* Content — hidden when collapsed */}
-      <ScrollArea
-        className={cn(
-          "flex-1 transition-opacity duration-200 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0",
-          isCollapsed ? "opacity-0 pointer-events-none" : "opacity-100"
-        )}
-      >
+      <PanelBody phone={isPhone} open={isPhone ? phoneOpen : !isCollapsed} onClose={() => setPhoneOpen(false)} openerRef={phoneOpenerRef}>
         <Tabs defaultValue="filters" onValueChange={onActiveTabChange}>
-          <TabsList className="mx-2 mt-2 w-auto">
-            {showGroups && (
-              <TabsTrigger value="groups" className="gap-1.5 text-xs">
-                <FolderOpen className="h-3.5 w-3.5" />
-                Группы
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="filters" className="gap-1.5 text-xs">
-              <Filter className="h-3.5 w-3.5" />
-              Фильтры
-              {activeCount > 0 && (
-                <span className="ml-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground">
-                  {activeCount}
-                </span>
+          {/* On a phone the title already names the only tab. */}
+          {(!isPhone || showGroups || showDetails) && (
+            <TabsList className="mx-2 mt-2 w-auto">
+              {showGroups && (
+                <TabsTrigger value="groups" className="gap-1.5 text-xs">
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Группы
+                </TabsTrigger>
               )}
-            </TabsTrigger>
-            {showDetails && (
-              <TabsTrigger value="details" className="gap-1.5 text-xs">
-                <FileText className="h-3.5 w-3.5" />
-                Детали
+              <TabsTrigger value="filters" className="gap-1.5 text-xs">
+                <Filter className="h-3.5 w-3.5" />
+                Фильтры
+                {activeCount > 0 && (
+                  <span className="ml-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground">
+                    {activeCount}
+                  </span>
+                )}
               </TabsTrigger>
-            )}
-          </TabsList>
+              {showDetails && (
+                <TabsTrigger value="details" className="gap-1.5 text-xs">
+                  <FileText className="h-3.5 w-3.5" />
+                  Детали
+                </TabsTrigger>
+              )}
+            </TabsList>
+          )}
 
           {showGroups && (
             <TabsContent value="groups" className="p-3">
@@ -798,7 +845,7 @@ export function FilterSidebar({
             </TabsContent>
           )}
         </Tabs>
-      </ScrollArea>
+      </PanelBody>
 
       {/* Toggle button — moved to bottom */}
       <div
@@ -814,6 +861,7 @@ export function FilterSidebar({
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7 shrink-0"
+                aria-label={isCollapsed ? "Показать панель" : "Скрыть панель"}
                 onClick={toggleCollapse}
               >
                 {isCollapsed ? (

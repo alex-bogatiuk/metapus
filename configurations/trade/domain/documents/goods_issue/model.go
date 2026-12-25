@@ -75,7 +75,7 @@ type GoodsLine struct {
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// OrderLine is the code of the customer order's line this one ships
 	// (customer_order.GoodsLine.Code). PickOrderLines fills an empty one.
-	OrderLine *int `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа"`
+	OrderLine *int `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа,total:false"`
 }
 
 func (GoodsIssue) EntityDefinition() entity.Definition { return Definition }
