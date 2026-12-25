@@ -137,6 +137,7 @@ func RegisterCatalogRoutes(group *gin.RouterGroup, handler CatalogRouteHandler, 
 	registerList(group, handler, permission)
 	group.POST("", middleware.RequirePermission(permission+":create"), idempotency, handler.Create)
 	group.GET("/:id", middleware.RequirePermission(permission+":read"), handler.Get)
+	mountObjectHistory(group, handler, permission)
 	group.PUT("/:id", middleware.RequirePermission(permission+":update"), idempotency, handler.Update)
 	group.DELETE("/:id", middleware.RequirePermission(permission+":delete"), handler.Delete)
 	group.POST("/:id/deletion-mark", middleware.RequirePermission(permission+":delete"), handler.SetDeletionMark)
@@ -241,6 +242,7 @@ func RegisterDocumentRoutes(group *gin.RouterGroup, handler DocumentRouteHandler
 	}
 	if caps.Read {
 		group.GET("/:id", middleware.RequirePermission(permission+":read"), handler.Get)
+		mountObjectHistory(group, handler, permission)
 	}
 	if caps.Update {
 		group.PUT("/:id", command("update", handler.Update)...)

@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
+	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 )
 
 // CatalogService provides business logic for catalog entities.
@@ -25,6 +26,7 @@ type CatalogService[T entity.CatalogEntity] struct {
 	numerator    numerator.Generator
 	policyEngine *security.PolicyEngine
 	hooks        *HookRegistry[T]
+	journal      *objectJournal
 
 	// entityName for error messages and numerator prefix
 	entityName string
@@ -92,6 +94,13 @@ func (s *CatalogService[T]) getTxManager(ctx context.Context) (tx.Manager, error
 // Hooks returns the hook registry for external registration.
 func (s *CatalogService[T]) Hooks() *HookRegistry[T] {
 	return s.hooks
+}
+
+// RecordEvents makes the service record every write in the event log, in the
+// transaction of the write. diff adds what an update changed; nil records the
+// event alone. A nil writer records nothing.
+func (s *CatalogService[T]) RecordEvents(writer eventlog.Writer, diff ChangeDiff) {
+	s.journal = newObjectJournal(writer, diff)
 }
 
 // SetPolicyEngine sets the CEL policy engine after construction.
@@ -190,7 +199,10 @@ func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 		if err := s.repo.Create(ctx, ent); err != nil {
 			return fmt.Errorf("create %s: %w", s.entityName, err)
 		}
-		return s.hooks.Run(ctx, TransactionCreate, ent)
+		if err := s.hooks.Run(ctx, TransactionCreate, ent); err != nil {
+			return err
+		}
+		return s.recordEvent(ctx, eventlog.EventCatalogCreate, ent)
 	})
 }
 
@@ -293,7 +305,10 @@ func (s *CatalogService[T]) Update(ctx context.Context, ent T) error {
 		if err := s.repo.Update(ctx, ent); err != nil {
 			return fmt.Errorf("update %s: %w", s.entityName, err)
 		}
-		return s.hooks.Run(ctx, TransactionUpdate, ent)
+		if err := s.hooks.Run(ctx, TransactionUpdate, ent); err != nil {
+			return err
+		}
+		return s.recordUpdate(ctx, current, ent)
 	})
 }
 
@@ -315,7 +330,10 @@ func (s *CatalogService[T]) Delete(ctx context.Context, uid id.ID) error {
 		if err := s.repo.Delete(ctx, uid); err != nil {
 			return fmt.Errorf("delete %s: %w", s.entityName, err)
 		}
-		return s.hooks.Run(ctx, TransactionDelete, ent)
+		if err := s.hooks.Run(ctx, TransactionDelete, ent); err != nil {
+			return err
+		}
+		return s.recordEvent(ctx, eventlog.EventCatalogDelete, ent)
 	})
 }
 
@@ -344,11 +362,14 @@ func (s *CatalogService[T]) writeDeletionMark(ctx context.Context, uid id.ID, ma
 	if err != nil {
 		return err
 	}
-	phase := TransactionClearDeletionMark
+	phase, kind := TransactionClearDeletionMark, eventlog.EventCatalogClearDeletionMark
 	if marked {
-		phase = TransactionSetDeletionMark
+		phase, kind = TransactionSetDeletionMark, eventlog.EventCatalogSetDeletionMark
 	}
-	return s.hooks.Run(ctx, phase, ent)
+	if err := s.hooks.Run(ctx, phase, ent); err != nil {
+		return err
+	}
+	return s.recordEvent(ctx, kind, ent)
 }
 
 func (s *CatalogService[T]) authorizeDeletion(ctx context.Context, uid id.ID) (T, error) {

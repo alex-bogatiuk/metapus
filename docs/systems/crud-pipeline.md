@@ -115,6 +115,8 @@
 
 Граница действует для Create, Update, Delete, CreateAndPost, UpdateAndRepost и пометки удаления. Проведение/отмена проведения используют lifecycle Posting Engine; пометка имеет `TransactionSetDeletionMark`/`TransactionClearDeletionMark`.
 
+Последним в той же транзакции сервис пишет событие и [изменённые значения](infrastructure-layer.md#история-изменений-объекта) в журнал.
+
 ## 6. Системные документы только для чтения
 
 Документ, который создаёт и проводит только свой workflow, регистрируется с

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Masterminds/squirrel"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
@@ -86,14 +87,10 @@ func (Writer) Referenced(ctx context.Context, priceTypeID id.ID) (bool, error) {
 	return used, nil
 }
 
+// ClearMain takes the main mark off the other price type of the currency.
 func (Writer) ClearMain(ctx context.Context, currencyID, except id.ID) error {
-	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
-		UPDATE cat_price_types SET is_main = FALSE, version = version + 1
-		WHERE currency_id = $1 AND id <> $2 AND is_main AND NOT deletion_mark`, currencyID, except)
-	if err != nil {
-		return fmt.Errorf("clear previous main price type: %w", err)
-	}
-	return nil
+	return catalog_repo.ClearFlag(ctx, price_type.Definition, "is_main",
+		squirrel.And{squirrel.Eq{"currency_id": currencyID}, squirrel.NotEq{"id": except}})
 }
 
 var _ price_type.Reader = Reader{}

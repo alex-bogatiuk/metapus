@@ -115,16 +115,10 @@ func NewCatalogService[T entity.CatalogEntity](cfg core.CatalogServiceConfig[T])
 	return core.NewCatalogService[T](cfg)
 }
 
-// NewEventLogCatalogService records successful mutations in the same transaction.
-// Writer errors are mandatory failures; the service rolls back the mutation.
-func NewEventLogCatalogService[T entity.CatalogEntity](svc *core.CatalogService[T], entityName string, writer eventlog.Writer) {
-	core.NewEventLogCatalogService[T](svc, entityName, writer)
-}
-
-// WithEventLog returns a ServiceMiddleware that records events to the event log.
-// If writer is nil, returns the service unchanged (no-op).
-func WithEventLog[T any](entityName string, writer eventlog.Writer) core.ServiceMiddleware[T] {
-	return core.WithEventLog[T](entityName, writer)
+// WithFailureLog returns a ServiceMiddleware that records failed commands in
+// the event log. The service records the successful ones: call its RecordEvents.
+func WithFailureLog[T any](entityName string, writer eventlog.Writer) core.ServiceMiddleware[T] {
+	return core.WithFailureLog[T](entityName, writer)
 }
 
 // WithLogging returns a ServiceMiddleware that wraps a DocumentService with logging.

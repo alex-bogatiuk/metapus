@@ -91,7 +91,7 @@ import type { AdvancedFilterItem } from "@/types/common"
 import { withReachableStatuses } from "@/lib/document-status"
 import { formRequestErrorMessage } from "@/lib/form-request-error"
 import { withDocumentDate, withFieldDefaults } from "@/lib/field-defaults"
-import { DocumentStatusHistoryDialog } from "@/components/shared/document-status-history-dialog"
+import { ObjectHistoryPanel } from "@/components/shared/object-history-panel"
 import { SequenceStateAlert } from "@/components/shared/sequence-state-alert"
 import { parseEntityValues } from "@/lib/schemas/entity-values"
 import { formRequestFieldNames, formRequestParts, projectFormRequest } from "@/lib/http-contracts"
@@ -538,7 +538,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const creating = useTabState(tabStateKeys.creatingDocument, false)
     const localSaving = useState(false)
     const [saving, setSaving] = isDocument && isNew ? creating : localSaving
-    const [statusHistoryOpen, setStatusHistoryOpen] = useState(false)
+    const [historyOpen, setHistoryOpen] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const getLabel = useMetadataStore((s) => s.getLabel)
 
@@ -1406,7 +1406,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 secondaryActions={toolbarSecondaryActions}
                 extraMenuItems={toolbarExtraMenuItems.length > 0 ? toolbarExtraMenuItems : undefined}
                 printMenu={canPrint && id ? <PrintMenuButton documentType={routePrefix} documentId={id} /> : undefined}
-                toolbarIcons={isDocument && !isNew ? [
+                toolbarIcons={!isNew ? [
                     ...(formData.posted && canShowMovements ? [{
                         icon: <ArrowRightLeft className="h-3.5 w-3.5" />,
                         title: "Движения документа",
@@ -1417,17 +1417,18 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         title: "Связанные документы",
                         onClick: () => router.push(`${buildEntityUrlByRoute(routePrefix, "document", id)}/related`),
                     }] : []),
-                    ...(meta.statuses ? [{
+                    ...(meta.history || meta.statuses ? [{
                         icon: <History className="h-3.5 w-3.5" />,
-                        title: "История статусов",
-                        onClick: () => setStatusHistoryOpen(true),
+                        title: "История",
+                        onClick: () => setHistoryOpen(true),
                     }] : []),
                 ] : undefined}
                 backHref={listPath}
                 backTargetId={id === "new" ? undefined : id}
             />
-            {meta.statuses && !isNew && id && (
-                <DocumentStatusHistoryDialog open={statusHistoryOpen} onOpenChange={setStatusHistoryOpen} documentPath={`${basePath}/${id}`} />
+            {(meta.history || meta.statuses) && !isNew && id && (
+                <ObjectHistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} objectPath={`${basePath}/${id}`}
+                    title={displayNumber ? `${title} ${displayNumber}` : title} changes={!!meta.history} statuses={!!meta.statuses} />
             )}
 
             {/* The form's content keeps the panel's width (Radix lays the viewport's

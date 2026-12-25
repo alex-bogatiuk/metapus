@@ -178,11 +178,12 @@ type DocumentBasisHandler interface {
 }
 
 // autoDocumentHandler adds to a declared document's handler its basis
-// routes, its pick columns, its related documents, the status history of its
-// status model and the state of the sequence it restores; the embedded
+// routes, its pick columns, its related documents, its history, the status
+// history of its status model and the state of the sequence it restores; the embedded
 // handler keeps its optional interfaces.
 type autoDocumentHandler[PT, C, U any] struct {
 	*handlers.BaseDocumentHandler[PT, C, U]
+	objectHistory
 	routes        []BasisRoute
 	picks         []PickRoute
 	related       *handlers.RelatedDocumentsHandler

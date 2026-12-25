@@ -265,9 +265,10 @@ func (r *CryptoInvoiceRegistration) Build(deps v1.DocumentDeps) v1.DocumentRoute
 		return nil
 	})
 
+	service.RecordEvents(deps.EventWriter, nil)
 	decorated := domain.Chain[*crypto_invoice.CryptoInvoice](
 		domain.WithLogging[*crypto_invoice.CryptoInvoice]("crypto-invoice"),
-		domain.WithEventLog[*crypto_invoice.CryptoInvoice](crypto_invoice.Definition.Key, deps.EventWriter),
+		domain.WithFailureLog[*crypto_invoice.CryptoInvoice](crypto_invoice.Definition.Key, deps.EventWriter),
 		domain.WithOutboxEvents[*crypto_invoice.CryptoInvoice](crypto_invoice.Definition.Key, deps.OutboxPublisher),
 	)(service)
 	if r.services.CheckoutRefs != nil {
@@ -314,9 +315,10 @@ func (r *CryptoPaymentRegistration) Build(deps v1.DocumentDeps) v1.DocumentRoute
 		return nil
 	})
 
+	service.RecordEvents(deps.EventWriter, nil)
 	decorated := domain.Chain[*crypto_payment.CryptoPayment](
 		domain.WithLogging[*crypto_payment.CryptoPayment]("crypto-payment"),
-		domain.WithEventLog[*crypto_payment.CryptoPayment](crypto_payment.Definition.Key, deps.EventWriter),
+		domain.WithFailureLog[*crypto_payment.CryptoPayment](crypto_payment.Definition.Key, deps.EventWriter),
 		domain.WithOutboxEvents[*crypto_payment.CryptoPayment](crypto_payment.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
@@ -359,9 +361,10 @@ func (r *CryptoWithdrawalRegistration) Build(deps v1.DocumentDeps) v1.DocumentRo
 		return nil
 	})
 
+	service.RecordEvents(deps.EventWriter, nil)
 	decorated := domain.Chain[*crypto_withdrawal.CryptoWithdrawal](
 		domain.WithLogging[*crypto_withdrawal.CryptoWithdrawal]("crypto-withdrawal"),
-		domain.WithEventLog[*crypto_withdrawal.CryptoWithdrawal](crypto_withdrawal.Definition.Key, deps.EventWriter),
+		domain.WithFailureLog[*crypto_withdrawal.CryptoWithdrawal](crypto_withdrawal.Definition.Key, deps.EventWriter),
 		domain.WithOutboxEvents[*crypto_withdrawal.CryptoWithdrawal](crypto_withdrawal.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
@@ -410,9 +413,10 @@ func (r *CryptoSweepRegistration) Build(deps v1.DocumentDeps) v1.DocumentRouteHa
 		return nil
 	})
 
+	service.RecordEvents(deps.EventWriter, nil)
 	decorated := domain.Chain[*crypto_sweep.CryptoSweep](
 		domain.WithLogging[*crypto_sweep.CryptoSweep]("crypto-sweep"),
-		domain.WithEventLog[*crypto_sweep.CryptoSweep](crypto_sweep.Definition.Key, deps.EventWriter),
+		domain.WithFailureLog[*crypto_sweep.CryptoSweep](crypto_sweep.Definition.Key, deps.EventWriter),
 		domain.WithOutboxEvents[*crypto_sweep.CryptoSweep](crypto_sweep.Definition.Key, deps.OutboxPublisher),
 	)(service)
 
@@ -546,9 +550,10 @@ func (r *TreasuryWithdrawalRegistration) Build(deps v1.DocumentDeps) v1.Document
 		return nil
 	})
 
+	service.RecordEvents(deps.EventWriter, nil)
 	decorated := domain.Chain[*treasury_withdrawal.TreasuryWithdrawal](
 		domain.WithLogging[*treasury_withdrawal.TreasuryWithdrawal]("treasury-withdrawal"),
-		domain.WithEventLog[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.EventWriter),
+		domain.WithFailureLog[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.EventWriter),
 		domain.WithOutboxEvents[*treasury_withdrawal.TreasuryWithdrawal](treasury_withdrawal.Definition.Key, deps.OutboxPublisher),
 	)(service)
 

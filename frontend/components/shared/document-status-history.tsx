@@ -1,22 +1,14 @@
 "use client"
 
 /**
- * DocumentStatusHistoryDialog lists a document's status changes (история
- * статусов), oldest first: when, from which status to which, who, and for how
- * long the document stayed there, with the total time in each status.
+ * DocumentStatusHistory lists a document's status changes, oldest first: when,
+ * from which status to which, who, and for how long the document stayed there,
+ * with the total time in each status. It is a tab of the history of an object.
  */
 
 import { useEffect, useState } from "react"
 import { Clock } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-} from "@/components/ui/dialog"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { apiFetch, ApiError } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import type * as Contract from "@/types/generated/http-contracts"
@@ -35,29 +27,8 @@ function formatDuration(seconds: number): string {
     return remHours > 0 ? `${days} д ${remHours} ч` : `${days} д`
 }
 
-interface DocumentStatusHistoryDialogProps {
-    open: boolean
-    onOpenChange: (open: boolean) => void
-    /** The document's API path, e.g. "/document/customer-order/<id>". */
-    documentPath: string
-}
-
-export function DocumentStatusHistoryDialog({ open, onOpenChange, documentPath }: DocumentStatusHistoryDialogProps) {
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-xl">
-                <DialogHeader>
-                    <DialogTitle>История статусов</DialogTitle>
-                    <DialogDescription>Каждая запись документа в новом статусе и время, проведённое в нём.</DialogDescription>
-                </DialogHeader>
-                {open && <StatusHistory documentPath={documentPath} />}
-            </DialogContent>
-        </Dialog>
-    )
-}
-
-/** The history, read each time the dialog opens. */
-function StatusHistory({ documentPath }: { documentPath: string }) {
+/** documentPath is the document's API path, e.g. "/document/customer-order/<id>". */
+export function DocumentStatusHistory({ documentPath }: { documentPath: string }) {
     const [data, setData] = useState<HistoryResponse | null>(null)
     const [error, setError] = useState<string | null>(null)
 
@@ -105,25 +76,23 @@ function StatusHistory({ documentPath }: { documentPath: string }) {
                     </div>
                 </div>
             )}
-            <ScrollArea className="max-h-80">
-                <ol className="space-y-2 text-sm">
-                    {data.items.map((change, index) => (
-                        <li key={index} className="grid grid-cols-[9rem_minmax(0,1fr)_auto] items-start gap-x-3">
-                            <span className="tabular-nums text-muted-foreground">{formatDateTime(change.changedAt)}</span>
-                            <span>
-                                {change.previousStatusLabel ? `${change.previousStatusLabel} → ` : ""}
-                                <span className="font-medium">{change.statusLabel}</span>
-                                <span className="block truncate text-xs text-muted-foreground">{change.changedByName || "Система"}</span>
+            <ol className="space-y-2 text-sm">
+                {data.items.map((change, index) => (
+                    <li key={index} className="grid grid-cols-[9rem_minmax(0,1fr)_auto] items-start gap-x-3">
+                        <span className="tabular-nums text-muted-foreground">{formatDateTime(change.changedAt)}</span>
+                        <span>
+                            {change.previousStatusLabel ? `${change.previousStatusLabel} → ` : ""}
+                            <span className="font-medium">{change.statusLabel}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{change.changedByName || "Система"}</span>
+                        </span>
+                        {change.durationSeconds != null && (
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                                {formatDuration(change.durationSeconds)}
                             </span>
-                            {change.durationSeconds != null && (
-                                <span className="text-xs tabular-nums text-muted-foreground">
-                                    {formatDuration(change.durationSeconds)}
-                                </span>
-                            )}
-                        </li>
-                    ))}
-                </ol>
-            </ScrollArea>
+                        )}
+                    </li>
+                ))}
+            </ol>
         </div>
     )
 }

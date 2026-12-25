@@ -1017,6 +1017,7 @@ export type EntityMetadataResponse = {
   "createBasedOn"?: Array<MetadataCreateBasedOnDef>
   "statuses"?: MetadataStatusModelDef
   "restoresSequence"?: string
+  "history"?: boolean
   "code"?: MetadataCodeAssignment
   "hierarchy"?: MetadataHierarchyRule
   "previewFields"?: Array<MetadataPreviewFieldDef>
@@ -1728,6 +1729,46 @@ export type NotificationResponse = {
   "deletionMark": boolean
   "createdAt": string
   "updatedAt": string
+}
+
+export type ObjectHistoryChange = {
+  "label": string
+  "old"?: ObjectHistoryValue
+  "new"?: ObjectHistoryValue
+  "hidden": boolean
+}
+
+export type ObjectHistoryLine = {
+  "kind": string
+  "title": string
+  "changes": Array<ObjectHistoryChange>
+}
+
+export type ObjectHistoryPart = {
+  "label": string
+  "lines": Array<ObjectHistoryLine>
+  "omitted": number
+}
+
+export type ObjectHistoryRecord = {
+  "id": string
+  "at": string
+  "author"?: string
+  "title": string
+  "fields": Array<ObjectHistoryChange>
+  "parts": Array<ObjectHistoryPart>
+  "totals": Array<ObjectHistoryChange>
+}
+
+export type ObjectHistoryResponse = {
+  "items": Array<ObjectHistoryRecord>
+  "nextCursor"?: string
+}
+
+export type ObjectHistoryValue = {
+  "kind": string
+  "text": string
+  "decimalPlaces"?: number
 }
 
 export type OperationProgress = {

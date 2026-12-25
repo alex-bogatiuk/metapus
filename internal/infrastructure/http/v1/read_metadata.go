@@ -47,6 +47,7 @@ func describeEntity(factory ReadMetadataRegistration, kind metadata.EntityType, 
 		}
 		appendExtensionMetadata(&def, factory)
 		markMassEdit(&def, factory)
+		_, def.History = factory.(keepsHistory)
 		if kind == metadata.TypeDocument {
 			describeDocument(&def, factory, identity, factories)
 		}

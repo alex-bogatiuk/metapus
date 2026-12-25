@@ -41,7 +41,7 @@ func TestCatalogAuditAndOutboxCommitAtomically(t *testing.T) {
 	repo := catalog_repo.NewCounterpartyRepo()
 	svc := counterparty.NewService(repo, nil)
 	writer := &auditFailure{Writer: postgres.NewEventLogRepo()}
-	domain.NewEventLogCatalogService(svc.CatalogService, "counterparty", writer)
+	svc.RecordEvents(writer, nil)
 	outbox := postgres.NewOutboxPublisher()
 	svc.Hooks().On(domain.TransactionCreate, func(ctx context.Context, row *counterparty.Counterparty) error {
 		return outbox.Publish(ctx, domain.DomainEvent{AggregateType: "counterparty", AggregateID: row.ID, EventType: "CatalogCreated", Payload: map[string]any{"id": row.ID, "version": row.Version}})

@@ -85,7 +85,7 @@ func (r *explicitBadgeRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHa
 		Definition: &_subBadge, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine,
 	})
 	r.fixture.badges = service
-	domain.NewEventLogCatalogService(service, _subBadge.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	r.handler = handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[*subordinateBadge, SubordinateBadgeWrite, explicitBadgeUpdate]{
 		Service: service, EntityName: _subBadge.Key,
 		MapCreateDTO: func(req SubordinateBadgeWrite) *subordinateBadge {

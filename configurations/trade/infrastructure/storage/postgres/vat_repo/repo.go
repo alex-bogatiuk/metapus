@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Masterminds/squirrel"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
@@ -131,13 +132,7 @@ func (Writer) Referenced(ctx context.Context, rate id.ID) (bool, error) {
 
 // ClearMain takes the main mark off the other rate that has it.
 func (Writer) ClearMain(ctx context.Context, except id.ID) error {
-	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
-		UPDATE cat_vat_rates SET is_main = FALSE, version = version + 1
-		WHERE id <> $1 AND is_main AND NOT deletion_mark`, except)
-	if err != nil {
-		return fmt.Errorf("clear previous main VAT rate: %w", err)
-	}
-	return nil
+	return catalog_repo.ClearFlag(ctx, vat_rate.Definition, "is_main", squirrel.NotEq{"id": except})
 }
 
 var _ vat.Reader = Reader{}

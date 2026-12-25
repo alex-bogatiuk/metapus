@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/core/tx"
+	"github.com/alex-bogatiuk/metapus/internal/domain/eventlog"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
 )
 
@@ -59,6 +60,7 @@ type BaseDocumentService[T DocumentEntity] struct {
 	TxManager     tx.Manager
 	PolicyEngine  *security.PolicyEngine
 	hooks         *HookRegistry[T]
+	journal       *objectJournal
 	EntityName    string
 	// numberSeries numbers the document; nil without a Definition.
 	numberSeries *numerator.Config
@@ -139,6 +141,14 @@ func (s *BaseDocumentService[T]) GetHooks() *HookRegistry[T] {
 	return s.hooks
 }
 
+// RecordEvents makes the service record every write in the event log, in the
+// transaction of the write. diff adds what an update changed; nil records the
+// event alone. A nil writer records nothing. WithFailureLog adds the commands
+// that failed.
+func (s *BaseDocumentService[T]) RecordEvents(writer eventlog.Writer, diff ChangeDiff) {
+	s.journal = newObjectJournal(writer, diff)
+}
+
 // SetPolicyEngine sets the CEL policy engine after construction.
 func (s *BaseDocumentService[T]) SetPolicyEngine(engine *security.PolicyEngine) {
 	s.PolicyEngine = engine
@@ -181,6 +191,7 @@ func (s *BaseDocumentService[T]) checkCELPolicy(ctx context.Context, action stri
 
 // Create creates a new document and its table parts in a transaction.
 func (s *BaseDocumentService[T]) Create(ctx context.Context, doc T) error {
+	started := time.Now()
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
@@ -217,7 +228,10 @@ func (s *BaseDocumentService[T]) Create(ctx context.Context, doc T) error {
 		if err := s.saveParts(ctx, doc); err != nil {
 			return err
 		}
-		return s.hooks.Run(ctx, TransactionCreate, doc)
+		if err := s.hooks.Run(ctx, TransactionCreate, doc); err != nil {
+			return err
+		}
+		return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentCreate, started: started})
 	})
 }
 
@@ -264,6 +278,7 @@ func (s *BaseDocumentService[T]) GetByIDForUpdate(ctx context.Context, docID id.
 
 // Update updates a document and replaces its table parts (must be unposted).
 func (s *BaseDocumentService[T]) Update(ctx context.Context, doc T) error {
+	started := time.Now()
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
@@ -324,12 +339,16 @@ func (s *BaseDocumentService[T]) Update(ctx context.Context, doc T) error {
 		if err := s.saveParts(ctx, doc); err != nil {
 			return err
 		}
-		return s.hooks.Run(ctx, TransactionUpdate, doc)
+		if err := s.hooks.Run(ctx, TransactionUpdate, doc); err != nil {
+			return err
+		}
+		return s.recordUpdate(ctx, oldDoc, doc, started, "")
 	})
 }
 
 // Delete soft-deletes a document (must be unposted).
 func (s *BaseDocumentService[T]) Delete(ctx context.Context, docID id.ID) error {
+	started := time.Now()
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
@@ -353,12 +372,16 @@ func (s *BaseDocumentService[T]) Delete(ctx context.Context, docID id.ID) error 
 		if err := s.Repo.Delete(ctx, docID); err != nil {
 			return err
 		}
-		return s.hooks.Run(ctx, TransactionDelete, doc)
+		if err := s.hooks.Run(ctx, TransactionDelete, doc); err != nil {
+			return err
+		}
+		return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentDelete, started: started})
 	})
 }
 
 // SetDeletionMark sets or clears the deletion mark on a document.
 func (s *BaseDocumentService[T]) SetDeletionMark(ctx context.Context, docID id.ID, marked bool) error {
+	started := time.Now()
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
@@ -376,20 +399,27 @@ func (s *BaseDocumentService[T]) SetDeletionMark(ctx context.Context, docID id.I
 		if doc.IsDeletionMarked() == marked {
 			return nil
 		}
+		unposting := marked && doc.IsPosted()
 		persist := func(ctx context.Context) error {
-			phase := TransactionClearDeletionMark
+			phase, write := TransactionClearDeletionMark, documentWrite{kind: eventlog.EventDocumentClearDeletionMark, started: started}
 			if marked {
 				doc.MarkDeleted()
-				phase = TransactionSetDeletionMark
+				phase, write.kind = TransactionSetDeletionMark, eventlog.EventDocumentSetDeletionMark
+				if unposting {
+					write.posting = postingUnposted
+				}
 			} else {
 				doc.Undelete()
 			}
 			if err := s.Repo.Update(ctx, doc); err != nil {
 				return err
 			}
-			return s.hooks.Run(ctx, phase, doc)
+			if err := s.hooks.Run(ctx, phase, doc); err != nil {
+				return err
+			}
+			return s.record(ctx, doc, write)
 		}
-		if marked && doc.IsPosted() {
+		if unposting {
 			if err := s.checkCELPolicy(ctx, "unpost", doc); err != nil {
 				return err
 			}
@@ -401,6 +431,7 @@ func (s *BaseDocumentService[T]) SetDeletionMark(ctx context.Context, docID id.I
 
 // Post records document movements to registers.
 func (s *BaseDocumentService[T]) Post(ctx context.Context, docID id.ID) error {
+	started := time.Now()
 	if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 		return err
 	}
@@ -416,13 +447,17 @@ func (s *BaseDocumentService[T]) Post(ctx context.Context, docID id.ID) error {
 	}
 
 	updateDoc := func(ctx context.Context) error {
-		return s.Repo.Update(ctx, doc)
+		if err := s.Repo.Update(ctx, doc); err != nil {
+			return err
+		}
+		return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentPost, started: started})
 	}
 	return s.post(ctx, doc, false, updateDoc)
 }
 
 // Unpost reverses document movements.
 func (s *BaseDocumentService[T]) Unpost(ctx context.Context, docID id.ID) error {
+	started := time.Now()
 	if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 		return err
 	}
@@ -438,7 +473,10 @@ func (s *BaseDocumentService[T]) Unpost(ctx context.Context, docID id.ID) error 
 	}
 
 	updateDoc := func(ctx context.Context) error {
-		return s.Repo.Update(ctx, doc)
+		if err := s.Repo.Update(ctx, doc); err != nil {
+			return err
+		}
+		return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentUnpost, started: started})
 	}
 	return s.PostingEngine.Unpost(ctx, doc, updateDoc)
 }
@@ -447,6 +485,7 @@ func (s *BaseDocumentService[T]) Unpost(ctx context.Context, docID id.ID) error 
 // one is refused: it is written by Update or UpdateAndRepost and posted by
 // Post, whose hooks and checks compare it with what is stored.
 func (s *BaseDocumentService[T]) CreateAndPost(ctx context.Context, doc T) error {
+	started := time.Now()
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
@@ -485,7 +524,10 @@ func (s *BaseDocumentService[T]) CreateAndPost(ctx context.Context, doc T) error
 			if err := s.saveParts(ctx, doc); err != nil {
 				return err
 			}
-			return s.hooks.Run(ctx, TransactionCreate, doc)
+			if err := s.hooks.Run(ctx, TransactionCreate, doc); err != nil {
+				return err
+			}
+			return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentCreate, started: started, posting: postingPosted})
 		}
 		return s.post(ctx, doc, true, create)
 	})
@@ -497,6 +539,7 @@ func errDocumentStored() error {
 
 // UpdateAndRepost atomically updates a posted document and re-posts it.
 func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) error {
+	started := time.Now()
 	return runDocumentMutation(ctx, s.GetTxManager, func(ctx context.Context) error {
 		if err := security.GetDataScope(ctx).CanMutate(); err != nil {
 			return err
@@ -550,7 +593,10 @@ func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) err
 			if err := s.saveParts(ctx, doc); err != nil {
 				return err
 			}
-			return s.hooks.Run(ctx, TransactionUpdate, doc)
+			if err := s.hooks.Run(ctx, TransactionUpdate, doc); err != nil {
+				return err
+			}
+			return s.recordUpdate(ctx, oldDoc, doc, started, postingPosted)
 		}
 		return s.post(ctx, doc, false, updateDoc)
 	})

@@ -4,7 +4,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto/rpcconfig"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/http/cryptohttp/cryptodto"
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/infrastructure/storage/postgres/crypto_integration_repo"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
@@ -31,7 +30,7 @@ func (*CryptoRPCEndpointRegistration) Build(deps v1.CatalogDeps) v1.CatalogRoute
 	repo := crypto_integration_repo.NewCryptoRPCEndpointRepo()
 	service := rpcconfig.NewRPCEndpointService(repo, deps.Numerator)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service, rpcconfig.RPCEndpointDefinition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[*rpcconfig.RPCEndpoint, cryptodto.CreateCryptoRPCEndpointRequest, cryptodto.UpdateCryptoRPCEndpointRequest]{Service: service, EntityName: rpcconfig.RPCEndpointDefinition.Key, MapCreateDTO: func(r cryptodto.CreateCryptoRPCEndpointRequest) *rpcconfig.RPCEndpoint { return r.ToEntity() }, MapUpdateDTO: func(r cryptodto.UpdateCryptoRPCEndpointRequest, e *rpcconfig.RPCEndpoint) *rpcconfig.RPCEndpoint {
 		r.Apply(e)
 		return e

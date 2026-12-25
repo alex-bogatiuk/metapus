@@ -118,7 +118,8 @@ func newDocumentFixture(t *testing.T) *documentFixture {
 		}
 		return tx.OnCommit(ctx, func(context.Context) { f.commits++ })
 	})
-	logged := domain.WithEventLog[*replayDocument](def.Key, postgres.NewEventLogRepo())(service)
+	service.RecordEvents(postgres.NewEventLogRepo(), nil)
+	logged := domain.WithFailureLog[*replayDocument](def.Key, postgres.NewEventLogRepo())(service)
 	h := handlers.NewBaseDocumentHandler(handlers.NewBaseHandler(), handlers.BaseDocumentHandlerConfig[*replayDocument, replayInput, replayInput]{
 		EntityName: def.Key, Service: logged,
 		MapCreateDTO: func(in replayInput) (*replayDocument, error) {

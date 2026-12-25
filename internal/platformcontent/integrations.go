@@ -1,7 +1,6 @@
 package platformcontent
 
 import (
-	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
@@ -47,7 +46,7 @@ func (r *IntegrationAccountRegistration) Build(deps v1.CatalogDeps) v1.CatalogRo
 	repo := catalog_repo.NewIntegrationAccountRepo(r.consumers...)
 	service := integrations.NewAccountService(repo, deps.Numerator, r.catalog)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service, integrations.AccountDefinition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[*integrations.Account, dto.CreateIntegrationAccountRequest, dto.UpdateIntegrationAccountRequest]{
 		Service: service, EntityName: integrations.AccountDefinition.Key,
 		MapCreateDTO: func(req dto.CreateIntegrationAccountRequest) *integrations.Account { return req.ToEntity() },
@@ -85,7 +84,7 @@ func (r *IntegrationPoolRegistration) Build(deps v1.CatalogDeps) v1.CatalogRoute
 	repo := catalog_repo.NewIntegrationPoolRepo(r.consumers...)
 	service := integrations.NewPoolService(repo, deps.Numerator, r.catalog)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service, integrations.PoolDefinition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[*integrations.Pool, dto.CreateIntegrationPoolRequest, dto.UpdateIntegrationPoolRequest]{
 		Service: service, EntityName: integrations.PoolDefinition.Key,
 		MapCreateDTO: func(req dto.CreateIntegrationPoolRequest) *integrations.Pool { return req.ToEntity() },

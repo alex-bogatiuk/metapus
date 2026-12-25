@@ -4,6 +4,8 @@ package catalog_repo
 import (
 	"context"
 
+	"github.com/Masterminds/squirrel"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
@@ -139,4 +141,10 @@ func CreateKeylessAccount(ctx context.Context, accountID id.ID, code, name strin
 // Reposting uses the document's saved currency instead.
 func AccountingCurrency(ctx context.Context) (exchange_rate.CurrencyRef, error) {
 	return core.AccountingCurrency(ctx)
+}
+
+// ClearFlag takes a mark only one item may have, such as «Основной», off the
+// items that match others, with their new versions and history records.
+func ClearFlag(ctx context.Context, catalog entity.Definition, flag string, others squirrel.Sqlizer) error {
+	return core.ClearFlag(ctx, catalog, flag, others)
 }

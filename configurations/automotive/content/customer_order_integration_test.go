@@ -24,6 +24,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
@@ -247,7 +248,7 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	for _, document := range reg.Documents() {
 		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key {
 			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
-				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
+				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}

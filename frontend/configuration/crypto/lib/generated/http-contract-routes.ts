@@ -33,6 +33,7 @@ export const httpRoutes = [
   { scope: "api", method: "POST", path: "/catalog/tokens/export-list", request: Platform.ExportListRequestSchema, requestFields: ["columns", "filter", "orderBy", "includeDeleted", "search"], requestParts: { "columns": ["type", "decimalPlaces", "key", "label"], "filter": ["field", "fieldType", "operator", "value"] }, response: null },
   { scope: "api", method: "POST", path: "/catalog/tokens/import/preview", request: Platform.ImportPreviewRequestSchema, requestFields: ["fileName", "content"], response: Platform.ImportPreviewResponseSchema },
   { scope: "api", method: "POST", path: "/catalog/tokens/import", request: Platform.ImportCatalogRequestSchema, requestFields: ["fileName", "content", "mapping", "matchByCode", "dryRun"], response: Platform.ImportCatalogResponseSchema },
+  { scope: "api", method: "GET", path: "/catalog/tokens/:id/history", request: null, requestFields: null, response: Platform.ObjectHistoryResponseSchema },
   { scope: "api", method: "GET", path: "/catalog/merchants", request: null, requestFields: null, response: Wire.MerchantCursorResponseSchema },
   { scope: "api", method: "GET", path: "/catalog/merchants/count", request: null, requestFields: null, response: Platform.ListCountResponseSchema },
   { scope: "api", method: "GET", path: "/catalog/merchants/lookup", request: null, requestFields: null, response: Platform.LookupResponseSchema },

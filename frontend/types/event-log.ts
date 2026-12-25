@@ -49,6 +49,8 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "document.create", label: "Создание документа", category: "data" },
   { value: "document.update", label: "Изменение документа", category: "data" },
   { value: "document.delete", label: "Удаление документа", category: "data" },
+  { value: "document.set_deletion_mark", label: "Пометка документа на удаление", category: "data" },
+  { value: "document.clear_deletion_mark", label: "Снятие пометки удаления документа", category: "data" },
   { value: "document.post", label: "Проведение", category: "data" },
   { value: "document.unpost", label: "Отмена проведения", category: "data" },
   // Data events — catalogs

@@ -33,7 +33,7 @@ func TestEventLogCountersFollowTheList(t *testing.T) {
 	router := NewRouter(f.cfg)
 	seed := func(tenantIdx int, eventType eventlog.EventType, severity eventlog.Severity, category eventlog.Category, message string) {
 		_, err := f.dbs[tenantIdx].Pool.Exec(t.Context(),
-			`INSERT INTO sys_event_log (id, category, severity, event_type, message) VALUES ($1, $2, $3, $4, $5)`,
+			`INSERT INTO sys_event_log (id, category, severity, event_type, message, changes) VALUES ($1, $2, $3, $4, $5, '{"fields":{"name":{"old":"prior-value"}}}')`,
 			id.New(), category, severity, eventType, message)
 		require.NoError(t, err)
 	}
@@ -53,6 +53,7 @@ func TestEventLogCountersFollowTheList(t *testing.T) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "prior-value", "the values are shown by the object's own history")
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), answer))
 	}
 	const routine = "excludeEventType=session.token_refresh"

@@ -1021,6 +1021,7 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
   "createBasedOn": z.array(MetadataCreateBasedOnDefSchema).optional(),
   "statuses": MetadataStatusModelDefSchema.optional(),
   "restoresSequence": z.string().optional(),
+  "history": z.boolean().optional(),
   "code": MetadataCodeAssignmentSchema.optional(),
   "hierarchy": MetadataHierarchyRuleSchema.optional(),
   "previewFields": z.array(MetadataPreviewFieldDefSchema).optional(),
@@ -1732,6 +1733,46 @@ export const NotificationResponseSchema: z.ZodType<Wire.NotificationResponse> = 
   "deletionMark": z.boolean(),
   "createdAt": z.string(),
   "updatedAt": z.string(),
+}))
+
+export const ObjectHistoryChangeSchema: z.ZodType<Wire.ObjectHistoryChange> = z.lazy(() => z.object({
+  "label": z.string(),
+  "old": ObjectHistoryValueSchema.optional(),
+  "new": ObjectHistoryValueSchema.optional(),
+  "hidden": z.boolean(),
+}))
+
+export const ObjectHistoryLineSchema: z.ZodType<Wire.ObjectHistoryLine> = z.lazy(() => z.object({
+  "kind": z.string(),
+  "title": z.string(),
+  "changes": z.array(ObjectHistoryChangeSchema),
+}))
+
+export const ObjectHistoryPartSchema: z.ZodType<Wire.ObjectHistoryPart> = z.lazy(() => z.object({
+  "label": z.string(),
+  "lines": z.array(ObjectHistoryLineSchema),
+  "omitted": z.number().int(),
+}))
+
+export const ObjectHistoryRecordSchema: z.ZodType<Wire.ObjectHistoryRecord> = z.lazy(() => z.object({
+  "id": z.string(),
+  "at": z.string(),
+  "author": z.string().optional(),
+  "title": z.string(),
+  "fields": z.array(ObjectHistoryChangeSchema),
+  "parts": z.array(ObjectHistoryPartSchema),
+  "totals": z.array(ObjectHistoryChangeSchema),
+}))
+
+export const ObjectHistoryResponseSchema: z.ZodType<Wire.ObjectHistoryResponse> = z.lazy(() => z.object({
+  "items": z.array(ObjectHistoryRecordSchema),
+  "nextCursor": z.string().optional(),
+}))
+
+export const ObjectHistoryValueSchema: z.ZodType<Wire.ObjectHistoryValue> = z.lazy(() => z.object({
+  "kind": z.string(),
+  "text": z.string(),
+  "decimalPlaces": z.number().int().optional(),
 }))
 
 export const OperationProgressSchema: z.ZodType<Wire.OperationProgress> = z.lazy(() => z.object({

@@ -206,6 +206,9 @@ type EntityDef struct {
 	// period restores (entity.SequenceRule.Restores); the form shows how far
 	// it is restored.
 	RestoresSequence string `json:"restoresSequence,omitempty"`
+	// History tells that the object's changes are recorded and served at
+	// GET /:id/history.
+	History bool `json:"history,omitzero"`
 	// ListViews are the ready views of the document's list
 	// (AutoDocument.ListViews). GET /me/list-views/:entityType gives them.
 	ListViews []ListViewDef `json:"-"`

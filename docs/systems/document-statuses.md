@@ -53,7 +53,7 @@ var Definition = entity.Definition{
 
 **Метаданные.** `statuses` в метаданных документа ([`metadata/statuses.go`](../../internal/metadata/statuses.go)) — поле статуса, начальный статус, статусы и переходы с кодами прав. Варианты поля статуса берутся из модели, отдельный `RegisterEnum` не нужен.
 
-**Форма.** Поле статуса предлагает текущий статус документа и те, куда из него ведёт переход ([`lib/document-status.ts`](../../frontend/lib/document-status.ts)). Переход с правом тоже предлагается, право проверяет сервер. Кнопка «История статусов» на панели формы открывает историю и время по статусам ([`document-status-history-dialog.tsx`](../../frontend/components/shared/document-status-history-dialog.tsx)).
+**Форма.** Поле статуса предлагает текущий статус документа и те, куда из него ведёт переход ([`lib/document-status.ts`](../../frontend/lib/document-status.ts)). Переход с правом тоже предлагается, право проверяет сервер. История и время по статусам — вкладка «Статусы» в окне [«История»](change-history.md#окно) ([`document-status-history.tsx`](../../frontend/components/shared/document-status-history.tsx)).
 
 ## Состояния заказа покупателя
 
@@ -77,5 +77,5 @@ internal/infrastructure/http/v1/document_status.go
 internal/metadata/statuses.go
 db/migrations/00007_document_status_history.sql
 frontend/lib/document-status.ts
-frontend/components/shared/document-status-history-dialog.tsx
+frontend/components/shared/document-status-history.tsx
 ```

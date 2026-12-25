@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -451,6 +452,105 @@ func (r *EventLogRepo) ListChanges(ctx context.Context, eventType eventlog.Event
 		return nil, fmt.Errorf("eventlog: read changes: %w", err)
 	}
 	return events, nil
+}
+
+// objectHistoryTypes are the writes the history of an object shows.
+var objectHistoryTypes = []eventlog.EventType{
+	eventlog.EventCatalogCreate, eventlog.EventCatalogUpdate,
+	eventlog.EventCatalogSetDeletionMark, eventlog.EventCatalogClearDeletionMark,
+	eventlog.EventDocumentCreate, eventlog.EventDocumentUpdate, eventlog.EventDocumentDelete,
+	eventlog.EventDocumentPost, eventlog.EventDocumentUnpost,
+	eventlog.EventDocumentSetDeletionMark, eventlog.EventDocumentClearDeletionMark,
+}
+
+var objectHistoryOrder = keyset.SortSpec{Field: "created_at", Direction: "DESC", FieldType: "timestamptz"}
+
+// ObjectHistory returns the successful writes of an object, newest first. An
+// update that changed no field and posted nothing is left out.
+func (r *EventLogRepo) ObjectHistory(ctx context.Context, query eventlog.HistoryQuery) (eventlog.HistoryPage, error) {
+	var page eventlog.HistoryPage
+	order := objectHistoryOrder
+	order.Field, order.IDField = "e.created_at", "e.id"
+	object := squirrel.Eq{"e.entity_type": query.EntityType, "e.entity_id": query.EntityID}
+	records := r.psql().Select("e.id", "e.event_type", "e.created_at",
+		"COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email, e.user_id, '')",
+		"COALESCE(e.details->>'posting', '') = 'posted'", "e.changes").
+		From("sys_event_log e").LeftJoin("auth_users u ON u.id::text = e.user_id").
+		Where(object).Where(squirrel.Eq{"e.event_type": objectHistoryTypes, "e.severity": eventlog.SeverityInfo}).
+		Where(squirrel.Or{
+			squirrel.NotEq{"e.event_type": []eventlog.EventType{eventlog.EventCatalogUpdate, eventlog.EventDocumentUpdate}},
+			squirrel.NotEq{"e.changes": nil},
+			squirrel.Expr("e.details->>'posting' IS NOT NULL"),
+		}).
+		OrderBy(order.OrderByClause()).Limit(uint64(query.Limit) + 1)
+	if query.Cursor != "" {
+		after, err := keyset.DecodeCursor(query.Cursor, objectHistoryOrder)
+		if err != nil {
+			return page, err
+		}
+		records = records.Where(keyset.TupleCondition(order, after, true))
+		if query.Track != "" {
+			if page.Tracked, err = r.valueAfter(ctx, object, query.Track, order, after); err != nil {
+				return page, err
+			}
+		}
+	}
+	sql, args, err := records.ToSql()
+	if err != nil {
+		return page, fmt.Errorf("eventlog: build object history: %w", err)
+	}
+	rows, err := MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, sql, args...)
+	if err != nil {
+		return page, fmt.Errorf("eventlog: query object history: %w", err)
+	}
+	page.Records, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (eventlog.HistoryRecord, error) {
+		var record eventlog.HistoryRecord
+		var changes []byte
+		if err := row.Scan(&record.ID, &record.Type, &record.At, &record.Author, &record.Posted, &changes); err != nil {
+			return record, err
+		}
+		if changes == nil {
+			return record, nil
+		}
+		if err := json.Unmarshal(changes, &record.Changes); err != nil {
+			return record, fmt.Errorf("changes of %s: %w", record.ID, err)
+		}
+		return record, nil
+	})
+	if err != nil {
+		return page, fmt.Errorf("eventlog: read object history: %w", err)
+	}
+	if len(page.Records) > query.Limit {
+		page.Records = page.Records[:query.Limit]
+		last := page.Records[query.Limit-1]
+		if page.NextCursor, err = keyset.BuildCursorFromRow(objectHistoryOrder, last.At, last.ID); err != nil {
+			return page, err
+		}
+	}
+	return page, nil
+}
+
+// valueAfter returns what a header column held right after the record at a
+// cursor: the old value of the first change made since, nil when there is none.
+// The record at the cursor belongs to the page before, so it counts as later.
+func (r *EventLogRepo) valueAfter(ctx context.Context, object squirrel.Sqlizer, column string, order keyset.SortSpec, position []any) (json.RawMessage, error) {
+	sql, args, err := r.psql().Select().Column("e.changes->'fields'->?::text->'old'", column).
+		From("sys_event_log e").Where(object).
+		Where("jsonb_exists(e.changes->'fields', ?::text)", column).
+		Where(keyset.TupleConditionInclusive(order, position, false)).
+		OrderBy(order.InvertedOrderByClause()).Limit(1).ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("eventlog: build value of %s: %w", column, err)
+	}
+	var value []byte
+	err = MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, sql, args...).Scan(&value)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("eventlog: read value of %s: %w", column, err)
+	}
+	return value, nil
 }
 
 // GetStats returns how many events of each severity match the filter, whatever

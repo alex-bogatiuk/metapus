@@ -125,6 +125,7 @@ func (r *AutoCatalog[T, PT]) HTTPContracts() spec.Bundle {
 	bundle := spec.EntityOf(r.EntityDefinition(), metadata.DocumentCapabilities{}, shape.create, shape.update, shape.listRow, shape.read, r.responseName)
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import/preview", "ImportPreviewRequest", "ImportPreviewResponse")
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import", "ImportCatalogRequest", "ImportCatalogResponse")
+	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history", "", "ObjectHistoryResponse")
 	return bundle
 }
 
@@ -146,7 +147,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		fn(service)
 	}
 	r.installExtensions(service)
-	domain.NewEventLogCatalogService(service, def.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, changeDiff[T](def, metadata.TypeCatalog, r))
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
@@ -184,7 +185,10 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		}
 	}
 	editor := catalogMassEditor[T, PT]{importer: im, open: r.massEditFields(), resolve: resolveRefs, project: mapWithRefs}
-	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{CatalogHandler: handler, preview: im.preview, run: im.run, editor: editor}
+	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{
+		CatalogHandler: handler, preview: im.preview, run: im.run, editor: editor,
+		objectHistory: newObjectHistory(r, metadata.TypeCatalog, r.registry, service.GetByID),
+	}
 }
 
 // autoDocumentCapabilities is the generic surface of a declared document.
@@ -260,6 +264,7 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 		}
 	}
 	r.pickContracts(&bundle, shape)
+	bundle.AddRoute(def, "GET", "/:id/history", "", "ObjectHistoryResponse")
 	if def.Statuses.Declared() {
 		bundle.AddRoute(def, "GET", "/:id/status-history", "", "DocumentStatusHistoryResponse")
 	}
@@ -314,10 +319,11 @@ func (r *AutoDocument[T, PT]) assemble(deps DocumentDeps, shape *autoShape, spec
 	}
 	r.installPartExtensions(service, shape)
 	r.installAddedParts(service, repo)
+	service.RecordEvents(deps.EventWriter, changeDiff[T](def, metadata.TypeDocument, r))
 	// Automation rules react to every document: the outbox records each
 	// committed change, as for the hand-written crypto registrations.
 	return service, domain.Chain[PT](
-		domain.WithEventLog[PT](def.Key, deps.EventWriter),
+		domain.WithFailureLog[PT](def.Key, deps.EventWriter),
 		domain.WithOutboxEvents[PT](def.Key, deps.OutboxPublisher),
 	)(service)
 }
@@ -369,6 +375,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		routes:              r.basisRoutes(handler, shape, gate),
 		picks:               r.pickRoutes(handler, shape, gate),
 		related:             handlers.NewRelatedDocumentsHandler(deps.RelatedDocFinder, def.Name),
+		objectHistory:       newObjectHistory(r, metadata.TypeDocument, r.registry, service.GetByID),
 	}
 	if def.Statuses.Declared() {
 		wrapped.statusHistory = statusHistoryHandler(def, service.GetByID)

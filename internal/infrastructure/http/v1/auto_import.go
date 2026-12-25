@@ -49,6 +49,7 @@ type CatalogImportHandler interface {
 // handler; the embedded handler keeps its optional interfaces.
 type importCatalogHandler[PT entity.CatalogEntity, C, U any] struct {
 	*handlers.CatalogHandler[PT, C, U]
+	objectHistory
 	preview, run gin.HandlerFunc
 	editor       massEditor
 }

@@ -150,7 +150,7 @@ func (r *BlockchainNetworkRegistration) Build(deps v1.CatalogDeps) v1.CatalogRou
 	repo := crypto_catalog_repo.NewBlockchainNetworkRepo()
 	service := blockchain_network.NewService(repo, deps.Numerator)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service.CatalogService, blockchain_network.Definition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[
 		*blockchain_network.BlockchainNetwork,
 		cryptodto.CreateBlockchainNetworkRequest,
@@ -211,7 +211,7 @@ func (r *MerchantRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler
 	repo := crypto_catalog_repo.NewMerchantRepo()
 	service := merchant.NewService(repo, deps.Numerator)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service.CatalogService, merchant.Definition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[
 		*merchant.Merchant,
 		cryptodto.CreateMerchantRequest,
@@ -251,7 +251,7 @@ func (r *WalletRegistration) Build(deps v1.CatalogDeps) v1.CatalogRouteHandler {
 	repo := crypto_catalog_repo.NewWalletRepo()
 	service := wallet.NewService(repo, deps.Numerator)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service.CatalogService, wallet.Definition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[
 		*wallet.Wallet,
 		cryptodto.CreateWalletRequest,
@@ -310,7 +310,7 @@ func (r *CryptoProviderAccountRegistration) Build(deps v1.CatalogDeps) v1.Catalo
 	repo := crypto_catalog_repo.NewCryptoProviderAccountRepo()
 	service := crypto_provider_account.NewService(repo, deps.Numerator)
 	service.SetPolicyEngine(deps.PolicyEngine)
-	domain.NewEventLogCatalogService(service.CatalogService, crypto_provider_account.Definition.Key, deps.EventWriter)
+	service.RecordEvents(deps.EventWriter, nil)
 	return handlers.NewCatalogHandler(deps.BaseHandler, handlers.CatalogHandlerConfig[
 		*crypto_provider_account.CryptoProviderAccount,
 		cryptodto.CreateCryptoProviderAccountRequest,
