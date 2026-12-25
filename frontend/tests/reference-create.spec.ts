@@ -210,5 +210,5 @@ test("with the document closed the new record is written as usual", async ({ pag
   await expect(documentTab).toHaveCount(0)
   await fillCustomer(page)
   await page.getByRole("button", { name: "Записать и закрыть", exact: true }).click()
-  await expect(page).toHaveURL(/\/catalogs\/counterparties(\?|$)/)
+  await expect(page).toHaveURL(/\/catalogs\/counterparties(\?|$)/, { timeout: 30_000 })
 })

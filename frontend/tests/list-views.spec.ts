@@ -620,6 +620,9 @@ test("returning after unposting refreshes the loaded page once", async ({ page }
   await expect(page.getByText("Проведение отменено", { exact: true })).toBeVisible()
   await page.locator("[data-tab-id]").filter({ hasText: "Заказы покупателей" }).first().click()
   await expect(page.locator("tr[data-row-id]")).toHaveCount(1)
+  // The kept row is on screen before the refresh is sent; a second refresh would follow at once.
+  await expect.poll(() => requests.length).toBe(2)
+  await page.waitForTimeout(250)
   expect(requests).toHaveLength(2)
 })
 
