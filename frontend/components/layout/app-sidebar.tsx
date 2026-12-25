@@ -56,6 +56,7 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { useHasRoomForPanel } from "@/hooks/use-mobile"
 import { usePermissions } from "@/hooks/use-permissions"
 import { api } from "@/lib/api"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
@@ -68,6 +69,7 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useNotificationStore } from "@/stores/useNotificationStore"
 import { runShortcut } from "@/stores/useShortcutStore"
 import { useTabsStore } from "@/stores/useTabsStore"
+import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
 import {
   Collapsible,
   CollapsibleContent,
@@ -107,7 +109,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const options = useOptionAccess()
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [activeSectionTitle, setActiveSectionTitle] = useState<string | null>(null)
-  const { isMobile, setOpenMobile } = useSidebar()
+  const panelPinned = useUserPrefsStore((s) => s.interface.sectionPanelPinned ?? false)
+  /** The section in the pinned panel and the page it was shown on. */
+  const [docked, setDocked] = useState<{ title: string; path: string } | null>(null)
+  const { isMobile, open: menuExpanded, setOpenMobile } = useSidebar()
+  const roomForPanel = useHasRoomForPanel(menuExpanded)
   const unreadCount = useNotificationStore((s) => s.unreadCount)
   const setPanelOpen = useNotificationStore((s) => s.setPanelOpen)
 
@@ -175,8 +181,32 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     url === "/" ? pathname === "/" : pathname.startsWith(url)
 
   /** Checks if any item of a resolved section leads to the current page. */
-  const isSectionActive = (section: ResolvedNavSection) =>
+  const holdsPage = (section: ResolvedNavSection) =>
     section.groups.some((g) => g.items.some((item) => isItemCurrent(item, pathname)))
+  const chosenSection = resolvedSections.find((section) => section.title === docked?.title)
+  const currentSection = chosenSection && holdsPage(chosenSection) ? chosenSection : resolvedSections.find(holdsPage)
+
+  // A pinned panel shows the section chosen on this page and follows the page to its own section.
+  // A page outside the menu, such as «Главное», leaves the section that was there. Until the
+  // metadata is in, the column stands empty, so the page does not move when it comes.
+  const panelDocked = panelPinned && roomForPanel && (!metadata.loaded || resolvedSections.length > 0)
+  const dockedSection = (docked?.path === pathname ? chosenSection : undefined) ?? currentSection ?? chosenSection ?? resolvedSections[0] ?? null
+  if (panelDocked && metadata.loaded && dockedSection && (docked?.title !== dockedSection.title || docked.path !== pathname)) {
+    setDocked({ title: dockedSection.title, path: pathname })
+  }
+  const shownSection = panelDocked ? dockedSection : activeSection
+  const isSectionActive = (section: ResolvedNavSection) => holdsPage(section) || section === shownSection
+
+  const chooseSection = (title: string) => {
+    if (panelDocked) setDocked({ title, path: pathname })
+    else setActiveSectionTitle((prev) => (prev === title ? null : title))
+  }
+
+  const setPanelPinned = (pinned: boolean) => {
+    if (pinned && activeSection) setDocked({ title: activeSection.title, path: pathname })
+    setActiveSectionTitle(null)
+    useUserPrefsStore.getState().updateInterface({ sectionPanelPinned: pinned })
+  }
 
   /** Opens a tab (singleton) and navigates. */
   const handleNavClick = (
@@ -267,17 +297,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   <SidebarMenuItem key={section.title}>
                     <SidebarMenuButton
                       tooltip={section.title}
-                      isActive={isSectionActive(section) || activeSection?.title === section.title}
-                      onClick={() =>
-                        isMobile
-                          ? openSection(section.title)
-                          : setActiveSectionTitle((prev) =>
-                            prev === section.title ? null : section.title
-                          )
-                      }
+                      isActive={isSectionActive(section)}
+                      onClick={() => (isMobile ? openSection : chooseSection)(section.title)}
                     >
                       <section.icon />
-                      <FadeText active={isSectionActive(section) || activeSection?.title === section.title}>{section.title}</FadeText>
+                      <FadeText active={isSectionActive(section)}>{section.title}</FadeText>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -428,10 +452,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarRail />
       </Sidebar>
 
-      {/* ── Section Panel (companion, non-modal) ── */}
+      {/* ── Section Panel (companion, non-modal; pinned, a column before the page) ── */}
       <SectionPanel
-        section={activeSection}
-        open={!!activeSection && !isMobile}
+        section={shownSection}
+        open={panelDocked || (!!activeSection && !isMobile)}
+        docked={panelDocked}
+        onPinnedChange={roomForPanel ? setPanelPinned : undefined}
         onClose={() => setActiveSectionTitle(null)}
         onItemClick={handleNavClick}
         currentPath={pathname}

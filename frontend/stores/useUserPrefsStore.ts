@@ -206,6 +206,6 @@ registerScopedStore(useUserPrefsStore, () => {
   widthTimers.forEach(clearTimeout)
   widthTimers.clear()
   // Keep only neutral appearance choices, never entity-specific toggles.
-  const { theme, compactMode, sidebarCollapsed } = useUserPrefsStore.getState().interface
-  useUserPrefsStore.setState({ ...useUserPrefsStore.getInitialState(), interface: { theme, compactMode, sidebarCollapsed } }, true)
+  const { theme, compactMode, sidebarCollapsed, sectionPanelPinned } = useUserPrefsStore.getState().interface
+  useUserPrefsStore.setState({ ...useUserPrefsStore.getInitialState(), interface: { theme, compactMode, sidebarCollapsed, sectionPanelPinned } }, true)
 })

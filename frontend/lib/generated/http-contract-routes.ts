@@ -68,7 +68,7 @@ export const httpRoutes = [
   { scope: "api", method: "GET", path: "/admin/tenants", request: null, requestFields: null, response: Wire.TenantListResponseSchema },
   { scope: "api", method: "GET", path: "/admin/tenants/:tenantId", request: null, requestFields: null, response: Wire.TenantSummarySchema },
   { scope: "api", method: "GET", path: "/me/preferences", request: null, requestFields: null, response: Wire.UserPreferencesResponseSchema },
-  { scope: "api", method: "PUT", path: "/me/preferences/interface", request: Wire.UpdateInterfacePreferencesRequestSchema, requestFields: ["theme", "dateFormat", "numberFormat", "compactMode", "sidebarCollapsed", "tablePartCellMode", "showDeletedEntities", "expandedSections"], response: null },
+  { scope: "api", method: "PUT", path: "/me/preferences/interface", request: Wire.UpdateInterfacePreferencesRequestSchema, requestFields: ["theme", "dateFormat", "numberFormat", "compactMode", "sidebarCollapsed", "sectionPanelPinned", "tablePartCellMode", "showDeletedEntities", "expandedSections"], response: null },
   { scope: "api", method: "GET", path: "/me/list-views/:entityType", request: null, requestFields: null, response: Wire.ListViewListResponseSchema },
   { scope: "api", method: "POST", path: "/me/list-views", request: Wire.CreateListViewRequestSchema, requestFields: ["entityType", "name", "visibility", "isDefault", "config"], response: Wire.ListViewResponseSchema },
   { scope: "api", method: "PUT", path: "/me/list-views/:id", request: Wire.UpdateListViewRequestSchema, requestFields: ["name", "visibility", "isDefault", "config", "version"], response: Wire.ListViewResponseSchema },

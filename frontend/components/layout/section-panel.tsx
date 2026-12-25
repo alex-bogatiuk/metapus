@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useCallback, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { ChevronLeft, X } from "lucide-react"
+import { ChevronLeft, Pin, X } from "lucide-react"
 import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar"
@@ -115,9 +115,15 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
 
 // ── Desktop: companion panel ─────────────────────────────────────────────
 
+const headerButton = "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
+
 interface SectionPanelProps {
   section: ResolvedNavSection | null
   open: boolean
+  /** The panel is a column beside the page: it stays after a choice and has no backdrop. */
+  docked: boolean
+  /** Pins the panel or lets it go; absent where the window has no room for a pinned one. */
+  onPinnedChange?: (pinned: boolean) => void
   onClose: () => void
   onItemClick: ItemClick
   currentPath: string
@@ -126,6 +132,8 @@ interface SectionPanelProps {
 export function SectionPanel({
   section,
   open,
+  docked,
+  onPinnedChange,
   onClose,
   onItemClick,
   currentPath,
@@ -147,15 +155,15 @@ export function SectionPanel({
   )
 
   useEffect(() => {
-    if (open) {
+    if (open && !docked) {
       document.addEventListener("keydown", handleKeyDown)
       return () => document.removeEventListener("keydown", handleKeyDown)
     }
-  }, [open, handleKeyDown])
+  }, [open, docked, handleKeyDown])
 
   const handleItemClick = (e: React.MouseEvent, item: ResolvedSectionItem) => {
     onItemClick(e, item)
-    onClose()
+    if (!docked) onClose()
   }
 
   const Icon = section?.icon
@@ -164,7 +172,7 @@ export function SectionPanel({
     <>
       {/* Backdrop over the page only, never over the sidebar. On narrow windows the panel
           covers most of the page, so the page is dimmed to show it is not interactive. */}
-      {open && (
+      {open && !docked && (
         <div
           className="fixed inset-0 z-40 bg-scrim/25 xl:bg-transparent"
           style={{ left: panelLeft }}
@@ -173,20 +181,24 @@ export function SectionPanel({
         />
       )}
 
-      {/* Companion panel — slides out from the sidebar edge and never runs past the window. */}
+      {/* Companion panel — slides out from the sidebar edge and never runs past the window.
+          Pinned, the same element takes a column between the sidebar and the page. */}
       <div
         ref={panelRef}
         className={cn(
-          "fixed top-0 bottom-0 z-40",
-          "bg-sidebar border-r border-border shadow-floating",
-          "flex flex-col",
-          "transition-[transform,visibility] duration-200 ease-out",
-          open
-            ? "translate-x-0 visible"
-            : "-translate-x-full invisible pointer-events-none",
+          "flex flex-col bg-sidebar",
+          docked
+            ? "h-svh w-80 shrink-0"
+            : [
+              "fixed top-0 bottom-0 z-40 border-r border-border shadow-floating",
+              "transition-[transform,visibility] duration-200 ease-out",
+              open
+                ? "translate-x-0 visible"
+                : "-translate-x-full invisible pointer-events-none",
+            ],
         )}
-        style={{ left: panelLeft, width: `min(22rem, calc(100vw - ${panelLeft}))` }}
-        role="dialog"
+        style={docked ? undefined : { left: panelLeft, width: `min(22rem, calc(100vw - ${panelLeft}))` }}
+        role={docked ? "navigation" : "dialog"}
         aria-label={section?.title ?? "Панель навигации"}
       >
         {section && (
@@ -200,14 +212,25 @@ export function SectionPanel({
               <FadeText as="h2" className="flex-1 text-base font-semibold text-foreground">
                 {section.title}
               </FadeText>
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
-                aria-label="Закрыть"
-              >
-                <X className="size-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                {onPinnedChange && (
+                  <button
+                    type="button"
+                    onClick={() => onPinnedChange(!docked)}
+                    className={cn(headerButton, docked && "bg-sidebar-accent text-foreground")}
+                    aria-label="Закрепить панель"
+                    aria-pressed={docked}
+                    title={docked ? "Открепить панель" : "Закрепить панель рядом со страницей"}
+                  >
+                    <Pin aria-hidden className={cn("size-4", docked && "fill-current")} />
+                  </button>
+                )}
+                {!docked && (
+                  <button type="button" onClick={onClose} className={headerButton} aria-label="Закрыть">
+                    <X className="size-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Radix sizes the viewport's content by its longest line; keep it to the panel's width. */}

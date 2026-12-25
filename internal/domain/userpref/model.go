@@ -18,6 +18,9 @@ type InterfacePrefs struct {
 	NumberFormat     string `json:"numberFormat,omitempty"`
 	CompactMode      *bool  `json:"compactMode,omitempty"`
 	SidebarCollapsed *bool  `json:"sidebarCollapsed,omitempty"`
+	// The panel with the pages of a menu section stays beside the page
+	// instead of closing after a choice.
+	SectionPanelPinned *bool `json:"sectionPanelPinned,omitempty"`
 	// Table parts work like 1C: a click selects a cell, a double click,
 	// Enter or F2 edits it, and the keyboard moves and selects lines.
 	TablePartCellMode *bool `json:"tablePartCellMode,omitempty"`

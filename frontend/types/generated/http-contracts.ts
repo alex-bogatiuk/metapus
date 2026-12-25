@@ -2484,6 +2484,7 @@ export type UpdateInterfacePreferencesRequest = {
   "numberFormat"?: string
   "compactMode"?: boolean | null
   "sidebarCollapsed"?: boolean | null
+  "sectionPanelPinned"?: boolean | null
   "tablePartCellMode"?: boolean | null
   "showDeletedEntities"?: Record<string, boolean>
   "expandedSections"?: Record<string, boolean>
@@ -2631,6 +2632,7 @@ export type UserprefInterfacePrefs = {
   "numberFormat"?: string
   "compactMode"?: boolean
   "sidebarCollapsed"?: boolean
+  "sectionPanelPinned"?: boolean
   "tablePartCellMode"?: boolean
   "showDeletedEntities"?: Record<string, boolean>
   "expandedSections"?: Record<string, boolean>

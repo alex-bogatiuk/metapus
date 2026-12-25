@@ -21,6 +21,8 @@ export interface InterfacePrefs {
   numberFormat?: NumberFormat
   compactMode?: boolean
   sidebarCollapsed?: boolean
+  /** The panel with the pages of a section stays beside the page instead of closing after a choice. */
+  sectionPanelPinned?: boolean
   /** Table parts work like 1C: a click selects a cell, a double click, Enter or F2 edits it. */
   tablePartCellMode?: boolean
   /** Per-entity toggle: show deletion-marked items in list views. Key = entity type (e.g. "Counterparty"). */
