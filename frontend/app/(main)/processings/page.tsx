@@ -4,7 +4,8 @@ import Link from "next/link"
 import { useState } from "react"
 import { ChevronRight } from "lucide-react"
 import { Input } from "@/components/ui/input"
-import { groupProcessings, useProcessings } from "@/hooks/useProcessings"
+import { useProcessings } from "@/hooks/useProcessings"
+import { groupProcessings } from "@/lib/navigation-areas"
 
 export default function ProcessingsPage() {
     const { data, error, isLoading } = useProcessings()

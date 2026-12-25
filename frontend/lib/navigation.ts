@@ -4,9 +4,13 @@
  * entries. The platform declares its own navigation here; a configuration adds
  * its parts with registerNavigation at start-up.
  *
- * A page has one place in the menu:
+ * The platform groups pages by kind: documents, catalogs, reports. A
+ * configuration may group them by area of work instead (sales, warehouse,
+ * money); a page several areas need is then listed in each of them.
+ *
+ * Whatever the grouping:
  *  - what concerns only the signed-in user is in the user menu;
- *  - an action over data is a processing, listed in «Обработки»;
+ *  - an action over data is a processing (navigation-areas.ts places them);
  *  - who works in the system, how it works and what happens in it is in
  *    «Администрирование».
  */
@@ -19,6 +23,7 @@ import {
   Plus,
   ShieldCheck,
 } from "lucide-react"
+import type { EntityType } from "@/types/metadata"
 import { EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
 
 // ── Types ────────────────────────────────────────────────────────────────
@@ -34,6 +39,14 @@ export interface NavSectionItem {
   covers?: string[]
   /** Permission the user needs to see the item */
   permission?: string
+  /** The page lists objects of this type: a user who may read none of them does not see the item */
+  lists?: EntityType
+  /**
+   * A button in the item opens a new object, for a user who may create one.
+   * Every catalog has it unless this says false, a document only when it says true:
+   * many documents come from the work itself and are not entered by hand.
+   */
+  create?: boolean
 }
 
 export interface NavSectionGroup {
@@ -64,6 +77,8 @@ export interface CommandNavItem {
   section: "navigate" | "create" | "system" | "report"
   /** Permission the user needs to see the item */
   permission?: string
+  /** The page lists objects of this type: a user who may read none of them does not see the item */
+  lists?: EntityType
 }
 
 /** A palette entry whose icon defaults to the route icon of its URL. */
@@ -81,14 +96,29 @@ export interface NavSectionContribution {
   groups: (NavSectionGroup & { after?: string; prepend?: boolean })[]
 }
 
+/** The group of a section that takes the processings no section lists by `processing:<key>`. */
+export interface ProcessingsPlace {
+  section: string
+  group: string
+}
+
 export interface NavigationContribution {
+  /**
+   * Sections registered so far that the contribution arranges anew: they are
+   * dropped, and it lists their pages in its own sections. A page it forgets
+   * is caught by navigation-registry.spec.ts.
+   */
+  replaces?: string[]
   sections?: NavSectionContribution[]
   commands?: CommandNavEntry[]
+  /** Without a place the processings have a section of their own. */
+  processings?: ProcessingsPlace
 }
 
 export interface Navigation {
   sections: NavSection[]
   commands: CommandNavEntry[]
+  processings?: ProcessingsPlace
 }
 
 // ── Platform navigation ──────────────────────────────────────────────────
@@ -155,6 +185,7 @@ const platformNavigation: Navigation = {
           label: "Контроль",
           items: [
             { entityKey: "admin-event-log", fallback: "Журнал событий", url: "/admin/event-log", permission: EVENT_LOG_READ },
+            { entityKey: "admin-registers", fallback: "Регистры", url: "/registers", lists: "register" },
             { entityKey: "admin-worker-jobs", fallback: "Фоновые задания", url: "/admin/worker-jobs", permission: WORKER_JOB_READ },
             { entityKey: "admin-maintenance", fallback: "Диагностика и обслуживание", url: "/admin/maintenance", permission: SYSTEM_ADMIN },
             { entityKey: "admin-tenants", fallback: "Тенанты", url: "/admin/tenants", permission: SYSTEM_ADMIN },
@@ -185,6 +216,7 @@ const platformNavigation: Navigation = {
     { id: "sys:integrations", label: "Интеграции и автоматизации", url: "/admin/integrations", keywords: "интеграции автоматизация каналы доставки аккаунты integrations", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:automation-rules", label: "Правила автоматизации", url: "/admin/automation-rules", keywords: "автоматизация правила события уведомления расписание automation rules", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:event-log", label: "Журнал событий", url: "/admin/event-log", keywords: "журнал событий лог event log", section: "system", permission: EVENT_LOG_READ },
+    { id: "sys:registers", label: "Регистры", url: "/registers", keywords: "регистры накопления сведений записи движения registers", section: "system", lists: "register" },
     { id: "sys:worker-jobs", label: "Фоновые задания", url: "/admin/worker-jobs", keywords: "фоновые задания задачи воркер worker jobs background", section: "system", permission: WORKER_JOB_READ },
     { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:print-templates", label: "Шаблоны печатных форм", url: "/admin/print-templates", keywords: "печать печатные формы шаблоны накладная счёт html pdf print templates", section: "system", permission: SYSTEM_ADMIN },
@@ -223,15 +255,21 @@ function mergeSection(sections: NavSection[], contribution: NavSectionContributi
   }
 }
 
-/** The platform navigation with every registered contribution applied. */
-export function getNavigation(): Navigation {
-  if (cached) return cached
-  const sections = platformNavigation.sections.map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, items: [...g.items] })) }))
+/** The platform navigation with the contributions applied in order. */
+export function buildNavigation(applied: readonly NavigationContribution[]): Navigation {
+  let sections: NavSection[] = platformNavigation.sections.map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, items: [...g.items] })) }))
   const commands = [...platformNavigation.commands]
-  for (const contribution of contributions) {
+  let processings: ProcessingsPlace | undefined
+  for (const contribution of applied) {
+    sections = sections.filter((s) => !contribution.replaces?.includes(s.title))
     for (const section of contribution.sections ?? []) mergeSection(sections, section)
     commands.push(...(contribution.commands ?? []))
+    processings = contribution.processings ?? processings
   }
-  cached = { sections, commands }
-  return cached
+  return { sections, commands, processings }
+}
+
+/** The platform navigation with every registered contribution applied. */
+export function getNavigation(): Navigation {
+  return (cached ??= buildNavigation(contributions))
 }

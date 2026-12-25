@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useCallback, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { ChevronLeft, Pin, X } from "lucide-react"
+import { ChevronLeft, Pin, Plus, X } from "lucide-react"
 import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar"
@@ -21,6 +21,8 @@ export interface ResolvedSectionItem {
   covers?: string[]
   description?: string
   icon?: LucideIcon
+  /** The form of a new object, for a user who may create one */
+  create?: { label: string; url: string }
 }
 
 export interface ResolvedSectionGroup {
@@ -41,12 +43,15 @@ export function isItemCurrent(item: Pick<ResolvedSectionItem, "url" | "covers">,
 
 // ── Shared list ──────────────────────────────────────────────────────────
 
-type ItemClick = (e: React.MouseEvent, item: { title: string; url: string }) => void
+type ItemClick = (e: React.MouseEvent, item: { title?: string; url: string }) => void
+type SectionItemClick = (e: React.MouseEvent, item: { title?: string; url: string }, section: string) => void
 
 /**
  * Groups of a section as a one-column menu: icon, title, optional description.
  * Used by the desktop companion panel and by the drill-down inside the mobile drawer,
  * so a section reads the same everywhere. `touch` gives rows a 44px target.
+ * The button of a new object waits for the pointer or the focus on its row; where there
+ * is no hover it stays in sight.
  */
 function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
   groups: ResolvedSectionGroup[]
@@ -67,19 +72,21 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
             {group.items.map((item) => {
               const isActive = isItemCurrent(item, currentPath)
               return (
-                <li key={item.url}>
+                <li key={item.url} className="group/item relative">
                   <ClippedTextTooltip>
                     <a
                       href={item.url}
                       onClick={(e) => onItemClick(e, item)}
                       aria-current={isActive ? "page" : undefined}
                       className={cn(
-                        "group flex w-full items-center gap-3 rounded-md px-2 text-left text-sm transition-colors",
+                        "flex min-w-0 items-center gap-3 rounded-md px-2 text-left text-sm transition-colors",
                         "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
                         touch ? "min-h-11 py-1.5" : "min-h-9 py-1",
+                        // The place of the button is kept, so nothing moves when it shows.
+                        item.create && (touch ? "pr-12" : "pr-10"),
                         isActive
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                          : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                          : "text-sidebar-foreground group-hover/item:bg-sidebar-accent group-hover/item:text-sidebar-accent-foreground",
                       )}
                     >
                       {item.icon && (
@@ -87,7 +94,7 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
                           aria-hidden
                           className={cn(
                             "flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-card shadow-control [&_svg]:size-4",
-                            isActive ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
+                            isActive ? "text-foreground" : "text-muted-foreground group-hover/item:text-foreground",
                           )}
                         >
                           <item.icon />
@@ -103,6 +110,24 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
                       </span>
                     </a>
                   </ClippedTextTooltip>
+                  {item.create && (
+                    <a
+                      href={item.create.url}
+                      onClick={(e) => onItemClick(e, { url: item.create!.url })}
+                      aria-label={item.create.label}
+                      title={item.create.label}
+                      className={cn(
+                        "absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground",
+                        "hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
+                        touch
+                          ? "size-11"
+                          // Hidden with opacity, not visibility, so Tab still reaches it.
+                          : "size-9 opacity-0 focus-visible:opacity-100 group-hover/item:opacity-100 group-focus-within/item:opacity-100 [@media(hover:none)]:opacity-100",
+                      )}
+                    >
+                      <Plus aria-hidden className="size-4" />
+                    </a>
+                  )}
                 </li>
               )
             })}
@@ -125,7 +150,7 @@ interface SectionPanelProps {
   /** Pins the panel or lets it go; absent where the window has no room for a pinned one. */
   onPinnedChange?: (pinned: boolean) => void
   onClose: () => void
-  onItemClick: ItemClick
+  onItemClick: SectionItemClick
   currentPath: string
 }
 
@@ -161,8 +186,8 @@ export function SectionPanel({
     }
   }, [open, docked, handleKeyDown])
 
-  const handleItemClick = (e: React.MouseEvent, item: ResolvedSectionItem) => {
-    onItemClick(e, item)
+  const handleItemClick: ItemClick = (e, item) => {
+    if (section) onItemClick(e, item, section.title)
     if (!docked) onClose()
   }
 
@@ -258,7 +283,7 @@ export function MobileSectionDrill({ children, currentPath, onItemClick, section
   children: (openSection: (title: string) => void) => ReactNode
   sections: ResolvedNavSection[]
   currentPath: string
-  onItemClick: ItemClick
+  onItemClick: SectionItemClick
 }) {
   const [title, setTitle] = useState<string | null>(null)
   const section = sections.find((item) => item.title === title)
@@ -281,7 +306,7 @@ export function MobileSectionDrill({ children, currentPath, onItemClick, section
         <FadeText as="h2" className="text-base font-semibold text-foreground">{section.title}</FadeText>
       </div>
       <div className="px-2 pb-4">
-        <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={onItemClick} touch />
+        <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={(e, item) => onItemClick(e, item, section.title)} touch />
       </div>
     </SidebarContent>
   )

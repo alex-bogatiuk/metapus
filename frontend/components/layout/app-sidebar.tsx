@@ -26,10 +26,11 @@ import {
   MobileSectionDrill,
   SectionPanel,
   isItemCurrent,
+  type ResolvedSectionItem,
   type ResolvedNavSection,
 } from "@/components/layout/section-panel"
 import { UnreadBadge, unreadLabel } from "@/components/layout/unread-badge"
-import { getNavigation } from "@/lib/navigation"
+import { withoutRepeatedSections } from "@/lib/navigation-areas"
 import { Badge } from "@/components/ui/badge"
 import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import {
@@ -61,8 +62,9 @@ import { usePermissions } from "@/hooks/use-permissions"
 import { api } from "@/lib/api"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { formatCombo } from "@/lib/keyboard-utils"
-import { allowed, entityEntryRoute, entityReadPermission } from "@/lib/navigation-access"
+import { allowed, entityCreatePermission, entityEntryRoute, entryAllowed, entityReadPermission } from "@/lib/navigation-access"
 import { useAuthStore } from "@/stores/useAuthStore"
+import { hasDocumentCapability } from "@/lib/document-capabilities"
 import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
@@ -100,8 +102,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const router = useRouter()
   const openTab = useTabsStore((s) => s.openTab)
   const permissions = usePermissions()
-  const navigation = getNavigation()
-  const { sections: processingSections } = useProcessingNavigation()
+  const { sections: navSections } = useProcessingNavigation()
   const user = useAuthStore((s) => s.user)
   const logout = useAuthStore((s) => s.logout)
   const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
@@ -109,6 +110,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const options = useOptionAccess()
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [activeSectionTitle, setActiveSectionTitle] = useState<string | null>(null)
+  const [enteredFrom, setEnteredFrom] = useState<string | null>(null)
   const panelPinned = useUserPrefsStore((s) => s.interface.sectionPanelPinned ?? false)
   /** The section in the pinned panel and the page it was shown on. */
   const [docked, setDocked] = useState<{ title: string; path: string } | null>(null)
@@ -121,34 +123,40 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   // An entity item without an explicit permission needs the entity's read
   // permission; groups and sections left without items are not shown.
   const resolvedSections = useMemo(() => {
-    return navigation.sections.concat(processingSections)
+    return withoutRepeatedSections([...navSections]
       .sort((a, b) => Number(a.last ?? false) - Number(b.last ?? false))
       .map((section): ResolvedNavSection => ({
         title: section.title,
         icon: section.icon,
         groups: section.groups
           .map((group) => {
-            const resolvedItems = group.items.flatMap((item) => {
+            const resolvedItems = group.items.flatMap((item): ResolvedSectionItem[] => {
               const entity = entitiesByKey[item.entityKey]
               const entry = item.url && entityEntryRoute(item.url)
               if ((entity || entry) && !optionAllowsEntry(entityOptionState(
                 entity?.key ?? (entry || item.entityKey), metadata, options,
               ))) return []
-              if (!allowed(item.permission ?? entityReadPermission(entity), permissions.has)) return []
+              if (!entryAllowed({ permission: item.permission ?? entityReadPermission(entity), lists: item.lists }, entities, permissions.has)) return []
               if (item.url) {
                 return [{ title: item.fallback, url: item.url, covers: item.covers, description: item.description, icon: getNavItemIcon(item.entityKey, item.url) }]
               }
               if (!entity || entity.type === "register") return []
               const title = entity.presentation.plural
-              const url = buildEntityUrlByRoute(entity.routePrefix ?? entity.key, entity.type)
-              return [{ title, url, description: item.description, icon: getEntityIcon(item.entityKey) }]
+              const route = entity.routePrefix ?? entity.key
+              const url = buildEntityUrlByRoute(route, entity.type)
+              const mayCreate = (item.create ?? entity.type === "catalog") && allowed(entityCreatePermission(entity), permissions.has)
+                && (entity.type !== "document" || hasDocumentCapability(entity.capabilities, "create"))
+              const create = mayCreate
+                ? { label: `Создать: ${entity.presentation.singular}`, url: buildEntityUrlByRoute(route, entity.type, undefined, "new") }
+                : undefined
+              return [{ title, url, description: item.description, icon: getEntityIcon(item.entityKey), create }]
             })
             return { label: group.label, items: resolvedItems }
           })
           .filter((group) => group.items.length > 0),
       }))
-      .filter((section) => section.groups.length > 0)
-  }, [navigation, processingSections, entitiesByKey, metadata, options, permissions])
+      .filter((section) => section.groups.length > 0))
+  }, [navSections, entities, entitiesByKey, metadata, options, permissions])
   const activeSection = resolvedSections.find((section) => section.title === activeSectionTitle) ?? null
 
   // ── Dynamic extension items from metadata ─────────────────────────────
@@ -157,7 +165,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const extensionItems = useMemo(() => {
     // Collect all entity keys already in the registered navigation
     const coveredKeys = new Set<string>()
-    for (const section of navigation.sections) {
+    for (const section of navSections) {
       for (const group of section.groups) {
         for (const item of group.items) {
           coveredKeys.add(item.entityKey)
@@ -175,27 +183,27 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         const url = buildEntityUrlByRoute(prefix, e.type)
         return [{ title, url }]
       })
-  }, [navigation, entities, metadata, options, permissions])
+  }, [navSections, entities, metadata, options, permissions])
 
   const isActive = (url: string) =>
     url === "/" ? pathname === "/" : pathname.startsWith(url)
 
-  /** Checks if any item of a resolved section leads to the current page. */
-  const holdsPage = (section: ResolvedNavSection) =>
-    section.groups.some((g) => g.items.some((item) => isItemCurrent(item, pathname)))
-  const chosenSection = resolvedSections.find((section) => section.title === docked?.title)
-  const currentSection = chosenSection && holdsPage(chosenSection) ? chosenSection : resolvedSections.find(holdsPage)
+  // A page several sections list is marked in the one the user came from, otherwise in the first.
+  const pageSections = resolvedSections.filter((section) =>
+    section.groups.some((g) => g.items.some((item) => isItemCurrent(item, pathname))))
+  const currentSection = pageSections.find((section) => section.title === enteredFrom) ?? pageSections[0]
 
   // A pinned panel shows the section chosen on this page and follows the page to its own section.
   // A page outside the menu, such as «Главное», leaves the section that was there. Until the
   // metadata is in, the column stands empty, so the page does not move when it comes.
   const panelDocked = panelPinned && roomForPanel && (!metadata.loaded || resolvedSections.length > 0)
+  const chosenSection = resolvedSections.find((section) => section.title === docked?.title)
   const dockedSection = (docked?.path === pathname ? chosenSection : undefined) ?? currentSection ?? chosenSection ?? resolvedSections[0] ?? null
   if (panelDocked && metadata.loaded && dockedSection && (docked?.title !== dockedSection.title || docked.path !== pathname)) {
     setDocked({ title: dockedSection.title, path: pathname })
   }
   const shownSection = panelDocked ? dockedSection : activeSection
-  const isSectionActive = (section: ResolvedNavSection) => holdsPage(section) || section === shownSection
+  const isSectionActive = (section: ResolvedNavSection) => section === currentSection || section === shownSection
 
   const chooseSection = (title: string) => {
     if (panelDocked) setDocked({ title, path: pathname })
@@ -223,6 +231,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
     router.push(item.url)
     // On phones the sidebar is a drawer over the page: close it once the user picked where to go.
+    if (isMobile) setOpenMobile(false)
+  }
+
+  /** Opens a page, or the form of a new object, from a section. */
+  const handleSectionClick = (e: React.MouseEvent, item: { title?: string; url: string }, section: string) => {
+    setEnteredFrom(section)
+    if (item.title) return handleNavClick(e, { title: item.title, url: item.url })
+    // The form names its tab itself, as after the list's «Создать».
+    e.preventDefault()
+    router.push(item.url)
     if (isMobile) setOpenMobile(false)
   }
 
@@ -266,7 +284,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarMenu>
         </SidebarHeader>
 
-        <MobileSectionDrill sections={resolvedSections} currentPath={pathname} onItemClick={handleNavClick}>{(openSection) => (
+        <MobileSectionDrill sections={resolvedSections} currentPath={pathname} onItemClick={handleSectionClick}>{(openSection) => (
         <SidebarContent>
 
           {/* ── Top flat items (Главное) ── */}
@@ -459,7 +477,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         docked={panelDocked}
         onPinnedChange={roomForPanel ? setPanelPinned : undefined}
         onClose={() => setActiveSectionTitle(null)}
-        onItemClick={handleNavClick}
+        onItemClick={handleSectionClick}
         currentPath={pathname}
       />
 

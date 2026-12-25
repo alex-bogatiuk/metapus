@@ -15,7 +15,7 @@ func registerLabels(reg *registry.Registry) {
 		{Value: string(printforms.ItemLabel), Label: "Этикетка 58 × 40 мм"},
 	})
 	reg.RegisterProcessing(registry.Processing[printforms.LabelParams]{
-		Key: "print_labels", Label: "Печать ценников и этикеток", Subsystem: "Склад и закупки",
+		Key: "print_labels", Label: "Печать ценников и этикеток", Subsystem: "Закупки и склад",
 		Description: "Подберите товары, укажите количество экземпляров, проверьте макет и отправьте его на печать.",
 		Validate:    printforms.CheckLabels,
 		Commands: []processing.Command[printforms.LabelParams]{

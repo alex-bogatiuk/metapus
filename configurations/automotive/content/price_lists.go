@@ -70,7 +70,7 @@ func registerPriceLists(reg *registry.Registry) {
 
 	queue := func(_ context.Context, p core.Params) string { return p.QueueKey() }
 	reg.RegisterProcessing(registry.Processing[core.Params]{
-		Key: core.Key, Label: "Загрузка прайсов поставщиков", Subsystem: "Склад и закупки",
+		Key: core.Key, Label: "Загрузка прайсов поставщиков", Subsystem: "Закупки и склад",
 		Description: "Загрузите файл поставщика, сопоставьте колонки, проверьте бренды и цены. После подтверждения предложения попадут в регистр.",
 		Commands: []processing.Command[core.Params]{
 			{Key: "columns", Label: "Прочитать колонки", Preview: price_list.Columns},

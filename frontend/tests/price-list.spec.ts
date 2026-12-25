@@ -11,7 +11,7 @@ const url = "/processings/load_price_list"
 const [fileId, supplier, currency, bosch] = [id(1), id(2), id(3), id(4)]
 const text = (name: string, label: string) => ({ name, label, type: "string" })
 const meta: ProcessingMetadataResponse = {
-  key: "load_price_list", label: "Загрузка прайсов поставщиков", description: "", subsystem: "Склад и закупки", url,
+  key: "load_price_list", label: "Загрузка прайсов поставщиков", description: "", subsystem: "Закупки и склад", url,
   permission: "processing:load_price_list:run", type: "processing",
   fields: [
     { name: "file", label: "Файл прайса", type: "file", required: true },

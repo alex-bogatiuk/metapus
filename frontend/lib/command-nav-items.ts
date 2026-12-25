@@ -10,7 +10,7 @@
  * matches "пост", "товар", "поступления").
  */
 
-import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { buildEntityUrlByRoute, buildRegisterUrl } from "@/lib/entity-url"
 import { getRouteIcon } from "@/lib/entity-icon"
 import { getNavigation, type CommandNavItem } from "@/lib/navigation"
 import { withEntityOptions } from "@/lib/option-access"
@@ -41,13 +41,15 @@ export function getDynamicNavItems(entities: EntityMeta[] = useMetadataStore.get
   const result: CommandNavItem[] = []
 
   for (const entity of entities) {
-    const routePrefix = entity.routePrefix ?? entity.key
-    const type = entity.type as "catalog" | "document"
-    const url = buildEntityUrlByRoute(routePrefix, type)
+    const url = entity.type === "register"
+      ? buildRegisterUrl(entity.key)
+      : buildEntityUrlByRoute(entity.routePrefix ?? entity.key, entity.type)
 
     if (coveredUrls.has(url)) continue
 
-    const label = entity.presentation?.plural ?? entity.name
+    const name = entity.presentation?.plural ?? entity.name
+    // A register may be named like the page that works with it («Курсы валют»).
+    const label = entity.type === "register" ? `Регистр: ${name}` : name
     result.push({
       id: `nav:${entity.key}`,
       label,

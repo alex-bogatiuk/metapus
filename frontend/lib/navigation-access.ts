@@ -9,7 +9,7 @@
  * permission. Admins have every permission (usePermissions).
  */
 
-import { buildEntityUrlByRoute } from "@/lib/entity-url"
+import { buildEntityUrlByRoute, buildRegisterUrl } from "@/lib/entity-url"
 import { getNavigation, type CommandNavItem } from "@/lib/navigation"
 import type { EntityMeta } from "@/types/metadata"
 
@@ -46,7 +46,7 @@ export function entityPostPermission(entity: EntityMeta | undefined): string | u
  * ("/documents/goods-receipt" next to "/documents/goods-receipts").
  */
 function entityListUrls(entity: EntityMeta): string[] {
-  if (entity.type !== "catalog" && entity.type !== "document") return []
+  if (entity.type === "register") return [buildRegisterUrl(entity.key)]
   const prefix = entity.routePrefix ?? entity.key
   const section = entity.type === "document" ? "documents" : "catalogs"
   return [...new Set([buildEntityUrlByRoute(prefix, entity.type), `/${section}/${prefix}`])]
@@ -85,6 +85,12 @@ export function withEntityPermissions<T extends Pick<CommandNavItem, "url" | "pe
     const permission = byUrl.get(entryPath(item.url))
     return permission ? { ...item, permission } : item
   })
+}
+
+/** Whether the user may see a menu item or a palette entry. */
+export function entryAllowed(item: Pick<CommandNavItem, "permission" | "lists">, entities: EntityMeta[], has: (code: string) => boolean): boolean {
+  return allowed(item.permission, has)
+    && (!item.lists || entities.some((entity) => entity.type === item.lists && allowed(entityReadPermission(entity), has)))
 }
 
 /** Whether the user may see an entry that requires `permission`. */

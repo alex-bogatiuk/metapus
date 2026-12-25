@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { jsonObjectSchema, type JsonObject } from "../lib/json-value"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, erpUser, ids, installSession, json, press } from "./helpers"
 
 // The trade reports over registers: the «Отчёты» section lists only the
 // reports the user may read; a report shows references by their
@@ -64,11 +64,13 @@ async function setup(page: Page, permissions: string[], onQuery: (body: JsonObje
   })
 }
 
-test("the reports section lists the trade reports the user may read", async ({ page }) => {
+test("the areas of work list the trade reports the user may read", async ({ page }) => {
   await setup(page, [`report:${reportKey}:read`, "report:trade-customer-settlements:read"])
   await page.goto("/")
-  await page.getByRole("button", { name: "Отчёты", exact: true }).click()
+  await page.getByRole("button", { name: "Деньги", exact: true }).click()
   await expect(page.getByRole("link", { name: "Расчёты с покупателями" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Продажи", exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Закупки и склад", exact: true }).click()
   await expect(page.getByRole("link", { name: "Продажи", exact: true })).toHaveCount(0)
   await page.getByRole("link", { name: "Остатки и обороты запасов" }).click()
   await expect(page).toHaveURL(new RegExp(`/reports/${reportKey}$`))
@@ -94,7 +96,7 @@ test("a register report shows presentations and exact quantities and opens the o
   await expect(footer).toContainText("15")
   await expect(footer).toContainText("5,2501")
 
-  await page.getByRole("row").filter({ hasText: "Колодки" }).getByRole("cell").nth(1).dblclick()
+  await page.getByRole("row").filter({ hasText: "Колодки" }).getByRole("cell").nth(1).dblclick({ delay: 50 })
   await expect(page).toHaveURL(new RegExp(`/reports/${reportKey}\\?`), { timeout: 1000 })
   await openGrouping(page)
   await page.getByRole("menuitemcheckbox", { name: "Заказ покупателя" }).click()
@@ -106,7 +108,7 @@ test("a register report shows presentations and exact quantities and opens the o
   await download
   expect(exported?.exportGroupBy).toEqual(["customer_order_id"])
 
-  await oil.getByRole("cell", { name: "ЗК-020" }).dblclick()
+  await oil.getByRole("cell", { name: "ЗК-020" }).dblclick({ delay: 50 })
   // The development server compiles the document page on first use.
   await expect(page).toHaveURL(new RegExp(`/documents/customer-orders/${ids.adjustment}$`), { timeout: 30_000 })
 })
@@ -221,7 +223,7 @@ test("a sum opens the movements of the report as it was formed, page by page", a
 
   await receipt.click()
   await expect(page.getByRole("dialog")).toHaveCount(0)
-  await receipt.dblclick()
+  await receipt.dblclick({ delay: 50 })
   const sheet = page.getByRole("dialog", { name: "Количество: приход" })
   await expect(sheet).toContainText("Номенклатура: Масло 5W-30 · Заказ покупателя: ЗК-020 · Начало периода: 01.02.2026 · Конец периода: 28.02.2026")
   await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
@@ -244,6 +246,20 @@ test("a sum opens the movements of the report as it was formed, page by page", a
   await expect(sheet.getByRole("alert")).toHaveCount(0)
 })
 
+test("a report cell opens only when both clicks land on it", async ({ page }) => {
+  const { drills, receipt } = await setupDrillDown(page)
+  const oil = page.getByRole("row").filter({ hasText: "Масло 5W-30" })
+  await press(page, page.getByRole("heading", { name: "Остатки и обороты запасов" }), 1)
+  await press(page, oil.getByRole("cell", { name: "ЗК-020" }), 2)
+  await press(page, oil.getByRole("cell", { name: "ЗК-020" }), 1)
+  await press(page, receipt, 2)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await receipt.dblclick({ delay: 50 })
+  await expect(page.getByRole("dialog", { name: "Количество: приход" })).toBeVisible()
+  expect(new URL(page.url()).pathname).toBe(`/reports/${reportKey}`)
+  expect(drills).toHaveLength(1)
+})
+
 test("movements open and close from the keyboard", async ({ page }) => {
   const { receipt } = await setupDrillDown(page)
   await receipt.focus()
@@ -259,7 +275,7 @@ test("movements written after the report was formed are told", async ({ page }) 
   const { drills, receipt } = await setupDrillDown(page, offset => ({
     columns: movementColumns, items: Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => movement(offset + i + 1)), totalItems: 250, total, version,
   }))
-  await receipt.dblclick()
+  await receipt.dblclick({ delay: 50 })
   const sheet = page.getByRole("dialog")
   await expect(sheet.getByText("Показано 200 из 250")).toBeVisible()
   await expect(sheet.getByRole("alert")).toHaveCount(0)
@@ -276,7 +292,7 @@ test("a refused drill-down shows the reason", async ({ page }) => {
   const { receipt } = await setupDrillDown(page)
   const reason = "Добавьте в отчёт колонку «Организация»: без неё эту строку не отличить от других"
   await page.route(`**${reportPath}/drilldown`, route => route.fulfill({ status: 400, json: { code: "VALIDATION_ERROR", message: reason } }))
-  await receipt.dblclick()
+  await receipt.dblclick({ delay: 50 })
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(reason)
 })
 
@@ -302,7 +318,7 @@ test("a sum of a report grouped by the server tells its group", async ({ page })
   await openGrouping(page)
   await page.getByRole("menuitemcheckbox", { name: "Склад" }).click()
   await page.keyboard.press("Escape")
-  await sum.dblclick()
+  await sum.dblclick({ delay: 50 })
   await expect(page.getByRole("dialog").getByText("Показано 200 из 250")).toBeVisible()
   expect(jsonObjectSchema.parse(drills[0].query).select).toEqual(["item_id.name", "item_id", "customer_order_id.number", "customer_order_id", "quantity_receipt", "quantity_closing", "warehouse_id"])
   expect(drills[0].row).toEqual({ item_id: ids.token, customer_order_id: ids.adjustment, warehouse_id: ids.network })
