@@ -47,3 +47,8 @@ export function getStatusColorClass(status: string): string {
     const category = STATUS_CATEGORY_MAP[status] ?? "neutral"
     return STATUS_CATEGORY_CLASSES[category]
 }
+
+/** A status as a coloured label: the same in a list and on a board. */
+export function statusLabelClass(status: string): string {
+    return `inline-block max-w-full truncate rounded px-1.5 py-0.5 text-xs font-semibold ${getStatusColorClass(status)}`
+}

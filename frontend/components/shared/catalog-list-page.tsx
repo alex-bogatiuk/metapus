@@ -33,7 +33,7 @@ import type { ListCardHints } from "@/lib/list-card"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { ListContent } from "@/components/shared/list-content"
 import { ListSelectionStatus } from "@/components/shared/list-selection-status"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { cellValueFilter } from "@/lib/list-column-filter"
 import type { FilterEntry } from "@/lib/filter-utils"
 import type { JsonObject } from "@/lib/json-value"
@@ -984,6 +984,7 @@ export function CatalogListPage<T extends { id: string }>({
                   variant={viewMode === "table" ? "secondary" : "ghost"}
                   size="sm"
                   className={cn("h-[1.625rem] gap-1 px-2 text-xs", viewMode === "table" && "bg-background shadow-xs")}
+                  title="Таблица"
                   onClick={() => setViewMode("table")}
                 >
                   <Table2 className="h-3.5 w-3.5" />
@@ -1179,6 +1180,8 @@ export function CatalogListPage<T extends { id: string }>({
                 </>
               )}
             </ListContent>
+            {/* Without it a table or a board wider than the area is cut off, as beside the open filters. */}
+            <ScrollBar orientation="horizontal" />
           </ScrollArea>
 
           {/* Status line: the list's size and the selection, outside the rows so it never covers them. */}

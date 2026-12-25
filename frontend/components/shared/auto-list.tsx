@@ -17,7 +17,7 @@ import type { JsonObject } from "@/lib/json-value"
  *   - Infinite scroll (ScrollSentinel)
  *   - FilterSidebar (metadata-driven)
  *   - Column Chooser (metadata catalog + overlay presentation)
- *   - Enum labels via the enumEntity column marker: plain text, framed only for a document's status
+ *   - Enum labels via the enumEntity column marker: plain text, coloured only for a document's status
  */
 
 import React, { useMemo, useCallback, useEffect, useState } from "react"
@@ -35,6 +35,7 @@ import {
     type MetadataField,
 } from "@/lib/metadata-columns"
 import { normalizeListFields } from "@/lib/list-projection"
+import { statusLabelClass } from "@/lib/status-colors"
 import { isPartnerType, withCardKeys, type ListCardHints } from "@/lib/list-card"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { entityRegistry, type AutoListColumn } from "@/lib/entity-registry"
@@ -77,7 +78,7 @@ interface AutoListProps {
  */
 function useResolvedColumns(
     rawColumns: AutoListColumn[],
-    /** The document's status: the one enum that stays framed, to be found at a glance. */
+    /** The document's status: the one enum in colour, as on the board, to be found at a glance. */
     statusKey?: string,
 ): Column<DynamicRow>[] {
     // Collect unique enumEntity values for batch resolution
@@ -134,9 +135,7 @@ function useResolvedColumns(
                     render: (item) => {
                         const raw = String(getFieldValue(item, col.key) ?? "")
                         const label = fmt ? fmt(col.key, raw) : raw
-                        if (col.key === statusKey) return (
-                            <span className="inline-flex items-center rounded-md border border-border px-2 py-0.5 text-[10px] font-semibold">{label}</span>
-                        )
+                        if (label && col.key === statusKey) return <span className={statusLabelClass(label)}>{label}</span>
                         return (
                             <FadeText
                                 className="text-xs text-muted-foreground"

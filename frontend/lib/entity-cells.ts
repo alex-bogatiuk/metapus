@@ -5,7 +5,7 @@
 import React from "react"
 import { parseWireDate } from "@/lib/calendar-date"
 import type { JsonObject } from "@/lib/json-value"
-import { getStatusColorClass } from "@/lib/status-colors"
+import { statusLabelClass } from "@/lib/status-colors"
 import { formatRawMinor } from "@/lib/money"
 import { COPY_VALUE_ATTR } from "@/components/shared/data-table"
 
@@ -101,10 +101,7 @@ export function cellStatusBadge(key: string) {
     const Cell = (item: JsonObject) => {
         const status = String(item[key] ?? "")
         if (!status) return React.createElement("span", { className: "text-xs text-muted-foreground" }, "—")
-        const color = getStatusColorClass(status)
-        return React.createElement("span", {
-            className: `inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold ${color}`,
-        }, status)
+        return React.createElement("span", { className: statusLabelClass(status) }, status)
     }
     Cell.displayName = `CellStatus(${key})`
     return Cell

@@ -136,13 +136,81 @@ test.describe("on a phone", () => {
   })
 })
 
-test("on a computer the panel stays beside the list as it was left", async ({ page }) => {
+/** Rests the pointer on the edge between the list and the panel until the edge wakes up. */
+async function wakeEdge(page: Page) {
+  const button = page.getByRole("button", { name: /^(Свернуть|Развернуть) фильтры$/ })
+  const box = (await button.boundingBox())!
+  const point = { x: box.x + box.width / 2, y: box.y + 300 }
+  await page.mouse.move(point.x, point.y)
+  await expect(button).toHaveCSS("opacity", "1")
+  return point
+}
+
+test("on a computer the panel folds from its edge and stays as it was left", async ({ page }) => {
   await open(page)
   await expect(panel(page)).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Добавить фильтр" })).toBeVisible()
-  await page.getByRole("button", { name: "Скрыть панель" }).click()
+  const fold = page.getByRole("button", { name: "Свернуть фильтры" })
+  await expect(fold).toHaveCSS("opacity", "0")
+  const wide = await listWidth(page)
+
+  const edge = await wakeEdge(page)
+  await page.mouse.click(edge.x, edge.y)
+  await expect(page.getByRole("button", { name: "Развернуть фильтры" })).toBeAttached()
   expect(await stored(page)).toBe("true")
+  await expect.poll(() => listWidth(page)).toBeGreaterThan(wide + 200)
   await page.reload()
-  await expect(page.getByRole("button", { name: "Показать панель" })).toBeVisible()
   await expect(page.getByRole("button", { name: "Развернуть панель" })).toBeVisible()
+
+  const folded = await wakeEdge(page)
+  await page.mouse.click(folded.x, folded.y)
+  await expect(fold).toBeAttached()
+  expect(await stored(page)).toBe("false")
+  // From the keyboard the same button shows on focus.
+  await page.mouse.move(0, 0)
+  await expect(fold).toHaveCSS("opacity", "0")
+  await page.getByRole("button", { name: "Действия с видом" }).focus()
+  for (let i = 0; i < 6 && !(await fold.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Shift+Tab")
+  await expect(fold).toBeFocused()
+  await expect(fold).toHaveCSS("opacity", "1")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Развернуть фильтры" })).toBeFocused()
+  expect(await stored(page)).toBe("true")
+})
+
+test("a button in the corner of the open panel folds it, and the funnel brings it back", async ({ page }) => {
+  await open(page)
+  const fold = page.getByRole("button", { name: "Свернуть панель" })
+  const unfold = page.getByRole("button", { name: "Развернуть панель" })
+  // What a state hides is out of the Tab order too.
+  const inert = (button: typeof fold) => button.evaluate((el) => el.closest("[inert]") !== null)
+  expect([await inert(fold), await inert(unfold)]).toEqual([false, true])
+  const place = async () => (await fold.boundingBox())!.y
+  const top = await place()
+  await fold.click()
+  expect(await stored(page)).toBe("true")
+  expect([await inert(fold), await inert(unfold)]).toEqual([true, false])
+  expect(await inert(page.getByRole("button", { name: "Добавить фильтр" }))).toBe(true)
+
+  await unfold.click()
+  await expect.poll(() => inert(fold)).toBe(false)
+  expect(await stored(page)).toBe("false")
+  // From the keyboard the two buttons hand the focus to each other.
+  await fold.press("Enter")
+  await expect(unfold).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(fold).toBeFocused()
+
+  // It stays in sight over filters scrolled to their end.
+  await page.setViewportSize({ width: 1280, height: 200 })
+  // The funnel leaves its place above in a moment.
+  await expect.poll(place).toBe(top)
+  const add = page.getByRole("button", { name: "Добавить фильтр" })
+  const before = (await add.boundingBox())!.y
+  await page.getByRole("button", { name: "Действия с видом" }).hover()
+  await page.mouse.wheel(0, 1000)
+  await expect.poll(async () => (await add.boundingBox())!.y).toBeLessThan(before)
+  expect(await place()).toBe(top)
+  await fold.click()
+  expect(await stored(page)).toBe("true")
 })

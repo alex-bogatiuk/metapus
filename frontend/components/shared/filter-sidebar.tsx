@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useImperativeHandle, useMemo, useCallback, useRef } from "react"
+import { flushSync } from "react-dom"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -25,9 +26,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Filter, FolderOpen, FileText, PanelRightClose, PanelRightOpen, X, RotateCcw, Search, Bookmark, Save, MoreHorizontal, Check, Pencil, Trash2, RefreshCw, Star } from "lucide-react"
+import { Filter, FolderOpen, FileText, X, RotateCcw, Search, Bookmark, Save, MoreHorizontal, PanelRightClose, Check, Pencil, Trash2, RefreshCw, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Outlet } from "@/components/ui/outlet"
+import { PanelEdge } from "@/components/ui/panel-edge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -150,28 +152,48 @@ function PanelBody({ phone, open, onClose, openerRef, children }: {
         "flex-1 transition-opacity duration-200 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0",
         open ? "opacity-100" : "opacity-0 pointer-events-none"
       )}
+      // Folded, its controls are out of sight and out of the Tab order.
+      inert={!open}
     >
       {children}
     </ScrollArea>
   )
 }
 
-/** The column of the panel. */
-function PanelFrame({ bare, collapsed, children }: {
+/** The column of the panel, which folds and unfolds from its edge as the menu does. On a phone it stays folded. */
+function PanelFrame({ phone, bare, collapsed, onToggle, children }: {
+  phone: boolean
   /** Only the panel over the list, without a column beside it. */
   bare: boolean
   collapsed: boolean
+  onToggle: () => void
   children: React.ReactNode
 }) {
   if (bare) return children
   return (
-    <div
-      className={cn(
-        "flex flex-col shrink-0 border-l bg-card transition-all duration-300 ease-in-out overflow-hidden",
-        collapsed ? "w-9 max-w-9" : "w-72 max-w-72"
+    <div className="relative flex shrink-0">
+      {/* Outside the panel, which clips its contents. Narrower than the menu's edge: the list keeps its scrollbar. */}
+      {!phone && (
+        <TooltipProvider>
+          <PanelEdge
+            open={!collapsed}
+            side="right"
+            label={collapsed ? "Развернуть фильтры" : "Свернуть фильтры"}
+            onToggle={onToggle}
+            className={cn("left-0 w-3", collapsed ? "data-[active]:cursor-w-resize" : "data-[active]:cursor-e-resize")}
+            // Below the button of the folded panel. A touch screen has no hover to show it.
+            buttonClassName="top-14 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+          />
+        </TooltipProvider>
       )}
-    >
-      {children}
+      <div
+        className={cn(
+          "flex flex-col shrink-0 border-l bg-card transition-all duration-300 ease-in-out overflow-hidden",
+          collapsed ? "w-9 max-w-9" : "w-72 max-w-72"
+        )}
+      >
+        {children}
+      </div>
     </div>
   )
 }
@@ -358,12 +380,16 @@ export function FilterSidebar({
     setHasPendingChanges(false)
   }
 
-  const toggleCollapse = (event: React.MouseEvent<HTMLElement>) => {
-    if (isPhone) {
-      phoneOpenerRef.current = event.currentTarget
-      setPhoneOpen(true)
-      return
-    }
+  const foldRef = useRef<HTMLButtonElement>(null)
+  const unfoldRef = useRef<HTMLButtonElement>(null)
+  /** The buttons of the two states replace each other: from the keyboard focus goes to the other one. */
+  const swapCollapse = (event: React.MouseEvent) => {
+    const next = isCollapsed ? foldRef : unfoldRef
+    flushSync(toggleCollapse)
+    if (event.detail === 0) next.current?.focus()
+  }
+
+  const toggleCollapse = () => {
     const next = !isCollapsed
     setStoredCollapsed(next)
     localStorage.setItem(STORAGE_KEY, String(next))
@@ -412,7 +438,7 @@ export function FilterSidebar({
   function renderFilterHeader(meta: FilterFieldMeta, entry: FilterEntry) {
     return (
       <div className="flex items-center gap-1 mb-1">
-        <Label className="text-xs text-muted-foreground truncate flex-1 min-w-0">
+        <Label className="block text-xs leading-snug text-muted-foreground break-words flex-1 min-w-0">
           {meta.label}
         </Label>
         {renderOperatorSelect(meta, entry)}
@@ -501,13 +527,17 @@ export function FilterSidebar({
     )
   }
 
+  const openOnPhone = (event: React.MouseEvent<HTMLElement>) => {
+    phoneOpenerRef.current = event.currentTarget
+    setPhoneOpen(true)
+  }
   const inToolbar = isPhone && phoneButtonSlot !== undefined
 
   return (
-    <PanelFrame bare={inToolbar} collapsed={isCollapsed}>
+    <PanelFrame phone={isPhone} bare={inToolbar} collapsed={isCollapsed} onToggle={toggleCollapse}>
       {inToolbar && (
         <Outlet to={phoneButtonSlot}>
-          <Button variant="outline" size="sm" className={cn(phoneButtonIcon && "px-1.5")} onClick={toggleCollapse}>
+          <Button variant="outline" size="sm" className={cn(phoneButtonIcon && "px-1.5")} onClick={openOnPhone}>
             <Filter className={cn("h-3.5 w-3.5", !phoneButtonIcon && "mr-1.5")} aria-hidden />
             <span className={cn(phoneButtonIcon && "sr-only")}>Фильтры</span>
             {activeCount > 0 && (
@@ -524,16 +554,18 @@ export function FilterSidebar({
           "flex items-center justify-center border-b shrink-0 bg-muted/20 transition-all duration-300 relative",
           !isCollapsed ? "h-0 opacity-0 pointer-events-none border-b-0" : "h-11 opacity-100"
         )}
+        inert={!isCollapsed}
       >
         <TooltipProvider delayDuration={300}>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
+                ref={unfoldRef}
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-transparent"
                 aria-label="Развернуть панель"
-                onClick={toggleCollapse}
+                onClick={isPhone ? openOnPhone : swapCollapse}
               >
                 <Filter className="h-4 w-4" />
                 {activeCount > 0 && (
@@ -553,29 +585,51 @@ export function FilterSidebar({
         <Tabs defaultValue="filters" onValueChange={onActiveTabChange}>
           {/* On a phone the title already names the only tab. */}
           {(!isPhone || showGroups || showDetails) && (
-            <TabsList className="mx-2 mt-2 w-auto">
-              {showGroups && (
-                <TabsTrigger value="groups" className="gap-1.5 text-xs">
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Группы
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="filters" className="gap-1.5 text-xs">
-                <Filter className="h-3.5 w-3.5" />
-                Фильтры
-                {activeCount > 0 && (
-                  <span className="ml-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground">
-                    {activeCount}
-                  </span>
+            // Stays over a long set of filters: the panel folds from wherever it is scrolled to.
+            <div className="sticky top-0 z-10 -mb-2 flex items-center gap-2 bg-card pb-2 pl-2 pr-3 pt-2">
+              <TabsList className="w-auto">
+                {showGroups && (
+                  <TabsTrigger value="groups" className="gap-1.5 text-xs">
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Группы
+                  </TabsTrigger>
                 )}
-              </TabsTrigger>
-              {showDetails && (
-                <TabsTrigger value="details" className="gap-1.5 text-xs">
-                  <FileText className="h-3.5 w-3.5" />
-                  Детали
+                <TabsTrigger value="filters" className="gap-1.5 text-xs">
+                  <Filter className="h-3.5 w-3.5" />
+                  Фильтры
+                  {activeCount > 0 && (
+                    <span className="ml-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-primary-foreground">
+                      {activeCount}
+                    </span>
+                  )}
                 </TabsTrigger>
+                {showDetails && (
+                  <TabsTrigger value="details" className="gap-1.5 text-xs">
+                    <FileText className="h-3.5 w-3.5" />
+                    Детали
+                  </TabsTrigger>
+                )}
+              </TabsList>
+              {!isPhone && (
+                <TooltipProvider delayDuration={300}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        ref={foldRef}
+                        variant="ghost"
+                        size="icon"
+                        className="ml-auto h-7 w-7 shrink-0 text-muted-foreground"
+                        aria-label="Свернуть панель"
+                        onClick={swapCollapse}
+                      >
+                        <PanelRightClose className="h-4 w-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left">Свернуть панель</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               )}
-            </TabsList>
+            </div>
           )}
 
           {showGroups && (
@@ -844,37 +898,6 @@ export function FilterSidebar({
           )}
         </Tabs>
       </PanelBody>
-
-      {/* Toggle button — moved to bottom */}
-      {!inToolbar && <div
-        className={cn(
-          "flex items-center border-t h-9 mt-auto",
-          isCollapsed ? "justify-center" : "justify-end px-2"
-        )}
-      >
-        <TooltipProvider delayDuration={300}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 shrink-0"
-                aria-label={isCollapsed ? "Показать панель" : "Скрыть панель"}
-                onClick={toggleCollapse}
-              >
-                {isCollapsed ? (
-                  <PanelRightOpen className="h-4 w-4" />
-                ) : (
-                  <PanelRightClose className="h-4 w-4" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="left">
-              {isCollapsed ? "Показать панель" : "Скрыть панель"}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      </div>}
 
       {columnFilterEnabled && (
         <ColumnFilterDialog

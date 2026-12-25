@@ -103,6 +103,27 @@ test("ticked documents bring up their commands in place of the list's buttons", 
   await expect(page.getByRole("link", { name: "Создать", exact: true })).toBeVisible()
 })
 
+test("the list is named in full, and ticking a row moves nothing at any width", async ({ page }) => {
+  await open(page, invoices, [invoice(1), invoice(2, { posted: true })])
+  const heading = page.getByRole("heading", { level: 1 })
+  await expect(heading).toHaveText(invoiceMeta.presentation.plural)
+  // On a phone the rows are cards: phone-cards.spec.ts.
+  for (const width of [1440, 1100, 900, 768]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(heading).toBeVisible()
+    expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}`).toBe(true)
+    const toolbar = page.locator("[data-list-page] [data-material=workspace]").first()
+    if (width > 768) expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}`).toBe(true)
+    const first = page.locator("tr[data-row-id]").first()
+    const top = (await first.boundingBox())?.y
+    await tick(page, 1)
+    await expect(bar(page)).toBeVisible()
+    expect((await first.boundingBox())?.y, `${width}`).toBe(top)
+    await tick(page, 1)
+    await expect(bar(page)).toHaveCount(0)
+  }
+})
+
 test("the bar offers only what the person may do", async ({ page }) => {
   await open(page, invoices, [invoice(1), invoice(2, { posted: true })], { permissions: ["document:crypto_invoice:read", "document:crypto_invoice:post"] })
   await tick(page, 1)

@@ -3,14 +3,14 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
-import { ChevronLeft, ChevronRight, PanelLeft } from "lucide-react"
+import { PanelLeft } from "lucide-react"
 
 import { useIsMobile } from "@/hooks/use-mobile"
-import { formatCombo } from "@/lib/keyboard-utils"
 import { cn } from "@/lib/utils"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import { ClippedTextTooltip } from "@/components/ui/fade-text"
 import { Input } from "@/components/ui/input"
+import { PanelEdge } from "@/components/ui/panel-edge"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -284,63 +284,25 @@ const SidebarTrigger = React.forwardRef<
 })
 SidebarTrigger.displayName = "SidebarTrigger"
 
-// How long the pointer has to stay on the sidebar edge before the edge wakes
-// up. Crossing the edge on the way to the menu takes a few dozen
-// milliseconds, so passing through never shows anything.
-const RAIL_INTENT_DELAY_MS = 350
-
-// The edge between the sidebar and the content. It stays inert while the
-// pointer only passes through it; after the pointer rests on it for
-// RAIL_INTENT_DELAY_MS it draws the edge, shows a small outline button near
-// the top and toggles the sidebar on click. It replaces the header trigger on
-// desktop: from the keyboard the button is reachable with Tab and shows on
-// focus, and mod+b toggles the sidebar anywhere.
+// The edge between the sidebar and the content: see PanelEdge. It replaces the
+// header trigger on desktop, and mod+b toggles the sidebar anywhere.
 const SidebarRail = React.forwardRef<
     HTMLDivElement,
-    React.ComponentProps<"div">
->(({ className, onPointerEnter, onPointerLeave, ...props }, ref) => {
+    Omit<React.ComponentProps<"div">, "onToggle">
+>(({ className, ...props }, ref) => {
     const { toggleSidebar, state } = useSidebar()
-    const [active, setActive] = React.useState(false)
-    const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
-
-    const cancel = React.useCallback(() => {
-        if (timer.current !== null) clearTimeout(timer.current)
-        timer.current = null
-    }, [])
-
-    // The edge moves away from the pointer when the sidebar changes width.
-    React.useEffect(() => {
-        cancel()
-        setActive(false)
-    }, [state, cancel])
-    React.useEffect(() => cancel, [cancel])
-
-    const label = state === "expanded" ? "Свернуть меню" : "Развернуть меню"
-    const Icon = state === "expanded" ? ChevronLeft : ChevronRight
-
     return (
-        <div
+        <PanelEdge
             ref={ref}
             data-sidebar="rail"
-            data-active={active || undefined}
-            onPointerEnter={(event) => {
-                onPointerEnter?.(event)
-                if (event.pointerType !== "mouse") return
-                cancel()
-                timer.current = setTimeout(() => setActive(true), RAIL_INTENT_DELAY_MS)
-            }}
-            onPointerLeave={(event) => {
-                onPointerLeave?.(event)
-                cancel()
-                setActive(false)
-            }}
-            // Only an awake edge toggles: a stray click on the border while
-            // reaching for the menu must not fold it.
-            onClick={() => active && toggleSidebar()}
+            open={state === "expanded"}
+            side="left"
+            label={state === "expanded" ? "Свернуть меню" : "Развернуть меню"}
+            shortcut="mod+b"
+            aria-keyshortcuts="Control+B Meta+B"
+            onToggle={toggleSidebar}
             className={cn(
-                "group/rail absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 sm:flex",
-                "after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition-colors after:duration-150 motion-reduce:after:transition-none",
-                "data-[active]:after:bg-ring/50 has-[:focus-visible]:after:bg-ring/50",
+                "hidden sm:flex",
                 "group-data-[side=left]:-right-4 group-data-[side=right]:left-0",
                 "[[data-side=left]_&]:data-[active]:cursor-w-resize [[data-side=right]_&]:data-[active]:cursor-e-resize",
                 "[[data-side=left][data-state=collapsed]_&]:data-[active]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:data-[active]:cursor-w-resize",
@@ -352,38 +314,9 @@ const SidebarRail = React.forwardRef<
                 "[[data-side=right][data-collapsible=offcanvas]_&]:-left-2",
                 className
             )}
+            buttonClassName="group-data-[side=right]:[&_svg]:-scale-x-100"
             {...props}
-        >
-            <Tooltip delayDuration={500}>
-                <TooltipTrigger asChild>
-                    <button
-                        type="button"
-                        aria-label={label}
-                        aria-keyshortcuts="Control+B Meta+B"
-                        onClick={(event) => {
-                            event.stopPropagation()
-                            toggleSidebar()
-                        }}
-                        className={cn(
-                            buttonVariants({ variant: "outline", size: "icon" }),
-                            // z-10: above the rail's ::after line, which would otherwise show through it.
-                            "absolute left-1/2 top-5 z-10 size-6 -translate-x-1/2 rounded-full text-muted-foreground [&_svg]:size-3.5",
-                            // Hidden with opacity, not visibility, so Tab still reaches it;
-                            // it shows at once, without a fade.
-                            "pointer-events-none opacity-0 motion-reduce:transition-none",
-                            "group-data-[active]/rail:pointer-events-auto group-data-[active]/rail:opacity-100",
-                            "focus-visible:pointer-events-auto focus-visible:opacity-100",
-                            "group-data-[side=right]:[&_svg]:-scale-x-100"
-                        )}
-                    >
-                        <Icon />
-                    </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" sideOffset={6}>
-                    {label} <span className="ml-1 text-muted-foreground">{formatCombo("mod+b")}</span>
-                </TooltipContent>
-            </Tooltip>
-        </div>
+        />
     )
 })
 SidebarRail.displayName = "SidebarRail"

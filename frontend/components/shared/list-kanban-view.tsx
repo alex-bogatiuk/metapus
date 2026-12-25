@@ -3,7 +3,7 @@
 import React, { useMemo } from "react"
 import { AlertCircle, Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { getStatusColorClass } from "@/lib/status-colors"
+import { statusLabelClass } from "@/lib/status-colors"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type { AppliedListQuery } from "@/hooks/useEntityListPage"
@@ -76,7 +76,7 @@ function KanbanColumn<T extends { id: string }>({
   return (
     <section role="listitem" aria-labelledby={titleId} className="flex w-72 shrink-0 flex-col rounded-lg border bg-muted/30">
       <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
-        <span id={titleId} className={cn("truncate rounded px-1.5 py-0.5 text-xs font-semibold", getStatusColorClass(status.label))}>
+        <span id={titleId} className={statusLabelClass(status.label)}>
           {status.label}
         </span>
         {column.loading

@@ -172,6 +172,32 @@ async function open(
 
 const statusOf = (request: ListRequest) => request.filter.find((item) => item.field === "status")?.value
 
+test("a table and a board wider than their area scroll sideways to the last column", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 })
+  await page.addInitScript(() => localStorage.setItem("metapus-filter-sidebar-collapsed", "false"))
+  await open(page, listPath, () => ({ items: [order(1, "in_progress")] }))
+  await page.route("**/api/v1/meta/customer_order/filters", (route) => json(route, [{ key: "number", label: "Номер", fieldType: "string" }]))
+  await page.reload()
+  const filters = page.getByRole("button", { name: "Добавить фильтр" })
+  await expect(filters).toBeVisible()
+  const status = page.getByRole("columnheader", { name: "Статус" })
+  const cell = page.locator("tr[data-row-id]").getByRole("cell").last()
+  await expect(status).not.toBeInViewport({ ratio: 1 })
+  await page.locator("tr[data-row-id]").hover()
+  await page.mouse.wheel(2000, 0)
+  await expect(status).toBeInViewport({ ratio: 1 })
+  // The heads stay over their columns, and the filters where they were.
+  await expect.poll(async () => Math.round((await cell.boundingBox())!.x - (await status.boundingBox())!.x)).toBe(0)
+  await expect(filters).toBeInViewport({ ratio: 1 })
+
+  await page.goto(`${listPath}?view=kanban`)
+  const last = page.getByRole("list", { name: "Канбан по статусам" }).getByRole("listitem").last()
+  await expect(last).not.toBeInViewport({ ratio: 1 })
+  await page.getByText("ЗК-001").first().hover()
+  await page.mouse.wheel(2000, 0)
+  await expect(last).toBeInViewport({ ratio: 1 })
+})
+
 test("a kanban column counts every order in its status and reads more on demand", async ({ page }) => {
   const working = Array.from({ length: 31 }, (_, i) => order(i + 1, "in_progress"))
   const { requests, writes } = await open(page, "/documents/customer-orders?view=kanban", (request) => {
@@ -1117,7 +1143,7 @@ test("list projection sends sorted fields, skips reload on reorder, reloads arou
   await expect(page.getByRole("cell", { name: "in_progress" })).toBeVisible()
 })
 
-test("a document list frames only the status, other enum values are plain text", async ({ page }) => {
+test("a document list colours only the status, as the board does, other enum values are plain text", async ({ page }) => {
   await open(page, listPath, () => ({ items: [{ ...order(1, "in_progress"), description: "urgent" }] }), {
     meta: {
       fields: [
@@ -1131,10 +1157,23 @@ test("a document list frames only the status, other enum values are plain text",
     ...commonAPIResponse("/api/v1/me/preferences", admin),
     listColumns: { customer_order: ["number", "status", "description"] },
   }))
+  await page.route("**/api/v1/meta/customer_order/filters", (route) => json(route, [
+    { key: "status", label: "Статус", fieldType: "enum", enumValues: [{ value: "in_progress", label: "В работе" }] },
+    { key: "description", label: "Срочность", fieldType: "enum", enumValues: [{ value: "urgent", label: "Срочно" }] },
+  ]))
   await page.reload()
   const row = page.locator(`tr[data-row-id="${order(1, "open").id}"]`)
-  await expect(row.getByText("in_progress", { exact: true })).toHaveCSS("border-top-width", "1px")
-  await expect(row.getByText("urgent", { exact: true })).toHaveCSS("border-top-width", "0px")
+  const status = row.getByText("В работе", { exact: true })
+  await expect(status).toBeVisible()
+  await expect(row.getByText("Срочно", { exact: true })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  const look = (cell: typeof status) => cell.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color])
+  const inTable = await look(status)
+  expect(inTable[0]).not.toBe("rgba(0, 0, 0, 0)")
+  await page.goto(`${listPath}?view=kanban`)
+  const board = page.getByRole("list", { name: "Канбан по статусам" })
+  expect(await look(board.getByText("В работе", { exact: true }))).toEqual(inTable)
+  // Its tone is not the grey of a status without a colour.
+  expect(await look(board.getByText("Выполнен", { exact: true }))).not.toEqual(inTable)
 })
 
 test("the header checkbox drops any selection and takes the loaded rows only from an empty one", async ({ page }) => {
