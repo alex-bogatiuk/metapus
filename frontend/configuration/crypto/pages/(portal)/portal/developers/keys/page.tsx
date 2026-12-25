@@ -160,7 +160,7 @@ export default function APIKeysPage() {
     return (
       <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
         <ShieldAlert className="size-10 mb-3 opacity-40" />
-        <p>API-РєР»СЋС‡Рё РґРѕСЃС‚СѓРїРЅС‹ С‚РѕР»СЊРєРѕ РІР»Р°РґРµР»СЊС†Сѓ РјРµСЂС‡Р°РЅС‚Р°</p>
+        <p>API-ключи доступны только владельцу мерчанта</p>
       </div>
     )
   }

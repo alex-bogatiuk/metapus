@@ -300,9 +300,13 @@ func (s *PortalWithdrawalService) Reject(ctx context.Context, merchantID, reques
 	})
 }
 
+// maxHumanAmountLength keeps an amount within NUMERIC(78,0) for tokens of up to 18 decimal places.
+const maxHumanAmountLength = 60
+
 func parseHumanTokenAmount(raw string, decimalPlaces int) (types.RawAmount, error) {
 	human, err := decimal.NewFromString(raw)
-	if err != nil || !human.IsPositive() {
+	// Plain notation only: "1e999999999" is short to send but expands into a number of a billion digits.
+	if err != nil || !human.IsPositive() || len(raw) > maxHumanAmountLength || strings.ContainsAny(raw, "eE") {
 		return types.ZeroRawAmount(), apperror.NewValidation("amount must be a positive decimal string")
 	}
 	minor := human.Shift(int32(decimalPlaces))

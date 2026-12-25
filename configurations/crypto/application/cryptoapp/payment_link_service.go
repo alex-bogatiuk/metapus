@@ -12,6 +12,7 @@ import (
 )
 
 type PaymentLinkRepository interface {
+	GetWithdrawalTokenContext(context.Context, id.ID) (PortalWithdrawalToken, error)
 	CreatePaymentLink(
 		ctx context.Context,
 		linkID id.ID,
@@ -40,7 +41,7 @@ type PaymentLinkServiceConfig struct {
 type CreatePaymentLinkInput struct {
 	MerchantID  id.ID
 	TokenID     id.ID
-	Amount      types.RawAmount
+	Amount      string // decimal, in units of the token
 	Description string
 	Reusable    bool
 	MaxUses     int
@@ -68,6 +69,14 @@ func (s *PaymentLinkService) Create(ctx context.Context, in CreatePaymentLinkInp
 	if err := validateCreatePaymentLinkInput(in); err != nil {
 		return nil, err
 	}
+	token, err := s.repo.GetWithdrawalTokenContext(ctx, in.TokenID)
+	if err != nil {
+		return nil, apperror.NewValidation("unknown token").WithDetail("field", "tokenId").WithCause(err)
+	}
+	amount, err := parseHumanTokenAmount(in.Amount, token.DecimalPlaces)
+	if err != nil {
+		return nil, err
+	}
 
 	linkID := id.New()
 	publicRef := publicref.MustNewPaymentLink()
@@ -85,7 +94,7 @@ func (s *PaymentLinkService) Create(ctx context.Context, in CreatePaymentLinkInp
 	publicRef = ref
 
 	if err := s.repo.CreatePaymentLink(
-		ctx, linkID, in.MerchantID, in.TokenID, in.Amount, in.Description,
+		ctx, linkID, in.MerchantID, in.TokenID, amount, in.Description,
 		in.Reusable, in.MaxUses, in.TTLMinutes, in.CreatedBy, publicRef,
 	); err != nil {
 		_ = s.refs.Disable(ctx, publicRef)
@@ -108,9 +117,6 @@ func validateCreatePaymentLinkInput(in CreatePaymentLinkInput) error {
 	}
 	if id.IsNil(in.TokenID) {
 		return apperror.NewValidation("token is required").WithDetail("field", "tokenId")
-	}
-	if !in.Amount.IsPositive() {
-		return apperror.NewValidation("amount must be positive").WithDetail("field", "amount")
 	}
 	if in.TTLMinutes < 5 || in.TTLMinutes > 10080 {
 		return apperror.NewValidation("ttlMinutes must be between 5 and 10080").WithDetail("field", "ttlMinutes")

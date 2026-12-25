@@ -67,6 +67,7 @@ func (r *DashboardRepo) ListPaymentLinks(ctx context.Context, activeMerchantID *
 			pl.reusable, pl.max_uses, pl.current_uses, pl.status, pl.ttl_minutes,
 			COALESCE(t.code, '') AS symbol,
 			COALESCE(n.name, '') AS network,
+			t.decimal_places,
 			pl.created_at
 		FROM doc_payment_links pl
 		LEFT JOIN cat_tokens t ON t.id = pl.token_id
@@ -87,7 +88,7 @@ func (r *DashboardRepo) ListPaymentLinks(ctx context.Context, activeMerchantID *
 		if err := rows.Scan(
 			&item.ID, &item.PublicRef, &item.Amount, &item.Description,
 			&item.Reusable, &item.MaxUses, &item.CurrentUses, &item.Status, &item.TTLMinutes,
-			&item.Symbol, &item.Network,
+			&item.Symbol, &item.Network, &item.DecimalPlaces,
 			&createdAt,
 		); err != nil {
 			return nil, 0, fmt.Errorf("portal payment links scan: %w", err)

@@ -22,7 +22,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 type portalPersistentWalletService interface {
@@ -489,14 +488,6 @@ func (h *PortalHandler) CreatePaymentLink(c *gin.Context) {
 		return
 	}
 
-	// Parse amount
-	amount, err := types.NewRawAmountFromString(req.Amount)
-	if err != nil || !amount.IsPositive() {
-		_ = c.Error(apperror.NewValidation("amount must be a positive integer string"))
-		c.Abort()
-		return
-	}
-
 	// Parse token ID
 	tokenID, err := id.Parse(req.TokenID)
 	if err != nil {
@@ -542,7 +533,7 @@ func (h *PortalHandler) CreatePaymentLink(c *gin.Context) {
 	result, err := h.paymentLinkService.Create(c.Request.Context(), cryptoapp.CreatePaymentLinkInput{
 		MerchantID:  mid,
 		TokenID:     tokenID,
-		Amount:      amount,
+		Amount:      req.Amount,
 		Description: req.Description,
 		Reusable:    req.Reusable,
 		MaxUses:     maxUses,

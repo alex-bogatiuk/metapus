@@ -1980,6 +1980,7 @@ export const PortalPaymentLinkItemSchema: z.ZodType<Wire.PortalPaymentLinkItem> 
   "amount": z.string(),
   "symbol": z.string(),
   "network": z.string(),
+  "decimalPlaces": z.number().int(),
   "description": z.string(),
   "reusable": z.boolean(),
   "maxUses": z.number().int(),

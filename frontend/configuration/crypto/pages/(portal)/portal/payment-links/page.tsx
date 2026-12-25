@@ -11,6 +11,7 @@ import {
   resolveInvoiceTokenId,
   type MerchantTokenSelection,
 } from "@/configuration/crypto/lib/portal-invoice-state"
+import { formatMinorUnits } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type {
   PortalCurrencyItem,
@@ -64,6 +65,16 @@ const TTL_OPTIONS = [
   { value: "10080", label: "Неделя" },
 ]
 
+/** What is wrong with a typed amount; the server converts it into the token's units exactly, never rounding. */
+function amountProblem(amount: string, decimalPlaces: number): string | null {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(amount)
+  if (!match) return "Введите сумму числом, например 10.50"
+  if ((match[2]?.length ?? 0) > decimalPlaces) {
+    return decimalPlaces === 0 ? "У этого токена нет дробной части" : `Знаков после запятой должно быть не больше ${decimalPlaces}`
+  }
+  return /[1-9]/.test(amount) ? null : "Сумма должна быть больше нуля"
+}
+
 export default function PaymentLinksPage() {
   const activeMerchantId = usePortalStore((s) => s.activeMerchantId)
   const [links, setLinks] = useState<PortalPaymentLinkItem[]>([])
@@ -93,6 +104,9 @@ export default function PaymentLinksPage() {
     ttlMinutes: undefined,
   })
 
+  const amount = form.amount.trim().replace(",", ".")
+  const amountError = activeToken && amount ? amountProblem(amount, activeToken.decimalPlaces) : null
+
   // Result after creation
   const [createdLink, setCreatedLink] = useState<PortalPaymentLinkCreateResponse | null>(null)
 
@@ -116,11 +130,12 @@ export default function PaymentLinksPage() {
   useEffect(() => { fetchLinks() }, [fetchLinks])
 
   const handleCreate = async () => {
-    if (!activeMerchantId || !selectedTokenId || !form.amount) return
+    if (!activeMerchantId || !selectedTokenId || !amount || amountError) return
     setCreating(true)
     try {
       const resp = await cryptoApi.portal.paymentLinks.create(activeMerchantId, {
         ...form,
+        amount,
         tokenId: selectedTokenId,
       })
       setCreatedLink(resp)
@@ -245,16 +260,28 @@ export default function PaymentLinksPage() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Сумма (minor units)</Label>
-                <Input
-                  placeholder="10000000"
-                  value={form.amount}
-                  onChange={(e) => setForm({ ...form, amount: e.target.value.replace(/\D/g, "") })}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  {activeToken
+                <Label htmlFor="payment-link-amount">Сумма</Label>
+                <div className="relative">
+                  <Input
+                    id="payment-link-amount"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={form.amount}
+                    onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                    aria-invalid={!!amountError}
+                    aria-describedby="payment-link-amount-hint"
+                    className="pr-20"
+                  />
+                  {activeToken && (
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-medium text-muted-foreground">
+                      {activeToken.symbol}
+                    </span>
+                  )}
+                </div>
+                <p id="payment-link-amount-hint" className={cn("text-[11px]", amountError ? "text-destructive" : "text-muted-foreground")}>
+                  {amountError ?? (activeToken
                     ? `Точность ${activeToken.symbol}: ${activeToken.decimalPlaces} знаков после запятой`
-                    : "Для USDT: 10000000 = 10.00 USDT (6 десятичных знаков)"}
+                    : "В единицах выбранного токена")}
                 </p>
               </div>
               <div className="space-y-2">
@@ -311,7 +338,7 @@ export default function PaymentLinksPage() {
             <DialogFooter>
               <Button
                 onClick={handleCreate}
-                disabled={creating || !form.tokenId || !form.amount}
+                disabled={creating || !form.tokenId || !amount || !!amountError}
               >
                 {creating ? "Создание..." : "Создать"}
               </Button>
@@ -398,7 +425,7 @@ export default function PaymentLinksPage() {
                       </div>
                     </TableCell>
                     <TableCell className="font-mono text-sm">
-                      {link.amount} <span className="text-muted-foreground text-xs">{link.symbol}</span>
+                      {formatMinorUnits(link.amount, link.decimalPlaces)} <span className="text-muted-foreground text-xs">{link.symbol}</span>
                     </TableCell>
                     <TableCell>
                       <Badge variant={link.reusable ? "default" : "secondary"} className="text-[10px]">

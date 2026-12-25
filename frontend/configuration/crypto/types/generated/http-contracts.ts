@@ -1978,6 +1978,7 @@ export type PortalPaymentLinkItem = {
   "amount": string
   "symbol": string
   "network": string
+  "decimalPlaces": number
   "description": string
   "reusable": boolean
   "maxUses": number

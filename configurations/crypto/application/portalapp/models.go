@@ -86,7 +86,7 @@ type PortalFunnelResponse struct {
 // CreatePaymentLinkRequest is the request body for creating a payment link.
 type CreatePaymentLinkRequest struct {
 	TokenID     string `json:"tokenId"     binding:"required,uuid"` // UUID of the token from cat_tokens
-	Amount      string `json:"amount"      binding:"required"`      // minor units as string
+	Amount      string `json:"amount"      binding:"required"`      // decimal, in units of the token
 	Description string `json:"description"`
 	Reusable    bool   `json:"reusable"`
 	MaxUses     int    `json:"maxUses"`    // 0 = unlimited (if reusable)
@@ -95,19 +95,20 @@ type CreatePaymentLinkRequest struct {
 
 // PortalPaymentLinkItem represents a payment link in the list.
 type PortalPaymentLinkItem struct {
-	ID          string `json:"id"`
-	PublicRef   string `json:"publicRef"`
-	Amount      string `json:"amount"`
-	Symbol      string `json:"symbol"`
-	Network     string `json:"network"`
-	Description string `json:"description"`
-	Reusable    bool   `json:"reusable"`
-	MaxUses     int    `json:"maxUses"`
-	CurrentUses int    `json:"currentUses"`
-	Status      string `json:"status"`
-	TTLMinutes  int    `json:"ttlMinutes"`
-	PayURL      string `json:"payUrl"`
-	CreatedAt   string `json:"createdAt"`
+	ID            string `json:"id"`
+	PublicRef     string `json:"publicRef"`
+	Amount        string `json:"amount"` // minor units
+	Symbol        string `json:"symbol"`
+	Network       string `json:"network"`
+	DecimalPlaces int    `json:"decimalPlaces"`
+	Description   string `json:"description"`
+	Reusable      bool   `json:"reusable"`
+	MaxUses       int    `json:"maxUses"`
+	CurrentUses   int    `json:"currentUses"`
+	Status        string `json:"status"`
+	TTLMinutes    int    `json:"ttlMinutes"`
+	PayURL        string `json:"payUrl"`
+	CreatedAt     string `json:"createdAt"`
 }
 
 // PortalPaymentLinkListResponse wraps a paginated payment link list.

@@ -1,6 +1,7 @@
 package cryptoapp
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/alex-bogatiuk/metapus/configurations/crypto/domain/crypto"
@@ -17,7 +18,7 @@ func TestParseHumanTokenAmountUsesExactMinorUnits(t *testing.T) {
 		t.Fatalf("expected 12345678 minor units, got %s", amount.String())
 	}
 
-	for _, raw := range []string{"0", "-1", "1.0000001", "1e-7", "not-a-number"} {
+	for _, raw := range []string{"0", "-1", "1.0000001", "1e-7", "1e999999999", strings.Repeat("9", 61), "not-a-number"} {
 		if _, err := parseHumanTokenAmount(raw, 6); err == nil {
 			t.Fatalf("expected %q to be rejected", raw)
 		}
