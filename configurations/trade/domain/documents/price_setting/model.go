@@ -56,10 +56,10 @@ func (e *PriceSetting) Validate(ctx context.Context) error {
 	seen := make(map[id.ID]int, len(e.Prices))
 	for _, line := range e.Prices {
 		if !line.Price.IsPositive() {
-			return apperror.NewValidation(fmt.Sprintf("line %d: the price must be positive", line.LineNo))
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена должна быть больше нуля", line.LineNo))
 		}
 		if first, ok := seen[line.ItemID]; ok {
-			return apperror.NewValidation(fmt.Sprintf("line %d: the item already has a price in line %d", line.LineNo, first))
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена этого товара уже указана в строке %d", line.LineNo, first))
 		}
 		seen[line.ItemID] = line.LineNo
 	}
@@ -102,7 +102,7 @@ func (e *PriceSetting) CanPost(ctx context.Context) error {
 		return err
 	}
 	if len(e.Prices) == 0 {
-		return apperror.NewValidation("a price setting needs at least one line")
+		return apperror.NewValidation("Добавьте хотя бы одну строку с ценой")
 	}
 	return e.Validate(ctx)
 }

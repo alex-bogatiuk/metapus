@@ -90,6 +90,8 @@ func describeDocument(def *metadata.EntityDef, factory ReadMetadataRegistration,
 		panic(err)
 	}
 	def.CreateBasedOn = factories.basedOnMetadata(def.Key)
+	bindPickColumns(def, factory)
+	bindListViews(def, factory)
 }
 
 // bindRoutes adds to an entity's metadata what the mounted routes serve.

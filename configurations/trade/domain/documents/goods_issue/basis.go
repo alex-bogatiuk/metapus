@@ -94,7 +94,8 @@ func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer
 		})
 	}
 	if len(issue.Goods) == 0 {
-		return apperror.NewValidation("the customer order has nothing left to ship")
+		// One text for every reason: the status may be hidden from the reader.
+		return apperror.NewValidation("По заказу покупателя нечего отгружать. Накладную можно создать, если заказ проведён, находится в работе и отгружен не полностью")
 	}
 	return nil
 }

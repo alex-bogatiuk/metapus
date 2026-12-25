@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"slices"
 
@@ -22,6 +23,24 @@ func NewMetadataHandler(registry *metadata.Registry) *MetadataHandler {
 
 func (h *MetadataHandler) visible(c *gin.Context) *metadata.Registry {
 	return h.registry.VisibleFields(options.HiddenFields(c.Request.Context()))
+}
+
+// readableFields is the registry without the header fields of the entity name
+// that an option or the reader's profile hides.
+func readableFields(ctx context.Context, registry *metadata.Registry, name string) *metadata.Registry {
+	disabled := options.HiddenFields(ctx)
+	listed, _ := registry.Get(name)
+	policy := security.GetFieldPolicy(ctx, listed.Key, "read")
+	return registry.VisibleFields(func(key, part, name string) bool {
+		if disabled != nil && disabled(key, part, name) {
+			return true
+		}
+		if policy == nil || key != listed.Key || part != "" {
+			return false
+		}
+		i := slices.IndexFunc(listed.Fields, func(f metadata.FieldDef) bool { return f.Name == name })
+		return i >= 0 && !policy.IsFieldAllowed(listed.Fields[i].PolicyKey)
+	})
 }
 
 // ListEntities returns a list of all registered entities (summarized).

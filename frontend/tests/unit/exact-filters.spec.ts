@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { buildFilterItems } from "../../lib/filter-utils"
+import { buildFilterItems, hasConditions, sameConditions } from "../../lib/filter-utils"
 import { exactFilterEntryError } from "../../lib/filter-numbers"
 import { extractFilterValue, isColumnFilterValueReady } from "../../lib/list-column-filter"
 import type { FilterFieldMeta } from "../../types/filter"
@@ -43,4 +43,17 @@ test("a multiword table part and its reference column use snake case in filters"
     expect(buildFilterItems({ [field.key]: { operator: "eq", value: "item" } }, [field])).toEqual([
         { field: "visit_reasons.item_id", fieldType: "reference", operator: "eq", value: "item" },
     ])
+})
+
+test("the same conditions are found whatever their order, empty entries and names of references", () => {
+    const id = "20000000-0000-4000-8000-000000000001"
+    const view = { status: { operator: "eq", value: "open" }, customerId: { operator: "eq", value: { id, name: "Ромашка" } } } as const
+    expect(sameConditions(view, {
+        customerId: { operator: "eq", value: { id, name: "Ромашка, ООО" } }, number: { operator: "contains", value: "" }, status: { operator: "eq", value: "open" },
+    })).toBe(true)
+    expect(sameConditions(view, { ...view, status: { operator: "neq", value: "open" } })).toBe(false)
+    expect(sameConditions(view, { status: view.status })).toBe(false)
+    expect(sameConditions({ status: { operator: "null", value: "open" } }, { status: { operator: "null", value: undefined } })).toBe(true)
+    expect(sameConditions({ __period__: { operator: "gte", value: { from: "2026-12-01" } } }, { __period__: { operator: "gte", value: { from: "2026-12-02" } } })).toBe(false)
+    expect(hasConditions({ number: { operator: "contains", value: "" } })).toBe(false)
 })

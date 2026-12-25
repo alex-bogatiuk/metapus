@@ -62,6 +62,17 @@ export function useUrlSort() {
         [router, pathname, searchParams, sortColumn, sortDirection]
     )
 
+    /** Sorts by the column in the direction given, whatever the sort was. */
+    const setSort = useCallback(
+        (key: string, direction: SortDirection) => {
+            const params = new URLSearchParams(searchParams.toString())
+            params.set("sort", key)
+            params.set("dir", direction)
+            router.replace(`${pathname}?${params.toString()}`, { scroll: false })
+        },
+        [router, pathname, searchParams]
+    )
+
     /** Backend-ready orderBy string (e.g. "-date", "name"). undefined = use server default. */
     const orderBy = useMemo(
         () => buildOrderBy(sortColumn, sortDirection),
@@ -73,5 +84,5 @@ export function useUrlSort() {
         [sortColumn, sortDirection]
     )
 
-    return { sortColumn, sortDirection, handleSort, orderBy, sortParams }
+    return { sortColumn, sortDirection, handleSort, setSort, orderBy, sortParams }
 }

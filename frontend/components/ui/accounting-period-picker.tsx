@@ -1,17 +1,6 @@
 "use client"
 
-import {
-  endOfMonth,
-  endOfQuarter,
-  endOfWeek,
-  endOfYear,
-  isBefore,
-  isSameDay,
-  startOfMonth,
-  startOfQuarter,
-  startOfWeek,
-  startOfYear
-} from "date-fns"
+import { endOfMonth, isBefore, isSameDay, startOfMonth } from "date-fns"
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
@@ -25,6 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { RELATIVE_PERIODS, relativePeriods, type RelativePeriod } from "@/lib/relative-period"
 import { cn } from "@/lib/utils"
 
 // ---------------------------------------------------------------------------
@@ -41,6 +31,10 @@ export interface AccountingPeriodPickerProps {
   value?: DateRangeValue
   /** Callback when the period is confirmed via "Select" button */
   onChange?: (value: DateRangeValue) => void
+  /** The period the value's dates stand for today; the trigger names it. */
+  preset?: RelativePeriod
+  /** Takes a quick period by its meaning; without it onChange gets its dates. */
+  onPreset?: (preset: RelativePeriod) => void
   /** Placeholder text shown on the trigger button when no dates are selected */
   placeholder?: string
   className?: string
@@ -277,6 +271,8 @@ function YearColumn({
 function AccountingPeriodPicker({
   value,
   onChange,
+  preset,
+  onPreset,
   placeholder,
   className,
 }: AccountingPeriodPickerProps) {
@@ -291,6 +287,9 @@ function AccountingPeriodPicker({
   const [draftFromText, setDraftFromText] = React.useState("")
   const [draftToText, setDraftToText] = React.useState("")
 
+  // The named period the draft still is: any date changed by hand makes it plain dates.
+  const [keptPreset, setKeptPreset] = React.useState(preset)
+
   // Track range selection step: "start" = next click picks from, "end" = next click picks to
   const [rangeStep, setRangeStep] = React.useState<"start" | "end">("start")
 
@@ -300,6 +299,7 @@ function AccountingPeriodPicker({
 
   // Sync draft from value when popover opens
   const resetDraft = React.useEffectEvent(() => {
+      setKeptPreset(preset)
       setDraftFromText(fmtDateStr(value?.from, dateFormat))
       setDraftToText(fmtDateStr(value?.to, dateFormat))
       // If we already have a complete range, next click starts fresh
@@ -323,6 +323,7 @@ function AccountingPeriodPicker({
   const handleMonthClick = (year: number, monthIndex: number) => {
     const clickedStart = startOfMonth(new Date(year, monthIndex, 1))
     const clickedEnd = endOfMonth(new Date(year, monthIndex, 1))
+    setKeptPreset(undefined)
 
     if (rangeStep === "start") {
       // First click: set "from", clear "to", move to step "end"
@@ -346,13 +347,14 @@ function AccountingPeriodPicker({
   }
 
   const handleClearPeriod = () => {
+    setKeptPreset(undefined)
     setDraftFromText("")
     setDraftToText("")
     setRangeStep("start")
   }
 
   const handleConfirm = () => {
-    onChange?.({ from: draftFrom, to: draftTo })
+    if (!keptPreset) onChange?.({ from: draftFrom, to: draftTo })
     setOpen(false)
   }
 
@@ -360,55 +362,31 @@ function AccountingPeriodPicker({
     setOpen(false)
   }
 
-  const handlePresetClick = (preset: string) => {
-    const now = new Date()
-    let from: Date | undefined
-    let to: Date | undefined
-
-    switch (preset) {
-      case "today":
-        from = now
-        to = now
-        break
-      case "thisWeek":
-        from = startOfWeek(now, { weekStartsOn: 1 })
-        to = endOfWeek(now, { weekStartsOn: 1 })
-        break
-      case "thisMonth":
-        from = startOfMonth(now)
-        to = endOfMonth(now)
-        break
-      case "lastMonth": {
-        const d = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-        from = startOfMonth(d)
-        to = endOfMonth(d)
-        break
-      }
-      case "thisQuarter":
-        from = startOfQuarter(now)
-        to = endOfQuarter(now)
-        break
-      case "thisYear":
-        from = startOfYear(now)
-        to = endOfYear(now)
-        break
-    }
-
-    if (from && to) {
+  const handlePresetClick = (chosen: RelativePeriod) => {
+    if (onPreset) {
+      onPreset(chosen)
+    } else {
+      const [from, to] = RELATIVE_PERIODS[chosen].days(new Date())
       onChange?.({ from, to })
-      setOpen(false)
     }
+    setOpen(false)
   }
 
   // Build trigger label
   const triggerLabel = React.useMemo(() => {
+    if (preset && value?.from && value.to) {
+      // The name tells the year.
+      const day = (date: Date) => fmtDateStr(date, dateFormat.replace(/^y+\W|\Wy+$/, ""))
+      const days = isSameDay(value.from, value.to) ? day(value.from) : `${day(value.from)} – ${day(value.to)}`
+      return `${RELATIVE_PERIODS[preset].label}: ${days}`
+    }
     if (value?.from && value?.to) {
       return `${fmtDateStr(value.from, dateFormat)} – ${fmtDateStr(value.to, dateFormat)}`
     }
     if (value?.from) return `с ${fmtDateStr(value.from, dateFormat)}`
     if (value?.to) return `по ${fmtDateStr(value.to, dateFormat)}`
     return placeholder ?? "Выберите период"
-  }, [value, placeholder, dateFormat])
+  }, [value, preset, placeholder, dateFormat])
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -438,15 +416,15 @@ function AccountingPeriodPicker({
           <div className="flex items-center gap-2 flex-wrap">
             <DateInputField
               value={draftFromText}
-              onChange={(v) => { setDraftFromText(v); setRangeStep("start") }}
-              onClear={() => { setDraftFromText(""); setRangeStep("start") }}
+              onChange={(v) => { if (v !== draftFromText) setKeptPreset(undefined); setDraftFromText(v); setRangeStep("start") }}
+              onClear={() => { setKeptPreset(undefined); setDraftFromText(""); setRangeStep("start") }}
               dateFormat={dateFormat}
             />
             <span className="text-muted-foreground text-sm select-none">–</span>
             <DateInputField
               value={draftToText}
-              onChange={(v) => { setDraftToText(v); setRangeStep("start") }}
-              onClear={() => { setDraftToText(""); setRangeStep("start") }}
+              onChange={(v) => { if (v !== draftToText) setKeptPreset(undefined); setDraftToText(v); setRangeStep("start") }}
+              onClear={() => { setKeptPreset(undefined); setDraftToText(""); setRangeStep("start") }}
               dateFormat={dateFormat}
             />
             <Button
@@ -462,12 +440,18 @@ function AccountingPeriodPicker({
 
           {/* ── Quick Presets ── */}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("today")}>Сегодня</Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("thisWeek")}>Эта неделя</Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("thisMonth")}>Этот месяц</Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("lastMonth")}>Прошлый месяц</Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("thisQuarter")}>Этот квартал</Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => handlePresetClick("thisYear")}>Этот год</Button>
+            {relativePeriods.map((period) => (
+              <Button
+                key={period}
+                type="button"
+                variant={period === keptPreset ? "default" : "secondary"}
+                size="sm"
+                aria-pressed={onPreset && period === keptPreset}
+                onClick={() => handlePresetClick(period)}
+              >
+                {RELATIVE_PERIODS[period].label}
+              </Button>
+            ))}
           </div>
 
           {/* ── Middle block: months by year ── */}

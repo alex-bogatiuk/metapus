@@ -42,9 +42,11 @@ type ListView struct {
 	SortOrder    int        `json:"sortOrder" db:"sort_order"`
 	Config       Config     `json:"config" db:"config"`
 	DeletionMark bool       `json:"deletionMark" db:"deletion_mark"`
-	Version      int        `json:"version" db:"version"`
-	CreatedAt    time.Time  `json:"createdAt" db:"created_at"`
-	UpdatedAt    time.Time  `json:"updatedAt" db:"updated_at"`
+	// BuiltIn marks a view the configuration ships. It is not stored.
+	BuiltIn   bool      `json:"builtIn" db:"-"`
+	Version   int       `json:"version" db:"version"`
+	CreatedAt time.Time `json:"createdAt" db:"created_at"`
+	UpdatedAt time.Time `json:"updatedAt" db:"updated_at"`
 }
 
 // Validate checks basic integrity of the list view. Pure function, no DB calls.

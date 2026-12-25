@@ -178,18 +178,24 @@ type DocumentBasisHandler interface {
 }
 
 // autoDocumentHandler adds to a declared document's handler its basis
-// routes, the status history of its status model and the state of the
-// sequence it restores; the embedded handler
-// keeps its optional interfaces.
+// routes, its pick columns, its related documents, the status history of its
+// status model and the state of the sequence it restores; the embedded
+// handler keeps its optional interfaces.
 type autoDocumentHandler[PT, C, U any] struct {
 	*handlers.BaseDocumentHandler[PT, C, U]
 	routes        []BasisRoute
+	picks         []PickRoute
+	related       *handlers.RelatedDocumentsHandler
 	statusHistory gin.HandlerFunc
 	sequence      gin.HandlerFunc
 	print         printRoutes
 }
 
 func (h autoDocumentHandler[PT, C, U]) BasisRoutes() []BasisRoute { return h.routes }
+
+func (h autoDocumentHandler[PT, C, U]) GetRelatedDocuments(c *gin.Context) {
+	h.related.GetRelatedDocuments(c)
+}
 
 func (h autoDocumentHandler[PT, C, U]) StatusHistory() gin.HandlerFunc { return h.statusHistory }
 

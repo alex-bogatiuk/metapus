@@ -359,7 +359,7 @@ func TestCustomerOrderReservesStockForTheCustomer(t *testing.T) {
 
 	// A reserve is taken only under an order.
 	noOrder := f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(1), Reserve: pieces(1)})
-	require.ErrorContains(t, f.post(noOrder), "a reserve is taken under a customer order")
+	require.ErrorContains(t, f.post(noOrder), "чтобы отгрузить из резерва, укажите заказ покупателя")
 
 	// The free rest sells to anyone.
 	require.NoError(t, f.post(f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(6), Price: 120000, Amount: 720000})))
@@ -380,7 +380,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	order.PayerID, order.ContractID = &payer, &contract
 
 	// An unposted order awaits nothing.
-	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, &goods_issue.GoodsIssue{}), "nothing left to ship")
+	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, &goods_issue.GoodsIssue{}), "нечего отгружать")
 	require.NoError(t, f.post(order))
 	buyerMovements, err := customer_settlements.Register.Movements(f.ctx, order.ID)
 	require.NoError(t, err)
@@ -418,7 +418,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	purchase.Document, purchase.SupplierID = entity.NewDocument(), f.supplier
 	purchase.Date = time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC)
 	require.NoError(t, f.post(purchase))
-	require.ErrorContains(t, goods_receipt.ForCustomerOrder(f.ctx, order, &goods_receipt.GoodsReceipt{}), "everything the customer order awaits is reserved")
+	require.ErrorContains(t, goods_receipt.ForCustomerOrder(f.ctx, order, &goods_receipt.GoodsReceipt{}), "Под заказ покупателя нечего закупать")
 
 	// Half is shipped; the next issue takes the other half, all from reserve.
 	half := f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(3), Reserve: pieces(3), Price: 120000, Amount: 360000})
@@ -510,7 +510,7 @@ func TestCustomerOrderStateDecidesItsMovements(t *testing.T) {
 	// A state that is not in the catalog is refused.
 	unknown := id.New()
 	order.StateID = &unknown
-	require.ErrorContains(t, customer_order.ApplyState(f.ctx, order_state_repo.New(), order), "the order state is not found")
+	require.ErrorContains(t, customer_order.ApplyState(f.ctx, order_state_repo.New(), order), "Состояние заказа не найдено")
 }
 
 func TestOrderLinesTakeThePriceList(t *testing.T) {
@@ -604,7 +604,7 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
 
 	duplicate := f.priceSetting(wholesale, morning, 1)
 	duplicate.Prices = append(duplicate.Prices, price_setting.PriceLine{LineNo: 2, ItemID: f.oil, Price: 2})
-	require.ErrorContains(t, f.post(duplicate), "already has a price in line 1")
+	require.ErrorContains(t, f.post(duplicate), "уже указана в строке 1")
 }
 
 // The order's state changes are kept in the history, once each.

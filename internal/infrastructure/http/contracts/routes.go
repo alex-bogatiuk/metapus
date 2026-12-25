@@ -124,10 +124,13 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 		}
 		fields := "null"
 		names := slices.Clone(route.AddedRequestFields)
-		var partFields, nullable []string
+		var partFields, nullable, objects []string
 		if route.Request != "" {
 			requestType := shapeOf(route.Request)
 			names = append(requestFieldNames(requestType), names...)
+			for _, object := range requestObjectFields(requestType) {
+				objects = append(objects, strconv.Quote(object.name)+": "+quotedList(object.fields))
+			}
 			for _, row := range requestRowFields(requestType) {
 				partFields = append(partFields, strconv.Quote(row.name)+": "+quotedList(row.fields))
 				if len(row.nullable) > 0 {
@@ -169,6 +172,9 @@ func generateRoutes(base *Layer, modules Modules, contracts []Contract, routes [
 		}
 		if len(partFields) != 0 {
 			parts += ", requestParts: { " + strings.Join(partFields, ", ") + " }"
+		}
+		if len(objects) != 0 {
+			parts += ", requestObjects: { " + strings.Join(objects, ", ") + " }"
 		}
 		if len(nullable) > 0 {
 			parts += ", nullablePartFields: { " + strings.Join(nullable, ", ") + " }"
@@ -259,6 +265,31 @@ func requestRowFields(t reflect.Type) []requestRows {
 		}
 	}
 	return rows
+}
+
+// requestObjectFields lists what the objects inside a request accept, so that a
+// form sends of its draft only what the strict schema takes.
+func requestObjectFields(t reflect.Type) []requestRows {
+	if t == nil {
+		return nil
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || hasCustomCodec(t) {
+		return nil
+	}
+	var objects []requestRows
+	for field := range t.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if !field.IsExported() || field.Anonymous || name == "" || name == "-" {
+			continue
+		}
+		if names := requestFieldNames(field.Type); len(names) != 0 {
+			objects = append(objects, requestRows{name: name, fields: names})
+		}
+	}
+	return objects
 }
 
 func requestFieldNames(t reflect.Type) []string {

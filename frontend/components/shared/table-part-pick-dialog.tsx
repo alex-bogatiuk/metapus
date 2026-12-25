@@ -26,6 +26,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import { PickColumnCells, PickColumnHeads, pickColumnsAfter, PickColumnsNote } from "@/components/shared/pick-columns"
 import { ScrollSentinel } from "@/components/shared/scroll-sentinel"
 import { cn } from "@/lib/utils"
 import { formatCellValue } from "@/lib/metadata-columns"
@@ -35,6 +36,8 @@ import {
 } from "@/lib/pick-lines"
 import { isImeComposing } from "@/lib/keyboard-utils"
 import { pickerItemName, useCatalogPickerData, type PickerItemRow } from "@/hooks/useCatalogPickerData"
+import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
+import { usePickColumns, type PickColumnsSource } from "@/hooks/usePickColumns"
 
 export interface TablePartPickDialogProps {
     open: boolean
@@ -46,6 +49,9 @@ export interface TablePartPickDialogProps {
     endpoint: string
     /** How much of each item the document already holds. */
     inDocument: ReadonlyMap<string, string>
+    /** Columns of the document's own beside the items (the free stock, the price). */
+    pickColumns?: PickColumnsSource
+    currency?: DocumentCurrency | null
     onTransfer: (cart: CartLine[], merge: boolean) => void
 }
 
@@ -63,7 +69,7 @@ function Kbd({ children }: { children: React.ReactNode }) {
     return <kbd className="rounded border bg-muted px-1 font-sans text-[10px] font-medium text-muted-foreground">{children}</kbd>
 }
 
-export function TablePartPickDialog({ open, onOpenChange, title, target, endpoint, inDocument, onTransfer }: TablePartPickDialogProps) {
+export function TablePartPickDialog({ open, onOpenChange, title, target, endpoint, inDocument, pickColumns, currency = null, onTransfer }: TablePartPickDialogProps) {
     const integer = target.quantity?.type === "integer"
     const hasQuantity = target.quantity !== null
     const {
@@ -96,6 +102,11 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
         integer,
         fallbackTitle: target.item.label,
     })
+    const picked = usePickColumns(pickColumns, items.map((item) => item.id))
+    const pickedAfterColumn = pickColumnsAfter(columns)
+    // On a wide screen the list still has to scroll when groups stand beside it:
+    // what the document holds and «+» stay in view then, over an opaque row.
+    const pinned = picked.columns.length > 0
 
     const treeRef = useRef<HTMLDivElement>(null)
 
@@ -215,7 +226,8 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
     return (
         <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
             <DialogContent
-                className="flex h-[min(86vh,760px)] w-[min(1120px,96vw)] max-w-none flex-col gap-0 overflow-hidden p-0"
+                className={cn("flex h-[min(86vh,760px)] max-w-none flex-col gap-0 overflow-hidden p-0",
+                    !pickColumns ? "w-[min(1120px,96vw)]" : hasTree ? "w-[min(1480px,96vw)]" : "w-[min(1280px,96vw)]")}
                 onOpenAutoFocus={(event) => { event.preventDefault(); searchRef.current?.focus() }}
                 onEscapeKeyDown={(event) => {
                     // Escape clears the search first, then asks before dropping picks.
@@ -308,16 +320,20 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                             )}
                             {loading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
                         </div>
+                        <PickColumnsNote picked={picked} />
                         <div ref={listRef} id="pick-list" role="listbox" aria-label={catalogTitle} className="min-h-0 flex-1 overflow-auto">
-                            <table className="w-full table-fixed border-collapse text-sm">
+                            <table className={cn("w-full table-fixed border-collapse text-sm", pinned && "min-w-[54rem]")}>
                                 <thead className="sticky top-0 z-10 bg-muted/85 text-xs text-muted-foreground backdrop-blur-sm">
                                     <tr className="border-b">
                                         {columns.map((column) => (
-                                            <th key={column.key} className={cn("truncate px-3 py-1.5 text-left font-medium", column.align === "right" && "text-right",
-                                                column.key === "code" ? "w-24" : column.key !== "name" && "w-32")}>{column.label}</th>
+                                            <React.Fragment key={column.key}>
+                                                <th className={cn("truncate px-3 py-1.5 text-left font-medium", column.align === "right" && "text-right",
+                                                    column.key === "code" ? "w-24" : column.key !== "name" && "w-32")}>{column.label}</th>
+                                                {column.key === pickedAfterColumn && <PickColumnHeads picked={picked} currency={currency} />}
+                                            </React.Fragment>
                                         ))}
-                                        <th className="w-28 px-3 py-1.5 text-right font-medium">В документе</th>
-                                        <th className="w-10" aria-hidden />
+                                        <th className={cn("w-28 px-3 py-1.5 text-right font-medium", pinned && "right-10 bg-muted xl:sticky xl:border-l")}>В документе</th>
+                                        <th className={cn("w-10", pinned && "right-0 bg-muted xl:sticky")} aria-hidden />
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -327,17 +343,22 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                         return (
                                             <tr key={item.id} id={`pick-${item.id}`} role="option" aria-selected={index === highlight} data-pick-index={index}
                                                 className={cn("group cursor-pointer border-b border-border/60",
-                                                    index === highlight ? "bg-accent shadow-[inset_2px_0_0_hsl(var(--ring))]" : "hover:bg-muted/50")}
+                                                    index === highlight ? "bg-accent shadow-[inset_2px_0_0_hsl(var(--ring))]"
+                                                        : pinned ? "bg-popover hover:bg-muted" : "hover:bg-muted/50")}
                                                 onMouseDown={(event) => { event.preventDefault(); searchRef.current?.focus() }}
                                                 onClick={() => setHighlight(index)}
                                                 onDoubleClick={() => pick(item)}>
                                                 {columns.map((column) => (
-                                                    <td key={column.key} className={cn("truncate px-3 py-1.5", column.align === "right" && "text-right tabular-nums",
-                                                        column.key === "code" && "font-mono text-xs text-muted-foreground")}>
-                                                        {formatCellValue(item[column.key], column.type, item)}
-                                                    </td>
+                                                    <React.Fragment key={column.key}>
+                                                        <td title={column.key === "name" ? pickerItemName(item) : undefined}
+                                                            className={cn("truncate px-3 py-1.5", column.align === "right" && "text-right tabular-nums",
+                                                                column.key === "code" && "font-mono text-xs text-muted-foreground")}>
+                                                            {formatCellValue(item[column.key], column.type, item)}
+                                                        </td>
+                                                        {column.key === pickedAfterColumn && <PickColumnCells picked={picked} currency={currency} itemId={item.id} />}
+                                                    </React.Fragment>
                                                 ))}
-                                                <td className="px-3 py-1.5 text-right text-xs tabular-nums">
+                                                <td className={cn("px-3 py-1.5 text-right text-xs tabular-nums", pinned && "right-10 bg-inherit xl:sticky xl:border-l")}>
                                                     {held && <span className="text-muted-foreground">{formatSummaryNumber(held)}</span>}
                                                     {inCart && (
                                                         <span key={flash?.id === item.id ? flash.seq : undefined}
@@ -346,7 +367,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                                         </span>
                                                     )}
                                                 </td>
-                                                <td className="px-1 py-1 text-right">
+                                                <td className={cn("px-1 py-1 text-right", pinned && "right-0 bg-inherit xl:sticky")}>
                                                     <Button type="button" size="icon" variant="ghost" tabIndex={-1} aria-label={`Добавить «${pickerItemName(item)}»`}
                                                         className="h-6 w-6 opacity-0 group-hover:opacity-100 group-aria-selected:opacity-100"
                                                         onClick={(event) => { event.stopPropagation(); setHighlight(index); pick(item) }}>
@@ -357,7 +378,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                                         )
                                     })}
                                     {!loading && items.length === 0 && (
-                                        <tr><td colSpan={columns.length + 2} className="px-3 py-10 text-center text-sm text-muted-foreground">
+                                        <tr><td colSpan={columns.length + picked.columns.length + 2} className="px-3 py-10 text-center text-sm text-muted-foreground">
                                             {query ? `Ничего не найдено по «${query}»${groupName ? ` в группе «${groupName}»` : ""}` : groupName ? "В группе нет позиций" : "Справочник пуст"}
                                         </td></tr>
                                     )}

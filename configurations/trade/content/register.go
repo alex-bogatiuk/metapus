@@ -121,7 +121,7 @@ func register(reg *registry.Registry) {
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 		GenitivePlural: "заказов покупателей",
 		Description:    "Что заказал покупатель и сколько товара для него зарезервировано.",
-	}).Print(printforms.CustomerOrder, printforms.CustomerOrderForm).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
+	}).PickColumns("goods", item.Definition.Key, orderPickColumns(priceTypes, prices.Get)).ListViews(orderListViews()...).Print(printforms.CustomerOrder, printforms.CustomerOrderForm).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
@@ -185,6 +185,19 @@ func register(reg *registry.Registry) {
 	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
 	registerRoles(reg)
+}
+
+// orderListViews are the ready views of the orders' list: one for each status.
+func orderListViews() []registry.ListView {
+	byStatus := func(key, name string, status order_state.Status) registry.ListView {
+		return registry.ListView{Key: key, Name: name, Filters: map[string]registry.ListViewFilter{"status": {Operator: "eq", Value: status}}}
+	}
+	return []registry.ListView{
+		byStatus("open", "Открытые", order_state.Open),
+		byStatus("in_progress", "В работе", order_state.InProgress),
+		byStatus("completed", "Выполненные", order_state.Completed),
+		byStatus("cancelled", "Отменённые", order_state.Cancelled),
+	}
 }
 
 // configureAmounts completes the prices and amounts of a document's lines

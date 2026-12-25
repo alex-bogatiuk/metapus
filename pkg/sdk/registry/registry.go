@@ -86,7 +86,28 @@ type (
 	AutoDocument[T core.DefinitionProvider, PT DocumentModel[T]] = v1.AutoDocument[T, PT]
 	// PrintDataBuilder fills a print form of a document (AutoDocument.Print).
 	PrintDataBuilder[PT any] = v1.PrintDataBuilder[PT]
+	// PickColumns are the columns the catalog in the form shows beside the
+	// items of a table part (AutoDocument.PickColumns).
+	PickColumns[PT any] = v1.PickColumns[PT]
+	// PickQuery is a document's draft and the items to answer for.
+	PickQuery[PT any] = v1.PickQuery[PT]
+	// PickAnswer is the columns' values by item.
+	PickAnswer[R any] = v1.PickAnswer[R]
+	// ListView is a ready view of a document's list (AutoDocument.ListViews):
+	// a permanent key, a name and the conditions by the field's JSON name.
+	ListView = metadata.ListViewDef
+	// ListViewFilter is one condition: Operator "eq" or "neq" with a value,
+	// "in" or "nin" with a list.
+	ListViewFilter = metadata.ListViewFilter
 )
+
+// NewPickColumns declares pick columns by the exported fields of R (json name,
+// meta label, type). fill gets the draft as the form holds it: not checked,
+// any field may be empty. It reads, checks the user's rights to what it
+// shows and writes nothing.
+func NewPickColumns[PT, R any](fill func(context.Context, PickQuery[PT]) (PickAnswer[R], error)) PickColumns[PT] {
+	return v1.NewPickColumns[PT, R](fill)
+}
 
 // Catalog declares a catalog from its model T, which embeds entity.Catalog
 // and returns its Definition from EntityDefinition. Add it with

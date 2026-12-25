@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next"
 import { headers } from "next/headers"
-import { Toaster } from "sonner"
 import { StepUpDialog } from "@/components/auth/step-up-dialog"
 import { ScopedDataProvider } from "@/components/scoped-data-provider"
+import { AppToaster } from "@/components/shared/app-toaster"
 import "./globals.css"
 
 export const metadata: Metadata = {
@@ -70,7 +70,7 @@ export default async function RootLayout({
       <body className="font-sans antialiased">
         <ScopedDataProvider>{children}</ScopedDataProvider>
         <StepUpDialog />
-        <Toaster richColors position="top-right" duration={1500} />
+        <AppToaster />
       </body>
     </html>
   )

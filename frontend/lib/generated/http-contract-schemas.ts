@@ -1484,6 +1484,7 @@ export const ListViewResponseSchema: z.ZodType<Wire.ListViewResponse> = z.lazy((
   "isDefault": z.boolean(),
   "sortOrder": z.number().int(),
   "config": ListviewConfigSchema,
+  "builtIn": z.boolean().optional(),
   "version": z.number().int(),
   "createdAt": z.string(),
   "updatedAt": z.string(),
@@ -1694,6 +1695,7 @@ export const MetadataTablePartDefSchema: z.ZodType<Wire.MetadataTablePartDef> = 
   "name": z.string(),
   "label": z.string().optional(),
   "columns": z.array(MetadataFieldDefSchema),
+  "pickColumns": z.array(MetadataFieldDefSchema).optional(),
 }))
 
 export const NotificationListResponseSchema: z.ZodType<Wire.NotificationListResponse> = z.lazy(() => z.object({

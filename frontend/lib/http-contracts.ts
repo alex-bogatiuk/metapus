@@ -230,3 +230,8 @@ export function formRequestFieldNames(method: string, path: string): ReadonlySet
 export function formRequestParts(method: string, path: string): Readonly<Record<string, readonly string[]>> {
   return findHTTPContract("api", method, path)?.requestParts ?? {}
 }
+
+/** Fields the object `name` inside the request of method/path accepts. */
+export function requestObjectFields(method: string, path: string, name: string): readonly string[] {
+  return findHTTPContract("api", method, path)?.requestObjects?.[name] ?? []
+}

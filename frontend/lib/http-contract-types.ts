@@ -8,6 +8,8 @@ export interface HTTPRouteContract {
   requestFields: readonly string[] | null
   /** Fields one element of each array-of-objects request field accepts (document table parts). */
   requestParts?: Readonly<Record<string, readonly string[]>>
+  /** Fields each object inside the request accepts. */
+  requestObjects?: Readonly<Record<string, readonly string[]>>
   nullablePartFields?: Readonly<Record<string, readonly string[]>>
   response: z.ZodType | null
   /** Add-on item contract merged into each element of a cursor list response. */

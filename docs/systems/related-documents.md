@@ -19,6 +19,8 @@ Preview fields объявляются инспектором metadata. Ссыл�
 
 Ответ содержит optional `tree`, optional `flatGroups` и `total`. Узел дерева включает `RelatedDocItem`, `entityName`, `entityType`, `routePrefix`, `isCurrent` и optional `children`. Item содержит ID, presentation, number/date, posted/deletionMark, optional `amount`, `currencyId`, `previewData`.
 
+Документ из `registry.Document` получает маршрут и кнопку «Связанные документы» без объявления, кроме `ReadOnly()`. Обработчик, написанный вручную, реализует `DocumentRelatedDocsHandler` и включает capability сам. Поиск читает `basis_type, basis_id` каждой таблицы документа с основанием, поэтому таблице нужен индекс по этой паре.
+
 `amount` — **строка**, не JSON number. `previewData` — словарь label → разрешённое отображаемое значение. Точные wire types генерируются в `frontend/types/generated/http-contracts.ts` (платформа) и `frontend/configuration/<имя>/types/generated/http-contracts.ts` (конфигурации); `frontend/types/common.ts` использует транспортные контракты.
 
 ## Frontend

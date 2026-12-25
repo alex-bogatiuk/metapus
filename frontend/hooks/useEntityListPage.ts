@@ -7,7 +7,7 @@ import { useLatestRequest } from "@/hooks/useLatestRequest"
 import { useListSelection, type ListSelectionState } from "@/hooks/useListSelection"
 import { useHasTabCache, useTabState } from "@/hooks/useTabState"
 import { useUrlSort } from "@/hooks/useUrlSort"
-import { buildFilterItems, indexFilterFields, restoreTypedFilters, PERIOD_FILTER_KEY, isNullaryOperator, type FilterValues } from "@/lib/filter-utils"
+import { buildFilterItems, indexFilterFields, restoreTypedFilters, PERIOD_FILTER_KEY, periodRange, isNullaryOperator, type FilterValues } from "@/lib/filter-utils"
 import { loadedListQuery } from "@/lib/entity-list-cache"
 import { normalizeListFields } from "@/lib/list-projection"
 import { scopeKey } from "@/lib/auth-scope"
@@ -148,6 +148,7 @@ interface UseEntityListPageReturn<T extends { id: string }> {
   sortColumn: string | null
   sortDirection: "asc" | "desc"
   handleSort: (column: string) => void
+  setSort: (column: string, direction: "asc" | "desc") => void
   // Filters
   fieldsMeta: FilterFieldMeta[]
   fieldsMetaLoading: boolean
@@ -189,7 +190,7 @@ export function buildListQuery(values: FilterValues, fields: FilterFieldMeta[], 
   const restored = restoreTypedFilters(values, fields)
   for (const [key, entry] of Object.entries(restored)) {
     if (!entry || (!isNullaryOperator(entry.operator) && (entry.value == null || entry.value === ""))) continue
-    if (key !== PERIOD_FILTER_KEY && !indexed.has(key)) return null
+    if (key === PERIOD_FILTER_KEY ? !periodRange(entry.value) : !indexed.has(key)) return null
   }
   const filter = buildFilterItems(restored, fields, periodField)
   return { orderBy, search: search || undefined, includeDeleted: showDeleted || undefined, filter: filter.length ? filter : undefined }
@@ -223,7 +224,7 @@ export function useEntityListPage<T extends { id: string }>(
   const aroundId = searchParams.get("around")
 
   // ── Sorting (read early — orderBy needed by fetch callbacks) ───────
-  const { sortColumn, sortDirection, handleSort, orderBy } = useUrlSort()
+  const { sortColumn, sortDirection, handleSort, setSort, orderBy } = useUrlSort()
 
   // ── Filter metadata from backend ─────────────────────────────────────
   const [metadataRetry, setMetadataRetry] = useState(0)
@@ -614,6 +615,7 @@ export function useEntityListPage<T extends { id: string }>(
     sortColumn,
     sortDirection,
     handleSort,
+    setSort,
     fieldsMeta,
     fieldsMetaLoading,
     isPrefsLoaded: isPrefsLoaded && !prefsFailed,

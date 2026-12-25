@@ -568,6 +568,36 @@ export const CustomerOrderGoodsLineResponseSchema: z.ZodType<Wire.CustomerOrderG
   "vatRate": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
+export const CustomerOrderGoodsPickRequestSchema: z.ZodType<Wire.CustomerOrderGoodsPickRequest> = z.lazy(() => z.strictObject({
+  "new": z.boolean().optional(),
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().nullable().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+}).optional(),
+  "itemIds": z.array(z.string()),
+}))
+
+export const CustomerOrderGoodsPickResponseSchema: z.ZodType<Wire.CustomerOrderGoodsPickResponse> = z.lazy(() => z.object({
+  "rows": z.record(z.string(), CustomerOrderGoodsPickRowSchema),
+  "hidden": z.array(z.string()),
+  "notes": z.array(z.string()),
+}))
+
+export const CustomerOrderGoodsPickRowSchema: z.ZodType<Wire.CustomerOrderGoodsPickRow> = z.lazy(() => z.object({
+  "free": z.number().finite().optional(),
+  "price": minorUnitsSchema.optional(),
+}))
+
 export const CustomerOrderListRowSchema: z.ZodType<Wire.CustomerOrderListRow> = z.lazy(() => z.object({
   "id": z.string(),
   "version": z.number().int(),

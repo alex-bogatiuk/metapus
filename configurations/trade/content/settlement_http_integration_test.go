@@ -109,6 +109,7 @@ func (f *stockFixture) documentDeps(t *testing.T) (v1.DocumentDeps, *readaccess.
 	return v1.DocumentDeps{
 		BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), PostingEngine: f.engine, PolicyEngine: policies,
 		MovementProviders: f.movements, MovementRefResolver: sdktest.NewRefResolverRepo(meta),
+		RelatedDocFinder: sdktest.NewRelatedDocRepo(meta),
 	}, sdktest.NewAuthorizedReadService(meta, policies)
 }
 

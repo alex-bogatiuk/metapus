@@ -126,6 +126,11 @@ func NewRefFinderRepo(registry *metadata.Registry) *postgres.RefFinderRepo {
 	return postgres.NewRefFinderRepo(registry)
 }
 
+// NewRelatedDocRepo creates the finder of a document's related documents.
+func NewRelatedDocRepo(registry *metadata.Registry) *postgres.RelatedDocRepo {
+	return postgres.NewRelatedDocRepo(registry)
+}
+
 // NewRefResolverRepo creates the authorized resolver of references.
 func NewRefResolverRepo(registry *metadata.Registry) *postgres.RefResolverRepo {
 	return postgres.NewRefResolverRepo(registry)

@@ -51,6 +51,7 @@ import type {
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
+import { ERROR_TOAST } from "@/lib/error-toast"
 
 // ── Helpers for dynamic column generation ───────────────────────────────
 
@@ -929,7 +930,7 @@ export function useReportPage(reportKey: string): UseReportPageReturn {
             toast.promise(exportPromise, {
                 loading: "Экспорт отчёта…",
                 success: "Файл скачан",
-                error: (e) => e instanceof Error ? e.message : "Ошибка экспорта",
+                error: (e) => ({ ...ERROR_TOAST, message: e instanceof Error ? e.message : "Ошибка экспорта" }),
             })
         },
         activeGroupBy,

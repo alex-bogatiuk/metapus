@@ -102,6 +102,7 @@ import { resolveRefEndpoint } from "@/lib/reference-endpoint"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
+import { pickDocument } from "@/hooks/usePickColumns"
 import { documentCurrencyField, loadBaseCurrency, useDocumentCurrency, type DocumentCurrency } from "@/hooks/useDocumentCurrency"
 import { moneyText } from "@/lib/grid-paste"
 import { cn } from "@/lib/utils"
@@ -1274,6 +1275,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 focusRequest={lineFocus?.part === tp.name ? lineFocus : null}
                 currencyId={currencyField ? String(formData[currencyField.name] ?? "") : ""}
                 currency={currency}
+                pick={tp.pickColumns?.length ? {
+                    columns: tp.pickColumns, path: `${basePath}/pick-columns/${tp.name}`, isNew,
+                    version: Number(formData.version ?? 0), document: pickDocument(`${basePath}/pick-columns/${tp.name}`, meta.fields, formData),
+                } : undefined}
                 onCreateReference={(line, column, endpoint, name) => createReference({ field: column, part: { name: tp.name, line } }, endpoint, name)}
                 createdReference={createdToken && created?.created && created.target.part?.name === tp.name
                     ? { token: createdToken, line: created.target.part.line, column: created.target.field, ...created.created } : null}

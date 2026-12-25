@@ -121,13 +121,8 @@ test("typed filter saves the pair and restores it after a type change", async ({
     await page.getByRole("option", { name: "Модель" }).click()
     await apply.click()
     await expect.poll(() => queries.at(-1)).toEqual([{ field: "target_type", operator: "eq", value: "Model" }])
-    const view = page.locator("button[role=combobox]").filter({ hasText: /Без вида|Только А/ })
-    if ((await view.innerText()).includes("Только А")) {
-        await view.click()
-        await page.getByRole("option", { name: "Без вида" }).click()
-    }
-    await view.click()
-    await page.getByRole("option", { name: "Только А" }).click()
+    await page.getByRole("button", { name: "Вид списка: Только А, изменён" }).click()
+    await page.getByRole("menuitemradio", { name: "Только А" }).click()
     await expect(kind).toContainText("Марка")
     await expect(page.getByRole("combobox").filter({ hasText: "Марка А" })).toBeVisible()
     await expect.poll(() => queries.at(-1)).toEqual([{ field: "target", operator: "eq", value: pair }])

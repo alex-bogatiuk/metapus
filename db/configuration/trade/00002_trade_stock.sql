@@ -117,6 +117,7 @@ CREATE UNIQUE INDEX idx_doc_goods_receipts_number ON doc_goods_receipts (number)
 CREATE INDEX idx_doc_goods_receipts_keyset ON doc_goods_receipts (date,id);
 CREATE INDEX idx_doc_goods_receipts_organization ON doc_goods_receipts (organization_id);
 CREATE INDEX idx_doc_goods_receipts_contract ON doc_goods_receipts (contract_id) WHERE contract_id IS NOT NULL;
+CREATE INDEX idx_doc_goods_receipts_basis ON doc_goods_receipts (basis_type, basis_id) WHERE basis_id IS NOT NULL;
 CREATE TRIGGER trg_doc_goods_receipts_updated_at BEFORE UPDATE ON doc_goods_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Table part goods: one row per line, replaced with the document.
@@ -134,6 +135,7 @@ CREATE TABLE doc_goods_receipts__goods (
  customer_order_id UUID REFERENCES doc_customer_orders(id)
 );
 CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods (document_id, line_no);
+CREATE INDEX idx_doc_goods_receipts__goods_order ON doc_goods_receipts__goods (customer_order_id) WHERE customer_order_id IS NOT NULL;
 
 -- The registers are declared in Go (domain/registers/*); their tables follow
 -- migration.AccumulationDDL of each declaration. The customer order

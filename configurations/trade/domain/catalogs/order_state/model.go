@@ -66,7 +66,7 @@ func (e *State) Validate(ctx context.Context) error {
 		return err
 	}
 	if !e.Status.valid() {
-		return apperror.NewValidation(fmt.Sprintf("status %q is not known", e.Status))
+		return apperror.NewValidation(fmt.Sprintf("Неизвестный статус %q. Выберите статус из списка", e.Status))
 	}
 	return nil
 }

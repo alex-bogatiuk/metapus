@@ -2,6 +2,13 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 17.1.0 — 2026-12-25
+
+- У каждого документа из `registry.Document`, кроме `ReadOnly()`, есть [«Связанные документы»](../systems/related-documents.md): кнопка на форме и маршрут `/:id/related-documents`. Добавьте в свои миграции индекс `(basis_type, basis_id)` для таблиц с основанием. Для тестов есть `sdktest.NewRelatedDocRepo`.
+- `AutoDocument.PickColumns` и `registry.NewPickColumns` добавляют в [«Каталог» и «Подбор» табличной части](../systems/extension-api.md) колонки документа, например остаток и цену. Черновик и позиции приходят в `registry.PickQuery`, ответ — `registry.PickAnswer`.
+- `AutoDocument.ListViews` поставляет вместе с конфигурацией [готовые виды списка](../systems/extension-api.md#2-регистрация-новых-сущностей): `registry.ListView` с ключом, именем и условиями `registry.ListViewFilter`. Их выбирают кнопкой рядом с «Создать».
+- Все конфигурации объявляют SDK 17.1.0.
+
 ## 17.0.0 — 2026-12-23
 
 - **Несовместимо:** `DocumentService.PostAndSave` заменён на `CreateAndPost`, который принимает только новый документ. Для записанного он возвращает `409`: изменить и провести такой документ можно через `UpdateAndRepost`, провести без изменений — через `Post`. Поэтому `BeforeCreate` всегда выполняется для нового документа, и проверять в нём версию или искать запись в базе больше не нужно ([жизненный цикл](../systems/crud-pipeline.md#5-единый-lifecycle-документов)).

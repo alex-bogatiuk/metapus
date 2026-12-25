@@ -380,7 +380,8 @@ test("unavailable scale explains blocked save and post and can be retried", asyn
   const notices = page.locator("[data-sonner-toast]").filter({ hasText: currencyError })
   await save(page).click()
   await expect(notices).toBeVisible()
-  await expect(notices).toHaveCount(0)
+  // An error stays for six seconds; the next one is told apart from it.
+  await expect(notices).toHaveCount(0, { timeout: 9000 })
   await page.getByRole("button", { name: "Провести", exact: true }).click()
   await expect(notices).toBeVisible()
   expect(writes).toHaveLength(0)

@@ -122,10 +122,10 @@ func (e *GoodsReceipt) Validate(ctx context.Context) error {
 	}
 	for _, line := range e.Goods {
 		if !line.Quantity.IsPositive() {
-			return apperror.NewValidation(fmt.Sprintf("line %d: the quantity must be positive", line.LineNo))
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: количество должно быть больше нуля", line.LineNo))
 		}
 		if line.Price.IsNegative() || line.Amount.IsNegative() {
-			return apperror.NewValidation(fmt.Sprintf("line %d: the price and amount cannot be negative", line.LineNo))
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена и сумма не могут быть отрицательными", line.LineNo))
 		}
 	}
 	return nil
@@ -137,10 +137,10 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 		return err
 	}
 	if id.IsNil(e.WarehouseID) {
-		return apperror.NewValidation("the warehouse is required")
+		return apperror.NewValidation("Укажите склад")
 	}
 	if len(e.Goods) == 0 {
-		return apperror.NewValidation("a goods receipt needs at least one line")
+		return apperror.NewValidation("Добавьте в накладную хотя бы одну строку")
 	}
 	return e.Validate(ctx)
 }

@@ -6,6 +6,7 @@
  * and a typed value, enabling per-field comparison type selection.
  */
 
+import { isRelativePeriod, RELATIVE_PERIODS } from "@/lib/relative-period"
 import type { AdvancedFilterItem, ComparisonOperator } from "@/types/common"
 import type { FieldType, FilterFieldMeta } from "@/types/filter"
 import type { FilterValue, FilterEntry, FilterValues } from "@/lib/schemas/filters"
@@ -16,6 +17,16 @@ export type { FilterValue, FilterEntry, FilterValues } from "@/lib/schemas/filte
  * Must match the constant exported from filter-sidebar.tsx.
  */
 export const PERIOD_FILTER_KEY = "__period__"
+
+/** The dates of a period filter; undefined for no period or one this version does not know. */
+export function periodRange(value: FilterValue, now = new Date()): { from?: string; to?: string } | undefined {
+    if (typeof value === "string") {
+        if (!isRelativePeriod(value)) return undefined
+        const [from, to] = RELATIVE_PERIODS[value].days(now)
+        return { from: formatLocalYYYYMMDD(from), to: formatLocalYYYYMMDD(to) }
+    }
+    return value ? value as { from?: string; to?: string } : undefined
+}
 
 /** Index header fields and nested `parent.child` ref fields for lookup. */
 export function indexFilterFields(fields: FilterFieldMeta[]): Map<string, FilterFieldMeta> {
@@ -188,6 +199,48 @@ export function valueAfterOperatorChange(
  * Keyed by the filter field key (camelCase, e.g. "counterpartyId").
  */
 
+/** Whether the entry narrows the list: it has a value or needs none. */
+export function isEntryActive(entry: FilterEntry | undefined): boolean {
+    if (!entry) return false
+    if (isNullaryOperator(entry.operator)) return true
+    const v = entry.value
+    if (v === undefined || v === null || v === "") return false
+    if (Array.isArray(v)) return v.length > 0
+    if (typeof v === "object" && v !== null && ("from" in v || "to" in v)) {
+        const r = v as { from?: string; to?: string }
+        return !!(r.from || r.to)
+    }
+    if (typeof v === "object" && v !== null && "id" in v) {
+        return !!(v as { id: string }).id
+    }
+    return true
+}
+
+export function hasConditions(values: FilterValues): boolean {
+    return Object.values(values).some(isEntryActive)
+}
+
+/** Whether two sets of filters ask for the same records; a reference is compared by its id. */
+export function sameConditions(a: FilterValues, b: FilterValues): boolean {
+    return conditionsKey(a) === conditionsKey(b)
+}
+
+function conditionsKey(values: FilterValues): string {
+    return JSON.stringify(Object.entries(values)
+        .filter(([, entry]) => isEntryActive(entry))
+        .sort(([x], [y]) => x.localeCompare(y))
+        .map(([key, { operator, value }]) => [
+            key, operator, isNullaryOperator(operator) ? null : Array.isArray(value) ? value.map(plainValue) : plainValue(value),
+        ]))
+}
+
+function plainValue(value: FilterValue) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+    if ("id" in value) return value.id
+    if ("refId" in value) return [value.refType, value.refId]
+    return [value.from, value.to]
+}
+
 // ── Builder ─────────────────────────────────────────────────────────────
 
 /**
@@ -213,7 +266,8 @@ export function buildFilterItems(
 
     for (const [key, entry] of Object.entries(restoreTypedFilters(values, _fieldsMeta))) {
         if (!entry) continue
-        const { operator, value } = entry
+        const { operator } = entry
+        const value = key === PERIOD_FILTER_KEY ? periodRange(entry.value) : entry.value
 
         // Map the reserved period key to the actual DB column
         const dbField = key === PERIOD_FILTER_KEY

@@ -190,7 +190,8 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 // autoDocumentCapabilities is the generic surface of a declared document.
 var autoDocumentCapabilities = metadata.DocumentCapabilities{
 	List: true, Read: true, Create: true, Update: true, Delete: true, SetDeletionMark: true,
-	Post: true, Unpost: true, Repost: true, ExportList: true, Movements: true, BatchAction: true, BatchActionByFilter: true,
+	Post: true, Unpost: true, Repost: true, ExportList: true, Movements: true, RelatedDocuments: true,
+	BatchAction: true, BatchActionByFilter: true,
 }
 
 // AutoDocument is a document registration derived from its model: the header
@@ -202,6 +203,8 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	configure    []func(*domain.BaseDocumentService[PT])
 	reader       atomic.Pointer[basisReader]
 	print        autoPrint[PT]
+	picks        []autoPick[PT]
+	listViews    []metadata.ListViewDef
 	readOnly     bool
 }
 
@@ -256,6 +259,7 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 			bundle.AddRoute(def, "GET", "/based-on/"+rule.SourceKey()+"/:id", "", def.Name+"Response")
 		}
 	}
+	r.pickContracts(&bundle, shape)
 	if def.Statuses.Declared() {
 		bundle.AddRoute(def, "GET", "/:id/status-history", "", "DocumentStatusHistoryResponse")
 	}
@@ -360,7 +364,12 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		MovementRefResolver: deps.MovementRefResolver,
 		SettingsRepo:        deps.SettingsRepo,
 	})
-	wrapped := autoDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]]{BaseDocumentHandler: handler, routes: r.basisRoutes(handler, shape, gate)}
+	wrapped := autoDocumentHandler[PT, AutoCreate[T], AutoUpdate[T]]{
+		BaseDocumentHandler: handler,
+		routes:              r.basisRoutes(handler, shape, gate),
+		picks:               r.pickRoutes(handler, shape, gate),
+		related:             handlers.NewRelatedDocumentsHandler(deps.RelatedDocFinder, def.Name),
+	}
 	if def.Statuses.Declared() {
 		wrapped.statusHistory = statusHistoryHandler(def, service.GetByID)
 	}
@@ -369,9 +378,6 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	}
 	if len(r.print.forms) > 0 {
 		wrapped.print = r.printHandler(deps, def, decorated)
-	}
-	if len(wrapped.routes) == 0 && wrapped.statusHistory == nil && wrapped.sequence == nil && wrapped.print == nil {
-		return handler
 	}
 	return wrapped
 }

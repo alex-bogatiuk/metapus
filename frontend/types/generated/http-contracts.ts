@@ -1480,6 +1480,7 @@ export type ListViewResponse = {
   "isDefault": boolean
   "sortOrder": number
   "config": ListviewConfig
+  "builtIn"?: boolean
   "version": number
   "createdAt": string
   "updatedAt": string
@@ -1690,6 +1691,7 @@ export type MetadataTablePartDef = {
   "name": string
   "label"?: string
   "columns": Array<MetadataFieldDef>
+  "pickColumns"?: Array<MetadataFieldDef>
 }
 
 export type NotificationListResponse = {

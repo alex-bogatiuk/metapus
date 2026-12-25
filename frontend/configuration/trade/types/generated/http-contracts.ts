@@ -565,6 +565,36 @@ export type CustomerOrderGoodsLineResponse = {
   "vatRate"?: Platform.PostgresRefDisplay
 }
 
+export type CustomerOrderGoodsPickRequest = {
+  "new"?: boolean
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId"?: string | null
+  "warehouseId"?: string | null
+  "currencyId"?: string | null
+  "priceTypeId"?: string | null
+  "vatMode"?: string | null
+  "stateId"?: string | null
+}
+  "itemIds": Array<string>
+}
+
+export type CustomerOrderGoodsPickResponse = {
+  "rows": Record<string, CustomerOrderGoodsPickRow>
+  "hidden": Array<string>
+  "notes": Array<string>
+}
+
+export type CustomerOrderGoodsPickRow = {
+  "free"?: number
+  "price"?: MinorUnits
+}
+
 export type CustomerOrderListRow = {
   "id": string
   "version": number

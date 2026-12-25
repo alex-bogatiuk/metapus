@@ -5,6 +5,7 @@ import { Check, ChevronRight, Folder, FolderOpen, Layers, Loader2, Minus, Plus, 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { PickColumnCells, PickColumnHeads, pickColumnsAfter, PickColumnsNote } from "@/components/shared/pick-columns"
 import { ScrollSentinel } from "@/components/shared/scroll-sentinel"
 import { cn } from "@/lib/utils"
 import { formatCellValue } from "@/lib/metadata-columns"
@@ -13,6 +14,8 @@ import { parseQuantity, pickedAfter, type PickTarget } from "@/lib/pick-lines"
 import { toast } from "sonner"
 import { isImeComposing } from "@/lib/keyboard-utils"
 import { pickerItemName, useCatalogPickerData, type PickerItemRow } from "@/hooks/useCatalogPickerData"
+import { usePickColumns, type PickColumnsSource } from "@/hooks/usePickColumns"
+import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
 
 export interface TablePartInlinePickerProps {
     target: PickTarget
@@ -21,6 +24,9 @@ export interface TablePartInlinePickerProps {
     disabled?: boolean
     /** Takes the height its flex column gives it (from md up) instead of a fixed one. */
     fill?: boolean
+    /** Columns of the document's own beside the items (the free stock, the price). */
+    pick?: PickColumnsSource
+    currency?: DocumentCurrency | null
     onSetQuantity: (item: { id: string; name: string; code?: string }, quantity: string | null) => void
 }
 
@@ -44,6 +50,8 @@ export function TablePartInlinePicker({
     inDocument,
     disabled = false,
     fill = false,
+    pick,
+    currency = null,
     onSetQuantity,
 }: TablePartInlinePickerProps) {
     const integer = target.quantity?.type === "integer"
@@ -78,7 +86,8 @@ export function TablePartInlinePicker({
         integer,
         fallbackTitle: target.item.label,
     })
-
+    const picked = usePickColumns(pick, items.map((item) => item.id))
+    const pickedAfterColumn = pickColumnsAfter(columns)
 
     const searchRef = useRef<HTMLInputElement>(null)
     const listRef = useRef<HTMLDivElement>(null)
@@ -297,23 +306,27 @@ export function TablePartInlinePicker({
                     {loading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
                 </div>
 
+                <PickColumnsNote picked={picked} />
+
                 <div ref={listRef} className="min-h-0 flex-1 overflow-auto" aria-label={catalogTitle}>
-                    <table className="w-full table-fixed border-collapse text-sm">
+                    <table className={cn("w-full table-fixed border-collapse text-sm", picked.columns.length > 0 && "min-w-[54rem]")}>
                         <thead className="sticky top-0 z-10 bg-muted/85 text-xs text-muted-foreground backdrop-blur-sm">
                             <tr className="border-b">
                                 {columns.map((column) => (
-                                    <th
-                                        key={column.key}
-                                        className={cn(
-                                            "truncate px-3 py-1.5 text-left font-medium",
-                                            column.align === "right" && "text-right",
-                                            column.key === "code" ? "w-24" : column.key !== "name" && "w-32",
-                                        )}
-                                    >
-                                        {column.label}
-                                    </th>
+                                    <React.Fragment key={column.key}>
+                                        <th
+                                            className={cn(
+                                                "truncate px-3 py-1.5 text-left font-medium",
+                                                column.align === "right" && "text-right",
+                                                column.key === "code" ? "w-24" : column.key !== "name" && "w-32",
+                                            )}
+                                        >
+                                            {column.label}
+                                        </th>
+                                        {column.key === pickedAfterColumn && <PickColumnHeads picked={picked} currency={currency} />}
+                                    </React.Fragment>
                                 ))}
-                                <th className="w-36 bg-primary/10 px-3 py-1.5 text-center font-semibold text-foreground">
+                                <th className="sticky right-0 w-36 bg-[color:color-mix(in_srgb,hsl(var(--primary))_10%,hsl(var(--card)))] px-3 py-1.5 text-center font-semibold text-foreground">
                                     В документе
                                 </th>
                             </tr>
@@ -333,18 +346,20 @@ export function TablePartInlinePicker({
                                         onClick={() => setHighlight(index)}
                                     >
                                         {columns.map((column) => (
-                                            <td
-                                                key={column.key}
-                                                className={cn(
-                                                    "truncate px-3 py-1.5",
-                                                    column.align === "right" && "text-right tabular-nums",
-                                                    column.key === "code" && "font-mono text-xs text-muted-foreground",
-                                                )}
-                                            >
-                                                {formatCellValue(item[column.key], column.type, item)}
-                                            </td>
+                                            <React.Fragment key={column.key}>
+                                                <td
+                                                    className={cn(
+                                                        "truncate px-3 py-1.5",
+                                                        column.align === "right" && "text-right tabular-nums",
+                                                        column.key === "code" && "font-mono text-xs text-muted-foreground",
+                                                    )}
+                                                >
+                                                    {formatCellValue(item[column.key], column.type, item)}
+                                                </td>
+                                                {column.key === pickedAfterColumn && <PickColumnCells picked={picked} currency={currency} itemId={item.id} />}
+                                            </React.Fragment>
                                         ))}
-                                        <td className="bg-primary/5 px-2 py-1">
+                                        <td className="sticky right-0 bg-[color:color-mix(in_srgb,hsl(var(--primary))_5%,hsl(var(--card)))] px-2 py-1">
                                             {hasQuantity ? (
                                                 <div className="flex items-center justify-center">
                                                     <div className="flex items-center rounded-md border bg-background">
@@ -437,7 +452,7 @@ export function TablePartInlinePicker({
                             })}
                             {!loading && items.length === 0 && (
                                 <tr>
-                                    <td colSpan={columns.length + 1} className="px-3 py-10 text-center text-xs text-muted-foreground">
+                                    <td colSpan={columns.length + picked.columns.length + 1} className="px-3 py-10 text-center text-xs text-muted-foreground">
                                         {query ? `Ничего не найдено по «${query}»` : "Справочник пуст"}
                                     </td>
                                 </tr>

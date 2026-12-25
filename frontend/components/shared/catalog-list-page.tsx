@@ -16,6 +16,7 @@ import { MASS_EDIT_LIMIT, MASS_EDIT_PERMISSION, MASS_EDIT_URL, selectForMassEdit
 import { allowed, entityActionPermission, entityCreatePermission, entityEntryRoute, entityUpdatePermission } from "@/lib/navigation-access"
 import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
+import { currentView, ListViewMenu } from "@/components/shared/list-view-menu"
 import { DataToolbar } from "@/components/shared/data-toolbar"
 import { CatalogImportDialog } from "@/components/shared/catalog-import-dialog"
 import { allowsDocumentBatchAction, hasDocumentCapability } from "@/lib/document-capabilities"
@@ -245,6 +246,7 @@ export function CatalogListPage<T extends { id: string }>({
     sortColumn,
     sortDirection,
     handleSort,
+    setSort,
     fieldsMeta,
     fieldsMetaLoading,
     isPrefsLoaded,
@@ -836,11 +838,11 @@ export function CatalogListPage<T extends { id: string }>({
     }
     // Apply sort
     if (viewConfig.sortColumn) {
-      handleSort(viewConfig.sortColumn)
+      setSort(viewConfig.sortColumn, viewConfig.sortDir)
     }
     // Force FilterSidebar remount to pick up new initialFilterValues from store.
     setViewResetKey((k) => k + 1)
-  }, [handleFilterValuesChange, hasColumnChooser, colChooser, handleSort])
+  }, [handleFilterValuesChange, hasColumnChooser, colChooser, setSort])
 
   // An empty list says whether there is nothing at all or nothing of what was asked.
   const narrowed = !!appliedQuery && (!!appliedQuery.search || !!appliedQuery.filter?.length)
@@ -866,6 +868,14 @@ export function CatalogListPage<T extends { id: string }>({
     onApplyConfig: handleApplyViewConfig,
     getCurrentConfig,
   })
+  const shownView = currentView(listViewsHook.views, listViewsHook.activeViewId, initialFilterValues)
+  const chooseView = (id: string | null) => {
+    listViewsHook.selectView(id)
+    if (id === null) {
+      handleFilterValuesChange({})
+      setViewResetKey((k) => k + 1)
+    }
+  }
   const shouldRenderFilterSidebar = isPrefsLoaded && (fieldsMeta.length > 0 || fieldsMetaLoading)
 
   const [isSelectionPanelCollapsed, setIsSelectionPanelCollapsed] = useState(() => {
@@ -936,6 +946,15 @@ export function CatalogListPage<T extends { id: string }>({
         onCreateHref={createHref}
         // On a phone a tap opens the row, so there is no current one to copy: the command is in its menu.
         onCopyClick={phone ? undefined : effectiveCopyClick}
+        crowded={listViewsHook.views.length > 0}
+        viewMenu={isPrefsLoaded && (
+          <ListViewMenu
+            views={listViewsHook.views}
+            view={shownView}
+            filters={initialFilterValues}
+            onSelect={chooseView}
+          />
+        )}
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
         searchInputRef={(el) => { searchInputRef.current = el }}
@@ -968,7 +987,7 @@ export function CatalogListPage<T extends { id: string }>({
                   onClick={() => setViewMode("table")}
                 >
                   <Table2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Таблица</span>
+                  <span className="sr-only [@container(min-width:1040px)]:not-sr-only">Таблица</span>
                 </Button>
                 {hasKanban && (
                   <Button
@@ -976,10 +995,11 @@ export function CatalogListPage<T extends { id: string }>({
                     variant={viewMode === "kanban" ? "secondary" : "ghost"}
                     size="sm"
                     className={cn("h-[1.625rem] gap-1 px-2 text-xs", viewMode === "kanban" && "bg-background shadow-xs")}
+                    title="Канбан"
                     onClick={() => setViewMode("kanban")}
                   >
                     <Kanban className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Канбан</span>
+                    <span className="sr-only [@container(min-width:1040px)]:not-sr-only">Канбан</span>
                   </Button>
                 )}
                 {hasCalendar && (
@@ -988,10 +1008,11 @@ export function CatalogListPage<T extends { id: string }>({
                     variant={viewMode === "calendar" ? "secondary" : "ghost"}
                     size="sm"
                     className={cn("h-[1.625rem] gap-1 px-2 text-xs", viewMode === "calendar" && "bg-background shadow-xs")}
+                    title="Календарь"
                     onClick={() => setViewMode("calendar")}
                   >
                     <CalendarDays className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Календарь</span>
+                    <span className="sr-only [@container(min-width:1040px)]:not-sr-only">Календарь</span>
                   </Button>
                 )}
               </div>
@@ -1243,8 +1264,7 @@ export function CatalogListPage<T extends { id: string }>({
             onFilterValuesChange={handleFilterValuesChange}
             initialFilterValues={initialFilterValues}
             savedViews={listViewsHook.views}
-            activeViewId={listViewsHook.activeViewId}
-            onSelectView={listViewsHook.selectView}
+            activeViewId={shownView?.id}
             onSaveView={listViewsHook.saveCurrentAsView}
             onOverwriteView={listViewsHook.overwriteView}
             onRenameView={listViewsHook.renameView}
@@ -1253,6 +1273,7 @@ export function CatalogListPage<T extends { id: string }>({
             columnFilterContext={columnFilterContext}
             addFilterRef={addFilterRef}
             phoneButtonSlot={filterSlot}
+            phoneButtonIcon={listViewsHook.views.length > 0}
           />
         )}
       </div>

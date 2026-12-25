@@ -50,7 +50,8 @@ func ForCustomerOrder(ctx context.Context, order *customer_order.CustomerOrder, 
 		})
 	}
 	if len(receipt.Goods) == 0 {
-		return apperror.NewValidation("everything the customer order awaits is reserved")
+		// One text for every reason: the status may be hidden from the reader.
+		return apperror.NewValidation("Под заказ покупателя нечего закупать. Накладную можно создать, если заказ проведён, находится в работе и ждёт товар, который ещё не зарезервирован")
 	}
 	return nil
 }

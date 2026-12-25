@@ -36,6 +36,10 @@ interface DataToolbarProps {
   onSearchChange?: (value: string) => void
   /** Ref callback for the search <input> — allows parent to focus it (e.g. Ctrl+F). */
   searchInputRef?: React.RefCallback<HTMLInputElement>
+  /** The choice of a view, right after «Создать». */
+  viewMenu?: React.ReactNode
+  /** So many buttons that in a narrow window the search takes a line of its own, with rows ticked or not. */
+  crowded?: boolean
   extraButtons?: React.ReactNode
   /** Commands of the ticked rows: shown in place of the buttons before «Еще». */
   selectionBar?: React.ReactNode
@@ -61,6 +65,8 @@ export function DataToolbar({
   searchValue,
   onSearchChange,
   searchInputRef,
+  viewMenu,
+  crowded = false,
   extraButtons,
   selectionBar,
   picking,
@@ -73,11 +79,13 @@ export function DataToolbar({
   const compact = useCompactMode()
   return (
     // On a phone the search has a line of its own and the side buttons are icons, with rows ticked or not.
-    <div data-material="workspace" className={cn("flex items-center justify-between border-b px-4 max-md:flex-wrap max-md:gap-y-1.5", compact ? "py-1" : "py-2")}>
+    <div data-material="workspace" className="border-b px-4 [container-type:inline-size]">
+      <div className={cn("flex items-center justify-between gap-y-1.5 max-md:flex-wrap md:gap-x-2", crowded && "[@container(max-width:679px)]:flex-wrap", compact ? "py-1" : "py-2")}>
       {/* In the title's size, so the list under it stays where it is. */}
       {picking && <div className={cn("basis-full", compact ? "text-xs" : "text-sm")}>{picking.heading}</div>}
       <h1 className={cn(picking ? "sr-only" : "md:hidden", "min-w-0 basis-full break-words font-semibold leading-4 text-foreground", compact ? "text-xs" : "text-sm")}>{title}</h1>
-      <div className={cn("flex items-center gap-2 max-md:min-h-8 max-md:basis-full max-md:gap-1.5", selectionBar ? "mr-2 min-w-64 flex-1 max-md:mr-0 [container-type:inline-size]" : "max-md:flex-wrap")}>
+      <div className={cn("flex items-center gap-2 max-md:min-h-8 max-md:basis-full max-md:gap-1.5", // The line keeps the height of its tallest buttons when the commands take their place.
+        crowded && "md:[@container(max-width:679px)]:min-h-9", selectionBar ? "mr-2 min-w-64 flex-1 max-md:mr-0 [container-type:inline-size]" : "max-md:flex-wrap")}>
         {picking ? picking.commands : <>
         {selectionBar ?? <>
         {onCreateHref && (
@@ -88,6 +96,7 @@ export function DataToolbar({
             </Link>
           </Button>
         )}
+        {viewMenu}
         {onCopyClick !== undefined && (
           <TooltipProvider delayDuration={300}>
             <Tooltip>
@@ -154,7 +163,8 @@ export function DataToolbar({
       </div>
 
       {showSearch && (
-        <div className="relative w-60 max-md:w-full">
+        // Gives way to the buttons, whose width changes with the chosen view.
+        <div className={cn("relative shrink basis-60 md:min-w-28 max-md:basis-full", crowded && "[@container(max-width:679px)]:basis-full")}>
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             ref={searchInputRef}
@@ -165,6 +175,7 @@ export function DataToolbar({
           />
         </div>
       )}
+      </div>
     </div>
   )
 }

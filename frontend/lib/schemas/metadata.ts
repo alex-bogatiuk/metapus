@@ -21,13 +21,13 @@ export const entitySummarySchema: z.ZodType<EntitySummary> = Wire.EntitySummaryR
 export type EntityMetadata = Omit<Contract.EntityMetadataResponse, "type" | "fields" | "tableParts" | "actions"> & {
   type: z.infer<typeof entityTypeSchema>
   fields: MetadataField[]
-  tableParts?: { name: string; label?: string; columns: MetadataField[] }[]
+  tableParts?: { name: string; label?: string; columns: MetadataField[]; pickColumns?: MetadataField[] }[]
   actions?: MetadataAction[]
 }
 export const entityMetadataSchema: z.ZodType<EntityMetadata> = Wire.EntityMetadataResponseSchema.and(z.object({
   type: entityTypeSchema,
   fields: z.array(metadataFieldSchema),
-  tableParts: z.array(z.object({ name: z.string(), label: z.string().optional(), columns: z.array(metadataFieldSchema) })).optional(),
+  tableParts: z.array(z.object({ name: z.string(), label: z.string().optional(), columns: z.array(metadataFieldSchema), pickColumns: z.array(metadataFieldSchema).optional() })).optional(),
   actions: z.array(entityActionSchema).optional(),
 }))
 

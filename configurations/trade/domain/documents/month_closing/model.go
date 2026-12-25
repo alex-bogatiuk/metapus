@@ -122,7 +122,7 @@ func (e *MonthClosing) CanPost(ctx context.Context) error {
 		return err
 	}
 	if id.IsNil(e.CurrencyID) {
-		return apperror.NewValidation("the accounting currency is required")
+		return apperror.NewValidation("В документе нет валюты учёта. Она берётся из базовой валюты при создании документа")
 	}
 	return settlement_parties.ValidateOrganizationReference(e.OrganizationID)
 }

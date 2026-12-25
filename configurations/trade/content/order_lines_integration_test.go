@@ -240,11 +240,11 @@ func TestClosedOrderCancelsByLine(t *testing.T) {
 		require.Empty(t, f.left(t, order.ID))
 	}
 	require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.engine.Unpost(ctx, issue, noUpdate) }))
-	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, &goods_issue.GoodsIssue{}), "nothing left to ship")
+	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, order, &goods_issue.GoodsIssue{}), "нечего отгружать")
 	// A reader who may not see the status sees it empty: that is no order in progress.
 	hidden := *order
 	hidden.Status = ""
-	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, &hidden, &goods_issue.GoodsIssue{}), "nothing left to ship")
+	require.ErrorContains(t, goods_issue.FromCustomerOrder(serverReaders{})(f.ctx, &hidden, &goods_issue.GoodsIssue{}), "нечего отгружать")
 }
 
 // The codes live through the API: a kept line keeps its code when lines

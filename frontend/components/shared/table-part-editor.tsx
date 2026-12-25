@@ -30,6 +30,7 @@ import { copyText } from "@/lib/clipboard"
 import { useCompactMode, useTablePartCellMode } from "@/hooks/useCompactMode"
 import { TablePartPickDialog } from "@/components/shared/table-part-pick-dialog"
 import { TablePartInlinePicker } from "@/components/shared/table-part-inline-picker"
+import type { PickColumnsSource } from "@/hooks/usePickColumns"
 import { documentQuantities, pickTarget, setPickedQuantity, transferPicks, type CartLine } from "@/lib/pick-lines"
 import { useColumnResize } from "@/hooks/useColumnResize"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
@@ -76,6 +77,8 @@ export interface TablePartEditorProps {
      */
     currency?: DocumentCurrency | null
     currencyId: string
+    /** The document's own columns of «Каталог» and «Подбор» (metadata pickColumns). */
+    pick?: PickColumnsSource
     /** Offers «Создать» in the pickers of the lines; the line is its key, null for the entry line. */
     onCreateReference?: (line: string | null, column: string, endpoint: string, name: string) => void
     /** The record created for a cell of this part, to put into it once. */
@@ -317,7 +320,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     const compact = useCompactMode()
     // 32 px lines (28 in compact mode): editors 28/24 px high in 2 px of padding.
@@ -1430,6 +1433,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                         inDocument={inDocumentMap}
                         disabled={disabled}
                         fill={fill}
+                        pick={pick}
+                        currency={currency}
                         onSetQuantity={handleInlineSetQuantity}
                     />
                 ) : (
@@ -1610,7 +1615,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             {target && pickEndpoint && pickOpen && (
                 <TablePartPickDialog open={pickOpen} onOpenChange={(open) => { setPickOpen(open); if (!open && cellMode) requestAnimationFrame(focusGrid) }}
                     title={title} target={target} endpoint={pickEndpoint}
-                    inDocument={inDocumentMap} onTransfer={transferPicked} />
+                    inDocument={inDocumentMap} pickColumns={pick} currency={currency} onTransfer={transferPicked} />
             )}
         </section>
     )
