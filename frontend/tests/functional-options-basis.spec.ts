@@ -70,11 +70,11 @@ test("trade fills and saves a goods issue based on an order with a disabled opti
   })
   await page.goto(`/documents/customer-orders/${order.id}`)
   await expect(page.locator('[data-field="description"] input')).toHaveValue(order.description ?? "")
-  await page.getByRole("button", { name: "Ещё", exact: true }).click()
+  await page.getByRole("button", { name: "Создать на основании", exact: true }).click()
   const filled = page.waitForResponse((response) =>
     new URL(response.url()).pathname === basisPath && response.request().method() === "GET" && response.ok(),
   )
-  await page.getByRole("menuitem", { name: "Создать на основании: Расходная накладная" }).click()
+  await page.getByRole("menuitem", { name: "Расходная накладная", exact: true }).click()
   await filled
   await expect(page).toHaveURL(`/documents/goods-issues/new?basisType=customer_order&basisId=${order.id}`)
   await expect(page.locator('td[data-field="goods.0.quantity"] input')).toHaveValue("7.25")
@@ -90,4 +90,7 @@ test("trade fills and saves a goods issue based on an order with a disabled opti
   })
   await expect(page).toHaveURL(`/documents/goods-issues/${saved.id}`)
   await expect(page.locator('td[data-field="goods.0.quantity"] input')).toHaveValue("7.25")
+  // Nothing is created from an issue, so its form has no such button.
+  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Создать на основании" })).toHaveCount(0)
 })

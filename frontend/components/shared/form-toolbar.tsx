@@ -46,9 +46,9 @@ interface FormToolbarProps {
     disabled?: boolean
   }[]
   extraMenuItems?: FormToolbarMenuItem[]
-  /** Optional print menu button rendered between secondary actions and "More" (Еще) */
-  printMenu?: React.ReactNode
-  /** Optional icon-only buttons rendered near printMenu (for movements, related docs, etc.) */
+  /** Buttons that open a menu of their own (create from this document, print), before the icons and «Ещё». */
+  menuButtons?: React.ReactNode
+  /** Optional icon-only buttons rendered after menuButtons (for movements, related docs, etc.) */
   toolbarIcons?: {
     icon: React.ReactNode
     title: string
@@ -75,7 +75,7 @@ export function FormToolbar({
   primaryAction,
   secondaryActions = [],
   extraMenuItems,
-  printMenu,
+  menuButtons,
   toolbarIcons,
   backHref,
   backTargetId,
@@ -174,7 +174,7 @@ export function FormToolbar({
               </Button>
             ))}
 
-          {printMenu}
+          {menuButtons}
 
           {(toolbarIcons ?? []).map((ti, i) => (
             <Button

@@ -42,6 +42,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { FormToolbar } from "@/components/shared/form-toolbar"
+import { CreateBasedOnButton } from "@/components/shared/create-based-on-button"
 import { PrintMenuButton } from "@/components/shared/print-menu-button"
 import { ReasonedDecisionDialog } from "@/components/shared/reasoned-decision-dialog"
 import { decisionUnavailableReason, useReasonedDecision } from "@/hooks/useReasonedDecision"
@@ -1376,19 +1377,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         })),
     ]
 
-    // «Создать на основании»: documents this one fills, opened as new forms.
-    const basedOnMenuItems = isDocument && !isNew && id
-        ? availableBasisTargets(meta.createBasedOn, options, permissions.has).map((option) => ({
-            label: `Создать на основании: ${option.label}`,
-            onClick: () => router.push(
-                `${buildEntityUrlByRoute(option.routePrefix, "document", undefined, "new")}?basisType=${encodeURIComponent(meta.key)}&basisId=${encodeURIComponent(id)}`,
-            ),
-            disabled: saving || refreshing,
-        }))
-        : []
+    // Documents this one fills, for this user; each opens as a new form.
+    const basisTargets = isDocument && !isNew && id ? availableBasisTargets(meta.createBasedOn, options, permissions.has) : []
 
     const toolbarExtraMenuItems = [
-        ...basedOnMenuItems,
         ...(!isNew ? [{ label: "Обновить", onClick: requestReload, disabled: saving || refreshing }] : []),
         ...(supportsSetDeletionMark ? [{
             label: formData.deletionMark ? "Снять пометку удаления" : "Пометить на удаление",
@@ -1464,7 +1456,16 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 primaryAction={toolbarPrimaryAction}
                 secondaryActions={toolbarSecondaryActions}
                 extraMenuItems={toolbarExtraMenuItems.length > 0 ? toolbarExtraMenuItems : undefined}
-                printMenu={canPrint && id ? <PrintMenuButton documentType={routePrefix} documentId={id} /> : undefined}
+                menuButtons={id && (
+                    <>
+                        {basisTargets.length > 0 && (
+                            <CreateBasedOnButton targets={basisTargets} disabled={saving || refreshing} onCreate={(target) => router.push(
+                                `${buildEntityUrlByRoute(target.routePrefix, "document", undefined, "new")}?basisType=${encodeURIComponent(meta.key)}&basisId=${encodeURIComponent(id)}`,
+                            )} />
+                        )}
+                        {canPrint && <PrintMenuButton documentType={routePrefix} documentId={id} />}
+                    </>
+                )}
                 toolbarIcons={!isNew ? [
                     ...(formData.posted && canShowMovements ? [{
                         icon: <ArrowRightLeft className="h-3.5 w-3.5" />,

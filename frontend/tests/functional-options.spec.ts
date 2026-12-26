@@ -665,8 +665,8 @@ test("form, related tree and related list offer only allowed basis targets from 
   const server = await fixture(page, { entities: [currencyMeta, counterpartyMeta, organizationMeta, ...documents] })
   await page.goto(invoicePath)
   await expect(page.locator('[data-field="description"] input')).toHaveValue(invoice.description ?? "")
-  await page.getByRole("button", { name: "Ещё", exact: true }).click()
-  await expect(page.getByRole("menuitem", { name: /Создать на основании: Аренда ресурса/ })).toBeVisible()
+  await page.getByRole("button", { name: "Создать на основании", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "Аренда ресурса", exact: true })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: /Вывод из автопарка/ })).toHaveCount(0)
   await page.keyboard.press("Escape")
 
