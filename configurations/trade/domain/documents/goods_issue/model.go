@@ -133,7 +133,7 @@ func (e *GoodsIssue) SettlementTerms() settlements.Terms {
 		Mode: e.AllocationMode, DueDate: e.DueDate,
 	}
 	if e.CustomerOrderID != nil {
-		terms.Order = entity.NewTypedRef(settlements.CustomerOrder, *e.CustomerOrderID)
+		terms.Orders = map[entity.TypedRef]types.MinorUnits{entity.NewTypedRef(settlements.CustomerOrder, *e.CustomerOrderID): e.TotalAmount}
 	}
 	for _, line := range e.Prepayment {
 		prepaid := settlements.Line{LineID: line.LineID, LineNo: line.LineNo, Kind: settlements.Advance, Amount: line.Amount}

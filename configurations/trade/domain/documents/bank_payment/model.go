@@ -24,7 +24,7 @@ type BankPayment struct {
 	entity.Document
 	// Basis is the invoice or order the payment is for. A copy settles
 	// something else, so it takes neither the basis nor the allocation.
-	Basis          entity.TypedRef           `db:"basis" json:"basis" meta:"label:Основание,refs:goods_receipt|customer_order,copy:false"`
+	Basis          entity.TypedRef           `db:"basis" json:"basis" meta:"label:Основание,refs:goods_receipt|supplier_order|customer_order,copy:false"`
 	Operation      payments.PaymentOperation `db:"operation" json:"operation" meta:"label:Вид операции" binding:"required"`
 	OrganizationID *id.ID                    `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	BankAccountID  id.ID                     `db:"bank_account_id" json:"bankAccountId" meta:"label:Банковский счёт,ref:bank_account" binding:"required"`

@@ -170,7 +170,6 @@ CREATE TABLE doc_goods_receipts (
  total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
  due_date DATE NOT NULL,
  allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
- prepayment_amount BIGINT NOT NULL DEFAULT 0 CHECK (prepayment_amount >= 0 AND prepayment_amount <= total_amount),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -213,6 +212,18 @@ CREATE TABLE doc_goods_receipts__goods (
 CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods (document_id, line_no);
 CREATE INDEX idx_doc_goods_receipts__goods_order ON doc_goods_receipts__goods (customer_order_id) WHERE customer_order_id IS NOT NULL;
 CREATE INDEX idx_doc_goods_receipts__goods_supplier_order ON doc_goods_receipts__goods (supplier_order_id) WHERE supplier_order_id IS NOT NULL;
+
+-- Table part prepayment: the advances that pay the receipt, an empty order
+-- being the advance without an order.
+CREATE TABLE doc_goods_receipts__prepayment (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_goods_receipts(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ supplier_order_id UUID REFERENCES doc_supplier_orders(id),
+ amount BIGINT NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX idx_doc_goods_receipts__prepayment_document ON doc_goods_receipts__prepayment (document_id, line_no);
+CREATE INDEX idx_doc_goods_receipts__prepayment_order ON doc_goods_receipts__prepayment (supplier_order_id) WHERE supplier_order_id IS NOT NULL;
 
 -- The registers are declared in Go (domain/registers/*); their tables follow
 -- migration.AccumulationDDL of each declaration. The customer order
@@ -438,6 +449,7 @@ DROP TABLE reg_stock_month_dirty;
 DROP TABLE reg_stock_month_totals;
 DROP TABLE reg_stock_months;
 DROP TABLE reg_stock_balances;
+DROP TABLE doc_goods_receipts__prepayment;
 DROP TABLE doc_goods_receipts__goods;
 DROP TABLE doc_goods_receipts;
 DROP TABLE doc_supplier_orders__goods;

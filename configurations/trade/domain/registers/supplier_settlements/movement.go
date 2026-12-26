@@ -21,7 +21,7 @@ type Movement struct {
 	CurrencyID     id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
 	// Kind and SettlementDocument are the position (settlements.Position).
 	Kind               settlements.Kind `db:"kind" json:"kind" meta:"label:Тип расчётов" register:"dimension"`
-	SettlementDocument entity.TypedRef  `db:"settlement_document" json:"settlementDocument" meta:"label:Документ расчётов,refs:goods_receipt" register:"dimension,optional"`
+	SettlementDocument entity.TypedRef  `db:"settlement_document" json:"settlementDocument" meta:"label:Документ расчётов,refs:goods_receipt|supplier_order" register:"dimension,optional"`
 	Amount             types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }
 

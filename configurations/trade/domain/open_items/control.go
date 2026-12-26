@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 )
 
@@ -150,21 +151,31 @@ func spreadsItself(doc posting.Postable) bool {
 	return false
 }
 
+// Order is an order of a customer or to a supplier, paid for in advance.
+type Order interface {
+	settlement_parties.Document
+	GetID() id.ID
+}
+
 // GuardOrder refuses to give an order with an advance to another
-// organization, payer, contract or currency: the money came from the stored
-// ones and an invoice of the others could not use it. Unposting and closing
-// the order are allowed, as they do not make the money disappear.
-func GuardOrder(ctx context.Context, order, stored *customer_order.CustomerOrder) error {
-	if stored == nil || keyOf(settlements.Customers, order.SettlementParties()) == keyOf(settlements.Customers, stored.SettlementParties()) {
+// organization, counterparty, contract or currency than those it is stored
+// with: the money was paid under the stored ones and an invoice of the others
+// could not use it. Unposting and closing the order are allowed, as they do
+// not make the money disappear.
+func GuardOrder(ctx context.Context, side settlements.Side, order, stored Order) error {
+	if keyOf(side, order.SettlementParties()) == keyOf(side, stored.SettlementParties()) {
 		return nil
 	}
-	advance, err := orderAdvance(ctx, order)
+	advance, err := orderAdvance(ctx, side, order.GetID())
 	if err != nil {
 		return err
 	}
-	if advance != 0 {
-		return apperror.NewBusinessRule(settlements.CodeOrderHasAdvance,
-			"Под заказ получен аванс, поэтому организацию, плательщика, договор и валюту заказа изменить нельзя. Сначала верните аванс или измените оплату")
+	if advance == 0 {
+		return nil
 	}
-	return nil
+	message := "Под заказ получен аванс, поэтому организацию, плательщика, договор и валюту заказа изменить нельзя. Сначала верните аванс или измените оплату"
+	if side == settlements.Suppliers {
+		message = "Под заказ выдан аванс, поэтому организацию, поставщика, договор и валюту заказа изменить нельзя. Сначала оформите возврат аванса или измените оплату"
+	}
+	return apperror.NewBusinessRule(settlements.CodeOrderHasAdvance, message)
 }

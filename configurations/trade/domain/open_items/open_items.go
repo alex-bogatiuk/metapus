@@ -28,7 +28,7 @@ type Document struct {
 	Number                                     string
 	Date                                       time.Time
 	Due                                        types.Date
-	// Closed tells an order that ships nothing more.
+	// Closed tells an order that awaits nothing more.
 	Closed bool
 }
 
@@ -39,8 +39,11 @@ type Reader interface {
 	Documents(ctx context.Context, refs []entity.TypedRef) (map[entity.TypedRef]Document, error)
 	// Allocation are the stored lines of a payment, documentType being its entity name.
 	Allocation(ctx context.Context, documentType string, document id.ID) ([]settlements.Line, error)
-	// IssuePrepayment are the stored lines of a goods issue's prepayment.
-	IssuePrepayment(ctx context.Context, issue id.ID) ([]settlements.Line, error)
+	// Prepayment are the stored lines of an invoice's prepayment, documentType
+	// being its entity name.
+	Prepayment(ctx context.Context, documentType string, invoice id.ID) ([]settlements.Line, error)
+	// ReceivedOrders is settlements.Terms.Orders of the receipt as it is stored.
+	ReceivedOrders(ctx context.Context, receipt id.ID) (map[entity.TypedRef]types.MinorUnits, error)
 	// PaymentTerm is the days a contract gives to pay.
 	PaymentTerm(ctx context.Context, contract id.ID) (int, error)
 	// Movers are the documents other than except that moved the position in

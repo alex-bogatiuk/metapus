@@ -41,6 +41,7 @@ const (
 	GoodsIssue    = "GoodsIssue"
 	GoodsReceipt  = "GoodsReceipt"
 	CustomerOrder = "CustomerOrder"
+	SupplierOrder = "SupplierOrder"
 )
 
 const (
@@ -69,6 +70,24 @@ func (s Side) invoice() string {
 	return GoodsIssue
 }
 
+// Order is the document an advance of the side is for.
+func (s Side) Order() string {
+	if s == Suppliers {
+		return SupplierOrder
+	}
+	return CustomerOrder
+}
+
+// Keeps reports whether settlements of the side are kept by documents of the
+// type: a customer may be a supplier too, and their documents are not mixed.
+func (s Side) Keeps(documentType string) bool {
+	return documentType == s.invoice() || documentType == s.Order()
+}
+
+func isOrder(documentType string) bool {
+	return documentType == CustomerOrder || documentType == SupplierOrder
+}
+
 // Key is whose settlements they are; a nil contract is settlements without one.
 type Key struct {
 	Side                                                   Side
@@ -92,7 +111,7 @@ type Open struct {
 	Date     time.Time
 	Day, Due types.Date
 	Number   string
-	// Closed tells an order that will ship nothing more.
+	// Closed tells an order that awaits nothing more.
 	Closed bool
 }
 
@@ -102,7 +121,7 @@ type Line struct {
 	LineID             id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo             int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	Kind               Kind             `db:"kind" json:"kind" meta:"label:Тип расчётов"`
-	SettlementDocument entity.TypedRef  `db:"settlement_document" json:"settlementDocument" meta:"label:Документ расчётов,refs:goods_issue|goods_receipt|customer_order"`
+	SettlementDocument entity.TypedRef  `db:"settlement_document" json:"settlementDocument" meta:"label:Документ расчётов,refs:goods_issue|goods_receipt|customer_order|supplier_order"`
 	Amount             types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
 }
 
@@ -151,10 +170,8 @@ func ValidatePayment(side Side, refund bool, amount types.MinorUnits, lines []Li
 			return lineError(i, field, "settlementDocument", "возврат не погашает долг по накладной, оставьте документ пустым")
 		case line.Kind == Debt && document != side.invoice():
 			return lineError(i, field, "settlementDocument", "для долга выберите "+map[Side]string{Customers: "расходную", Suppliers: "приходную"}[side]+" накладную")
-		case line.Kind == Advance && side == Suppliers:
-			return lineError(i, field, "settlementDocument", "аванс поставщику учитывается без документа")
-		case line.Kind == Advance && document != CustomerOrder:
-			return lineError(i, field, "settlementDocument", "для аванса выберите заказ покупателя")
+		case line.Kind == Advance && document != side.Order():
+			return lineError(i, field, "settlementDocument", "для аванса выберите заказ "+map[Side]string{Customers: "покупателя", Suppliers: "поставщику"}[side])
 		}
 	}
 	sum, err := Sum(lines, field)
@@ -191,12 +208,15 @@ func Resolve(mode Mode, given, stored []Line, posted, sameInputs bool) (Mode, bo
 // when, and which advances pay it.
 type Terms struct {
 	Side Side
-	// Document is the invoice itself, Order the order it ships, if any.
-	Document, Order entity.TypedRef
-	Total           types.MinorUnits
-	Mode            Mode
-	Prepayment      []Line
-	DueDate         *types.Date
+	// Document is the invoice itself.
+	Document entity.TypedRef
+	Total    types.MinorUnits
+	// Orders is how much of Total is for each order the invoice ships or
+	// brings; a receipt may bring several.
+	Orders     map[entity.TypedRef]types.MinorUnits
+	Mode       Mode
+	Prepayment []Line
+	DueDate    *types.Date
 }
 
 // Validate checks that the advances do not pay more than the invoice is

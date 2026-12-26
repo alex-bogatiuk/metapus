@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
@@ -21,6 +22,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 // Reader reads in the transaction of the context.
@@ -34,6 +36,16 @@ var _documents = map[string]string{
 		FROM doc_goods_receipts WHERE id = ANY($1)`,
 	settlements.CustomerOrder: `SELECT id, organization_id, COALESCE(payer_id, customer_id), contract_id, currency_id, number, date, NULL::date, status
 		FROM doc_customer_orders WHERE id = ANY($1)`,
+	settlements.SupplierOrder: `SELECT id, organization_id, supplier_id, contract_id, currency_id, number, date, NULL::date, status
+		FROM doc_supplier_orders WHERE id = ANY($1)`,
+}
+
+// closed tells by the status whether an order awaits nothing more; an invoice has none.
+func closed(document, status string) bool {
+	if document == settlements.SupplierOrder {
+		return supplier_order.Status(status).Closed()
+	}
+	return order_state.Status(status).Closed()
 }
 
 // Documents reads the invoices and orders.
@@ -53,14 +65,14 @@ func (Reader) Documents(ctx context.Context, refs []entity.TypedRef) (map[entity
 			return nil, fmt.Errorf("read documents settled: %w", err)
 		}
 		var key id.ID
-		var status order_state.Status
+		var status string
 		for rows.Next() {
 			var d open_items.Document
 			if err := rows.Scan(&key, &d.OrganizationID, &d.CounterpartyID, &d.ContractID, &d.CurrencyID, &d.Number, &d.Date, &d.Due, &status); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("read documents settled: %w", err)
 			}
-			d.Closed = status.Closed()
+			d.Closed = closed(name, status)
 			documents[entity.NewTypedRef(name, key)] = d
 		}
 		if err := rows.Err(); err != nil {
@@ -87,10 +99,41 @@ func (Reader) Allocation(ctx context.Context, documentType string, document id.I
 		WHERE document_id = $1 ORDER BY line_no`, document)
 }
 
-// IssuePrepayment reads the stored lines of an issue's prepayment.
-func (Reader) IssuePrepayment(ctx context.Context, issue id.ID) ([]settlements.Line, error) {
-	return lines(ctx, `SELECT line_id, line_no, 'advance', CASE WHEN customer_order_id IS NULL THEN '' ELSE '`+settlements.CustomerOrder+`' END, customer_order_id, amount
-		FROM doc_goods_issues__prepayment WHERE document_id = $1 ORDER BY line_no`, issue)
+// _prepayments reads the lines of an invoice by the order each names.
+var _prepayments = map[string]string{
+	settlements.GoodsIssue: `SELECT line_id, line_no, 'advance', CASE WHEN customer_order_id IS NULL THEN '' ELSE '` + settlements.CustomerOrder + `' END, customer_order_id, amount
+		FROM doc_goods_issues__prepayment WHERE document_id = $1 ORDER BY line_no`,
+	settlements.GoodsReceipt: `SELECT line_id, line_no, 'advance', CASE WHEN supplier_order_id IS NULL THEN '' ELSE '` + settlements.SupplierOrder + `' END, supplier_order_id, amount
+		FROM doc_goods_receipts__prepayment WHERE document_id = $1 ORDER BY line_no`,
+}
+
+// Prepayment reads the stored lines of an invoice's prepayment.
+func (Reader) Prepayment(ctx context.Context, documentType string, invoice id.ID) ([]settlements.Line, error) {
+	query, ok := _prepayments[documentType]
+	if !ok {
+		return nil, fmt.Errorf("%s has no prepayment", documentType)
+	}
+	return lines(ctx, query, invoice)
+}
+
+// ReceivedOrders adds up the stored lines of a receipt by supplier order.
+func (Reader) ReceivedOrders(ctx context.Context, receipt id.ID) (map[entity.TypedRef]types.MinorUnits, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+		SELECT supplier_order_id, sum(total)::bigint FROM doc_goods_receipts__goods
+		WHERE document_id = $1 AND supplier_order_id IS NOT NULL GROUP BY supplier_order_id`, receipt)
+	if err != nil {
+		return nil, fmt.Errorf("read the supplier orders of a receipt: %w", err)
+	}
+	orders := map[entity.TypedRef]types.MinorUnits{}
+	var order id.ID
+	var total types.MinorUnits
+	if _, err := pgx.ForEachRow(rows, []any{&order, &total}, func() error {
+		orders[entity.NewTypedRef(settlements.SupplierOrder, order)] = total
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read the supplier orders of a receipt: %w", err)
+	}
+	return orders, nil
 }
 
 func lines(ctx context.Context, query string, document id.ID) ([]settlements.Line, error) {

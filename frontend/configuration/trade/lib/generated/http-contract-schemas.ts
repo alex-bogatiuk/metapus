@@ -604,8 +604,8 @@ export const CreateGoodsReceiptRequestSchema: z.ZodType<Wire.CreateGoodsReceiptR
   "inputVat": z.string().optional(),
   "dueDate": z.string().nullable().optional(),
   "allocationMode": z.string().optional(),
-  "prepaymentAmount": minorUnitsSchema.optional(),
   "goods": z.array(GoodsReceiptGoodsLineRequestSchema).optional(),
+  "prepayment": z.array(GoodsReceiptPrepaymentLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -1044,7 +1044,6 @@ export const GoodsReceiptGoodsFillRequestSchema: z.ZodType<Wire.GoodsReceiptGood
   "inputVat": z.string().nullable().optional(),
   "dueDate": z.string().nullable().optional(),
   "allocationMode": z.string().nullable().optional(),
-  "prepaymentAmount": minorUnitsSchema.nullable().optional(),
 }).optional(),
 }))
 
@@ -1105,7 +1104,6 @@ export const GoodsReceiptListRowSchema: z.ZodType<Wire.GoodsReceiptListRow> = z.
   "inputVat": z.string().optional(),
   "dueDate": z.string().optional(),
   "allocationMode": z.string().optional(),
-  "prepaymentAmount": minorUnitsSchema.optional(),
   "totalAmount": minorUnitsSchema.optional(),
   "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -1113,6 +1111,20 @@ export const GoodsReceiptListRowSchema: z.ZodType<Wire.GoodsReceiptListRow> = z.
   "supplier": Platform.PostgresRefDisplaySchema.optional(),
   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const GoodsReceiptPrepaymentLineRequestSchema: z.ZodType<Wire.GoodsReceiptPrepaymentLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "supplierOrderId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+}))
+
+export const GoodsReceiptPrepaymentLineResponseSchema: z.ZodType<Wire.GoodsReceiptPrepaymentLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "supplierOrderId": z.string().optional(),
+  "amount": minorUnitsSchema,
+  "supplierOrder": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> = z.lazy(() => z.object({
@@ -1135,7 +1147,6 @@ export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> = 
   "inputVat": z.string(),
   "dueDate": z.string().optional(),
   "allocationMode": z.string(),
-  "prepaymentAmount": minorUnitsSchema,
   "totalAmount": minorUnitsSchema,
   "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -1144,6 +1155,7 @@ export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> = 
   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "goods": z.array(GoodsReceiptGoodsLineResponseSchema).optional(),
+  "prepayment": z.array(GoodsReceiptPrepaymentLineResponseSchema).optional(),
 }))
 
 export const ItemCursorResponseSchema: z.ZodType<Wire.ItemCursorResponse> = z.lazy(() => z.object({
@@ -1909,8 +1921,8 @@ export const UpdateGoodsReceiptRequestSchema: z.ZodType<Wire.UpdateGoodsReceiptR
   "inputVat": z.string().optional(),
   "dueDate": z.string().nullable().optional(),
   "allocationMode": z.string().optional(),
-  "prepaymentAmount": minorUnitsSchema.optional(),
   "goods": z.array(GoodsReceiptGoodsLineRequestSchema).optional(),
+  "prepayment": z.array(GoodsReceiptPrepaymentLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 

@@ -160,7 +160,7 @@ func register(reg *registry.Registry) {
 			if stored == nil {
 				return hook(ctx, doc, true, nil)
 			}
-			if err := open_items.GuardOrder(ctx, doc, stored); err != nil {
+			if err := open_items.GuardOrder(ctx, settlements.Customers, doc, stored); err != nil {
 				return err
 			}
 			return hook(ctx, doc, false, stored.PriceTypeID)
@@ -225,6 +225,8 @@ func register(reg *registry.Registry) {
 	reg.RegisterBasis(registry.Basis("Поступление на счёт", open_items.ForIssue[bank_receipt.BankReceipt](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Расходный кассовый ордер", open_items.ForReceipt[cash_payment.CashPayment](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Списание со счёта", open_items.ForReceipt[bank_payment.BankPayment](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Предоплата из кассы", open_items.ForSupplierOrder[cash_payment.CashPayment](settlementReaders{}, supplierOrderAccess{})))
+	reg.RegisterBasis(registry.Basis("Предоплата со счёта", open_items.ForSupplierOrder[bank_payment.BankPayment](settlementReaders{}, supplierOrderAccess{})))
 	reg.RegisterBasis(registry.Basis("Предоплата в кассу", open_items.ForOrder[cash_receipt.CashReceipt](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Предоплата на счёт", open_items.ForOrder[bank_receipt.BankReceipt](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Возврат аванса из кассы", open_items.RefundOrder[cash_payment.CashPayment](settlementReaders{})))
@@ -324,8 +326,8 @@ func (goodsReceiptRegistration) MovementSources() map[string][]string {
 		"supplier_order_id": {"goods.supplier_order_id"}, "order_line": {"goods.supplier_order_line"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"},
-		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment_amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
-		"kind": {"prepayment_amount"}, "settlement_document": {},
+		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment.amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
+		"kind": {"prepayment.amount"}, "settlement_document": {"prepayment.supplier_order_id"},
 	}
 }
 

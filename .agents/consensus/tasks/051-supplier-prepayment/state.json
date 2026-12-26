@@ -1,0 +1,13 @@
+{
+ "id": "051-supplier-prepayment",
+ "plan_ref": ".agents/consensus/tasks/050-supplier-order/spec.md",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Prepay suppliers under their orders and offset it on receipt",
+ "architect": null,
+ "note": "Ведёт Lead без Astra, как 049 и 050. Режим движений (перезапись) подтверждён пользователем 2026-12-26.",
+ "executor": "lead"
+}

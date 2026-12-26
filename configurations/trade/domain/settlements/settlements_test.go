@@ -31,9 +31,17 @@ func TestAllocate(t *testing.T) {
 	order := func() entity.TypedRef { return entity.NewTypedRef(CustomerOrder, id.New()) }
 	early, late, future := issue(), issue(), issue()
 	own, closed, other, older := order(), order(), order(), order()
+	bought := entity.NewTypedRef(SupplierOrder, id.New())
 	debts := []Open{debt(future, 500, 20, 21), debt(late, 300, 5, 15), debt(early, 200, 7, 10), debt(none, 40, 0, 0), advance(own, 900, 1, false)}
 	advances := []Open{advance(other, 30, 9, false), advance(older, 20, 3, false), advance(closed, 50, 8, true), advance(none, 70, 0, false), advance(own, 100, 10, false), debt(late, 300, 5, 15)}
 	today := types.DateOf(day(10), time.UTC)
+	ofOrders := func(share types.MinorUnits, orders ...entity.TypedRef) map[entity.TypedRef]types.MinorUnits {
+		shares := map[entity.TypedRef]types.MinorUnits{}
+		for _, order := range orders {
+			shares[order] = share
+		}
+		return shares
+	}
 	type part struct {
 		kind     Kind
 		document entity.TypedRef
@@ -48,14 +56,18 @@ func TestAllocate(t *testing.T) {
 		{"the rest is an advance, not a later invoice", Payment(1000, today, none, debts), []part{{Debt, none, 40}, {Debt, early, 200}, {Debt, late, 300}, {Advance, none, 460}}},
 		{"the basis comes first", Payment(310, today, late, debts), []part{{Debt, late, 300}, {Debt, none, 10}}},
 		{"the basis may be later", Payment(100, today, future, debts), []part{{Debt, future, 100}}},
+		{"a supplier's order takes it all", Payment(1000, today, bought, debts), []part{{Advance, bought, 1000}}},
 		{"an order takes it all", Payment(1000, today, own, debts), []part{{Advance, own, 1000}}},
 		{"no debts", Payment(10, today, none, nil), []part{{Advance, none, 10}}},
 		{"a refund returns the free advance", Refund(100, none, advances), []part{{Advance, none, 70}, {Advance, closed, 30}}},
 		{"a refund for an order", Refund(120, own, advances), []part{{Advance, own, 100}, {Advance, none, 20}}},
 		{"a refund takes the older order first, then lends", Refund(300, own, advances), []part{{Advance, own, 100}, {Advance, none, 70}, {Advance, closed, 50}, {Advance, older, 20}, {Advance, other, 30}, {Debt, none, 30}}},
-		{"an invoice leaves other orders alone", Prepayment(1000, own, advances), []part{{Advance, own, 100}, {Advance, none, 70}, {Advance, closed, 50}}},
-		{"an invoice without an order", Prepayment(80, none, advances), []part{{Advance, none, 70}, {Advance, closed, 10}}},
-		{"a paid invoice needs no advance", Prepayment(0, own, advances), nil},
+		{"an invoice leaves other orders alone", Prepayment(1000, ofOrders(1000, own), advances), []part{{Advance, own, 100}, {Advance, none, 70}, {Advance, closed, 50}}},
+		{"an invoice without an order", Prepayment(80, nil, advances), []part{{Advance, none, 70}, {Advance, closed, 10}}},
+		{"a paid invoice needs no advance", Prepayment(0, ofOrders(1000, own), advances), nil},
+		{"each order pays for its own part, the older first", Prepayment(1000, ofOrders(25, own, older), advances), []part{{Advance, older, 20}, {Advance, own, 25}, {Advance, none, 70}, {Advance, closed, 50}}},
+		{"what a closed order has left is free", Prepayment(1000, ofOrders(10, closed), advances), []part{{Advance, closed, 50}, {Advance, none, 70}}},
+		{"the invoice's own limit comes first", Prepayment(30, ofOrders(25, own, older), advances), []part{{Advance, older, 20}, {Advance, own, 10}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -102,6 +114,7 @@ func TestResolve(t *testing.T) {
 
 func TestValidatePayment(t *testing.T) {
 	issue, receipt, order := entity.NewTypedRef(GoodsIssue, id.New()), entity.NewTypedRef(GoodsReceipt, id.New()), entity.NewTypedRef(CustomerOrder, id.New())
+	purchase := entity.NewTypedRef(SupplierOrder, id.New())
 	tests := []struct {
 		name   string
 		side   Side
@@ -118,7 +131,10 @@ func TestValidatePayment(t *testing.T) {
 		{"a debt for an order", Customers, false, Line{Kind: Debt, SettlementDocument: order, Amount: 10}, "allocation[0].settlementDocument"},
 		{"an advance for an invoice", Customers, false, Line{Kind: Advance, SettlementDocument: issue, Amount: 10}, "allocation[0].settlementDocument"},
 		{"a refund for an invoice", Customers, true, Line{Kind: Debt, SettlementDocument: issue, Amount: 10}, "allocation[0].settlementDocument"},
-		{"a supplier's advance for an order", Suppliers, false, Line{Kind: Advance, SettlementDocument: order, Amount: 10}, "allocation[0].settlementDocument"},
+		{"a supplier's advance for an order", Suppliers, false, Line{Kind: Advance, SettlementDocument: purchase, Amount: 10}, ""},
+		{"a supplier's advance for a customer's order", Suppliers, false, Line{Kind: Advance, SettlementDocument: order, Amount: 10}, "allocation[0].settlementDocument"},
+		{"a customer's advance for a supplier's order", Customers, false, Line{Kind: Advance, SettlementDocument: purchase, Amount: 10}, "allocation[0].settlementDocument"},
+		{"a supplier's debt for an order", Suppliers, false, Line{Kind: Debt, SettlementDocument: purchase, Amount: 10}, "allocation[0].settlementDocument"},
 		{"the other side's invoice", Suppliers, false, Line{Kind: Debt, SettlementDocument: issue, Amount: 10}, "allocation[0].settlementDocument"},
 		{"no amount", Customers, false, Line{Kind: Debt}, "allocation[0].amount"},
 		{"another sum", Customers, false, Line{Kind: Debt, Amount: 9}, "allocation"},

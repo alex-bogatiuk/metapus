@@ -662,7 +662,8 @@ func TestSupplierOrderWithBins(t *testing.T) {
 	require.Equal(t, pieces(4), f.reserved(t, f.oil, stock.Free()))
 }
 
-// Ordering is the manager's; the storekeeper receives what was ordered.
+// Ordering is the manager's; the storekeeper receives what was ordered, the
+// cashier pays for it and needs no report of what is on the way.
 func TestSupplierOrderRights(t *testing.T) {
 	f := newPurchasing(t)
 	customer := f.wanted(t, f.line(5))
@@ -680,11 +681,11 @@ func TestSupplierOrderRights(t *testing.T) {
 	callDocument(t, f.router, manager, http.MethodPut, pathOf(supplier_order.Definition, order)+"/repost", closing, 403)
 	callDocument(t, f.router, f.ctx, http.MethodPut, pathOf(supplier_order.Definition, order)+"/repost", closing, 200)
 
-	for role, sees := range map[string]int{content.RoleStorekeeper: 200, registry.RoleAccountant: 200, content.RoleCashier: 403} {
+	for role, reports := range map[string]int{content.RoleStorekeeper: 200, registry.RoleAccountant: 200, content.RoleCashier: 403} {
 		user := f.roleUser(t, role)
-		callDocument(t, f.router, user, http.MethodGet, pathOf(supplier_order.Definition, order), nil, sees)
+		callDocument(t, f.router, user, http.MethodGet, pathOf(supplier_order.Definition, order), nil, 200)
 		callDocument(t, f.router, user, http.MethodPost, path, body(), 403)
-		callDocument(t, f.router, user, http.MethodPost, "/reports/"+content.SupplierOrdersReport, fields{}, sees)
+		callDocument(t, f.router, user, http.MethodPost, "/reports/"+content.SupplierOrdersReport, fields{}, reports)
 	}
 	basedOn := documentPath(goods_receipt.Definition) + "/based-on/supplier_order/" + order["id"].(string)
 	require.EqualValues(t, 2, goodsOf(callDocument(t, f.router, storekeeper, http.MethodGet, basedOn, nil, 200))[0]["quantity"])

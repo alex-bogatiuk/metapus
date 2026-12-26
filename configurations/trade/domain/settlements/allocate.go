@@ -14,7 +14,7 @@ import (
 // before, the earliest due first; the rest is an advance. A payment based on
 // an order is all an advance for the order.
 func Payment(amount types.MinorUnits, day types.Date, basis entity.TypedRef, open []Open) []Line {
-	if basis.Type == CustomerOrder {
+	if isOrder(basis.Type) {
 		return spread(amount, nil, Position{Kind: Advance, Document: basis})
 	}
 	debts := ranked(open, func(p Open) (int, bool) {
@@ -38,35 +38,42 @@ func Payment(amount types.MinorUnits, day types.Date, basis entity.TypedRef, ope
 // invoice.
 func Refund(amount types.MinorUnits, basis entity.TypedRef, open []Open) []Line {
 	advances := ranked(open, func(p Open) (int, bool) {
-		return advanceRank(p, basis), p.Kind == Advance
+		rank := 3
+		switch {
+		case !basis.IsZero() && p.Document == basis:
+			rank = 0
+		case p.Document.IsZero():
+			rank = 1
+		case p.Closed:
+			rank = 2
+		}
+		return rank, p.Kind == Advance
 	})
 	return spread(amount, advances, Position{Kind: Debt})
 }
 
-// Prepayment takes up to limit from the advances an invoice may use: the one
-// for its order, the one without an order and those for closed orders. The
-// advance for another open order is left for that order.
-func Prepayment(limit types.MinorUnits, order entity.TypedRef, open []Open) []Line {
-	advances := ranked(open, func(p Open) (int, bool) {
-		rank := advanceRank(p, order)
-		return rank, p.Kind == Advance && rank < _otherOrder
+// Prepayment takes up to limit from the advances an invoice may use. First
+// come those for its orders, each for no more than the invoice has of that
+// order (Terms.Orders): the rest of the advance pays for what the order still
+// awaits. Then the one without an order and what is left for closed orders.
+// The advance for another open order is left for that order.
+func Prepayment(limit types.MinorUnits, orders map[entity.TypedRef]types.MinorUnits, open []Open) []Line {
+	own := ranked(open, func(p Open) (int, bool) {
+		return 0, p.Kind == Advance && orders[p.Document] > 0
 	})
-	return spread(limit, advances, Position{})
-}
-
-const _otherOrder = 3
-
-func advanceRank(p Open, order entity.TypedRef) int {
-	switch {
-	case !order.IsZero() && p.Document == order:
-		return 0
-	case p.Document.IsZero():
-		return 1
-	case p.Closed:
-		return 2
-	default:
-		return _otherOrder
+	for i, p := range own {
+		own[i].Amount = min(p.Amount, orders[p.Document])
 	}
+	free := ranked(open, func(p Open) (int, bool) {
+		if p.Document.IsZero() {
+			return 1, p.Kind == Advance
+		}
+		return 2, p.Kind == Advance && p.Closed
+	})
+	for i, p := range free {
+		free[i].Amount -= min(p.Amount, orders[p.Document])
+	}
+	return spread(limit, append(own, free...), Position{})
 }
 
 // ranked keeps the positions rank accepts in the order they are settled in:
@@ -94,11 +101,17 @@ func ranked(open []Open, rank func(Open) (int, bool)) []Open {
 }
 
 // spread takes amount from the positions one after another. What they do not
-// take goes to rest, or is left out when rest names no kind.
+// take goes to rest, or is left out when rest names no kind. A position met
+// twice makes one line.
 func spread(amount types.MinorUnits, positions []Open, rest Position) []Line {
 	var lines []Line
 	add := func(p Position, amount types.MinorUnits) {
-		if amount > 0 {
+		if amount <= 0 {
+			return
+		}
+		if i := slices.IndexFunc(lines, func(l Line) bool { return l.Position() == p }); i >= 0 {
+			lines[i].Amount += amount
+		} else {
 			lines = append(lines, Line{LineID: id.New(), LineNo: len(lines) + 1, Kind: p.Kind, SettlementDocument: p.Document, Amount: amount})
 		}
 	}

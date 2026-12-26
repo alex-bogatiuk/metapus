@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -88,7 +89,7 @@ func ForOrder[T any, P Settling[T]](readers SourceReaders) func(context.Context,
 		if amount <= 0 {
 			return apperror.NewValidation("Заказ уже отгружен. Оплату введите на основании накладной")
 		}
-		advance, err := orderAdvance(ctx, order)
+		advance, err := orderAdvance(ctx, settlements.Customers, order.ID)
 		if err != nil {
 			return err
 		}
@@ -100,13 +101,52 @@ func ForOrder[T any, P Settling[T]](readers SourceReaders) func(context.Context,
 	}
 }
 
+// ForSupplierOrder fills a prepayment to the supplier of what has not arrived
+// by the order yet, less the advance it already has. awaited tells whether the
+// reader may see what the order's lines await.
+func ForSupplierOrder[T any, P Settling[T]](readers SourceReaders, awaited goods_receipt.LineReaders) func(context.Context, *supplier_order.SupplierOrder, P) error {
+	return func(ctx context.Context, order *supplier_order.SupplierOrder, payment P) error {
+		if err := maySettle(ctx, readers, settlements.Suppliers, supplier_order.Definition.Key, order.OrganizationID, "supplier_id", "posted", "status", "vat_mode",
+			"goods.quantity", "goods.price", "goods.amount", "goods.vat_amount"); err != nil {
+			return err
+		}
+		if may, err := awaited.MayReadLines(ctx, order.ID, *order.OrganizationID); err != nil {
+			return err
+		} else if !may {
+			return apperror.NewForbidden("Нет прав видеть, что ещё не поступило по заказу поставщику")
+		}
+		if !order.IsPosted() || order.Status.Closed() {
+			return apperror.NewValidation("Предоплату можно ввести по проведённому заказу, который ещё не закрыт")
+		}
+		amount, awaits, err := supplier_order.AwaitedTotal(ctx, order)
+		if err != nil {
+			return err
+		}
+		if !awaits {
+			return apperror.NewValidation("По заказу поставщику больше нечего ждать. Оплату введите на основании приходной накладной")
+		}
+		if amount <= 0 {
+			return apperror.NewValidation("В заказе поставщику нет цен на то, что ещё не поступило. Заполните цены, чтобы рассчитать предоплату")
+		}
+		advance, err := orderAdvance(ctx, settlements.Suppliers, order.ID)
+		if err != nil {
+			return err
+		}
+		if amount -= advance; amount <= 0 {
+			return apperror.NewValidation("Всё, что ещё не поступило по заказу, уже оплачено авансом")
+		}
+		fill(payment, keyOf(settlements.Suppliers, order.SettlementParties()), payments.SupplierPayment, amount)
+		return nil
+	}
+}
+
 // RefundOrder fills a refund of the advance the order has.
 func RefundOrder[T any, P Settling[T]](readers SourceReaders) func(context.Context, *customer_order.CustomerOrder, P) error {
 	return func(ctx context.Context, order *customer_order.CustomerOrder, payment P) error {
 		if err := mayPrepay(ctx, readers, order); err != nil {
 			return err
 		}
-		advance, err := orderAdvance(ctx, order)
+		advance, err := orderAdvance(ctx, settlements.Customers, order.ID)
 		if err != nil {
 			return err
 		}
@@ -137,8 +177,8 @@ func maySettle(ctx context.Context, readers SourceReaders, side settlements.Side
 	return err
 }
 
-func orderAdvance(ctx context.Context, order *customer_order.CustomerOrder) (types.MinorUnits, error) {
-	balance, err := left(ctx, settlements.Customers, settlements.Position{Kind: settlements.Advance, Document: entity.NewTypedRef(settlements.CustomerOrder, order.ID)})
+func orderAdvance(ctx context.Context, side settlements.Side, order id.ID) (types.MinorUnits, error) {
+	balance, err := left(ctx, side, settlements.Position{Kind: settlements.Advance, Document: entity.NewTypedRef(side.Order(), order)})
 	return -balance, err
 }
 

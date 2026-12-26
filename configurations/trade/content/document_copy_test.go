@@ -18,7 +18,7 @@ func TestDocumentsAreCopiedWithoutWhatBelongsToTheirSource(t *testing.T) {
 	want := map[string][]string{
 		"customer_order":  {"stateId", "status", "goods.code", "goods.cancelled", "goods.released"},
 		"goods_issue":     {"customerOrderId", "dueDate", "allocationMode", "goods.reserve", "goods.orderLine", "prepayment"},
-		"goods_receipt":   {"dueDate", "allocationMode", "prepaymentAmount", "goods.customerOrderId", "goods.supplierOrderId", "goods.supplierOrderLine", "goods.placedOrderId"},
+		"goods_receipt":   {"dueDate", "allocationMode", "goods.customerOrderId", "goods.supplierOrderId", "goods.supplierOrderLine", "goods.placedOrderId", "prepayment"},
 		"supplier_order":  {"basis", "expectedDate", "status", "goods.code", "goods.customerOrderId", "goods.refused", "goods.cancelled"},
 		"stock_count":     {"byBins", "goods.book", "goods.actual", "goods.difference"},
 		"stock_write_off": {"basis"},

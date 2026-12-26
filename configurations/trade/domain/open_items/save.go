@@ -2,6 +2,7 @@ package open_items
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
@@ -97,14 +98,14 @@ func SpreadPayment(ctx context.Context, reader Reader, d, stored Payment) error 
 		return err
 	}
 	// A basis of other settlements is only where the payment came from: the
-	// user has changed the parties since.
+	// user has changed the parties or the operation since.
 	basis := h.Basis
 	if !basis.IsZero() {
 		documents, err := reader.Documents(ctx, []entity.TypedRef{basis})
 		if err != nil {
 			return err
 		}
-		if document, ok := documents[basis]; !ok || !document.settles(key) {
+		if document, ok := documents[basis]; !ok || !side.Keeps(basis.Type) || !document.settles(key) {
 			basis = entity.TypedRef{}
 		}
 	}
@@ -158,12 +159,12 @@ func SaveInvoice(ctx context.Context, reader Reader, d, stored Invoice) error {
 	return spreadInvoice(ctx, reader, d, stored, key, location)
 }
 
-// invoiceInputs are what the offset of an invoice depends on.
+// invoiceInputs are what the offset of an invoice depends on, besides what it
+// has of each order.
 type invoiceInputs struct {
 	key   settlements.Key
 	mode  settlements.Mode
 	total types.MinorUnits
-	order entity.TypedRef
 	day   types.Date
 }
 
@@ -171,19 +172,23 @@ func spreadInvoice(ctx context.Context, reader Reader, d, stored Invoice, key se
 	terms := d.SettlementTerms()
 	inputs := func(d Invoice) invoiceInputs {
 		terms := d.SettlementTerms()
-		return invoiceInputs{key: keyOf(terms.Side, d.SettlementParties()), mode: terms.Mode, total: terms.Total, order: terms.Order, day: types.DateOf(d.GetDate(), location)}
+		return invoiceInputs{key: keyOf(terms.Side, d.SettlementParties()), mode: terms.Mode, total: terms.Total, day: types.DateOf(d.GetDate(), location)}
 	}
 	var before []settlements.Line
 	same := false
 	if stored != nil {
-		before = stored.SettlementTerms().Prepayment
-		if terms.Side == settlements.Customers {
-			var err error
-			if before, err = reader.IssuePrepayment(ctx, d.GetID()); err != nil {
+		var err error
+		if before, err = reader.Prepayment(ctx, d.GetDocumentType(), d.GetID()); err != nil {
+			return err
+		}
+		// stored is a header: the orders of a receipt are in its lines.
+		orders := stored.SettlementTerms().Orders
+		if terms.Side == settlements.Suppliers {
+			if orders, err = reader.ReceivedOrders(ctx, d.GetID()); err != nil {
 				return err
 			}
 		}
-		same = inputs(d) == inputs(stored)
+		same = inputs(d) == inputs(stored) && maps.Equal(terms.Orders, orders)
 	}
 	mode, spread := settlements.Resolve(terms.Mode, terms.Prepayment, before, d.IsPosted(), same)
 	switch {
@@ -211,7 +216,7 @@ func spreadInvoice(ctx context.Context, reader Reader, d, stored Invoice, key se
 	if err != nil {
 		return err
 	}
-	d.SetPrepayment(mode, settlements.Prepayment(limit, terms.Order, open))
+	d.SetPrepayment(mode, settlements.Prepayment(limit, terms.Orders, open))
 	return nil
 }
 

@@ -41,15 +41,15 @@ func TestValidateSettlementReferences(t *testing.T) {
 // bindSettlementDocuments names the settlement documents as the server does
 // when it installs the register.
 func bindSettlementDocuments() {
-	supplier_settlements.Register.Schema().BindTypedRefs(func(string, []string) []string { return []string{settlements.GoodsReceipt} }, nil)
+	supplier_settlements.Register.Schema().BindTypedRefs(func(string, []string) []string { return []string{settlements.GoodsReceipt, settlements.SupplierOrder} }, nil)
 }
 
 func TestRegisterMovementsForSettlements(t *testing.T) {
 	bindSettlementDocuments()
-	organization, counterparty, contract, currency := id.New(), id.New(), id.New(), id.New()
+	organization, counterparty, contract, currency, order := id.New(), id.New(), id.New(), id.New(), id.New()
 	doc := &GoodsReceipt{
 		Document: entity.NewDocument(), OrganizationID: &organization, SupplierID: counterparty, ContractID: &contract,
-		CurrencyID: currency, WarehouseID: id.New(), PrepaymentAmount: 100,
+		CurrencyID: currency, WarehouseID: id.New(), Prepayment: []PrepaymentLine{{SupplierOrderID: &order, Amount: 70}, {Amount: 30}},
 		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
 	}
 	movements := &posting.MovementSet{}
@@ -69,7 +69,8 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	receipt := entity.NewTypedRef(settlements.GoodsReceipt, doc.ID)
 	want := []supplier_settlements.Movement{
 		movement(entity.RecordTypeReceipt, settlements.Debt, receipt, 579),
-		movement(entity.RecordTypeExpense, settlements.Debt, receipt, 100), movement(entity.RecordTypeReceipt, settlements.Advance, entity.TypedRef{}, 100),
+		movement(entity.RecordTypeExpense, settlements.Debt, receipt, 70), movement(entity.RecordTypeReceipt, settlements.Advance, entity.NewTypedRef(settlements.SupplierOrder, order), 70),
+		movement(entity.RecordTypeExpense, settlements.Debt, receipt, 30), movement(entity.RecordTypeReceipt, settlements.Advance, entity.TypedRef{}, 30),
 	}
 	require.Equal(t, want, raw)
 

@@ -35,7 +35,7 @@ var Definition = entity.Definition{
 	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
 	// A document without a number gets the next one of its yearly series (ПН-2026-00001).
 	Number: entity.NumberRule{Prefix: "ПН"},
-	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+	Parts:  []entity.Part{{Key: "goods", Field: "goods"}, {Key: "prepayment", Field: "prepayment"}},
 	// A receipt changed in a closed month moves the cost sequence back.
 	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
 }
@@ -60,12 +60,21 @@ type GoodsReceipt struct {
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
 	// DueDate is the last day to pay; an empty one takes the contract's term.
 	DueDate *types.Date `db:"due_date" json:"dueDate,omitempty" meta:"label:Срок оплаты,copy:false"`
-	// AllocationMode and PrepaymentAmount say how much of the advance to the
-	// supplier pays the receipt (settlements.Resolve). The supplier has one
-	// advance, so it is an amount and not a table part.
-	AllocationMode   settlements.Mode `db:"allocation_mode" json:"allocationMode" meta:"label:Зачёт аванса,default:auto,copy:false"`
-	PrepaymentAmount types.MinorUnits `db:"prepayment_amount" json:"prepaymentAmount" meta:"label:Сумма зачёта,copy:false"`
-	Goods            []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
+	// AllocationMode and Prepayment say how much of the advances to the
+	// supplier pays the receipt (settlements.Resolve).
+	AllocationMode settlements.Mode `db:"allocation_mode" json:"allocationMode" meta:"label:Зачёт аванса,default:auto,copy:false"`
+	Goods          []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
+	Prepayment     []PrepaymentLine `db:"-" json:"prepayment" meta:"label:Зачёт аванса,copy:false"`
+}
+
+// PrepaymentLine is a row of the prepayment table part
+// (doc_goods_receipts__prepayment): what of the advance for a supplier order,
+// or of the one without an order, pays the receipt.
+type PrepaymentLine struct {
+	LineID          id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo          int              `db:"line_no" json:"lineNo" meta:"label:№"`
+	SupplierOrderID *id.ID           `db:"supplier_order_id" json:"supplierOrderId,omitempty" meta:"label:Заказ поставщику,ref:supplier_order"`
+	Amount          types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
 }
 
 // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
@@ -120,17 +129,32 @@ func (e *GoodsReceipt) SettlementTerms() settlements.Terms {
 		Side: settlements.Suppliers, Document: entity.NewTypedRef(Definition.Name, e.ID), Total: e.TotalAmount,
 		Mode: e.AllocationMode, DueDate: e.DueDate,
 	}
-	if e.PrepaymentAmount != 0 {
-		terms.Prepayment = []settlements.Line{{Kind: settlements.Advance, Amount: e.PrepaymentAmount}}
+	for _, line := range e.Goods {
+		if line.SupplierOrderID != nil {
+			if terms.Orders == nil {
+				terms.Orders = map[entity.TypedRef]types.MinorUnits{}
+			}
+			terms.Orders[entity.NewTypedRef(settlements.SupplierOrder, *line.SupplierOrderID)] += line.Total
+		}
+	}
+	for _, line := range e.Prepayment {
+		prepaid := settlements.Line{LineID: line.LineID, LineNo: line.LineNo, Kind: settlements.Advance, Amount: line.Amount}
+		if line.SupplierOrderID != nil {
+			prepaid.SettlementDocument = entity.NewTypedRef(settlements.SupplierOrder, *line.SupplierOrderID)
+		}
+		terms.Prepayment = append(terms.Prepayment, prepaid)
 	}
 	return terms
 }
 
-// SetPrepayment keeps how much of the advance pays the receipt.
+// SetPrepayment keeps how the advances pay the receipt.
 func (e *GoodsReceipt) SetPrepayment(mode settlements.Mode, lines []settlements.Line) {
-	e.AllocationMode, e.PrepaymentAmount = mode, 0
-	for _, line := range lines {
-		e.PrepaymentAmount += line.Amount
+	e.AllocationMode, e.Prepayment = mode, make([]PrepaymentLine, len(lines))
+	for i, line := range lines {
+		e.Prepayment[i] = PrepaymentLine{LineID: line.LineID, LineNo: line.LineNo, Amount: line.Amount}
+		if !line.SettlementDocument.IsZero() {
+			e.Prepayment[i].SupplierOrderID = new(line.SettlementDocument.ID)
+		}
 	}
 }
 
@@ -186,10 +210,7 @@ func (e *GoodsReceipt) Validate(ctx context.Context) error {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена и сумма не могут быть отрицательными", line.LineNo))
 		}
 	}
-	if e.PrepaymentAmount.IsNegative() {
-		return apperror.NewValidation("Сумма зачёта не может быть отрицательной").WithDetail("field", "prepaymentAmount")
-	}
-	return e.SettlementTerms().Validate("prepaymentAmount")
+	return e.SettlementTerms().Validate("prepayment")
 }
 
 // CanPost checks the document before posting.
@@ -215,7 +236,7 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 // free or reserved for the line's customer order, puts it into the line's
 // bin, takes it from what the supplier order awaits, and records the line as
 // a purchase, which the month closing takes into the stock's cost. The
-// supplier is owed the total with VAT, less the advance that pays it.
+// supplier is owed the total with VAT, less the advances that pay it.
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err

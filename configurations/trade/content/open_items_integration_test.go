@@ -53,7 +53,7 @@ func (m *moneyFixture) edit(t *testing.T, d *doc, suffix string, changes map[str
 	t.Helper()
 	m.read(t, d)
 	body := maps.Clone(d.body)
-	for _, key := range []string{"dueDate", "allocationMode", "prepaymentAmount", "basis"} {
+	for _, key := range []string{"dueDate", "allocationMode", "basis"} {
 		if value, ok := d.out[key]; ok {
 			body[key] = value
 		}
@@ -78,7 +78,7 @@ func sentLines(out map[string]any, part string) []map[string]any {
 	for _, raw := range stored {
 		line := raw.(map[string]any)
 		sent := map[string]any{"lineId": line["lineId"], "amount": line["amount"]}
-		for _, key := range []string{"kind", "settlementDocument", "customerOrderId"} {
+		for _, key := range []string{"kind", "settlementDocument", "customerOrderId", "supplierOrderId"} {
 			if value, ok := line[key]; ok {
 				sent[key] = value
 			}
@@ -129,10 +129,11 @@ func (m *moneyFixture) positions(t *testing.T, side string) map[string]int {
 	t.Helper()
 	table := "reg_" + side + "_settlements_"
 	rows, err := m.db.Pool.Query(m.ctx, `
-		SELECT b.kind || ':' || COALESCE(i.number, r.number, o.number, '-'), b.amount FROM `+table+`balances b
+		SELECT b.kind || ':' || COALESCE(i.number, r.number, o.number, s.number, '-'), b.amount FROM `+table+`balances b
 		LEFT JOIN doc_goods_issues i ON i.id = b.settlement_document_id AND b.settlement_document_type = 'GoodsIssue'
 		LEFT JOIN doc_goods_receipts r ON r.id = b.settlement_document_id AND b.settlement_document_type = 'GoodsReceipt'
-		LEFT JOIN doc_customer_orders o ON o.id = b.settlement_document_id AND b.settlement_document_type = 'CustomerOrder'`)
+		LEFT JOIN doc_customer_orders o ON o.id = b.settlement_document_id AND b.settlement_document_type = 'CustomerOrder'
+		LEFT JOIN doc_supplier_orders s ON s.id = b.settlement_document_id AND b.settlement_document_type = 'SupplierOrder'`)
 	require.NoError(t, err)
 	defer rows.Close()
 	got, sum := map[string]int{}, 0
@@ -188,7 +189,7 @@ func TestPaymentSettlesInvoice(t *testing.T) {
 	m.pay(t, "bank-payment", "supplier_payment", "СС-1", 700, nil, true)
 	m.suppliers(t, map[string]int{"advance:-": -500})
 	next := m.invoice(t, goods_receipt.Definition, "ПН-2", 800, nil, true)
-	require.EqualValues(t, "500", next.out["prepaymentAmount"])
+	require.EqualValues(t, "500", next.line("prepayment", 0)["amount"])
 	m.suppliers(t, map[string]int{"debt:ПН-2": 300})
 }
 

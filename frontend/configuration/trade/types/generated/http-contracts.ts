@@ -601,8 +601,8 @@ export type CreateGoodsReceiptRequest = {
   "inputVat"?: string
   "dueDate"?: string | null
   "allocationMode"?: string
-  "prepaymentAmount"?: MinorUnits
   "goods"?: Array<GoodsReceiptGoodsLineRequest>
+  "prepayment"?: Array<GoodsReceiptPrepaymentLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -1041,7 +1041,6 @@ export type GoodsReceiptGoodsFillRequest = {
   "inputVat"?: string | null
   "dueDate"?: string | null
   "allocationMode"?: string | null
-  "prepaymentAmount"?: MinorUnits | null
 }
 }
 
@@ -1102,7 +1101,6 @@ export type GoodsReceiptListRow = {
   "inputVat"?: string
   "dueDate"?: string
   "allocationMode"?: string
-  "prepaymentAmount"?: MinorUnits
   "totalAmount"?: MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
@@ -1110,6 +1108,20 @@ export type GoodsReceiptListRow = {
   "supplier"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
+}
+
+export type GoodsReceiptPrepaymentLineRequest = {
+  "lineId"?: string | null
+  "supplierOrderId"?: string | null
+  "amount"?: MinorUnits
+}
+
+export type GoodsReceiptPrepaymentLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "supplierOrderId"?: string
+  "amount": MinorUnits
+  "supplierOrder"?: Platform.PostgresRefDisplay
 }
 
 export type GoodsReceiptResponse = {
@@ -1132,7 +1144,6 @@ export type GoodsReceiptResponse = {
   "inputVat": string
   "dueDate"?: string
   "allocationMode": string
-  "prepaymentAmount": MinorUnits
   "totalAmount": MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
@@ -1141,6 +1152,7 @@ export type GoodsReceiptResponse = {
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "goods"?: Array<GoodsReceiptGoodsLineResponse>
+  "prepayment"?: Array<GoodsReceiptPrepaymentLineResponse>
 }
 
 export type ItemCursorResponse = {
@@ -1906,8 +1918,8 @@ export type UpdateGoodsReceiptRequest = {
   "inputVat"?: string
   "dueDate"?: string | null
   "allocationMode"?: string
-  "prepaymentAmount"?: MinorUnits
   "goods"?: Array<GoodsReceiptGoodsLineRequest>
+  "prepayment"?: Array<GoodsReceiptPrepaymentLineRequest>
   "version": number
 }
 

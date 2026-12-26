@@ -106,8 +106,8 @@ func registerRoles(reg *registry.Registry) {
 		Grants: slices.Concat(
 			parties, allow(_read, cash_desk.Definition), allow(_process, cash...),
 			// What the cash is for: the cashier enters it on the basis of these.
-			allow(_read, customer_order.Definition), allow(_read, invoices...),
-			readRegisters(customer_orders.Register, customer_settlements.Register, supplier_settlements.Register),
+			allow(_read, customer_order.Definition, supplier_order.Definition), allow(_read, invoices...),
+			readRegisters(customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register),
 			readReports(CustomerSettlementsReport, SupplierSettlementsReport),
 		),
 	})

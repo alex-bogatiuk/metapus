@@ -8,9 +8,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
@@ -46,6 +48,13 @@ func registerSupplierOrders(reg *registry.Registry) {
 		Print(printforms.SupplierOrder, printforms.SupplierOrderForm).
 		Configure(func(s *domain.BaseDocumentService[*supplier_order.SupplierOrder]) {
 			configureSettlementHooks(s, settlement_parties_repo.Reader{})
+			s.GetHooks().OnBeforeUpdate(func(ctx context.Context, order *supplier_order.SupplierOrder) error {
+				stored, err := s.Repo.GetByID(ctx, order.ID)
+				if err != nil {
+					return err
+				}
+				return open_items.GuardOrder(ctx, settlements.Suppliers, order, stored)
+			})
 			configureAmounts(s)
 			configureVAT(s)
 			hook := supplier_order.BeforeSave(line_code_repo.SupplierOrders)
