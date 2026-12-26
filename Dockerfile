@@ -39,7 +39,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -p ${BUILD_PARALLELISM} -ldflags="-s -w -X
 FROM alpine:3.21@sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d AS init
 
 WORKDIR /app
-COPY LICENSE /usr/share/licenses/metapus/LICENSE
+COPY LICENSE NOTICE /usr/share/licenses/metapus/
 COPY --from=builder /bin/tenant ./tenant
 COPY --from=builder /bin/seed ./seed
 COPY --from=builder /bin/crypto-preflight ./crypto-preflight
@@ -60,7 +60,7 @@ FROM gcr.io/distroless/static-debian12@sha256:a9fcaedd4c9b59e12dd65d954f0b5044f1
 
 WORKDIR /app
 
-COPY LICENSE /usr/share/licenses/metapus/LICENSE
+COPY LICENSE NOTICE /usr/share/licenses/metapus/
 
 # Copy binaries
 COPY --from=builder /bin/server ./server
@@ -89,7 +89,7 @@ ENTRYPOINT ["./server"]
 # Independent read-only ingestion monitor with ERP alert delivery.
 FROM gcr.io/distroless/static-debian12@sha256:a9fcaedd4c9b59e12dd65d954f0b5044f19b0647a8a3712e77205df9e7b102cd AS ingestion-monitor
 WORKDIR /app
-COPY LICENSE /usr/share/licenses/metapus/LICENSE
+COPY LICENSE NOTICE /usr/share/licenses/metapus/
 COPY --from=builder /bin/crypto-ingestion-monitor ./crypto-ingestion-monitor
 COPY --from=builder /bin/healthcheck ./healthcheck
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
@@ -100,7 +100,7 @@ ENTRYPOINT ["./crypto-ingestion-monitor"]
 # Dedicated provisioning consumer; isolated from signing workers.
 FROM gcr.io/distroless/static-debian12@sha256:a9fcaedd4c9b59e12dd65d954f0b5044f19b0647a8a3712e77205df9e7b102cd AS aml-pool-controller
 WORKDIR /app
-COPY LICENSE /usr/share/licenses/metapus/LICENSE
+COPY LICENSE NOTICE /usr/share/licenses/metapus/
 COPY --from=builder /bin/aml-pool-controller ./aml-pool-controller
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 USER nonroot:nonroot

@@ -13,7 +13,7 @@ submitting your contribution.
 **Before your contribution can be accepted, you must agree to our
 [Contributor License Agreement (CLA)](./CLA.md).**
 
-Metapus is source available under the [Elastic License 2.0 (ELv2)](./LICENSE).
+Metapus is open source under the [GNU Affero General Public License, version 3 or later](./LICENSE).
 The CLA lets the Maintainer include your contributions in Metapus, operate
 a hosted service and offer separate commercial licenses. **You retain
 ownership of your contributions.**
@@ -22,7 +22,7 @@ ownership of your contributions.**
 
 Include the following statement in your **first Pull Request**:
 
-> I have read the Metapus CLA version 1.1 and I agree to its terms.
+> I have read the Metapus CLA version 1.2 and I agree to its terms.
 
 Or add your name, GitHub handle, date and CLA version to the contributors
 table in [CLA.md](./CLA.md).
@@ -146,7 +146,7 @@ Open an issue with the `enhancement` label. Describe:
 ## 📜 License
 
 By contributing to Metapus, you agree to the publication of your contributions
-under the [Elastic License 2.0](./LICENSE), subject to the [CLA](./CLA.md).
+under [AGPL-3.0-or-later](./LICENSE), subject to the [CLA](./CLA.md).
 Identify any third-party material and its license in your pull request.
 Preserve the applicable notices and license texts.
 

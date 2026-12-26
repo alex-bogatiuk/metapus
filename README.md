@@ -10,7 +10,7 @@
     <a href="#разработка">Разработка</a>
   </p>
   <p align="center">
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Elastic_2.0-blue.svg" alt="Elastic License 2.0"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="AGPL-3.0-or-later"></a>
     <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27"></a>
     <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-16-000000?logo=next.js&logoColor=white" alt="Next.js 16"></a>
     <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 17"></a>
@@ -19,7 +19,7 @@
 
 ---
 
-Metapus — ERP-платформа с доступным исходным кодом (source available). Платформа построена на принципах Clean Architecture, строгой типизации и физической изоляции данных.
+Metapus — ERP-платформа с открытым исходным кодом. Платформа построена на принципах Clean Architecture, строгой типизации и физической изоляции данных.
 
 ## Платформа и конфигурации
 
@@ -196,14 +196,12 @@ metapus/
 
 ## Лицензия
 
-Эта версия Metapus распространяется по [Elastic License 2.0 (ELv2)](LICENSE). Для сторонних компонентов действуют их собственные лицензии.
+Metapus распространяется по [GNU Affero General Public License версии 3 или более поздней (AGPL-3.0-or-later)](LICENSE). Для сторонних компонентов действуют их собственные лицензии.
 
-- **Предприятия** могут бесплатно развернуть Metapus на своих серверах или в арендованном облаке, дорабатывать и использовать систему для внутренних задач.
-- **Интеграторы** могут брать плату за внедрение, доработку, обучение и поддержку системы заказчика.
-- **SaaS и управляемый хостинг.** ELv2 запрещает предоставлять Metapus третьим лицам как размещённый или управляемый сервис с доступом к существенному набору функций системы. Запрет действует и для бесплатных сервисов. По вопросам отдельного разрешения [свяжитесь с правообладателем](mailto:alex.bogatiuk@gmail.com).
+Можно использовать Metapus внутри компании, брать плату за внедрение и поддержку, а также предоставлять систему как SaaS при соблюдении условий AGPL.
 
-При передаче копий программы или её частей приложите текст лицензии и сохраните уведомления правообладателя. В изменённых копиях явно укажите, что вы внесли изменения. Полные условия приведены в [LICENSE](LICENSE).
+Если вы изменили Metapus и пользователи взаимодействуют с вашей версией по сети, § 13 AGPL требует явно предложить всем таким пользователям бесплатно получить соответствующий исходный код этой версии. При передаче копий соблюдайте также требования §§ 4–6.
 
-Переход на ELv2 не отменяет права, ранее предоставленные на копии Metapus по [AGPL-3.0-or-later](https://github.com/alex-bogatiuk/metapus/blob/101831a65547ac3f34b548ac1bd97fd100a6f012/LICENSE). Для конкретной версии смотрите файл `LICENSE` в её составе.
+По вопросам [отдельной коммерческой лицензии](mailto:alex.bogatiuk@gmail.com) обращайтесь к правообладателю. Для ранее полученных версий действуют условия, на которых они были предоставлены.
 
-Copyright © 2025–present [Aleksandr Bogatiuk](mailto:alex.bogatiuk@gmail.com)
+[Copyright © 2025–present](NOTICE) [Aleksandr Bogatiuk](mailto:alex.bogatiuk@gmail.com)

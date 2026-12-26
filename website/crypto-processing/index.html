@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Metapus Crypto Processing</title>
-<meta name="description" content="Криптопроцессинг на ERP-платформе Metapus с доступным исходным кодом. Приём USDT на своих серверах, ключи в HashiCorp Vault, база на каждого клиента и учёт на регистрах.">
+<meta name="description" content="Криптопроцессинг на ERP-платформе Metapus с открытым исходным кодом. Приём USDT на своих серверах, ключи в HashiCorp Vault, база на каждого клиента и учёт на регистрах.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
@@ -546,7 +546,7 @@ img{max-width:100%}
     </div>
   </div>
   <div class="hero-meta">
-    <a href="https://github.com/alex-bogatiuk/metapus/blob/main/LICENSE">Elastic License 2.0</a><span class="sep"></span>
+    <a href="https://github.com/alex-bogatiuk/metapus/blob/main/LICENSE">AGPL-3.0-or-later</a><span class="sep"></span>
     <span class="net"><span class="coin" style="background:#EF0027"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"><path d="M2 3l12 2.5-6.5 9z"/><path d="M2 3l5.5 11.5M9.5 7L14 5.5M9.5 7 2 3m7.5 4-2 7.5"/></svg></span>TRON</span>
     <span class="net"><span class="coin" style="background:#26A17B"><svg viewBox="0 0 16 16" fill="#fff"><path d="M3 3h10v2.3H9.3v1.6c2.3.15 3.9.65 3.9 1.2s-1.6 1.05-3.9 1.2V13H6.7V9.3C4.4 9.15 2.8 8.65 2.8 8.1s1.6-1.05 3.9-1.2V5.3H3z"/></svg></span>USDT TRC-20</span>
     <span class="net"><span class="coin" style="background:#627EEA"><svg viewBox="0 0 16 16" fill="#fff"><path d="M8 1 3.8 8.2 8 10.6l4.2-2.4z"/><path d="M8 11.6 3.8 9.2 8 15l4.2-5.8z" opacity=".75"/></svg></span>Ethereum · EVM</span>
@@ -824,7 +824,7 @@ img{max-width:100%}
         <div class="layer"><h4>Объекты метаданных, описанные на Go</h4>
           <div class="prims"><div><b>Справочники</b><small>мерчанты, токены</small></div><div><b>Документы</b><small>инвойсы, выводы</small></div><div><b>Регистры</b><small>остатки, обороты</small></div><div><b>Автоматизация</b><small>триггеры, события</small></div></div>
         </div>
-        <div class="layer core"><span><b>Ядро Metapus</b><br><small>Go · PostgreSQL · Database-per-Tenant</small></span><small>ELv2</small></div>
+        <div class="layer core"><span><b>Ядро Metapus</b><br><small>Go · PostgreSQL · Database-per-Tenant</small></span><small>AGPLv3+</small></div>
       </div>
     </div>
   </div>
@@ -845,7 +845,7 @@ img{max-width:100%}
         <tr><th scope="row">Изоляция данных</th><td>Общая БД с фильтром по tenant_id</td><td>Своя БД</td><td class="us"><span class="y">Физическая база на каждого клиента</span></td></tr>
         <tr><th scope="row">Финансовый учёт</th><td>Лог транзакций</td><td><span class="n">Нет</span></td><td class="us"><span class="y">Регистры и проводки</span></td></tr>
         <tr><th scope="row">Экономия на газе в TRON</th><td>Редко, только внутренняя</td><td>Ручная разработка</td><td class="us"><span class="y">Встроенная аренда Energy</span></td></tr>
-        <tr><th scope="row">Кастомизация</th><td>Закрытый API</td><td>Зависит от разработчика</td><td class="us"><span class="y">Доступен исходный код</span></td></tr>
+        <tr><th scope="row">Кастомизация</th><td>Закрытый API</td><td>Зависит от разработчика</td><td class="us"><span class="y">Открытый исходный код</span></td></tr>
       </tbody>
     </table>
   </div>
@@ -944,7 +944,7 @@ docker compose up -d</pre>
       <details id="faq3"><summary>Как Metapus помогает экономить на комиссии TRON?</summary><div class="a">Обычный перевод USDT в сети TRON сжигает TRX на $1,5–3. Metapus автоматически арендует Energy у провайдеров ресурсов, например iTRX, и это снижает себестоимость перевода на 60–80%.</div></details>
       <details id="faq4"><summary>Можно ли использовать только API, без кабинета?</summary><div class="a">Да. Выпустите API-ключи с нужными скоупами (<code>invoice:create</code>, <code>address:read</code>), создавайте инвойсы из своего бэкенда и получайте статусы по вебхукам. Кабинет остаётся для сверки и подтверждения выплат.</div></details>
       <details id="faq5"><summary>Как добавить свою логику или другую сеть?</summary><div class="a">Новая EVM-совместимая сеть или собственный бизнес-документ подключается отдельным адаптером через интерфейсы <code>ChainFamilyCapabilities</code>. Финансовое ядро переписывать не нужно.</div></details>
-      <details id="faq6"><summary>Можно ли брать плату за внедрение Metapus?</summary><div class="a">Да. Интеграторы могут брать плату за установку, доработку и поддержку системы заказчика. По <a href="https://github.com/alex-bogatiuk/metapus/blob/main/LICENSE">Elastic License 2.0</a> нельзя предоставлять Metapus третьим лицам как облачный или управляемый сервис с доступом к существенному набору функций платформы, даже бесплатно.</div></details>
+      <details id="faq6"><summary>Можно ли брать плату за внедрение и предоставлять Metapus как SaaS?</summary><div class="a">Да, при соблюдении <a href="https://github.com/alex-bogatiuk/metapus/blob/main/LICENSE">AGPL версии 3 или более поздней</a>. Если вы изменили Metapus, всем пользователям, которые работают с этой версией по сети, нужно явно предложить бесплатно получить её соответствующий исходный код.</div></details>
     </div>
   </div>
 </section>
@@ -961,7 +961,7 @@ docker compose up -d</pre>
   </div>
   <div class="foot">
     <span class="logo"><svg aria-hidden="true"><use href="#logo"/></svg>Metapus</span>
-    <a href="https://github.com/alex-bogatiuk/metapus/blob/main/LICENSE">Исходный код · Elastic License 2.0</a>
+    <a href="https://github.com/alex-bogatiuk/metapus/blob/main/LICENSE">Исходный код · AGPL-3.0-or-later</a>
     <span>Прототип лендинга · ноябрь 2026</span>
   </div>
 </footer>
