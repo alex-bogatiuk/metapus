@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { jsonObjectSchema, type JsonObject } from "@/lib/json-value"
 import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
 
@@ -130,6 +130,23 @@ test("the edge before the page folds the menu whether a panel is pinned or not",
   await expect(beside(page, "Деньги")).toHaveCount(0)
   await clickEdge()
   await expect(menu).toHaveAttribute("data-state", "collapsed")
+})
+
+test("the line under the panel's heading continues the line under the tabs", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  await section(page, "Деньги").click()
+  const bottom = async (locator: Locator) => {
+    const box = (await locator.boundingBox())!
+    return box.y + box.height
+  }
+  const tabs = page.getByRole("main").locator("header").first()
+  const heading = (panel: Locator) => panel.getByRole("heading", { name: "Деньги", exact: true }).locator("..")
+  await expect(over(page, "Деньги")).toBeVisible()
+  expect(await bottom(heading(over(page, "Деньги")))).toBe(await bottom(tabs))
+  await pinButton(page).click()
+  await expect(beside(page, "Деньги")).toBeVisible()
+  expect(await bottom(heading(beside(page, "Деньги")))).toBe(await bottom(tabs))
 })
 
 test("a window without room for a pinned panel opens it over the page", async ({ page }) => {

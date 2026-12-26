@@ -246,7 +246,8 @@ export function SectionPanel({
       >
         {section && (
           <>
-            <div className="flex items-center gap-3 border-b border-border px-4 pb-3 pt-4">
+            {/* 57px tall: its bottom line continues the one under the tabs (SiteHeader in the inset sheet). */}
+            <div className="flex items-center gap-3 border-b border-border px-4 pb-2 pt-4">
               {Icon && (
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground shadow-control">
                   <Icon className="size-4" />
