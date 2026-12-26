@@ -3,7 +3,7 @@
 import { useCompactMode } from "@/hooks/useCompactMode"
 
 import Link from "next/link"
-import { Plus, Search, MoreHorizontal, Copy, FileSpreadsheet, Loader2 } from "lucide-react"
+import { Plus, Search, MoreHorizontal, Columns3, Copy, FileSpreadsheet, Loader2, type LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatCombo } from "@/lib/keyboard-utils"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -20,6 +20,8 @@ import {
 
 export interface DataToolbarMenuItem {
   label: string
+  /** Stands where a toggle has its checkbox. */
+  icon?: LucideIcon
   /** When defined, renders as a checkbox toggle item. */
   checked?: boolean
   onClick?: () => void
@@ -171,13 +173,14 @@ export function DataToolbar({
                   >
                     <Checkbox
                       checked={item.checked}
-                      className="mr-2 pointer-events-none"
+                      className="mr-1.5 pointer-events-none"
                       tabIndex={-1}
                     />
                     {item.label}
                   </DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem key={i} onClick={item.onClick}>
+                    {item.icon && <item.icon className="mr-2 h-3.5 w-3.5 shrink-0" />}
                     {item.label}
                   </DropdownMenuItem>
                 )
@@ -190,7 +193,7 @@ export function DataToolbar({
                   <><FileSpreadsheet className="mr-2 h-3.5 w-3.5" />Экспорт в Excel</>
                 )}
               </DropdownMenuItem>}
-              <DropdownMenuItem onClick={onColumnChooserClick}>Настройка списка</DropdownMenuItem>
+              <DropdownMenuItem onClick={onColumnChooserClick}><Columns3 className="mr-2 h-3.5 w-3.5" />Настройка списка</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}

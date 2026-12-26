@@ -3,7 +3,7 @@
 import { useCompactMode } from "@/hooks/useCompactMode"
 import { useCloseTab } from "@/hooks/useCloseTab"
 import Link from "next/link"
-import { ArrowLeft, MoreHorizontal, HelpCircle } from "lucide-react"
+import { ArrowLeft, MoreHorizontal, HelpCircle, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -19,6 +19,7 @@ const TITLE_BADGE = "rounded-full px-2.5 text-xs font-medium"
 
 export interface FormToolbarMenuItem {
   label: string
+  icon?: LucideIcon
   onClick?: () => void
   destructive?: boolean
   disabled?: boolean
@@ -196,7 +197,7 @@ export function FormToolbar({
                 <MoreHorizontal className="ml-1.5 h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" className="min-w-48 max-w-80">
               <DropdownMenuGroup>
               {secondaryActions
                 .map((action, i) => (
@@ -204,7 +205,8 @@ export function FormToolbar({
                     key={`hidden-${i}`}
                     onClick={action.onClick}
                     disabled={action.disabled}
-                    className="md:hidden"
+                    // Its text stands under that of the items with icons.
+                    className={cn("md:hidden", extraMenuItems?.some((item) => item.icon) && "pl-[1.875rem]")}
                   >
                     {action.label}
                   </DropdownMenuItem>
@@ -216,6 +218,7 @@ export function FormToolbar({
                   disabled={item.disabled}
                   className={item.destructive ? "text-destructive focus:text-destructive" : undefined}
                 >
+                  {item.icon && <item.icon className="mr-2 h-3.5 w-3.5 shrink-0" />}
                   {item.label}
                 </DropdownMenuItem>
               ))}

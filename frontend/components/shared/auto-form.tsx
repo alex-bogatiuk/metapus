@@ -61,7 +61,7 @@ import { availableBasisTargets } from "@/lib/option-access"
 import { useFieldMetadataRevision, useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { codePlaceholder } from "@/lib/catalog-code"
-import { Save, ArrowLeft, ArrowRightLeft, History, Network } from "lucide-react"
+import { Save, ArchiveRestore, ArrowLeft, ArrowRightLeft, History, Network, RefreshCw, Trash2 } from "lucide-react"
 import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
 import { useTabTitle } from "@/hooks/useTabTitle"
@@ -1381,9 +1381,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const basisTargets = isDocument && !isNew && id ? availableBasisTargets(meta.createBasedOn, options, permissions.has) : []
 
     const toolbarExtraMenuItems = [
-        ...(!isNew ? [{ label: "Обновить", onClick: requestReload, disabled: saving || refreshing }] : []),
+        ...(!isNew ? [{ label: "Обновить", icon: RefreshCw, onClick: requestReload, disabled: saving || refreshing }] : []),
         ...(supportsSetDeletionMark ? [{
             label: formData.deletionMark ? "Снять пометку удаления" : "Пометить на удаление",
+            icon: formData.deletionMark ? ArchiveRestore : Trash2,
             onClick: handleToggleDeletionMark,
             destructive: !formData.deletionMark,
             disabled: saving || !canSetDeletionMark,

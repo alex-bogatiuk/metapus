@@ -6,7 +6,7 @@ import { ListCount } from "./list-count"
 import React, { useMemo, useCallback, useRef, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks, RefreshCw, FileUp } from "lucide-react"
+import { Plus, Copy, Pencil, Trash2, ArchiveRestore, ListFilter, CircleCheckBig, CircleOff, PanelBottomClose, PanelBottomOpen, FileText, Table2, Kanban, CalendarDays, ListChecks, RefreshCw, FileUp, ArrowUpDown, SquareCheckBig, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -957,10 +957,10 @@ export function CatalogListPage<T extends { id: string }>({
   }
   const resetFilters = error && isPrefsLoaded && !appliedQuery
     && <Button variant="outline" size="sm" onClick={() => handleFilterValuesChange({})}>Сбросить отбор</Button>
-  const views: { mode: ListViewMode; label: string; offered: boolean }[] = [
-    { mode: "table", label: "Показать списком", offered: true },
-    { mode: "kanban", label: "Показать канбаном", offered: hasKanban },
-    { mode: "calendar", label: "Показать календарём", offered: hasCalendar },
+  const views: { mode: ListViewMode; label: string; icon: LucideIcon; offered: boolean }[] = [
+    { mode: "table", label: "Показать списком", icon: Table2, offered: true },
+    { mode: "kanban", label: "Показать канбаном", icon: Kanban, offered: hasKanban },
+    { mode: "calendar", label: "Показать календарём", icon: CalendarDays, offered: hasCalendar },
   ]
   const otherViews = views.filter(({ mode, offered }) => offered && mode !== viewMode)
 
@@ -1045,21 +1045,22 @@ export function CatalogListPage<T extends { id: string }>({
           </>
         )}
         menuItems={[
-          { label: "Обновить", onClick: refresh },
+          { label: "Обновить", icon: RefreshCw, onClick: refresh },
           ...(phone ? [
-            ...(tableActive && sortableColumns.length > 0 ? [{ label: "Сортировка", onClick: () => setSortOpen(true) }] : []),
-            ...(canPick && items.length > 0 ? [{ label: "Выбрать несколько", onClick: () => setPickingStarted(true) }] : []),
-            ...otherViews.map(({ mode, label }) => ({ label, onClick: () => setViewMode(mode) })),
+            ...(tableActive && sortableColumns.length > 0 ? [{ label: "Сортировка", icon: ArrowUpDown, onClick: () => setSortOpen(true) }] : []),
+            ...(canPick && items.length > 0 ? [{ label: "Выбрать несколько", icon: SquareCheckBig, onClick: () => setPickingStarted(true) }] : []),
+            ...otherViews.map(({ mode, label, icon }) => ({ label, icon, onClick: () => setViewMode(mode) })),
           ] : []),
           ...(config.withoutMetadata || records ? [] : [{
             label: "Помеченные на удаление",
             checked: showDeleted,
             onClick: toggleShowDeleted,
           }]),
-          ...(canImport ? [{ label: "Загрузить из файла…", onClick: () => setImportOpen(true) }] : []),
+          ...(canImport ? [{ label: "Загрузить из файла…", icon: FileUp, onClick: () => setImportOpen(true) }] : []),
           // On a phone rows are ticked first, and the command is over them.
           ...(massEditKey && !phone ? [{
             label: selectedIds.length > 0 ? `Изменить реквизиты… (${selectedIds.length})` : "Изменить реквизиты…",
+            icon: ListChecks,
             onClick: massEditSelected,
           }] : []),
         ]}
