@@ -1,6 +1,7 @@
 {
   "name": "metapus-ui",
   "version": "0.1.0",
+  "license": "Elastic-2.0",
   "private": true,
   "scripts": {
     "configure": "node scripts/configure.cjs",

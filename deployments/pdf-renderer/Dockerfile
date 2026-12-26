@@ -12,6 +12,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /pdf-rendere
 FROM alpine:3.21@sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d AS runtime
 RUN apk add --no-cache chromium font-dejavu font-noto \
     && addgroup -g 10001 renderer && adduser -D -u 10001 -G renderer renderer
+COPY LICENSE /usr/share/licenses/metapus/LICENSE
 COPY --from=builder /pdf-renderer /usr/local/bin/pdf-renderer
 USER 10001:10001
 ENV HOME=/tmp

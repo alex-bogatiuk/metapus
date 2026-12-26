@@ -1,6 +1,7 @@
 {
   "name": "@metapus/merchant-sdk",
   "version": "0.2.0",
+  "license": "Elastic-2.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

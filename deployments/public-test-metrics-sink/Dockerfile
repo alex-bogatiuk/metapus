@@ -6,6 +6,7 @@ COPY cmd/public-test-metrics-sink ./cmd/public-test-metrics-sink
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /public-test-metrics-sink ./cmd/public-test-metrics-sink
 
 FROM gcr.io/distroless/static-debian12@sha256:a9fcaedd4c9b59e12dd65d954f0b5044f19b0647a8a3712e77205df9e7b102cd
+COPY LICENSE /usr/share/licenses/metapus/LICENSE
 COPY --from=build /public-test-metrics-sink /public-test-metrics-sink
 USER 65532:65532
 EXPOSE 4317

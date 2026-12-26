@@ -7,6 +7,7 @@ COPY *.go ./
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /bin/alerter .
 
 FROM alpine:3.21@sha256:48b0309ca019d89d40f670aa1bc06e426dc0931948452e8491e3d65087abc07d
+COPY LICENSE /usr/share/licenses/metapus/LICENSE
 COPY --from=builder /bin/alerter /usr/local/bin/alerter
 USER 65532:65532
 ENTRYPOINT ["sh", "-c"]
