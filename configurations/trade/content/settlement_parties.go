@@ -84,6 +84,11 @@ func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.Movemen
 				return err
 			}
 		}
+		if d, ok := doc.(stock_count.Taker); ok {
+			if err := stock_count.CheckTaking(ctx, stockCounts, stockCountAccess{}, d); err != nil {
+				return err
+			}
+		}
 		return open_items.Check(ctx, settlements_repo.Reader{}, doc)
 	})
 	return nil

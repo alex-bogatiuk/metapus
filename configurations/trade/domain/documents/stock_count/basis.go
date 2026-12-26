@@ -30,8 +30,20 @@ type Rest struct {
 	Quantity types.Quantity
 }
 
-// Rest is what is left to enter on one side of the count: nothing is written
-// off twice because two people have pressed the button.
+// found is what the line differs by on one side, negative on the other.
+func (l GoodsLine) found(side Side) types.Quantity {
+	switch {
+	case l.Actual == nil:
+		return 0
+	case side == Shortage:
+		return l.Book - *l.Actual
+	default:
+		return *l.Actual - l.Book
+	}
+}
+
+// Rest is what is left to enter on one side of the count. CheckTaking holds
+// the documents to it when they are posted.
 func (e *StockCount) Rest(ctx context.Context, access Access, entered Entered, side Side) ([]Rest, error) {
 	if !access.MayReadCount(ctx, e.ByBins) {
 		return nil, apperror.NewForbidden("Нет прав видеть строки инвентаризации")
@@ -55,14 +67,7 @@ func (e *StockCount) Rest(ctx context.Context, access Access, entered Entered, s
 	}
 	var rest []Rest
 	for _, line := range e.Goods {
-		if line.Actual == nil {
-			continue
-		}
-		quantity := *line.Actual - line.Book
-		if side == Shortage {
-			quantity = -quantity
-		}
-		if quantity -= taken[line.place()]; quantity.IsPositive() {
+		if quantity := line.found(side) - taken[line.place()]; quantity.IsPositive() {
 			rest = append(rest, Rest{ItemID: line.ItemID, BinID: line.BinID, Quantity: quantity})
 		}
 	}

@@ -25,6 +25,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
+// stockCounts reads counts and the documents entered on their basis.
+var stockCounts = stock_count_repo.Repo{WriteOffs: stock_write_off.Definition, Surpluses: stock_surplus.Definition}
+
 // registerWarehouseDocuments declares what happens to goods between buying
 // and selling them: transfers, write-offs, surpluses and the stock count the
 // last two are entered on the basis of.
@@ -72,8 +75,8 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		s.GetHooks().OnBeforeCreate(hook)
 		s.GetHooks().OnBeforeUpdate(hook)
 	}))
-	reg.RegisterBasis(registry.Basis("Списание недостачи", stock_write_off.FromStockCount(access, stock_count_repo.EnteredIn(stock_write_off.Definition))))
-	reg.RegisterBasis(registry.Basis("Оприходование излишков", stock_surplus.FromStockCount(access, stock_count_repo.EnteredIn(stock_surplus.Definition), accountingCurrency)))
+	reg.RegisterBasis(registry.Basis("Списание недостачи", stock_write_off.FromStockCount(access, stockCounts.EnteredIn(stock_count.Shortage))))
+	reg.RegisterBasis(registry.Basis("Оприходование излишков", stock_surplus.FromStockCount(access, stockCounts.EnteredIn(stock_count.Surplus), accountingCurrency)))
 }
 
 func accountingCurrency(ctx context.Context) (id.ID, error) {

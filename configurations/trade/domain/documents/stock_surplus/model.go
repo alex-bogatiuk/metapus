@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
@@ -98,6 +99,19 @@ func (e *StockSurplus) BinPlaces() []bins.Place {
 	return places
 }
 
+// CountTaking is what the document takes from the count it is entered on the
+// basis of.
+func (e *StockSurplus) CountTaking() stock_count.Taking {
+	taking := stock_count.Taking{Count: e.Basis, Side: stock_count.Surplus, Warehouse: e.WarehouseID, Lines: make([]stock_count.Rest, len(e.Goods))}
+	if e.OrganizationID != nil {
+		taking.Organization = *e.OrganizationID
+	}
+	for i, line := range e.Goods {
+		taking.Lines[i] = stock_count.Rest{ItemID: line.ItemID, BinID: line.BinID, Quantity: line.Quantity}
+	}
+	return taking
+}
+
 func (e *StockSurplus) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
 		return err
@@ -159,6 +173,7 @@ func (e *StockSurplus) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 var (
 	_ accumulation.Source                            = (*StockSurplus)(nil)
+	_ stock_count.Taker                              = (*StockSurplus)(nil)
 	_ bins.Document                                  = (*StockSurplus)(nil)
 	_ settlement_parties.DefaultOrganizationDocument = (*StockSurplus)(nil)
 )

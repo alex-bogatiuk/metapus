@@ -410,6 +410,132 @@ func TestDocumentsOfAStockCount(t *testing.T) {
 	require.Equal(t, 2.0, lines(from(stock_write_off.Definition, 200))[0].(fields)["quantity"], "a document marked for deletion does not")
 }
 
+// Two people open a write-off of the same shortage before either saves it, so
+// both forms hold all of it. The second one is refused, one after the other or
+// at once, and so is a surplus.
+func TestStockCountIsTakenOnce(t *testing.T) {
+	f := newWarehouses(t)
+	f.bought(t, day(11, 5), f.warehouse, 100, 100)
+	from := func(count fields, warehouse id.ID) fields {
+		return fields{"warehouseId": warehouse, "basis": fields{"refType": stock_count.Definition.Name, "refId": count["id"]}}
+	}
+	counted := func(on int, actual int) fields {
+		return f.write(t, stock_count.Definition, day(11, on), at(f.warehouse), countLine(f.oil, "actual", actual))
+	}
+	for i, side := range []struct {
+		def    entity.Definition
+		actual int
+		text   string
+	}{
+		{stock_write_off.Definition, 97, "больше, чем осталось от недостачи"},
+		{stock_surplus.Definition, 103, "больше, чем осталось от излишков"},
+	} {
+		count := counted(10, side.actual)
+		header, line := from(count, f.warehouse), f.line(3, "price", "100")
+		if i == 0 {
+			delete(line, "price")
+		}
+		smaller := func(quantity int) binLine {
+			other := maps.Clone(line)
+			other["quantity"] = quantity
+			return other
+		}
+		second := f.call(t, http.MethodPost, documentPath(side.def), f.draft(day(11, 10), header, line), 201)
+		first := f.write(t, side.def, day(11, 10), header, line)
+		message := f.refused(t, http.MethodPost, pathOf(side.def, second)+"/post", nil, 422, stock_count.CodeTaken)
+		require.Contains(t, message, side.text)
+		require.Contains(t, message, "осталось 0")
+
+		// The document itself is not in its own way, and what it gives back is free.
+		first = f.rewrite(t, side.def, first, f.draft(day(11, 10), header, line))
+		f.rewrite(t, side.def, first, f.draft(day(11, 10), header, smaller(2)))
+		require.Contains(t, f.refuse(t, stock_count.CodeTaken, side.def, day(11, 10), header, smaller(2)), "осталось 1")
+		f.refuse(t, stock_count.CodeTaken, side.def, day(11, 10), header, smaller(1), smaller(1))
+		f.write(t, side.def, day(11, 10), header, smaller(1))
+
+		// Without a basis one may take as much as there is.
+		f.write(t, side.def, day(11, 10), at(f.warehouse), line)
+		require.Contains(t, f.refuse(t, stock_count.CodeTaken, side.def, day(11, 10), from(count, f.other), line), "такими же")
+		draft := f.call(t, http.MethodPost, documentPath(stock_count.Definition), f.draft(day(11, 9), at(f.warehouse), countLine(f.oil, "actual", side.actual)), 201)
+		require.Contains(t, f.refuse(t, stock_count.CodeTaken, side.def, day(11, 10), from(draft, f.warehouse), line), "не проведена")
+	}
+}
+
+// Of two write-offs of one shortage posted at once only one passes.
+func TestStockCountTakingRaces(t *testing.T) {
+	f := newWarehouses(t)
+	f.bought(t, day(11, 5), f.warehouse, 100, 100)
+	for range 5 {
+		count := f.write(t, stock_count.Definition, day(11, 9), at(f.warehouse), countLine(f.oil, "actual", 97))
+		header := fields{"warehouseId": f.warehouse, "basis": fields{"refType": stock_count.Definition.Name, "refId": count["id"]}}
+		var posting []<-chan answer
+		for range 4 {
+			posting = append(posting, f.start(t, http.MethodPost, documentPath(stock_write_off.Definition), withPosting(f.draft(day(11, 10), header, f.line(3)))))
+		}
+		var statuses []int
+		for _, done := range posting {
+			got := <-done
+			statuses = append(statuses, got.status)
+			if got.status != 201 {
+				require.Equal(t, stock_count.CodeTaken, got.body["code"], got.body)
+			}
+		}
+		require.ElementsMatch(t, []int{201, 422, 422, 422}, statuses)
+	}
+	f.holds(t, f.warehouse, 85)
+
+	// A posting waits for a change of the count and sees what it leaves.
+	count := f.write(t, stock_count.Definition, day(11, 9), at(f.warehouse), countLine(f.oil, "actual", 97))
+	change, err := f.db.Pool.Begin(f.ctx)
+	require.NoError(t, err)
+	defer func() { _ = change.Rollback(f.ctx) }()
+	_, err = change.Exec(f.ctx, `UPDATE doc_stock_counts SET posted = FALSE WHERE id = $1`, count["id"])
+	require.NoError(t, err)
+	header := fields{"warehouseId": f.warehouse, "basis": fields{"refType": stock_count.Definition.Name, "refId": count["id"]}}
+	posting := f.start(t, http.MethodPost, documentPath(stock_write_off.Definition), withPosting(f.draft(day(11, 10), header, f.line(3))))
+	f.waiting(t)
+	require.NoError(t, change.Commit(f.ctx))
+	got := <-posting
+	require.Equal(t, 422, got.status, got.body)
+	require.Equal(t, stock_count.CodeTaken, got.body["code"])
+}
+
+// A count by bins is taken bin by bin. Once the bins are disabled the documents
+// cannot name them, and the whole warehouse is what they take from.
+func TestStockCountIsTakenByBins(t *testing.T) {
+	f := newWarehouses(t)
+	f.bought(t, day(11, 3), f.warehouse, 5, 100)
+	whole := f.write(t, stock_count.Definition, day(11, 4), at(f.warehouse), countLine(f.oil, "actual", 0))
+	f.enable(t)
+	f.write(t, goods_receipt.Definition, day(11, 5), fields{"supplierId": f.supplier, "warehouseId": f.warehouse, "currencyId": f.currency},
+		f.line(10, "price", "100", "amount", "1000", "binId", f.a), f.line(10, "price", "100", "amount", "1000", "binId", f.b))
+	// A count made before the bins were enabled is taken from any of them.
+	f.write(t, bin_transfer.Definition, day(11, 5), at(f.warehouse), f.line(5, "toBinId", f.a))
+	early := fields{"warehouseId": f.warehouse, "basis": fields{"refType": stock_count.Definition.Name, "refId": whole["id"]}}
+	require.Contains(t, f.refuse(t, stock_count.CodeTaken, stock_write_off.Definition, day(11, 6), early, f.line(6, "binId", f.a)), "осталось 5")
+	f.write(t, stock_write_off.Definition, day(11, 6), early, f.line(5, "binId", f.a))
+	count := f.write(t, stock_count.Definition, day(11, 10), at(f.warehouse), countLine(f.oil, "binId", f.a, "actual", 7), countLine(f.oil, "binId", f.b, "actual", 9))
+	header := fields{"warehouseId": f.warehouse, "basis": fields{"refType": stock_count.Definition.Name, "refId": count["id"]}}
+	message := f.refuse(t, stock_count.CodeTaken, stock_write_off.Definition, day(11, 10), header, f.line(1, "binId", f.a), f.line(2, "binId", f.b))
+	require.Contains(t, message, "А-02")
+	require.NotContains(t, message, "А-01")
+	require.Contains(t, message, "осталось 1")
+	message = f.refuse(t, stock_count.CodeTaken, stock_write_off.Definition, day(11, 10), header, f.line(3, "binId", f.a), f.line(1, "binId", f.b), f.line(1))
+	require.Equal(t, 1, strings.Count(message, "номенклатура"), message)
+	f.write(t, stock_write_off.Definition, day(11, 10), header, f.line(2, "binId", f.a))
+	f.refuse(t, stock_count.CodeTaken, stock_write_off.Definition, day(11, 10), header, f.line(2, "binId", f.a))
+	f.write(t, stock_write_off.Definition, day(11, 10), header, f.line(1, "binId", f.a), f.line(1, "binId", f.b))
+
+	// The goods leave the bins, so they can be disabled.
+	second := f.write(t, stock_count.Definition, day(11, 11), at(f.warehouse), countLine(f.oil, "binId", f.a, "actual", 5), countLine(f.oil, "binId", f.b, "actual", 8))
+	f.write(t, bin_transfer.Definition, day(11, 12), at(f.warehouse), f.line(7, "fromBinId", f.a), f.line(9, "fromBinId", f.b))
+	f.turn(t, false)
+	header["basis"] = fields{"refType": stock_count.Definition.Name, "refId": second["id"]}
+	require.Contains(t, f.refuse(t, stock_count.CodeTaken, stock_write_off.Definition, day(11, 12), header, f.line(4)), "осталось 3")
+	f.write(t, stock_write_off.Definition, day(11, 12), header, f.line(3))
+	require.Contains(t, f.refuse(t, stock_count.CodeTaken, stock_write_off.Definition, day(11, 12), header, f.line(1)), "осталось 0")
+}
+
 // With the bins on, over them the quantities add up to the stock after every
 // document, and each side of a transfer names a bin of its own warehouse.
 func TestBinsOfWarehouseDocuments(t *testing.T) {

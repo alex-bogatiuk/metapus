@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -83,6 +84,19 @@ func (e *StockWriteOff) BinPlaces() []bins.Place {
 	return places
 }
 
+// CountTaking is what the document takes from the count it is entered on the
+// basis of.
+func (e *StockWriteOff) CountTaking() stock_count.Taking {
+	taking := stock_count.Taking{Count: e.Basis, Side: stock_count.Shortage, Warehouse: e.WarehouseID, Lines: make([]stock_count.Rest, len(e.Goods))}
+	if e.OrganizationID != nil {
+		taking.Organization = *e.OrganizationID
+	}
+	for i, line := range e.Goods {
+		taking.Lines[i] = stock_count.Rest{ItemID: line.ItemID, BinID: line.BinID, Quantity: line.Quantity}
+	}
+	return taking
+}
+
 func (e *StockWriteOff) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
 		return err
@@ -135,6 +149,7 @@ func (e *StockWriteOff) RegisterMovements(_ context.Context, out *accumulation.M
 
 var (
 	_ accumulation.Source                            = (*StockWriteOff)(nil)
+	_ stock_count.Taker                              = (*StockWriteOff)(nil)
 	_ bins.Document                                  = (*StockWriteOff)(nil)
 	_ settlement_parties.DefaultOrganizationDocument = (*StockWriteOff)(nil)
 )
