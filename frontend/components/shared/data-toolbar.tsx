@@ -26,7 +26,7 @@ export interface DataToolbarMenuItem {
 }
 
 interface DataToolbarProps {
-  /** What the list is of: the page's heading. */
+  /** What the list is of: the page's heading. Seen only on a phone, whose tab is too narrow for it. */
   title: string
   onCreateHref?: string
   /** «Создать» that opens a dialog instead of a page. */
@@ -87,13 +87,12 @@ export function DataToolbar({
   return (
     // The row is laid out by the toolbar's width, not by what is in it: ticking rows never moves the list.
     <div data-material="workspace" className="border-b px-4 [container-type:inline-size]">
-      <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-1 [@container(min-width:800px)]:flex-nowrap", compact ? "py-1" : "py-2")}>
-      {/* Beside the buttons a long title takes two lines, which are no taller than a button. */}
+      <div className={cn("flex flex-col gap-y-1", compact ? "py-1" : "py-2")}>
       {/* In the title's size, so the list under it stays where it is. */}
-      {picking && <div className={cn("basis-full", compact ? "text-xs" : "text-sm")}>{picking.heading}</div>}
-      <h1 className={cn(picking && "sr-only", "min-w-0 basis-full break-words font-semibold leading-4 text-foreground [@container(min-width:800px)]:basis-auto", compact ? "text-xs" : "text-sm")}>{title}</h1>
+      {picking && <div className={compact ? "text-xs" : "text-sm"}>{picking.heading}</div>}
+      <h1 className={cn(picking ? "sr-only" : "md:sr-only", "break-words font-semibold leading-4 text-foreground", compact ? "text-xs" : "text-sm")}>{title}</h1>
       {/* On a phone the search has a line of its own and the side buttons are icons, with rows ticked or not. */}
-      <div className={cn("flex min-w-0 flex-1 items-center justify-between gap-y-1.5 max-md:flex-wrap md:gap-x-2 [@container(min-width:800px)]:min-w-min", crowded && "[@container(max-width:679px)]:flex-wrap")}>
+      <div className={cn("flex items-center justify-between gap-y-1.5 max-md:flex-wrap md:gap-x-2", crowded && "[@container(max-width:679px)]:flex-wrap")}>
       <div className={cn("flex items-center gap-2 max-md:min-h-8 max-md:gap-1.5", showSearch ? "max-md:basis-full" : "max-md:min-w-0 max-md:flex-1", // The line keeps the height of its tallest buttons when the commands take their place.
         crowded && "md:[@container(max-width:679px)]:min-h-9", selectionBar ? "min-w-44 flex-1 [container-type:inline-size]" : "max-md:flex-wrap")}>
         {picking?.commands ?? selectionBar ?? <>
@@ -137,7 +136,7 @@ export function DataToolbar({
 
       {/* The search and, last on the right, «Еще»: together on one line, whichever line it is. */}
       <div className={cn("flex items-center gap-2", showSearch
-        // Gives way to the title and the buttons, whose width changes with the chosen view.
+        // Gives way to the buttons, whose width changes with the chosen view.
         ? cn("shrink basis-80 md:min-w-[12.25rem] max-md:basis-full", crowded && "[@container(max-width:679px)]:basis-full")
         : "shrink-0")}>
         {showSearch && (

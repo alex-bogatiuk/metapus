@@ -103,16 +103,18 @@ test("ticked documents bring up their commands in place of the list's buttons", 
   await expect(page.getByRole("link", { name: "Создать", exact: true })).toBeVisible()
 })
 
-test("the list is named in full, and ticking a row moves nothing at any width", async ({ page }) => {
+test("the tab alone names the list, and ticking a row moves nothing at any width", async ({ page }) => {
   await open(page, invoices, [invoice(1), invoice(2, { posted: true })])
   const heading = page.getByRole("heading", { level: 1 })
   await expect(heading).toHaveText(invoiceMeta.presentation.plural)
   // On a phone the rows are cards: phone-cards.spec.ts.
   for (const width of [1440, 1100, 900, 768]) {
     await page.setViewportSize({ width, height: 800 })
-    await expect(heading).toBeVisible()
-    expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}`).toBe(true)
+    // Kept for a screen reader; the commands start at the left edge.
+    expect((await heading.boundingBox())!.width, `${width}`).toBe(1)
     const toolbar = page.locator("[data-list-page] [data-material=workspace]").first()
+    const create = page.getByRole("link", { name: "Создать", exact: true })
+    expect((await create.boundingBox())!.x - (await toolbar.boundingBox())!.x, `${width}`).toBe(16)
     if (width > 768) expect(await toolbar.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}`).toBe(true)
     const first = page.locator("tr[data-row-id]").first()
     const top = (await first.boundingBox())?.y
@@ -122,6 +124,10 @@ test("the list is named in full, and ticking a row moves nothing at any width", 
     await tick(page, 1)
     await expect(bar(page)).toHaveCount(0)
   }
+  // The tab of a phone is too narrow for a long name.
+  await page.setViewportSize({ width: 375, height: 700 })
+  await expect.poll(async () => (await heading.boundingBox())!.width).toBeGreaterThan(300)
+  expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
 
 test("the bar offers only what the person may do", async ({ page }) => {
