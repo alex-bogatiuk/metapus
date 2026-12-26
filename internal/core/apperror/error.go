@@ -95,6 +95,19 @@ func (e *AppError) WithDetail(key string, value any) *AppError {
 	return e
 }
 
+// ObjectLink names an object an error is about. Name stands in the message as
+// it is; URL is the object's page in the application, empty without one.
+type ObjectLink struct {
+	Name string `json:"name"`
+	URL  string `json:"url,omitempty"`
+}
+
+// WithObjects tells which objects the message names, so that a form shows
+// their names in it as links.
+func (e *AppError) WithObjects(objects ...ObjectLink) *AppError {
+	return e.WithDetail("objects", objects)
+}
+
 // WithCause sets the underlying error
 func (e *AppError) WithCause(err error) *AppError {
 	e.Err = err

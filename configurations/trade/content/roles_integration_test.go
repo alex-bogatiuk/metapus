@@ -46,13 +46,14 @@ func TestDeclaredRolesDoTheirJobs(t *testing.T) {
 	for _, tt := range []struct {
 		role      string
 		works     []string // creates and posts
+		reads     []string // lists, but cannot create
 		forbidden []string // cannot even list
 	}{
-		{registry.RoleManager, []string{order, receipt, issue}, nil},
-		{registry.RoleAccountant, []string{receipt, issue}, nil},
-		{content.RoleStorekeeper, []string{receipt, issue}, []string{cash}},
-		{content.RoleCashier, nil, []string{order, receipt, issue}},
-		{registry.RoleUser, nil, []string{order, receipt, issue, cash}},
+		{registry.RoleManager, []string{order, receipt, issue}, []string{cash}, nil},
+		{registry.RoleAccountant, []string{receipt, issue}, []string{order}, nil},
+		{content.RoleStorekeeper, []string{receipt, issue}, []string{order}, []string{cash}},
+		{content.RoleCashier, nil, []string{order, receipt, issue}, nil},
+		{registry.RoleUser, nil, nil, []string{order, receipt, issue, cash}},
 	} {
 		t.Run(tt.role, func(t *testing.T) {
 			user := f.roleUser(t, tt.role)
@@ -68,6 +69,10 @@ func TestDeclaredRolesDoTheirJobs(t *testing.T) {
 				body["organizationId"], body["postImmediately"] = f.organization, true
 				created := callDocument(t, router, user, http.MethodPost, path, body, 201)
 				callDocument(t, router, user, http.MethodGet, path+"/"+created["id"].(string), nil, 200)
+			}
+			for _, path := range tt.reads {
+				callDocument(t, router, user, http.MethodGet, path, nil, 200)
+				callDocument(t, router, user, http.MethodPost, path, map[string]any{}, 403)
 			}
 			for _, path := range tt.forbidden {
 				callDocument(t, router, user, http.MethodGet, path, nil, 403)

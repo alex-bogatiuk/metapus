@@ -61,7 +61,10 @@ export function CompoundReferenceField({
     const availableTypes = entities.filter(entity => types.includes(entity.name))
     const target = availableTypes.find(entity => entity.name === selected)
     const apiEndpoint = target ? deriveApiEndpoint(target) : ""
-    const { presentation, error, retry, loading } = useResolvedRef(value)
+    const { presentation: fullName, error, retry, loading } = useResolvedRef(value)
+    // The name of a document begins with its type, which already stands beside it.
+    const typeName = types.length > 1 && target?.type === "document" ? `${target.presentation.singular} ` : ""
+    const presentation = typeName && fullName?.startsWith(typeName) ? fullName.slice(typeName.length) : fullName
     if (!types.length) return <span role="alert">Не заданы допустимые типы ссылки</span>
     const handleTypeChange = (next: string) => {
         if (next === selected) return
@@ -88,7 +91,7 @@ export function CompoundReferenceField({
                     id={id}
                     className={cn(
                         "shrink-0",
-                        compact ? "w-[120px]" : "w-[160px]",
+                        compact ? "w-2/5 max-w-[190px]" : "w-[160px]",
                         height,
                         textSize,
                     )}

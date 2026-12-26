@@ -93,6 +93,29 @@ func (r *Register[M]) BindNames(names domain.RefResolver) {
 	r.names.Store(&namesBox{names})
 }
 
+// Present names the objects as the user of the context may read them, for the
+// messages of the register's own check (Control). An object the user may not
+// read is left out, and all of them are without BindNames.
+func (r *Register[M]) Present(ctx context.Context, refs []entity.TypedRef) (map[entity.TypedRef]domain.RefResolveResult, error) {
+	named := make(map[entity.TypedRef]domain.RefResolveResult, len(refs))
+	names := r.resolver()
+	if names == nil || len(refs) == 0 {
+		return named, nil
+	}
+	requests := make([]domain.RefResolveRequest, len(refs))
+	for i, ref := range refs {
+		requests[i] = domain.RefResolveRequest{RefType: ref.Type, RefID: ref.ID}
+	}
+	resolved, err := names.ResolveRefs(ctx, requests)
+	if err != nil {
+		return nil, fmt.Errorf("name the objects of register %s: %w", r.schema.Key, err)
+	}
+	for _, result := range resolved {
+		named[entity.NewTypedRef(result.RefType, result.RefID)] = result
+	}
+	return named, nil
+}
+
 func (r *Register[M]) resolver() domain.RefResolver {
 	if box := r.names.Load(); box != nil {
 		return box.RefResolver

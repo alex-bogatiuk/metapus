@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
@@ -27,6 +28,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -171,8 +173,38 @@ func (f *stockFixture) post(doc posting.Postable) error {
 		if err := calculateVAT(ctx, doc); err != nil {
 			return err
 		}
+		if err := settle(ctx, doc); err != nil {
+			return err
+		}
+		if err := storeInvoiceHeader(ctx, doc); err != nil {
+			return err
+		}
 		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
 	})
+}
+
+// settle gives an invoice its due day and prepayment as its service's hook does.
+func settle(ctx context.Context, doc any) error {
+	if invoice, ok := doc.(open_items.Invoice); ok {
+		return open_items.SaveInvoice(ctx, settlements_repo.Reader{}, invoice, nil)
+	}
+	return nil
+}
+
+// storeInvoiceHeader stores what a debt needs of its invoice, which the
+// movement refers to: that it exists and whose it is.
+func storeInvoiceHeader(ctx context.Context, doc any) error {
+	var err error
+	querier := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
+	switch d := doc.(type) {
+	case *goods_receipt.GoodsReceipt:
+		_, err = querier.Exec(ctx, `INSERT INTO doc_goods_receipts (id, date, organization_id, supplier_id, contract_id, warehouse_id, currency_id, due_date)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`, d.ID, d.Date, d.OrganizationID, d.SupplierID, d.ContractID, d.WarehouseID, d.CurrencyID, d.DueDate)
+	case *goods_issue.GoodsIssue:
+		_, err = querier.Exec(ctx, `INSERT INTO doc_goods_issues (id, date, organization_id, customer_id, payer_id, contract_id, warehouse_id, currency_id, due_date)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING`, d.ID, d.Date, d.OrganizationID, d.CustomerID, d.PayerID, d.ContractID, d.WarehouseID, d.CurrencyID, d.DueDate)
+	}
+	return err
 }
 
 // calculateVAT fills the VAT and totals of a document as its service's hook

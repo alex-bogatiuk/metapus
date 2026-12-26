@@ -8,18 +8,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 )
 
-// movementRefURL builds the frontend link of a resolved reference.
-func movementRefURL(ref domain.RefResolveResult, id string) string {
-	if ref.Route == "" {
-		return ""
-	}
-	section := "/catalogs/"
-	if ref.EntityType == "document" {
-		section = "/documents/"
-	}
-	return section + ref.Route + "/" + id
-}
-
 // EnrichMovementRefs batch-resolves all ref-type fields in movement data
 // from raw UUIDs to human-readable names.
 // Mutates movements in-place for efficiency (no copy).
@@ -120,7 +108,7 @@ func EnrichMovementRefs(ctx context.Context, movements []entity.DocumentMovement
 				refVal.Name = ref.Presentation
 				refVal.CurrencyCode = ref.CurrencyCode
 				refVal.DecimalPlaces = ref.DecimalPlaces
-				refVal.URL = movementRefURL(ref, refVal.ID)
+				refVal.URL = ref.URL()
 				movements[i].Data[col.Key] = refVal
 			} else {
 				delete(movements[i].Data, col.Key)

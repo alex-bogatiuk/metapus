@@ -10,9 +10,10 @@ const route = "/documents/goods-issues"
 const money = (value: string) => minorUnitsSchema.parse(value)
 const issue: GoodsIssueResponse = {
   id: ids.token, number: "РН-020", date: "2026-09-20T12:00:00Z", posted: true, postedVersion: 1, deletionMark: false, version: 3,
-  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", totalAmount: money("7975"),
+  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", dueDate: "2026-10-04", allocationMode: "auto", totalAmount: money("7975"),
   basis: { refType: "CustomerOrder", refId: ids.adjustment }, customerOrderId: ids.adjustment,
   goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 2, orderLine: 41, price: money("1100"), amount: money("7975"), vatAmount: money("0"), total: money("7975") }],
+  prepayment: [{ lineId: ids.wallet, lineNo: 1, customerOrderId: ids.adjustment, amount: money("500") }],
 }
 const meta: EntityMetadataResponse = {
   key: "goods_issue", name: "GoodsIssue", type: "document", routePrefix: "goods-issue",
@@ -25,12 +26,16 @@ const meta: EntityMetadataResponse = {
     { name: "number", type: "string", label: "Номер" }, { name: "date", type: "datetime", label: "Дата" },
     { name: "basis", type: "typed_ref", label: "Основание", allowedRefTypes: ["CustomerOrder"] },
     { name: "customerOrderId", type: "reference", referenceType: "customer_order", label: "Заказ покупателя", noCopy: true },
+    { name: "dueDate", type: "date", label: "Срок оплаты", noCopy: true },
   ],
   tableParts: [{ name: "goods", label: "Товары", columns: [
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура", required: true },
     { name: "quantity", type: "number", valueScale: 10000, label: "Количество" },
     { name: "reserve", type: "number", valueScale: 10000, label: "Из резерва", noCopy: true },
     { name: "orderLine", type: "integer", label: "Строка заказа", noTotal: true, noCopy: true },
+  ] }, { name: "prepayment", label: "Зачёт авансов", noCopy: true, columns: [
+    { name: "customerOrderId", type: "reference", referenceType: "customer_order", label: "Заказ" },
+    { name: "amount", type: "money", label: "Сумма" },
   ] }],
 }
 
@@ -62,10 +67,11 @@ for (const how of ["F9", "the button"]) {
     await expect(page.locator('td[data-field="goods.0.orderLine"] input')).toHaveValue("")
     await page.getByRole("button", { name: "Записать", exact: true }).click()
     await expect.poll(() => writes.length).toBe(1)
-    const [{ goods, ...header }] = writes
+    const [{ goods, prepayment, ...header }] = writes
     expect(header).toMatchObject({ customerId: issue.customerId, warehouseId: issue.warehouseId })
     expect(header.date).not.toBe(issue.date)
-    for (const field of ["number", "basis", "customerOrderId"]) expect(header).not.toHaveProperty(field)
+    expect(prepayment ?? []).toEqual([])
+    for (const field of ["number", "basis", "customerOrderId", "dueDate"]) expect(header).not.toHaveProperty(field)
     expect(goods).toMatchObject([{ itemId: ids.outflow, quantity: 7.25, price: "1100" }])
     for (const field of ["reserve", "orderLine"]) expect(goods?.[0]).not.toHaveProperty(field)
   })

@@ -117,6 +117,9 @@ func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	deps, reads := f.documentDeps(t)
+	for _, register := range f.reg.AccumulationRegisters() {
+		register.BindNames(deps.MovementRefResolver)
+	}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		ctx := c.Request.Context()

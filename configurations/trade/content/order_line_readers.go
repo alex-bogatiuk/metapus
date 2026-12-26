@@ -15,10 +15,6 @@ import (
 
 // orderLineReaders answers goods_issue.LineReaders by the request's read
 // access. Code of the server itself, with no reader in its context, may.
-//
-// The register is read by its balances, which record policies cannot
-// filter: a reader with any of the register's record policies sees no
-// balances, as one outside the organization's scope.
 type orderLineReaders struct{}
 
 func (orderLineReaders) MayReadLines(ctx context.Context, order, organization id.ID) (bool, error) {
@@ -26,11 +22,8 @@ func (orderLineReaders) MayReadLines(ctx context.Context, order, organization id
 	if !ok {
 		return true, nil
 	}
-	register := customer_orders.Register.Key()
-	if reads.RequireFields(ctx, register, "order_line", "item_id", "quantity") != nil ||
-		reads.RequireFields(ctx, customer_order.Definition.Key, "goods.code", "goods.item_id") != nil ||
-		len(security.GetApplicableRules(ctx, register, "read")) > 0 ||
-		!security.GetDataScope(ctx).CanAccessRecord(register, map[string]string{settlement_parties.OrganizationDimension: organization.String()}) {
+	if !mayReadBalances(ctx, reads, customer_orders.Register.Key(), organization, "order_line", "item_id", "quantity") ||
+		reads.RequireFields(ctx, customer_order.Definition.Key, "goods.code", "goods.item_id") != nil {
 		return false, nil
 	}
 	rows, err := reads.ReadIDs(ctx, customer_order.Definition.Key, []id.ID{order})
@@ -38,6 +31,16 @@ func (orderLineReaders) MayReadLines(ctx context.Context, order, organization id
 		return false, nil
 	}
 	return len(rows) == 1, err
+}
+
+// mayReadBalances tells whether the reader sees the register's balances of
+// the organization with the fields. Record policies cannot filter balances: a
+// reader with any of the register's record policies sees none of them, as one
+// outside the organization's scope.
+func mayReadBalances(ctx context.Context, reads *readaccess.Service, register string, organization id.ID, fields ...string) bool {
+	return reads.RequireFields(ctx, register, fields...) == nil &&
+		len(security.GetApplicableRules(ctx, register, "read")) == 0 &&
+		security.GetDataScope(ctx).CanAccessRecord(register, map[string]string{settlement_parties.OrganizationDimension: organization.String()})
 }
 
 var _ goods_issue.LineReaders = orderLineReaders{}

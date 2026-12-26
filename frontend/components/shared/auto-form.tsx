@@ -64,6 +64,7 @@ import { codePlaceholder } from "@/lib/catalog-code"
 import { Save, ArchiveRestore, ArrowLeft, ArrowRightLeft, History, Network, RefreshCw, Trash2 } from "lucide-react"
 import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
+import { showApiError } from "@/components/shared/show-api-error"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { newRecordMark } from "@/lib/tab-utils"
 import {
@@ -885,7 +886,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 return
             }
         }
-        toast.error(err.parsedBody?.message ?? fallback)
+        showApiError(err, fallback)
     }, [currentDraft, refetchDoc, generation])
 
     const decision = useReasonedDecision(refetchDoc)

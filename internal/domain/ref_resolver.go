@@ -34,6 +34,18 @@ type RefResolveResult struct {
 	PreviewData  map[string]string `json:"previewData,omitempty"` // label → resolved name
 }
 
+// URL is the page of the object in the application, empty for one without.
+func (r RefResolveResult) URL() string {
+	if r.Route == "" {
+		return ""
+	}
+	section := "/catalogs/"
+	if r.EntityType == "document" {
+		section = "/documents/"
+	}
+	return section + r.Route + "/" + r.RefID.String()
+}
+
 // RefResolver resolves typed references into human-readable presentations.
 // Uses metadata registry to determine entity type and table, then queries DB.
 type RefResolver interface {

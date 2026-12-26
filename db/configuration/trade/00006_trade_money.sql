@@ -27,6 +27,9 @@ CREATE TABLE doc_cash_receipts (
  date TIMESTAMPTZ NOT NULL,
  posted BOOLEAN NOT NULL DEFAULT FALSE,
  posted_version INT NOT NULL DEFAULT 0,
+ basis_type TEXT,
+ basis_id UUID,
+ CHECK ((basis_type IS NULL) = (basis_id IS NULL)),
  description TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
@@ -35,6 +38,7 @@ CREATE TABLE doc_cash_receipts (
  contract_id UUID REFERENCES cat_contracts(id),
  operation TEXT NOT NULL CHECK (operation IN ('customer_payment', 'supplier_refund', 'other')),
  amount BIGINT NOT NULL CHECK (amount > 0),
+ allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -47,7 +51,23 @@ COMMENT ON TABLE doc_cash_receipts IS 'Приходный кассовый ор�
 CREATE UNIQUE INDEX idx_doc_cash_receipts_number ON doc_cash_receipts (number)
  WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_cash_receipts_keyset ON doc_cash_receipts (date,id);
+CREATE INDEX idx_doc_cash_receipts_basis ON doc_cash_receipts (basis_type, basis_id) WHERE basis_id IS NOT NULL;
 CREATE TRIGGER trg_doc_cash_receipts_updated_at BEFORE UPDATE ON doc_cash_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Table part allocation: what the payment settles. An empty document is the
+-- debt or the advance without one.
+CREATE TABLE doc_cash_receipts__allocation (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_cash_receipts(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ kind TEXT NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT,
+ settlement_document_id UUID,
+ CHECK ((settlement_document_type IS NULL) = (settlement_document_id IS NULL)),
+ amount BIGINT NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX idx_doc_cash_receipts__allocation_document ON doc_cash_receipts__allocation (document_id, line_no);
+CREATE INDEX idx_doc_cash_receipts__allocation_settlement ON doc_cash_receipts__allocation (settlement_document_type, settlement_document_id) WHERE settlement_document_id IS NOT NULL;
 
 CREATE TABLE doc_cash_payments (
  id UUID PRIMARY KEY,
@@ -55,6 +75,9 @@ CREATE TABLE doc_cash_payments (
  date TIMESTAMPTZ NOT NULL,
  posted BOOLEAN NOT NULL DEFAULT FALSE,
  posted_version INT NOT NULL DEFAULT 0,
+ basis_type TEXT,
+ basis_id UUID,
+ CHECK ((basis_type IS NULL) = (basis_id IS NULL)),
  description TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
@@ -63,6 +86,7 @@ CREATE TABLE doc_cash_payments (
  contract_id UUID REFERENCES cat_contracts(id),
  operation TEXT NOT NULL CHECK (operation IN ('supplier_payment', 'customer_refund', 'other')),
  amount BIGINT NOT NULL CHECK (amount > 0),
+ allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -75,7 +99,23 @@ COMMENT ON TABLE doc_cash_payments IS 'Расходный кассовый ор�
 CREATE UNIQUE INDEX idx_doc_cash_payments_number ON doc_cash_payments (number)
  WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_cash_payments_keyset ON doc_cash_payments (date,id);
+CREATE INDEX idx_doc_cash_payments_basis ON doc_cash_payments (basis_type, basis_id) WHERE basis_id IS NOT NULL;
 CREATE TRIGGER trg_doc_cash_payments_updated_at BEFORE UPDATE ON doc_cash_payments FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Table part allocation: what the payment settles. An empty document is the
+-- debt or the advance without one.
+CREATE TABLE doc_cash_payments__allocation (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_cash_payments(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ kind TEXT NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT,
+ settlement_document_id UUID,
+ CHECK ((settlement_document_type IS NULL) = (settlement_document_id IS NULL)),
+ amount BIGINT NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX idx_doc_cash_payments__allocation_document ON doc_cash_payments__allocation (document_id, line_no);
+CREATE INDEX idx_doc_cash_payments__allocation_settlement ON doc_cash_payments__allocation (settlement_document_type, settlement_document_id) WHERE settlement_document_id IS NOT NULL;
 
 CREATE TABLE cat_bank_accounts (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -151,6 +191,9 @@ CREATE TABLE doc_bank_receipts (
  date TIMESTAMPTZ NOT NULL,
  posted BOOLEAN NOT NULL DEFAULT FALSE,
  posted_version INT NOT NULL DEFAULT 0,
+ basis_type TEXT,
+ basis_id UUID,
+ CHECK ((basis_type IS NULL) = (basis_id IS NULL)),
  description TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
@@ -159,6 +202,7 @@ CREATE TABLE doc_bank_receipts (
  contract_id UUID REFERENCES cat_contracts(id),
  operation TEXT NOT NULL CHECK (operation IN ('customer_payment', 'supplier_refund', 'other')),
  amount BIGINT NOT NULL CHECK (amount > 0),
+ allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -171,7 +215,23 @@ COMMENT ON TABLE doc_bank_receipts IS 'Поступление на счёт';
 CREATE UNIQUE INDEX idx_doc_bank_receipts_number ON doc_bank_receipts (number)
  WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_bank_receipts_keyset ON doc_bank_receipts (date,id);
+CREATE INDEX idx_doc_bank_receipts_basis ON doc_bank_receipts (basis_type, basis_id) WHERE basis_id IS NOT NULL;
 CREATE TRIGGER trg_doc_bank_receipts_updated_at BEFORE UPDATE ON doc_bank_receipts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Table part allocation: what the payment settles. An empty document is the
+-- debt or the advance without one.
+CREATE TABLE doc_bank_receipts__allocation (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_bank_receipts(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ kind TEXT NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT,
+ settlement_document_id UUID,
+ CHECK ((settlement_document_type IS NULL) = (settlement_document_id IS NULL)),
+ amount BIGINT NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX idx_doc_bank_receipts__allocation_document ON doc_bank_receipts__allocation (document_id, line_no);
+CREATE INDEX idx_doc_bank_receipts__allocation_settlement ON doc_bank_receipts__allocation (settlement_document_type, settlement_document_id) WHERE settlement_document_id IS NOT NULL;
 
 CREATE TABLE doc_bank_payments (
  id UUID PRIMARY KEY,
@@ -179,6 +239,9 @@ CREATE TABLE doc_bank_payments (
  date TIMESTAMPTZ NOT NULL,
  posted BOOLEAN NOT NULL DEFAULT FALSE,
  posted_version INT NOT NULL DEFAULT 0,
+ basis_type TEXT,
+ basis_id UUID,
+ CHECK ((basis_type IS NULL) = (basis_id IS NULL)),
  description TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
@@ -187,6 +250,7 @@ CREATE TABLE doc_bank_payments (
  contract_id UUID REFERENCES cat_contracts(id),
  operation TEXT NOT NULL CHECK (operation IN ('supplier_payment', 'customer_refund', 'other')),
  amount BIGINT NOT NULL CHECK (amount > 0),
+ allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -199,19 +263,39 @@ COMMENT ON TABLE doc_bank_payments IS 'Списание со счёта';
 CREATE UNIQUE INDEX idx_doc_bank_payments_number ON doc_bank_payments (number)
  WHERE NOT deletion_mark AND number != '';
 CREATE INDEX idx_doc_bank_payments_keyset ON doc_bank_payments (date,id);
+CREATE INDEX idx_doc_bank_payments_basis ON doc_bank_payments (basis_type, basis_id) WHERE basis_id IS NOT NULL;
 CREATE TRIGGER trg_doc_bank_payments_updated_at BEFORE UPDATE ON doc_bank_payments FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Table part allocation: what the payment settles. An empty document is the
+-- debt or the advance without one.
+CREATE TABLE doc_bank_payments__allocation (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_bank_payments(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ kind TEXT NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT,
+ settlement_document_id UUID,
+ CHECK ((settlement_document_type IS NULL) = (settlement_document_id IS NULL)),
+ amount BIGINT NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX idx_doc_bank_payments__allocation_document ON doc_bank_payments__allocation (document_id, line_no);
+CREATE INDEX idx_doc_bank_payments__allocation_settlement ON doc_bank_payments__allocation (settlement_document_type, settlement_document_id) WHERE settlement_document_id IS NOT NULL;
 
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+DROP TABLE doc_bank_payments__allocation;
 DROP TABLE doc_bank_payments;
+DROP TABLE doc_bank_receipts__allocation;
 DROP TABLE doc_bank_receipts;
 DROP TABLE reg_funds_balances;
 DROP TABLE reg_funds_movements;
 DROP TABLE cat_bank_accounts;
+DROP TABLE doc_cash_payments__allocation;
 DROP TABLE doc_cash_payments;
+DROP TABLE doc_cash_receipts__allocation;
 DROP TABLE doc_cash_receipts;
 DROP TABLE cat_cash_desks;
 -- +goose StatementEnd

@@ -9,9 +9,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
@@ -74,21 +76,37 @@ type paymentRegistration[T entity.DefinitionProvider, PT registry.DocumentModel[
 }
 
 func (r paymentRegistration[T, PT]) MovementSources() map[string][]string {
-	return map[string][]string{"organization_id": {"organization_id"}, "account": {r.account}, "currency_id": {"currency_id"}, "amount": {"amount"}, "counterparty_id": {"counterparty_id"}, "contract_id": {"contract_id"}}
+	return map[string][]string{
+		"organization_id": {"organization_id"}, "account": {r.account}, "currency_id": {"currency_id"},
+		"counterparty_id": {"counterparty_id"}, "contract_id": {"contract_id"}, "amount": {"amount", "allocation.amount"},
+		"kind": {"allocation.kind"}, "settlement_document": {"allocation.settlement_document"},
+	}
 }
 
 func paymentDocument[T entity.DefinitionProvider, PT interface {
 	registry.DocumentModel[T]
-	payments.Document
+	open_items.Payment
 }](presentation registry.Presentation, account string) paymentRegistration[T, PT] {
 	return paymentRegistration[T, PT]{registry.Document[T, PT](presentation).Configure(configurePayment[T, PT]), account}
 }
 
 func configurePayment[T entity.DefinitionProvider, PT interface {
 	registry.DocumentModel[T]
-	payments.Document
+	open_items.Payment
 }](s *domain.BaseDocumentService[PT]) {
+	// Check gives the payment the organization of its account, then the
+	// allocation looks for that organization's settlements.
 	check := func(ctx context.Context, d PT) error { return payments.Check(ctx, payments_repo.Reader{}, d) }
 	s.GetHooks().OnBeforeCreate(check)
 	s.GetHooks().OnBeforeUpdate(check)
+	s.GetHooks().OnBeforeCreate(func(ctx context.Context, d PT) error {
+		return open_items.SpreadPayment(ctx, settlements_repo.Reader{}, d, nil)
+	})
+	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, d PT) error {
+		stored, err := s.Repo.GetByID(ctx, d.GetID())
+		if err != nil {
+			return err
+		}
+		return open_items.SpreadPayment(ctx, settlements_repo.Reader{}, d, stored)
+	})
 }

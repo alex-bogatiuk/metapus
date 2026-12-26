@@ -1711,6 +1711,7 @@ export type MetadataTablePartDef = {
   "name": string
   "label"?: string
   "columns": Array<MetadataFieldDef>
+  "noCopy"?: boolean
   "pickColumns"?: Array<MetadataFieldDef>
 }
 

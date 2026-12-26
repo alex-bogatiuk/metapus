@@ -1,6 +1,6 @@
 /**
  * The values of a copy that belong to its source only (meta:"copy:false"),
- * such as the state of an order: the copy starts them as a new record does.
+ * such as the state of an order or what a payment settles: the copy starts them as a new record does.
  */
 
 import { withFieldDefaults } from "@/lib/field-defaults"
@@ -24,6 +24,10 @@ function startAnew(values: JsonObject, fields: readonly MetadataField[]): JsonOb
 export function withoutSourceValues(values: JsonObject, meta: Pick<EntityMetadata, "fields" | "tableParts">): JsonObject {
     const next = startAnew(values, meta.fields.filter((field) => field.noCopy))
     for (const part of meta.tableParts ?? []) {
+        if (part.noCopy) {
+            delete next[part.name]
+            continue
+        }
         const columns = part.columns.filter((column) => column.noCopy)
         const rows = next[part.name]
         if (columns.length === 0 || !Array.isArray(rows)) continue

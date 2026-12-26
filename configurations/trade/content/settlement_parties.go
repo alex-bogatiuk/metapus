@@ -3,10 +3,12 @@ package content
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -38,17 +40,38 @@ func configureSettlementHooks[T any, PT interface {
 	})
 }
 
+// configureInvoice gives an invoice its day to pay by and the advances that
+// pay it. It runs after the hooks that complete its parties and its total.
+func configureInvoice[T any, PT interface {
+	registry.DocumentModel[T]
+	open_items.Invoice
+}](s *domain.BaseDocumentService[PT]) {
+	s.GetHooks().OnBeforeCreate(func(ctx context.Context, d PT) error {
+		return open_items.SaveInvoice(ctx, settlements_repo.Reader{}, d, nil)
+	})
+	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, d PT) error {
+		stored, err := s.Repo.GetByID(ctx, d.GetID())
+		if err != nil {
+			return err
+		}
+		return open_items.SaveInvoice(ctx, settlements_repo.Reader{}, d, stored)
+	})
+}
+
 type settlementPosting struct{}
 
 func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.MovementProvider {
 	engine.ValidateInTransaction(func(ctx context.Context, doc posting.Postable) error {
 		if d, ok := doc.(payments.Document); ok {
-			return payments.Check(ctx, payments_repo.Reader{}, d)
+			if err := payments.Check(ctx, payments_repo.Reader{}, d); err != nil {
+				return err
+			}
+		} else if d, ok := doc.(settlement_parties.Document); ok {
+			if err := settlement_parties.Check(ctx, settlement_parties_repo.Reader{}, d.SettlementParties()); err != nil {
+				return err
+			}
 		}
-		if d, ok := doc.(settlement_parties.Document); ok {
-			return settlement_parties.Check(ctx, settlement_parties_repo.Reader{}, d.SettlementParties())
-		}
-		return nil
+		return open_items.Check(ctx, settlements_repo.Reader{}, doc)
 	})
 	return nil
 }

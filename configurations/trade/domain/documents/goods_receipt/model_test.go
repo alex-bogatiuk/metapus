@@ -7,12 +7,14 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 func TestValidateSettlementReferences(t *testing.T) {
@@ -36,11 +38,18 @@ func TestValidateSettlementReferences(t *testing.T) {
 	}
 }
 
+// bindSettlementDocuments names the settlement documents as the server does
+// when it installs the register.
+func bindSettlementDocuments() {
+	supplier_settlements.Register.Schema().BindTypedRefs(func(string, []string) []string { return []string{settlements.GoodsReceipt} }, nil)
+}
+
 func TestRegisterMovementsForSettlements(t *testing.T) {
+	bindSettlementDocuments()
 	organization, counterparty, contract, currency := id.New(), id.New(), id.New(), id.New()
 	doc := &GoodsReceipt{
 		Document: entity.NewDocument(), OrganizationID: &organization, SupplierID: counterparty, ContractID: &contract,
-		CurrencyID: currency, WarehouseID: id.New(),
+		CurrencyID: currency, WarehouseID: id.New(), PrepaymentAmount: 100,
 		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
 	}
 	movements := &posting.MovementSet{}
@@ -48,12 +57,20 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	require.NoError(t, err)
 	raw, found := movements.Movements(supplier_settlements.Register.Key())
 	require.True(t, found)
-	want := []supplier_settlements.Movement{{
-		MovementBase: entity.MovementBase{
-			RecorderID: doc.ID, RecorderType: doc.GetDocumentType(), RecorderVersion: 1, Period: doc.Date, RecordType: entity.RecordTypeReceipt,
-		},
-		OrganizationID: organization, CounterpartyID: counterparty, ContractID: contract, CurrencyID: currency, Amount: 579,
-	}}
+	movement := func(record entity.RecordType, kind settlements.Kind, document entity.TypedRef, amount types.MinorUnits) supplier_settlements.Movement {
+		return supplier_settlements.Movement{
+			MovementBase: entity.MovementBase{
+				RecorderID: doc.ID, RecorderType: doc.GetDocumentType(), RecorderVersion: 1, Period: doc.Date, RecordType: record,
+			},
+			OrganizationID: organization, CounterpartyID: counterparty, ContractID: contract, CurrencyID: currency,
+			Kind: kind, SettlementDocument: document, Amount: amount,
+		}
+	}
+	receipt := entity.NewTypedRef(settlements.GoodsReceipt, doc.ID)
+	want := []supplier_settlements.Movement{
+		movement(entity.RecordTypeReceipt, settlements.Debt, receipt, 579),
+		movement(entity.RecordTypeExpense, settlements.Debt, receipt, 100), movement(entity.RecordTypeReceipt, settlements.Advance, entity.TypedRef{}, 100),
+	}
 	require.Equal(t, want, raw)
 
 	repeated := &posting.MovementSet{}
@@ -99,6 +116,7 @@ func TestRegisterMovementsRequiresOrganization(t *testing.T) {
 // The supplier is owed the total. A tax that is deducted is no part of the
 // cost, one that is not is.
 func TestRegisterMovementsCostTheGoodsByTheInputVAT(t *testing.T) {
+	bindSettlementDocuments()
 	for _, tt := range []struct {
 		input              vat.Input
 		wantCost, wantLess int

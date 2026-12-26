@@ -103,6 +103,9 @@ CREATE TABLE doc_goods_receipts (
  vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
  input_vat TEXT NOT NULL DEFAULT 'cost' CHECK (input_vat IN ('deduct', 'cost')),
  total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
+ due_date DATE NOT NULL,
+ allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
+ prepayment_amount BIGINT NOT NULL DEFAULT 0 CHECK (prepayment_amount >= 0 AND prepayment_amount <= total_amount),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -261,11 +264,14 @@ CREATE TABLE reg_supplier_settlements_movements (
  counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
  contract_id       UUID        NOT NULL,
  currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
+ kind              TEXT        NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT NOT NULL,
+ settlement_document_id   UUID NOT NULL,
  amount            BIGINT      NOT NULL CHECK (amount > 0)
 );
-COMMENT ON TABLE reg_supplier_settlements_movements IS 'Расчёты с поставщиками — движения по договорам, нулевой договор означает расчёты без договора';
+COMMENT ON TABLE reg_supplier_settlements_movements IS 'Расчёты с поставщиками — движения по накладным; нулевой договор и пустой документ означают расчёты без них';
 CREATE INDEX idx_reg_supplier_settlements_movements_recorder ON reg_supplier_settlements_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_supplier_settlements_movements_dimensions ON reg_supplier_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
+CREATE INDEX idx_reg_supplier_settlements_movements_dimensions ON reg_supplier_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, kind, settlement_document_type, settlement_document_id, period);
 CREATE INDEX idx_reg_supplier_settlements_movements_period ON reg_supplier_settlements_movements (period, line_id);
 CREATE TRIGGER trg_reg_supplier_settlements_immutable BEFORE UPDATE ON reg_supplier_settlements_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
@@ -275,19 +281,24 @@ CREATE TABLE reg_supplier_settlements_balances (
  counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
  contract_id       UUID        NOT NULL,
  currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
+ kind              TEXT        NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT NOT NULL,
+ settlement_document_id   UUID NOT NULL,
  amount            BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id)
+ PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id, kind, settlement_document_type, settlement_document_id)
 );
+-- A payment on the basis of a document and the order's guard look for its position alone.
+CREATE INDEX idx_reg_supplier_settlements_balances_document ON reg_supplier_settlements_balances (settlement_document_id, kind);
 COMMENT ON TABLE reg_supplier_settlements_balances IS 'Расчёты с поставщиками — остатки в валюте документа, ведутся триггерами движений';
 CREATE TRIGGER trg_reg_supplier_settlements_balances_insert
     AFTER INSERT ON reg_supplier_settlements_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id,kind,settlement_document_type,settlement_document_id', 'amount', 'drop_zero');
 CREATE TRIGGER trg_reg_supplier_settlements_balances_delete
     AFTER DELETE ON reg_supplier_settlements_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id,kind,settlement_document_type,settlement_document_id', 'amount', 'drop_zero');
 
 -- +goose StatementEnd
 

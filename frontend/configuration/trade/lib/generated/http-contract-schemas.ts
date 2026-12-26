@@ -71,6 +71,7 @@ export const BankPaymentListRowSchema: z.ZodType<Wire.BankPaymentListRow> = z.la
   "date": z.string().optional(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string().optional(),
   "organizationId": z.string().optional(),
   "bankAccountId": z.string().optional(),
@@ -78,6 +79,8 @@ export const BankPaymentListRowSchema: z.ZodType<Wire.BankPaymentListRow> = z.la
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
@@ -95,6 +98,7 @@ export const BankPaymentResponseSchema: z.ZodType<Wire.BankPaymentResponse> = z.
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
   "operation": z.string(),
   "organizationId": z.string().optional(),
   "bankAccountId": z.string(),
@@ -102,11 +106,14 @@ export const BankPaymentResponseSchema: z.ZodType<Wire.BankPaymentResponse> = z.
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema,
+  "allocationMode": z.string(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "counterparty": Platform.PostgresRefDisplaySchema.optional(),
   "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "allocation": z.array(CashReceiptAllocationLineResponseSchema).optional(),
 }))
 
 export const BankReceiptCursorResponseSchema: z.ZodType<Wire.BankReceiptCursorResponse> = z.lazy(() => z.object({
@@ -129,6 +136,7 @@ export const BankReceiptListRowSchema: z.ZodType<Wire.BankReceiptListRow> = z.la
   "date": z.string().optional(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string().optional(),
   "organizationId": z.string().optional(),
   "bankAccountId": z.string().optional(),
@@ -136,6 +144,8 @@ export const BankReceiptListRowSchema: z.ZodType<Wire.BankReceiptListRow> = z.la
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
@@ -153,6 +163,7 @@ export const BankReceiptResponseSchema: z.ZodType<Wire.BankReceiptResponse> = z.
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
   "operation": z.string(),
   "organizationId": z.string().optional(),
   "bankAccountId": z.string(),
@@ -160,11 +171,14 @@ export const BankReceiptResponseSchema: z.ZodType<Wire.BankReceiptResponse> = z.
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema,
+  "allocationMode": z.string(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "bankAccount": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "counterparty": Platform.PostgresRefDisplaySchema.optional(),
   "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "allocation": z.array(CashReceiptAllocationLineResponseSchema).optional(),
 }))
 
 export const CashDeskCursorResponseSchema: z.ZodType<Wire.CashDeskCursorResponse> = z.lazy(() => z.object({
@@ -223,6 +237,7 @@ export const CashPaymentListRowSchema: z.ZodType<Wire.CashPaymentListRow> = z.la
   "date": z.string().optional(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string().optional(),
   "organizationId": z.string().optional(),
   "cashDeskId": z.string().optional(),
@@ -230,6 +245,8 @@ export const CashPaymentListRowSchema: z.ZodType<Wire.CashPaymentListRow> = z.la
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
@@ -247,6 +264,7 @@ export const CashPaymentResponseSchema: z.ZodType<Wire.CashPaymentResponse> = z.
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
   "operation": z.string(),
   "organizationId": z.string().optional(),
   "cashDeskId": z.string(),
@@ -254,11 +272,30 @@ export const CashPaymentResponseSchema: z.ZodType<Wire.CashPaymentResponse> = z.
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema,
+  "allocationMode": z.string(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "counterparty": Platform.PostgresRefDisplaySchema.optional(),
   "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "allocation": z.array(CashReceiptAllocationLineResponseSchema).optional(),
+}))
+
+export const CashReceiptAllocationLineRequestSchema: z.ZodType<Wire.CashReceiptAllocationLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "kind": z.string().optional(),
+  "settlementDocument": TypedRefSchema.nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+}))
+
+export const CashReceiptAllocationLineResponseSchema: z.ZodType<Wire.CashReceiptAllocationLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "kind": z.string(),
+  "settlementDocument": TypedRefSchema.nullable(),
+  "amount": minorUnitsSchema,
+  "settlementDocumentDisplay": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
 export const CashReceiptCursorResponseSchema: z.ZodType<Wire.CashReceiptCursorResponse> = z.lazy(() => z.object({
@@ -281,6 +318,7 @@ export const CashReceiptListRowSchema: z.ZodType<Wire.CashReceiptListRow> = z.la
   "date": z.string().optional(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string().optional(),
   "organizationId": z.string().optional(),
   "cashDeskId": z.string().optional(),
@@ -288,6 +326,8 @@ export const CashReceiptListRowSchema: z.ZodType<Wire.CashReceiptListRow> = z.la
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
@@ -305,6 +345,7 @@ export const CashReceiptResponseSchema: z.ZodType<Wire.CashReceiptResponse> = z.
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
   "operation": z.string(),
   "organizationId": z.string().optional(),
   "cashDeskId": z.string(),
@@ -312,11 +353,14 @@ export const CashReceiptResponseSchema: z.ZodType<Wire.CashReceiptResponse> = z.
   "counterpartyId": z.string().optional(),
   "contractId": z.string().optional(),
   "amount": minorUnitsSchema,
+  "allocationMode": z.string(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
   "cashDesk": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "counterparty": Platform.PostgresRefDisplaySchema.optional(),
   "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "allocation": z.array(CashReceiptAllocationLineResponseSchema).optional(),
 }))
 
 export const ContractTradeListRowSchema: z.ZodType<Wire.ContractTradeListRow> = z.lazy(() => z.object({
@@ -350,6 +394,7 @@ export const CreateBankPaymentRequestSchema: z.ZodType<Wire.CreateBankPaymentReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "bankAccountId": z.string(),
@@ -357,6 +402,8 @@ export const CreateBankPaymentRequestSchema: z.ZodType<Wire.CreateBankPaymentReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -365,6 +412,7 @@ export const CreateBankReceiptRequestSchema: z.ZodType<Wire.CreateBankReceiptReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "bankAccountId": z.string(),
@@ -372,6 +420,8 @@ export const CreateBankReceiptRequestSchema: z.ZodType<Wire.CreateBankReceiptReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -388,6 +438,7 @@ export const CreateCashPaymentRequestSchema: z.ZodType<Wire.CreateCashPaymentReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "cashDeskId": z.string(),
@@ -395,6 +446,8 @@ export const CreateCashPaymentRequestSchema: z.ZodType<Wire.CreateCashPaymentReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -403,6 +456,7 @@ export const CreateCashReceiptRequestSchema: z.ZodType<Wire.CreateCashReceiptReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "cashDeskId": z.string(),
@@ -410,6 +464,8 @@ export const CreateCashReceiptRequestSchema: z.ZodType<Wire.CreateCashReceiptReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -452,7 +508,10 @@ export const CreateGoodsIssueRequestSchema: z.ZodType<Wire.CreateGoodsIssueReque
   "currencyId": z.string(),
   "vatMode": z.string().optional(),
   "customerOrderId": z.string().nullable().optional(),
+  "dueDate": z.string().nullable().optional(),
+  "allocationMode": z.string().optional(),
   "goods": z.array(GoodsIssueGoodsLineRequestSchema).optional(),
+  "prepayment": z.array(GoodsIssuePrepaymentLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
 
@@ -469,6 +528,9 @@ export const CreateGoodsReceiptRequestSchema: z.ZodType<Wire.CreateGoodsReceiptR
   "currencyId": z.string(),
   "vatMode": z.string().optional(),
   "inputVat": z.string().optional(),
+  "dueDate": z.string().nullable().optional(),
+  "allocationMode": z.string().optional(),
+  "prepaymentAmount": minorUnitsSchema.optional(),
   "goods": z.array(GoodsReceiptGoodsLineRequestSchema).optional(),
   "postImmediately": z.boolean().optional(),
 }))
@@ -747,6 +809,8 @@ export const GoodsIssueListRowSchema: z.ZodType<Wire.GoodsIssueListRow> = z.lazy
   "currencyId": z.string().optional(),
   "vatMode": z.string().optional(),
   "customerOrderId": z.string().optional(),
+  "dueDate": z.string().optional(),
+  "allocationMode": z.string().optional(),
   "totalAmount": minorUnitsSchema.optional(),
   "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -755,6 +819,20 @@ export const GoodsIssueListRowSchema: z.ZodType<Wire.GoodsIssueListRow> = z.lazy
   "customer": Platform.PostgresRefDisplaySchema.optional(),
   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "customerOrder": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const GoodsIssuePrepaymentLineRequestSchema: z.ZodType<Wire.GoodsIssuePrepaymentLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "customerOrderId": z.string().nullable().optional(),
+  "amount": minorUnitsSchema.optional(),
+}))
+
+export const GoodsIssuePrepaymentLineResponseSchema: z.ZodType<Wire.GoodsIssuePrepaymentLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "customerOrderId": z.string().optional(),
+  "amount": minorUnitsSchema,
   "customerOrder": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
@@ -777,6 +855,8 @@ export const GoodsIssueResponseSchema: z.ZodType<Wire.GoodsIssueResponse> = z.la
   "currencyId": z.string(),
   "vatMode": z.string(),
   "customerOrderId": z.string().optional(),
+  "dueDate": z.string().optional(),
+  "allocationMode": z.string(),
   "totalAmount": minorUnitsSchema,
   "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -787,6 +867,7 @@ export const GoodsIssueResponseSchema: z.ZodType<Wire.GoodsIssueResponse> = z.la
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "customerOrder": Platform.PostgresRefDisplaySchema.optional(),
   "goods": z.array(GoodsIssueGoodsLineResponseSchema).optional(),
+  "prepayment": z.array(GoodsIssuePrepaymentLineResponseSchema).optional(),
 }))
 
 export const GoodsReceiptCursorResponseSchema: z.ZodType<Wire.GoodsReceiptCursorResponse> = z.lazy(() => z.object({
@@ -844,6 +925,9 @@ export const GoodsReceiptListRowSchema: z.ZodType<Wire.GoodsReceiptListRow> = z.
   "currencyId": z.string().optional(),
   "vatMode": z.string().optional(),
   "inputVat": z.string().optional(),
+  "dueDate": z.string().optional(),
+  "allocationMode": z.string().optional(),
+  "prepaymentAmount": minorUnitsSchema.optional(),
   "totalAmount": minorUnitsSchema.optional(),
   "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -871,6 +955,9 @@ export const GoodsReceiptResponseSchema: z.ZodType<Wire.GoodsReceiptResponse> = 
   "currencyId": z.string(),
   "vatMode": z.string(),
   "inputVat": z.string(),
+  "dueDate": z.string().optional(),
+  "allocationMode": z.string(),
+  "prepaymentAmount": minorUnitsSchema,
   "totalAmount": minorUnitsSchema,
   "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
   "organization": Platform.PostgresRefDisplaySchema.optional(),
@@ -1082,6 +1169,7 @@ export const UpdateBankPaymentRequestSchema: z.ZodType<Wire.UpdateBankPaymentReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "bankAccountId": z.string(),
@@ -1089,6 +1177,8 @@ export const UpdateBankPaymentRequestSchema: z.ZodType<Wire.UpdateBankPaymentReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 
@@ -1097,6 +1187,7 @@ export const UpdateBankReceiptRequestSchema: z.ZodType<Wire.UpdateBankReceiptReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "bankAccountId": z.string(),
@@ -1104,6 +1195,8 @@ export const UpdateBankReceiptRequestSchema: z.ZodType<Wire.UpdateBankReceiptReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 
@@ -1121,6 +1214,7 @@ export const UpdateCashPaymentRequestSchema: z.ZodType<Wire.UpdateCashPaymentReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "cashDeskId": z.string(),
@@ -1128,6 +1222,8 @@ export const UpdateCashPaymentRequestSchema: z.ZodType<Wire.UpdateCashPaymentReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 
@@ -1136,6 +1232,7 @@ export const UpdateCashReceiptRequestSchema: z.ZodType<Wire.UpdateCashReceiptReq
   "date": z.string(),
   "description": z.string().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
   "operation": z.string(),
   "organizationId": z.string().nullable().optional(),
   "cashDeskId": z.string(),
@@ -1143,6 +1240,8 @@ export const UpdateCashReceiptRequestSchema: z.ZodType<Wire.UpdateCashReceiptReq
   "counterpartyId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "amount": minorUnitsSchema.optional(),
+  "allocationMode": z.string().optional(),
+  "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 
@@ -1186,7 +1285,10 @@ export const UpdateGoodsIssueRequestSchema: z.ZodType<Wire.UpdateGoodsIssueReque
   "currencyId": z.string(),
   "vatMode": z.string().optional(),
   "customerOrderId": z.string().nullable().optional(),
+  "dueDate": z.string().nullable().optional(),
+  "allocationMode": z.string().optional(),
   "goods": z.array(GoodsIssueGoodsLineRequestSchema).optional(),
+  "prepayment": z.array(GoodsIssuePrepaymentLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 
@@ -1203,6 +1305,9 @@ export const UpdateGoodsReceiptRequestSchema: z.ZodType<Wire.UpdateGoodsReceiptR
   "currencyId": z.string(),
   "vatMode": z.string().optional(),
   "inputVat": z.string().optional(),
+  "dueDate": z.string().nullable().optional(),
+  "allocationMode": z.string().optional(),
+  "prepaymentAmount": minorUnitsSchema.optional(),
   "goods": z.array(GoodsReceiptGoodsLineRequestSchema).optional(),
   "version": z.number().int(),
 }))

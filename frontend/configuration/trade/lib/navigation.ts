@@ -108,6 +108,7 @@ export const tradeNavigation: NavigationContribution = {
           label: "Расчёты",
           items: [
             { entityKey: "report-trade-customer-settlements", fallback: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", permission: "report:trade-customer-settlements:read" },
+            { entityKey: "report-trade-supplier-settlements", fallback: "Расчёты с поставщиками", url: "/reports/trade-supplier-settlements", permission: "report:trade-supplier-settlements:read" },
             { entityKey: "counterparty", fallback: "Контрагенты" },
             { entityKey: "contract", fallback: "Договоры" },
           ],
@@ -172,6 +173,7 @@ export const tradeNavigation: NavigationContribution = {
     { id: "report:trade-stock-balances", label: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", keywords: "остатки обороты запасы склад ведомость stock balances", section: "report", permission: "report:trade-stock-balances:read" },
     { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
     { id: "report:trade-customer-settlements", label: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", keywords: "расчёты покупатели долг задолженность дебиторка settlements", section: "report", permission: "report:trade-customer-settlements:read" },
+    { id: "report:trade-supplier-settlements", label: "Расчёты с поставщиками", url: "/reports/trade-supplier-settlements", keywords: "расчёты поставщики долг задолженность кредиторка settlements", section: "report", permission: "report:trade-supplier-settlements:read" },
     { id: "report:trade-customer-orders", label: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", keywords: "исполнение заказы покупателей отгрузка осталось отгрузить строки customer orders fulfilment", section: "report", permission: "report:trade-customer-orders:read" },
     { id: "create:goods-receipt", label: "Создать приходную накладную", url: "/documents/goods-receipts/new", icon: Plus, keywords: "создать приходная накладная поступление", section: "create" },
   ],

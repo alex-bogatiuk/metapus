@@ -13,7 +13,7 @@ const order: CustomerOrderResponse = {
 }
 const draft: GoodsIssueResponse = {
   id: ids.token, number: "", date, posted: false, postedVersion: 0, deletionMark: false, version: 0,
-  customerId: order.customerId, warehouseId: order.warehouseId, currencyId: order.currencyId, vatMode: "none", totalAmount: minorUnitsSchema.parse("7975"),
+  customerId: order.customerId, warehouseId: order.warehouseId, currencyId: order.currencyId, vatMode: "none", allocationMode: "auto", totalAmount: minorUnitsSchema.parse("7975"),
   basis: { refType: "CustomerOrder", refId: order.id }, customerOrderId: order.id,
   goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 0, price: minorUnitsSchema.parse("1100"), amount: minorUnitsSchema.parse("7975"), vatAmount: minorUnitsSchema.parse("0"), total: minorUnitsSchema.parse("7975") }],
 }

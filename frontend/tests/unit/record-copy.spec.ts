@@ -34,6 +34,11 @@ test("a copy drops the values of its source with their names and starts them wit
   expect(source).toEqual(before)
 })
 
+test("a part of the source only is left out with all its rows", () => {
+  const part = { name: "allocation", noCopy: true, columns: [{ name: "amount", type: "money" as const }] }
+  expect(withoutSourceValues({ amount: 700, allocation: [{ amount: 700 }] }, { fields: [], tableParts: [part] })).toEqual({ amount: 700 })
+})
+
 test("a table part the user may not see stays absent", () => {
   expect(copyOf({ customerId: "c-1", goods: null })).toEqual({ priority: 3, customerId: "c-1", goods: null })
 })

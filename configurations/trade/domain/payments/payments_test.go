@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -36,13 +37,13 @@ func model(h payments.Header) document {
 	receipt, payment := payments.ReceiptOperation(h.Operation), payments.PaymentOperation(h.Operation)
 	switch {
 	case h.Bank && h.Receipt:
-		return &bank_receipt.BankReceipt{Document: base, Operation: receipt, BankAccountID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount}
+		return &bank_receipt.BankReceipt{Document: base, Operation: receipt, BankAccountID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount, Allocation: h.Allocation}
 	case h.Bank:
-		return &bank_payment.BankPayment{Document: base, Operation: payment, BankAccountID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount}
+		return &bank_payment.BankPayment{Document: base, Operation: payment, BankAccountID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount, Allocation: h.Allocation}
 	case h.Receipt:
-		return &cash_receipt.CashReceipt{Document: base, Operation: receipt, CashDeskID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount}
+		return &cash_receipt.CashReceipt{Document: base, Operation: receipt, CashDeskID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount, Allocation: h.Allocation}
 	default:
-		return &cash_payment.CashPayment{Document: base, Operation: payment, CashDeskID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount}
+		return &cash_payment.CashPayment{Document: base, Operation: payment, CashDeskID: h.AccountID, OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, CounterpartyID: h.CounterpartyID, ContractID: h.ContractID, Amount: h.Amount, Allocation: h.Allocation}
 	}
 }
 
@@ -51,7 +52,10 @@ func header(bank, receipt bool) payments.Header {
 	if receipt {
 		op = payments.CustomerPayment
 	}
-	return payments.Header{Bank: bank, Receipt: receipt, AccountID: id.New(), CurrencyID: id.New(), OrganizationID: new(id.New()), CounterpartyID: new(id.New()), ContractID: new(id.New()), Amount: 123, Operation: op}
+	return payments.Header{
+		Bank: bank, Receipt: receipt, AccountID: id.New(), CurrencyID: id.New(), OrganizationID: new(id.New()), CounterpartyID: new(id.New()), ContractID: new(id.New()), Amount: 123, Operation: op,
+		Allocation: []settlements.Line{{Kind: settlements.Debt, Amount: 100}, {Kind: settlements.Advance, Amount: 23}},
+	}
 }
 
 type countingReader struct {
@@ -107,6 +111,15 @@ func TestValidatePayments(t *testing.T) {
 	invalidPayments(t, check)
 	for _, bank := range []bool{false, true} {
 		for _, receipt := range []bool{false, true} {
+			for _, give := range []func(*payments.Header){
+				func(h *payments.Header) { h.Operation, h.ContractID = payments.Other, nil },
+				func(h *payments.Header) { h.Allocation = h.Allocation[:1] },
+				func(h *payments.Header) { h.Allocation = nil },
+			} {
+				h := header(bank, receipt)
+				give(&h)
+				check(t, model(h))
+			}
 			h := header(bank, receipt)
 			h.OrganizationID = nil
 			d := model(h)
@@ -145,7 +158,7 @@ func TestPaymentMovements(t *testing.T) {
 			h := header(bank, tt.receipt)
 			h.Operation = tt.op
 			if tt.settlement == "" {
-				h.ContractID = nil
+				h.ContractID, h.Allocation = nil, nil
 			}
 			d := model(h)
 			t.Run(d.GetDocumentType()+"/"+tt.op, func(t *testing.T) {
@@ -182,9 +195,15 @@ func TestPaymentMovements(t *testing.T) {
 					b.RecordType = entity.RecordTypeReceipt
 				}
 				if tt.settlement == "customer_settlements" {
-					assertRows(tt.settlement, []customer_settlements.Movement{{MovementBase: b, OrganizationID: *h.OrganizationID, CounterpartyID: *h.CounterpartyID, ContractID: *h.ContractID, CurrencyID: h.CurrencyID, Amount: h.Amount}})
+					assertRows(tt.settlement, []customer_settlements.Movement{
+						{MovementBase: b, OrganizationID: *h.OrganizationID, CounterpartyID: *h.CounterpartyID, ContractID: *h.ContractID, CurrencyID: h.CurrencyID, Kind: settlements.Debt, Amount: 100},
+						{MovementBase: b, OrganizationID: *h.OrganizationID, CounterpartyID: *h.CounterpartyID, ContractID: *h.ContractID, CurrencyID: h.CurrencyID, Kind: settlements.Advance, Amount: 23},
+					})
 				} else {
-					assertRows(tt.settlement, []supplier_settlements.Movement{{MovementBase: b, OrganizationID: *h.OrganizationID, CounterpartyID: *h.CounterpartyID, ContractID: *h.ContractID, CurrencyID: h.CurrencyID, Amount: h.Amount}})
+					assertRows(tt.settlement, []supplier_settlements.Movement{
+						{MovementBase: b, OrganizationID: *h.OrganizationID, CounterpartyID: *h.CounterpartyID, ContractID: *h.ContractID, CurrencyID: h.CurrencyID, Kind: settlements.Debt, Amount: 100},
+						{MovementBase: b, OrganizationID: *h.OrganizationID, CounterpartyID: *h.CounterpartyID, ContractID: *h.ContractID, CurrencyID: h.CurrencyID, Kind: settlements.Advance, Amount: 23},
+					})
 				}
 			})
 		}

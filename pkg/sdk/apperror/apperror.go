@@ -8,6 +8,9 @@ import (
 // AppError is an error with a code the API returns.
 type AppError = core.AppError
 
+// ObjectLink names an object an error is about (AppError.WithObjects).
+type ObjectLink = core.ObjectLink
+
 // NewValidation is a 400 error about the request's data.
 func NewValidation(message string) *AppError { return core.NewValidation(message) }
 

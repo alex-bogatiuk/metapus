@@ -1,12 +1,13 @@
 {
  "id": "027-open-items",
  "plan_ref": "docs/automotive/architecture.md#7-этапы",
- "stage": "design",
+ "stage": "approved",
  "design_round": 2,
  "review_cycle": 0,
  "gates_failures": 0,
- "status": "paused",
- "commit": null,
- "architect": "astra",
- "note": "Редакция 3 спецификации от 2026-12-23: вместо четырёх регистров два измерения в customer_settlements и supplier_settlements. До раунда 3 с Astra пользователь отвечает на вопрос об оплаченной накладной из раздела «Нужно решение пользователя». Режим движений решён пользователем 2026-12-20: перезапись, без сторно. Astra gpt-6.3-astra high, Sol gpt-6.3-astra medium"
+ "status": "approved",
+ "commit": "Settle payments and advances by document",
+ "architect": null,
+ "note": "Редакция 4 от 2026-12-26. Пользователь отменил согласование с Astra: спецификацию, реализацию и проверку вёл Lead. Правка оплаченной накладной отклоняется со списком мешающих оплат.",
+ "executor": "lead"
 }

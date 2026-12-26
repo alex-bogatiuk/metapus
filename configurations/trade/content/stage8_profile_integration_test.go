@@ -136,10 +136,10 @@ func seedStage8History(t *testing.T, f *stockFixture, rows int) {
  timestamptz '2021-01-01 00:00+00'+(i/($4/60))*interval '1 month'+(i%($4/60))*interval '4 minutes',
  CASE WHEN i%3=0 THEN 'expense' ELSE 'receipt' END,now(),$1,CASE WHEN i%2=0 THEN $2::uuid ELSE $3::uuid END,'00000000-0000-0000-0000-000000000000',100
  FROM generate_series(0,$4::int-1)i`, f.warehouse, f.oil, f.pads, rows)
-	f.exec(t, `INSERT INTO reg_customer_settlements_movements(line_id,recorder_id,recorder_type,recorder_version,period,record_type,created_at,organization_id,counterparty_id,contract_id,currency_id,amount)
+	f.exec(t, `INSERT INTO reg_customer_settlements_movements(line_id,recorder_id,recorder_type,recorder_version,period,record_type,created_at,organization_id,counterparty_id,contract_id,currency_id,kind,settlement_document_type,settlement_document_id,amount)
  SELECT gen_random_uuid_v7(),gen_random_uuid_v7(),'GoodsIssue',1,
  timestamptz '2021-01-01 00:00+00'+(i/($5/60))*interval '1 month'+(i%($5/60))*interval '4 minutes',
- CASE WHEN i%3=0 THEN 'expense' ELSE 'receipt' END,now(),CASE WHEN i%2=0 THEN $1::uuid ELSE $2::uuid END,$3,'00000000-0000-0000-0000-000000000000',$4,100
+ CASE WHEN i%3=0 THEN 'expense' ELSE 'receipt' END,now(),CASE WHEN i%2=0 THEN $1::uuid ELSE $2::uuid END,$3,'00000000-0000-0000-0000-000000000000',$4,'debt','','00000000-0000-0000-0000-000000000000',100
  FROM generate_series(0,$5::int-1)i`, f.organization, other, f.supplier, f.currency, rows)
 	f.exec(t, "VACUUM ANALYZE reg_stock_movements")
 	f.exec(t, "VACUUM ANALYZE reg_customer_settlements_movements")

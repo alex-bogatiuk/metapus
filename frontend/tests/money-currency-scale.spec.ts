@@ -79,8 +79,8 @@ async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase
   await installSession(page, permissions ? erpUser : admin)
   const writes: { amount?: string; currencyId?: string; goods?: { price: string; amount: string; quantity: number | string }[] }[] = []
   const saved = { id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ПКО-1",
-    date: "2026-11-25T10:00:00Z", operation: "other", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
-  const invoice: GoodsReceiptResponse = { ...saved, basis: null, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network, vatMode: "none", inputVat: "cost", totalAmount: minorUnits("12500"),
+    date: "2026-11-25T10:00:00Z", operation: "other", basis: null, allocationMode: "auto", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
+  const invoice: GoodsReceiptResponse = { ...saved, basis: null, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network, vatMode: "none", inputVat: "cost", allocationMode: "auto", prepaymentAmount: minorUnits("0"), totalAmount: minorUnits("12500"),
     goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: minorUnits("12500"), amount: minorUnits("12500"), vatAmount: minorUnits("0"), total: minorUnits("12500") }] }
   const entries = { currency: units, cash_desk: [desk, rubDesk], item: [item], counterparty: [supplier], warehouse: [warehouse] }
   const catalogs = [

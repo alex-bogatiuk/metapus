@@ -143,6 +143,8 @@ const CELL_EDITORS = cn(
 
 /** A column's starting width by what it holds: references and texts wide, numbers and flags narrow. */
 function defaultColumnWidth(column: MetadataField): number {
+    // A reference of several types shows the type beside the object.
+    if (column.type === "typed_ref" && (column.allowedRefTypes?.length ?? 0) > 1) return 480
     if (column.type === "reference" || column.type === "typed_ref") return 240
     if (NUMERIC.has(column.type)) return 120
     if (column.type === "boolean") return 84

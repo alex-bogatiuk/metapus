@@ -70,12 +70,12 @@ test("the menu follows the areas of work", async ({ page }) => {
 test("a cashier has the money and no area that only repeats it", async ({ page }) => {
   await open(page, [...read("catalog", "counterparty", "contract", "organization", "cash_desk"),
     ...["read", "create", "update", "post"].flatMap((action) => [`document:cash_receipt:${action}`, `document:cash_payment:${action}`]),
-    "report:trade-customer-settlements:read"])
+    "report:trade-customer-settlements:read", "report:trade-supplier-settlements:read"])
   await expect(section(page, "Деньги")).toBeVisible()
   expect(await sections(page)).toEqual(["Деньги", "Учёт"])
   await section(page, "Деньги").click()
   await expect(pages(page, "Деньги")).toHaveText([
-    "Приходные кассовые ордера", "Расходные кассовые ордера", "Кассы", "Расчёты с покупателями", "Контрагенты", "Договоры"])
+    "Приходные кассовые ордера", "Расходные кассовые ордера", "Кассы", "Расчёты с покупателями", "Расчёты с поставщиками", "Контрагенты", "Договоры"])
 })
 
 test("a person who may read only a common catalog still finds it", async ({ page }) => {

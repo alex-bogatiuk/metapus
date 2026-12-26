@@ -19,6 +19,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -33,7 +34,7 @@ var Definition = entity.Definition{
 	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
 	// A document without a number gets the next one of its yearly series (РН-2026-00001).
 	Number: entity.NumberRule{Prefix: "РН"},
-	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+	Parts:  []entity.Part{{Key: "goods", Field: "goods"}, {Key: "prepayment", Field: "prepayment"}},
 	// An issue changed in a closed month moves the cost sequence back.
 	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
 }
@@ -57,7 +58,23 @@ type GoodsIssue struct {
 	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order,copy:false"`
 	// TotalAmount is what is owed for the document: the sum of the lines' Total.
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
-	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
+	// DueDate is the last day to pay; an empty one takes the contract's term.
+	DueDate *types.Date `db:"due_date" json:"dueDate,omitempty" meta:"label:Срок оплаты,copy:false"`
+	// AllocationMode and Prepayment say how much of the customer's advances
+	// pays the issue (settlements.Resolve).
+	AllocationMode settlements.Mode `db:"allocation_mode" json:"allocationMode" meta:"label:Зачёт аванса,default:auto,copy:false"`
+	Goods          []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
+	Prepayment     []PrepaymentLine `db:"-" json:"prepayment" meta:"label:Зачёт аванса,copy:false"`
+}
+
+// PrepaymentLine is a row of the prepayment table part
+// (doc_goods_issues__prepayment): what of the advance for an order, or of the
+// one without an order, pays the issue.
+type PrepaymentLine struct {
+	LineID          id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo          int              `db:"line_no" json:"lineNo" meta:"label:№"`
+	CustomerOrderID *id.ID           `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
+	Amount          types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
 }
 
 // GoodsLine is a row of the goods table part (doc_goods_issues__goods).
@@ -104,6 +121,39 @@ func (e *GoodsIssue) SettlementParties() settlement_parties.Parties {
 		CounterpartyID: e.EffectivePayerID(), CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Sale,
 	}
 }
+
+// SettlementTerms are what the issue is paid by and when (open_items).
+func (e *GoodsIssue) SettlementTerms() settlements.Terms {
+	terms := settlements.Terms{
+		Side: settlements.Customers, Document: entity.NewTypedRef(Definition.Name, e.ID), Total: e.TotalAmount,
+		Mode: e.AllocationMode, DueDate: e.DueDate,
+	}
+	if e.CustomerOrderID != nil {
+		terms.Order = entity.NewTypedRef(settlements.CustomerOrder, *e.CustomerOrderID)
+	}
+	for _, line := range e.Prepayment {
+		prepaid := settlements.Line{LineID: line.LineID, LineNo: line.LineNo, Kind: settlements.Advance, Amount: line.Amount}
+		if line.CustomerOrderID != nil {
+			prepaid.SettlementDocument = entity.NewTypedRef(settlements.CustomerOrder, *line.CustomerOrderID)
+		}
+		terms.Prepayment = append(terms.Prepayment, prepaid)
+	}
+	return terms
+}
+
+// SetPrepayment keeps how the advances pay the issue.
+func (e *GoodsIssue) SetPrepayment(mode settlements.Mode, lines []settlements.Line) {
+	e.AllocationMode, e.Prepayment = mode, make([]PrepaymentLine, len(lines))
+	for i, line := range lines {
+		e.Prepayment[i] = PrepaymentLine{LineID: line.LineID, LineNo: line.LineNo, Amount: line.Amount}
+		if !line.SettlementDocument.IsZero() {
+			e.Prepayment[i].CustomerOrderID = new(line.SettlementDocument.ID)
+		}
+	}
+}
+
+// SetDueDate keeps the last day to pay.
+func (e *GoodsIssue) SetDueDate(due types.Date) { e.DueDate = &due }
 
 // SetOrganizationID assigns the default organization by value.
 func (e *GoodsIssue) SetOrganizationID(organization id.ID) {
@@ -154,7 +204,7 @@ func (e *GoodsIssue) Validate(ctx context.Context) error {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена и сумма не могут быть отрицательными", line.LineNo))
 		}
 	}
-	return nil
+	return e.SettlementTerms().Validate("prepayment")
 }
 
 // CanPost checks the document before posting; whether the warehouse holds
@@ -181,7 +231,7 @@ func (e *GoodsIssue) CanPost(ctx context.Context) error {
 // its reserve from the order's, the rest from the free stock; under an order
 // it also takes the quantity from the order. The line is a sale: its
 // quantity, revenue and VAT, costed by the month closing. The customer owes
-// the total with VAT.
+// the total with VAT, less the advances that pay it.
 func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err
@@ -219,10 +269,20 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 		})
 	}
 	if !amount.IsZero() {
-		customer_settlements.Register.Receipt(out, customer_settlements.Movement{
+		terms := e.SettlementTerms()
+		debt := customer_settlements.Movement{
 			OrganizationID: *e.OrganizationID, CounterpartyID: e.EffectivePayerID(),
-			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID, Amount: amount,
-		})
+			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID,
+			Kind: settlements.Debt, SettlementDocument: terms.Document, Amount: amount,
+		}
+		customer_settlements.Register.Receipt(out, debt)
+		for _, line := range terms.Prepayment {
+			debt.Amount = line.Amount
+			customer_settlements.Register.Expense(out, debt)
+			advance := debt
+			advance.Kind, advance.SettlementDocument = line.Kind, line.SettlementDocument
+			customer_settlements.Register.Receipt(out, advance)
+		}
 	}
 	return nil
 }

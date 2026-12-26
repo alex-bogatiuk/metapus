@@ -68,6 +68,7 @@ export type BankPaymentListRow = {
   "date"?: string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation"?: string
   "organizationId"?: string
   "bankAccountId"?: string
@@ -75,6 +76,8 @@ export type BankPaymentListRow = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "bankAccount"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -92,6 +95,7 @@ export type BankPaymentResponse = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
   "operation": string
   "organizationId"?: string
   "bankAccountId": string
@@ -99,11 +103,14 @@ export type BankPaymentResponse = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount": MinorUnits
+  "allocationMode": string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "bankAccount"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "counterparty"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
+  "allocation"?: Array<CashReceiptAllocationLineResponse>
 }
 
 export type BankReceiptCursorResponse = {
@@ -126,6 +133,7 @@ export type BankReceiptListRow = {
   "date"?: string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation"?: string
   "organizationId"?: string
   "bankAccountId"?: string
@@ -133,6 +141,8 @@ export type BankReceiptListRow = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "bankAccount"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -150,6 +160,7 @@ export type BankReceiptResponse = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
   "operation": string
   "organizationId"?: string
   "bankAccountId": string
@@ -157,11 +168,14 @@ export type BankReceiptResponse = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount": MinorUnits
+  "allocationMode": string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "bankAccount"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "counterparty"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
+  "allocation"?: Array<CashReceiptAllocationLineResponse>
 }
 
 export type CashDeskCursorResponse = {
@@ -220,6 +234,7 @@ export type CashPaymentListRow = {
   "date"?: string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation"?: string
   "organizationId"?: string
   "cashDeskId"?: string
@@ -227,6 +242,8 @@ export type CashPaymentListRow = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "cashDesk"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -244,6 +261,7 @@ export type CashPaymentResponse = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
   "operation": string
   "organizationId"?: string
   "cashDeskId": string
@@ -251,11 +269,30 @@ export type CashPaymentResponse = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount": MinorUnits
+  "allocationMode": string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "cashDesk"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "counterparty"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
+  "allocation"?: Array<CashReceiptAllocationLineResponse>
+}
+
+export type CashReceiptAllocationLineRequest = {
+  "lineId"?: string | null
+  "kind"?: string
+  "settlementDocument"?: TypedRef | null
+  "amount"?: MinorUnits
+}
+
+export type CashReceiptAllocationLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "kind": string
+  "settlementDocument": TypedRef | null
+  "amount": MinorUnits
+  "settlementDocumentDisplay"?: Platform.PostgresRefDisplay
 }
 
 export type CashReceiptCursorResponse = {
@@ -278,6 +315,7 @@ export type CashReceiptListRow = {
   "date"?: string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation"?: string
   "organizationId"?: string
   "cashDeskId"?: string
@@ -285,6 +323,8 @@ export type CashReceiptListRow = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "cashDesk"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
@@ -302,6 +342,7 @@ export type CashReceiptResponse = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
   "operation": string
   "organizationId"?: string
   "cashDeskId": string
@@ -309,11 +350,14 @@ export type CashReceiptResponse = {
   "counterpartyId"?: string
   "contractId"?: string
   "amount": MinorUnits
+  "allocationMode": string
+  "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
   "cashDesk"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "counterparty"?: Platform.PostgresRefDisplay
   "contract"?: Platform.PostgresRefDisplay
+  "allocation"?: Array<CashReceiptAllocationLineResponse>
 }
 
 export type ContractTradeListRow = {
@@ -347,6 +391,7 @@ export type CreateBankPaymentRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "bankAccountId": string
@@ -354,6 +399,8 @@ export type CreateBankPaymentRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -362,6 +409,7 @@ export type CreateBankReceiptRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "bankAccountId": string
@@ -369,6 +417,8 @@ export type CreateBankReceiptRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -385,6 +435,7 @@ export type CreateCashPaymentRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "cashDeskId": string
@@ -392,6 +443,8 @@ export type CreateCashPaymentRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -400,6 +453,7 @@ export type CreateCashReceiptRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "cashDeskId": string
@@ -407,6 +461,8 @@ export type CreateCashReceiptRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -449,7 +505,10 @@ export type CreateGoodsIssueRequest = {
   "currencyId": string
   "vatMode"?: string
   "customerOrderId"?: string | null
+  "dueDate"?: string | null
+  "allocationMode"?: string
   "goods"?: Array<GoodsIssueGoodsLineRequest>
+  "prepayment"?: Array<GoodsIssuePrepaymentLineRequest>
   "postImmediately"?: boolean
 }
 
@@ -466,6 +525,9 @@ export type CreateGoodsReceiptRequest = {
   "currencyId": string
   "vatMode"?: string
   "inputVat"?: string
+  "dueDate"?: string | null
+  "allocationMode"?: string
+  "prepaymentAmount"?: MinorUnits
   "goods"?: Array<GoodsReceiptGoodsLineRequest>
   "postImmediately"?: boolean
 }
@@ -744,6 +806,8 @@ export type GoodsIssueListRow = {
   "currencyId"?: string
   "vatMode"?: string
   "customerOrderId"?: string
+  "dueDate"?: string
+  "allocationMode"?: string
   "totalAmount"?: MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
@@ -752,6 +816,20 @@ export type GoodsIssueListRow = {
   "customer"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
+  "customerOrder"?: Platform.PostgresRefDisplay
+}
+
+export type GoodsIssuePrepaymentLineRequest = {
+  "lineId"?: string | null
+  "customerOrderId"?: string | null
+  "amount"?: MinorUnits
+}
+
+export type GoodsIssuePrepaymentLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "customerOrderId"?: string
+  "amount": MinorUnits
   "customerOrder"?: Platform.PostgresRefDisplay
 }
 
@@ -774,6 +852,8 @@ export type GoodsIssueResponse = {
   "currencyId": string
   "vatMode": string
   "customerOrderId"?: string
+  "dueDate"?: string
+  "allocationMode": string
   "totalAmount": MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
@@ -784,6 +864,7 @@ export type GoodsIssueResponse = {
   "currency"?: Platform.PostgresRefDisplay
   "customerOrder"?: Platform.PostgresRefDisplay
   "goods"?: Array<GoodsIssueGoodsLineResponse>
+  "prepayment"?: Array<GoodsIssuePrepaymentLineResponse>
 }
 
 export type GoodsReceiptCursorResponse = {
@@ -841,6 +922,9 @@ export type GoodsReceiptListRow = {
   "currencyId"?: string
   "vatMode"?: string
   "inputVat"?: string
+  "dueDate"?: string
+  "allocationMode"?: string
+  "prepaymentAmount"?: MinorUnits
   "totalAmount"?: MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
@@ -868,6 +952,9 @@ export type GoodsReceiptResponse = {
   "currencyId": string
   "vatMode": string
   "inputVat": string
+  "dueDate"?: string
+  "allocationMode": string
+  "prepaymentAmount": MinorUnits
   "totalAmount": MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
   "organization"?: Platform.PostgresRefDisplay
@@ -1079,6 +1166,7 @@ export type UpdateBankPaymentRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "bankAccountId": string
@@ -1086,6 +1174,8 @@ export type UpdateBankPaymentRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "version": number
 }
 
@@ -1094,6 +1184,7 @@ export type UpdateBankReceiptRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "bankAccountId": string
@@ -1101,6 +1192,8 @@ export type UpdateBankReceiptRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "version": number
 }
 
@@ -1118,6 +1211,7 @@ export type UpdateCashPaymentRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "cashDeskId": string
@@ -1125,6 +1219,8 @@ export type UpdateCashPaymentRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "version": number
 }
 
@@ -1133,6 +1229,7 @@ export type UpdateCashReceiptRequest = {
   "date": string
   "description"?: string
   "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
   "operation": string
   "organizationId"?: string | null
   "cashDeskId": string
@@ -1140,6 +1237,8 @@ export type UpdateCashReceiptRequest = {
   "counterpartyId"?: string | null
   "contractId"?: string | null
   "amount"?: MinorUnits
+  "allocationMode"?: string
+  "allocation"?: Array<CashReceiptAllocationLineRequest>
   "version": number
 }
 
@@ -1183,7 +1282,10 @@ export type UpdateGoodsIssueRequest = {
   "currencyId": string
   "vatMode"?: string
   "customerOrderId"?: string | null
+  "dueDate"?: string | null
+  "allocationMode"?: string
   "goods"?: Array<GoodsIssueGoodsLineRequest>
+  "prepayment"?: Array<GoodsIssuePrepaymentLineRequest>
   "version": number
 }
 
@@ -1200,6 +1302,9 @@ export type UpdateGoodsReceiptRequest = {
   "currencyId": string
   "vatMode"?: string
   "inputVat"?: string
+  "dueDate"?: string | null
+  "allocationMode"?: string
+  "prepaymentAmount"?: MinorUnits
   "goods"?: Array<GoodsReceiptGoodsLineRequest>
   "version": number
 }

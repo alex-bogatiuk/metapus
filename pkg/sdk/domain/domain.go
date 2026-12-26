@@ -63,6 +63,8 @@ type (
 	// RefResolver resolves typed references into human-readable presentations.
 	// Uses metadata registry to determine entity type and table, then queries DB.
 	RefResolver = core.RefResolver
+	// RefResolveResult is a reference with the presentation of its object.
+	RefResolveResult = core.RefResolveResult
 	// RelatedDocFinder searches for all documents that reference the given entity.
 	// Uses RefFinder + metadata.Registry to compute reverse document links.
 	RelatedDocFinder = core.RelatedDocFinder

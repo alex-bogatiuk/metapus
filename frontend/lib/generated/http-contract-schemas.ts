@@ -1715,6 +1715,7 @@ export const MetadataTablePartDefSchema: z.ZodType<Wire.MetadataTablePartDef> = 
   "name": z.string(),
   "label": z.string().optional(),
   "columns": z.array(MetadataFieldDefSchema),
+  "noCopy": z.boolean().optional(),
   "pickColumns": z.array(MetadataFieldDefSchema).optional(),
 }))
 

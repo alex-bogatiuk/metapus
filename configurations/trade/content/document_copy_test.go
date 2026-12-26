@@ -17,8 +17,12 @@ import (
 func TestDocumentsAreCopiedWithoutWhatBelongsToTheirSource(t *testing.T) {
 	want := map[string][]string{
 		"customer_order": {"stateId", "status", "goods.code", "goods.cancelled", "goods.released"},
-		"goods_issue":    {"customerOrderId", "goods.reserve", "goods.orderLine"},
-		"goods_receipt":  {"goods.customerOrderId"},
+		"goods_issue":    {"customerOrderId", "dueDate", "allocationMode", "goods.reserve", "goods.orderLine", "prepayment"},
+		"goods_receipt":  {"dueDate", "allocationMode", "prepaymentAmount", "goods.customerOrderId"},
+		"cash_receipt":   {"basis", "allocationMode", "allocation"},
+		"cash_payment":   {"basis", "allocationMode", "allocation"},
+		"bank_receipt":   {"basis", "allocationMode", "allocation"},
+		"bank_payment":   {"basis", "allocationMode", "allocation"},
 	}
 	reg := sdktest.Compose(content.Trade())
 	entities := sdktest.BuildReadRegistry(reg)
@@ -34,6 +38,9 @@ func TestDocumentsAreCopiedWithoutWhatBelongsToTheirSource(t *testing.T) {
 			}
 		}
 		for _, part := range def.TableParts {
+			if part.NoCopy {
+				got = append(got, part.Name)
+			}
 			for _, column := range part.Columns {
 				if column.NoCopy {
 					got = append(got, part.Name+"."+column.Name)

@@ -7,11 +7,13 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 func TestValidateSettlementReferences(t *testing.T) {
@@ -55,24 +57,43 @@ func TestEffectivePayerID(t *testing.T) {
 	}
 }
 
+// bindSettlementDocuments names the settlement documents as the server does
+// when it installs the register.
+func bindSettlementDocuments() {
+	customer_settlements.Register.Schema().BindTypedRefs(func(string, []string) []string {
+		return []string{settlements.GoodsIssue, settlements.CustomerOrder}
+	}, nil)
+}
+
 func TestRegisterMovementsForSettlements(t *testing.T) {
+	bindSettlementDocuments()
 	organization, counterparty, contract, currency := id.New(), id.New(), id.New(), id.New()
 	doc := &GoodsIssue{
 		Document: entity.NewDocument(), OrganizationID: &organization, CustomerID: id.New(), PayerID: &counterparty, ContractID: &contract,
 		CurrencyID: currency, WarehouseID: id.New(),
-		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
+		Goods:      []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
+		Prepayment: []PrepaymentLine{{CustomerOrderID: new(id.New()), Amount: 100}, {Amount: 50}},
 	}
 	movements := &posting.MovementSet{}
 	err := (accumulation.Visitor{}).CollectMovements(t.Context(), doc, movements)
 	require.NoError(t, err)
 	raw, found := movements.Movements(customer_settlements.Register.Key())
 	require.True(t, found)
-	want := []customer_settlements.Movement{{
-		MovementBase: entity.MovementBase{
-			RecorderID: doc.ID, RecorderType: doc.GetDocumentType(), RecorderVersion: 1, Period: doc.Date, RecordType: entity.RecordTypeReceipt,
-		},
-		OrganizationID: organization, CounterpartyID: counterparty, ContractID: contract, CurrencyID: currency, Amount: 579,
-	}}
+	movement := func(record entity.RecordType, kind settlements.Kind, document entity.TypedRef, amount types.MinorUnits) customer_settlements.Movement {
+		return customer_settlements.Movement{
+			MovementBase: entity.MovementBase{
+				RecorderID: doc.ID, RecorderType: doc.GetDocumentType(), RecorderVersion: 1, Period: doc.Date, RecordType: record,
+			},
+			OrganizationID: organization, CounterpartyID: counterparty, ContractID: contract, CurrencyID: currency,
+			Kind: kind, SettlementDocument: document, Amount: amount,
+		}
+	}
+	issue, order := entity.NewTypedRef(settlements.GoodsIssue, doc.ID), entity.NewTypedRef(settlements.CustomerOrder, *doc.Prepayment[0].CustomerOrderID)
+	want := []customer_settlements.Movement{
+		movement(entity.RecordTypeReceipt, settlements.Debt, issue, 579),
+		movement(entity.RecordTypeExpense, settlements.Debt, issue, 100), movement(entity.RecordTypeReceipt, settlements.Advance, order, 100),
+		movement(entity.RecordTypeExpense, settlements.Debt, issue, 50), movement(entity.RecordTypeReceipt, settlements.Advance, entity.TypedRef{}, 50),
+	}
 	require.Equal(t, want, raw)
 
 	repeated := &posting.MovementSet{}
@@ -117,6 +138,7 @@ func TestRegisterMovementsRequiresOrganization(t *testing.T) {
 
 // The customer owes the total, the revenue is without the tax.
 func TestRegisterMovementsKeepVATApart(t *testing.T) {
+	bindSettlementDocuments()
 	doc := &GoodsIssue{
 		Document: entity.NewDocument(), OrganizationID: new(id.New()), CustomerID: id.New(), CurrencyID: id.New(), WarehouseID: id.New(),
 		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 1220, VATAmount: 220, Total: 1220}},

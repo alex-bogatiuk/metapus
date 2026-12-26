@@ -80,9 +80,6 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 			if elemType.Kind() == reflect.Struct {
 				// Identify as TablePart (Lines)
 				partName := jsonName(field)
-				if metaValue(field, "copy") != "" {
-					panic(def.Name + "." + partName + ": copy is for fields and the columns of a table part")
-				}
 				label := metaLabel(field)
 				if label == "" {
 					label = guessLabel(field.Name)
@@ -90,6 +87,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 				tp := TablePartDef{
 					Name:    partName,
 					Label:   label,
+					NoCopy:  metaValue(field, "copy") == "false",
 					Columns: checkedColumns(inspectColumns(elemType, def.Name+"."+partName), def.Name+"."+partName),
 				}
 				def.TableParts = append(def.TableParts, tp)

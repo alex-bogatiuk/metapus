@@ -25,6 +25,8 @@ CREATE TABLE doc_goods_issues (
  vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
  customer_order_id UUID REFERENCES doc_customer_orders(id),
  total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
+ due_date DATE NOT NULL,
+ allocation_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allocation_mode IN ('auto', 'manual')),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -61,6 +63,18 @@ CREATE TABLE doc_goods_issues__goods (
 );
 CREATE INDEX idx_doc_goods_issues__goods_document ON doc_goods_issues__goods (document_id, line_no);
 
+-- Table part prepayment: the advances that pay the issue, an empty order
+-- being the advance without an order.
+CREATE TABLE doc_goods_issues__prepayment (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_goods_issues(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ customer_order_id UUID REFERENCES doc_customer_orders(id),
+ amount BIGINT NOT NULL CHECK (amount > 0)
+);
+CREATE INDEX idx_doc_goods_issues__prepayment_document ON doc_goods_issues__prepayment (document_id, line_no);
+CREATE INDEX idx_doc_goods_issues__prepayment_order ON doc_goods_issues__prepayment (customer_order_id) WHERE customer_order_id IS NOT NULL;
+
 CREATE TABLE reg_customer_settlements_movements (
  line_id           UUID        PRIMARY KEY,
  recorder_id       UUID        NOT NULL,
@@ -73,11 +87,14 @@ CREATE TABLE reg_customer_settlements_movements (
  counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
  contract_id       UUID        NOT NULL,
  currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
+ kind              TEXT        NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT NOT NULL,
+ settlement_document_id   UUID NOT NULL,
  amount            BIGINT      NOT NULL CHECK (amount > 0)
 );
-COMMENT ON TABLE reg_customer_settlements_movements IS 'Расчёты с покупателями — движения по договорам, нулевой договор означает расчёты без договора';
+COMMENT ON TABLE reg_customer_settlements_movements IS 'Расчёты с покупателями — движения по накладным и заказам; нулевой договор и пустой документ означают расчёты без них';
 CREATE INDEX idx_reg_customer_settlements_movements_recorder ON reg_customer_settlements_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_customer_settlements_movements_dimensions ON reg_customer_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, period);
+CREATE INDEX idx_reg_customer_settlements_movements_dimensions ON reg_customer_settlements_movements (organization_id, counterparty_id, contract_id, currency_id, kind, settlement_document_type, settlement_document_id, period);
 CREATE INDEX idx_reg_customer_settlements_movements_period ON reg_customer_settlements_movements (period, line_id);
 CREATE TRIGGER trg_reg_customer_settlements_immutable BEFORE UPDATE ON reg_customer_settlements_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
@@ -87,19 +104,24 @@ CREATE TABLE reg_customer_settlements_balances (
  counterparty_id   UUID        NOT NULL REFERENCES cat_counterparties(id),
  contract_id       UUID        NOT NULL,
  currency_id       UUID        NOT NULL REFERENCES cat_currencies(id),
+ kind              TEXT        NOT NULL CHECK (kind IN ('debt', 'advance')),
+ settlement_document_type TEXT NOT NULL,
+ settlement_document_id   UUID NOT NULL,
  amount            BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id)
+ PRIMARY KEY (organization_id, counterparty_id, contract_id, currency_id, kind, settlement_document_type, settlement_document_id)
 );
+-- A payment on the basis of a document and the order's guard look for its position alone.
+CREATE INDEX idx_reg_customer_settlements_balances_document ON reg_customer_settlements_balances (settlement_document_id, kind);
 COMMENT ON TABLE reg_customer_settlements_balances IS 'Расчёты с покупателями — остатки в валюте документа, ведутся триггерами движений';
 CREATE TRIGGER trg_reg_customer_settlements_balances_insert
     AFTER INSERT ON reg_customer_settlements_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id,kind,settlement_document_type,settlement_document_id', 'amount', 'drop_zero');
 CREATE TRIGGER trg_reg_customer_settlements_balances_delete
     AFTER DELETE ON reg_customer_settlements_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id', 'amount');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_settlements_balances', 'organization_id,counterparty_id,contract_id,currency_id,kind,settlement_document_type,settlement_document_id', 'amount', 'drop_zero');
 
 -- +goose StatementEnd
 
@@ -108,6 +130,7 @@ CREATE TRIGGER trg_reg_customer_settlements_balances_delete
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 DROP TABLE reg_customer_settlements_balances;
 DROP TABLE reg_customer_settlements_movements;
+DROP TABLE doc_goods_issues__prepayment;
 DROP TABLE doc_goods_issues__goods;
 DROP TABLE doc_goods_issues;
 -- +goose StatementEnd

@@ -28,26 +28,27 @@ func settlementKey(organization, counterparty, contract, currency id.ID) accumul
 	}
 }
 
+// buyerDebt is what the buyer owes in all: the debts less the advances.
 func (f *stockFixture) buyerDebt(t *testing.T, key accumulation.Filter) types.MinorUnits {
 	t.Helper()
 	rows, err := customer_settlements.Register.Balances(f.ctx, key)
 	require.NoError(t, err)
-	if len(rows) == 0 {
-		return 0
+	var debt types.MinorUnits
+	for _, row := range rows {
+		debt += row.Amount
 	}
-	require.Len(t, rows, 1)
-	return rows[0].Amount
+	return debt
 }
 
 func (f *stockFixture) supplierDebt(t *testing.T, key accumulation.Filter) types.MinorUnits {
 	t.Helper()
 	rows, err := supplier_settlements.Register.Balances(f.ctx, key)
 	require.NoError(t, err)
-	if len(rows) == 0 {
-		return 0
+	var debt types.MinorUnits
+	for _, row := range rows {
+		debt += row.Amount
 	}
-	require.Len(t, rows, 1)
-	return rows[0].Amount
+	return debt
 }
 
 func TestGoodsIssueOwesThePayer(t *testing.T) {

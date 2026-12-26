@@ -18,7 +18,7 @@ const line = (lineId: string, lineNo: number, of: ItemResponse) => ({
 })
 const issue: GoodsIssueResponse = {
   id: ids.outflow, number: "РН-007", date: "2026-12-20T10:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 3,
-  customerId: ids.merchant, warehouseId: ids.address, currencyId: ids.adjustment, vatMode: "none", totalAmount: money("200"), basis: null,
+  customerId: ids.merchant, warehouseId: ids.address, currencyId: ids.adjustment, vatMode: "none", allocationMode: "auto", totalAmount: money("200"), basis: null,
   goods: [line("l1", 1, oil), line("l2", 2, bolt)],
 }
 const capabilities: MetadataDocumentCapabilities = {

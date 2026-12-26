@@ -57,6 +57,9 @@ func store[T posting.Postable](f *costFixture, repo *document_repo.BaseDocumentR
 		if err := calculateVAT(ctx, doc); err != nil {
 			return err
 		}
+		if err := settle(ctx, doc); err != nil {
+			return err
+		}
 		created := doc.IsPosted()
 		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return repo.GetByID(ctx, doc.GetID()) }, func(ctx context.Context) error {
 			if created {

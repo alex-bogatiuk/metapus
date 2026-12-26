@@ -221,12 +221,6 @@ func TestMovementProjectionHidesUndeclaredColumnsUnderSourcePolicy(t *testing.T)
 	require.Equal(t, map[string]any{"note": "x"}, projected.Data, "a column filled with a constant needs no source field")
 }
 
-func TestMovementRefURLFollowsEntityKindAndRoute(t *testing.T) {
-	require.Equal(t, "/documents/fixture-doc/1", movementRefURL(domain.RefResolveResult{EntityType: "document", Route: "fixture-doc"}, "1"))
-	require.Equal(t, "/catalogs/fixtures/2", movementRefURL(domain.RefResolveResult{EntityType: "catalog", Route: "fixtures"}, "2"))
-	require.Empty(t, movementRefURL(domain.RefResolveResult{EntityType: "catalog"}, "3"), "no route, no link")
-}
-
 func TestTypedRefMovementsView(t *testing.T) {
 	ctx := appctx.WithUser(t.Context(), &appctx.UserContext{Permissions: []string{"document:read"}})
 	service := New(movementRegistry{}, nil, nil)

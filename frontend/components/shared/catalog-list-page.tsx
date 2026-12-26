@@ -61,6 +61,7 @@ import { useMetadataStore } from "@/stores/useMetadataStore"
 import { apiFetch } from "@/lib/api"
 import type { DocumentCapabilities } from "@/types/metadata"
 import { toast } from "sonner"
+import { showApiError } from "@/components/shared/show-api-error"
 
 // ── Config ──────────────────────────────────────────────────────────────
 
@@ -525,7 +526,7 @@ export function CatalogListPage<T extends { id: string }>({
           : `Пометка удаления снята: ${eligible.length}`
       )
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не удалось изменить пометку удаления")
+      showApiError(err instanceof Error ? err : null, "Не удалось изменить пометку удаления")
     }
   }, [config.basePath, showDeleted, refresh, replaceItems, items, windowIdSet, fetchList, tableFields, selectedIds, selectRows])
 

@@ -60,14 +60,18 @@ func TestInspect_NoCopyFromMetaTag(t *testing.T) {
 	require.Equal(t, []string{"state", "orderLine"}, got)
 }
 
-// A table part is copied by its columns: the tag on the part itself would do nothing.
-func TestInspect_NoCopyRefusesATablePart(t *testing.T) {
-	type sample struct {
-		Lines []struct {
-			Quantity int `json:"quantity"`
-		} `json:"lines" meta:"copy:false"`
+// The tag on a table part keeps all its rows out of a copy.
+func TestInspect_NoCopyOfATablePart(t *testing.T) {
+	type line struct {
+		Quantity int `json:"quantity"`
 	}
-	require.Panics(t, func() { Inspect(sample{}, "Sample", TypeDocument) })
+	type sample struct {
+		Goods      []line `json:"goods"`
+		Allocation []line `json:"allocation" meta:"copy:false"`
+	}
+	def := Inspect(sample{}, "Sample", TypeDocument)
+	require.False(t, def.TableParts[0].NoCopy)
+	require.True(t, def.TableParts[1].NoCopy)
 }
 
 func TestInspect_NoTotalFromMetaTag(t *testing.T) {

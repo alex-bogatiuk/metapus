@@ -64,7 +64,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_full, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_read, cash...), allow(_read, bank...),
 		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register),
-		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
+		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
@@ -73,7 +73,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition),
 		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register,
 			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register),
-		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SalesReport),
+		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка и отгрузка товаров, остатки на складах",
@@ -87,7 +87,10 @@ func registerRoles(reg *registry.Registry) {
 		Code: RoleCashier, Name: "Кассир", Description: "Приём и выдача наличных, расчёты с контрагентами",
 		Grants: slices.Concat(
 			parties, allow(_read, cash_desk.Definition), allow(_process, cash...),
-			readRegisters(customer_settlements.Register, supplier_settlements.Register), readReports(CustomerSettlementsReport),
+			// What the cash is for: the cashier enters it on the basis of these.
+			allow(_read, customer_order.Definition), allow(_read, invoices...),
+			readRegisters(customer_orders.Register, customer_settlements.Register, supplier_settlements.Register),
+			readReports(CustomerSettlementsReport, SupplierSettlementsReport),
 		),
 	})
 }

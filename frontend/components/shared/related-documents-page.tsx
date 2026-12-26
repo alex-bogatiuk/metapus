@@ -61,6 +61,7 @@ import { useCurrencyScale } from "@/hooks/useCurrencyScale"
 import { fmtDate, formatMinorUnits } from "@/lib/format"
 import { api, apiFetch } from "@/lib/api"
 import { toast } from "sonner"
+import { showApiError } from "@/components/shared/show-api-error"
 import { cn } from "@/lib/utils"
 import type {
     RelatedDocGroup,
@@ -274,7 +275,7 @@ export function RelatedDocumentsPage({
             toast.success(successMessage)
             doFetch() // auto-refresh
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : "Не удалось выполнить действие")
+            showApiError(e instanceof Error ? e : null, "Не удалось выполнить действие")
         } finally {
             setActionLoading(false)
         }

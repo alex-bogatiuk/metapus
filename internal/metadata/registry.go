@@ -280,6 +280,10 @@ type TablePartDef struct {
 	SQLTable string     `json:"-"`
 	Label    string     `json:"label,omitempty"`
 	Columns  []FieldDef `json:"columns"`
+	// NoCopy marks rows that belong to the record they were entered in, such
+	// as what a payment settles: a copy starts without them. Set via
+	// meta:"copy:false" on the part.
+	NoCopy bool `json:"noCopy,omitzero"`
 	// PickColumns are the columns the catalog in the form shows beside the
 	// items this part picks (AutoDocument.PickColumns).
 	PickColumns []FieldDef `json:"pickColumns,omitempty"`

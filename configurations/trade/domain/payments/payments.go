@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -60,6 +61,8 @@ func BeforeUpdate[T Account](get func(context.Context, id.ID) (T, error)) func(c
 type Document interface {
 	settlement_parties.DefaultOrganizationDocument
 	Payment() Header
+	SetAllocation(settlements.Mode, []settlements.Line)
+	SetSettlement(Header)
 }
 
 type Header struct {
@@ -68,7 +71,25 @@ type Header struct {
 	Bank, Receipt                              bool
 	Operation                                  string
 	Amount                                     types.MinorUnits
+	// Basis, Mode and Allocation tell what the payment settles.
+	Basis      entity.TypedRef
+	Mode       settlements.Mode
+	Allocation []settlements.Line
 }
+
+// Side is whose settlements the payment moves; false for one that moves none.
+func (h Header) Side() (settlements.Side, bool) {
+	switch h.Operation {
+	case CustomerPayment, CustomerRefund:
+		return settlements.Customers, true
+	case SupplierPayment, SupplierRefund:
+		return settlements.Suppliers, true
+	}
+	return 0, false
+}
+
+// Refund tells money returned from money paid.
+func (h Header) Refund() bool { return h.Operation == CustomerRefund || h.Operation == SupplierRefund }
 
 func (h Header) Parties() settlement_parties.Parties {
 	p := settlement_parties.Parties{OrganizationID: h.OrganizationID, CurrencyID: h.CurrencyID, ContractID: h.ContractID}
@@ -88,7 +109,17 @@ func (h Header) Validate() error {
 	if err := h.validateInput(); err != nil {
 		return err
 	}
-	return settlement_parties.ValidateOrganizationReference(h.OrganizationID)
+	if err := settlement_parties.ValidateOrganizationReference(h.OrganizationID); err != nil {
+		return err
+	}
+	side, settles := h.Side()
+	if settles {
+		return settlements.ValidatePayment(side, h.Refund(), h.Amount, h.Allocation)
+	}
+	if len(h.Allocation) > 0 {
+		return apperror.NewValidation("Расшифровка платежа нужна только в расчётах с покупателем или поставщиком").WithDetail("field", "allocation")
+	}
+	return nil
 }
 
 // validateInput runs before resolving the organization from the account.

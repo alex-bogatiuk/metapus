@@ -19,22 +19,31 @@ func (h Header) RegisterMovements(out *accumulation.Movements) error {
 		funds.Register.Expense(out, m)
 	}
 
-	// Payments reduce debt. Refunds reduce advances, which are negative debts.
+	// A payment takes from the balance of each position it settles and a
+	// refund adds to it: advances are negative.
 	contract := customer_settlements.ContractOf(h.ContractID)
-	switch h.Operation {
-	case CustomerPayment, CustomerRefund:
-		m := customer_settlements.Movement{OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID, Amount: h.Amount}
-		if h.Operation == CustomerPayment {
-			customer_settlements.Register.Expense(out, m)
-		} else {
-			customer_settlements.Register.Receipt(out, m)
-		}
-	case SupplierPayment, SupplierRefund:
-		m := supplier_settlements.Movement{OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID, Amount: h.Amount}
-		if h.Operation == SupplierPayment {
-			supplier_settlements.Register.Expense(out, m)
-		} else {
-			supplier_settlements.Register.Receipt(out, m)
+	for _, line := range h.Allocation {
+		switch h.Operation {
+		case CustomerPayment, CustomerRefund:
+			m := customer_settlements.Movement{
+				OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID,
+				Kind: line.Kind, SettlementDocument: line.SettlementDocument, Amount: line.Amount,
+			}
+			if h.Refund() {
+				customer_settlements.Register.Receipt(out, m)
+			} else {
+				customer_settlements.Register.Expense(out, m)
+			}
+		case SupplierPayment, SupplierRefund:
+			m := supplier_settlements.Movement{
+				OrganizationID: org, CounterpartyID: *h.CounterpartyID, ContractID: contract, CurrencyID: h.CurrencyID,
+				Kind: line.Kind, SettlementDocument: line.SettlementDocument, Amount: line.Amount,
+			}
+			if h.Refund() {
+				supplier_settlements.Register.Receipt(out, m)
+			} else {
+				supplier_settlements.Register.Expense(out, m)
+			}
 		}
 	}
 	return nil

@@ -14,6 +14,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -51,7 +52,14 @@ type GoodsReceipt struct {
 	InputVAT vat.Input `db:"input_vat" json:"inputVat" meta:"label:Входящий НДС"`
 	// TotalAmount is what is owed for the document: the sum of the lines' Total.
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
-	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
+	// DueDate is the last day to pay; an empty one takes the contract's term.
+	DueDate *types.Date `db:"due_date" json:"dueDate,omitempty" meta:"label:Срок оплаты,copy:false"`
+	// AllocationMode and PrepaymentAmount say how much of the advance to the
+	// supplier pays the receipt (settlements.Resolve). The supplier has one
+	// advance, so it is an amount and not a table part.
+	AllocationMode   settlements.Mode `db:"allocation_mode" json:"allocationMode" meta:"label:Зачёт аванса,default:auto,copy:false"`
+	PrepaymentAmount types.MinorUnits `db:"prepayment_amount" json:"prepaymentAmount" meta:"label:Сумма зачёта,copy:false"`
+	Goods            []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
 }
 
 // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
@@ -89,6 +97,29 @@ func (e *GoodsReceipt) SettlementParties() settlement_parties.Parties {
 		CounterpartyID: e.SupplierID, CurrencyID: e.CurrencyID, ContractKind: settlement_parties.Supply,
 	}
 }
+
+// SettlementTerms are what the receipt is paid by and when (open_items).
+func (e *GoodsReceipt) SettlementTerms() settlements.Terms {
+	terms := settlements.Terms{
+		Side: settlements.Suppliers, Document: entity.NewTypedRef(Definition.Name, e.ID), Total: e.TotalAmount,
+		Mode: e.AllocationMode, DueDate: e.DueDate,
+	}
+	if e.PrepaymentAmount != 0 {
+		terms.Prepayment = []settlements.Line{{Kind: settlements.Advance, Amount: e.PrepaymentAmount}}
+	}
+	return terms
+}
+
+// SetPrepayment keeps how much of the advance pays the receipt.
+func (e *GoodsReceipt) SetPrepayment(mode settlements.Mode, lines []settlements.Line) {
+	e.AllocationMode, e.PrepaymentAmount = mode, 0
+	for _, line := range lines {
+		e.PrepaymentAmount += line.Amount
+	}
+}
+
+// SetDueDate keeps the last day to pay.
+func (e *GoodsReceipt) SetDueDate(due types.Date) { e.DueDate = &due }
 
 // SetOrganizationID assigns the default organization by value.
 func (e *GoodsReceipt) SetOrganizationID(organization id.ID) {
@@ -130,7 +161,10 @@ func (e *GoodsReceipt) Validate(ctx context.Context) error {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d: цена и сумма не могут быть отрицательными", line.LineNo))
 		}
 	}
-	return nil
+	if e.PrepaymentAmount.IsNegative() {
+		return apperror.NewValidation("Сумма зачёта не может быть отрицательной").WithDetail("field", "prepaymentAmount")
+	}
+	return e.SettlementTerms().Validate("prepaymentAmount")
 }
 
 // CanPost checks the document before posting.
@@ -150,7 +184,7 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 // RegisterMovements adds every line's quantity to the organization's stock,
 // free or reserved for the line's customer order, and records the line as
 // a purchase, which the month closing takes into the stock's cost. The
-// supplier is owed the total with VAT.
+// supplier is owed the total with VAT, less the advance that pays it.
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err
@@ -175,10 +209,20 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 		})
 	}
 	if !amount.IsZero() {
-		supplier_settlements.Register.Receipt(out, supplier_settlements.Movement{
+		terms := e.SettlementTerms()
+		debt := supplier_settlements.Movement{
 			OrganizationID: *e.OrganizationID, CounterpartyID: e.SupplierID,
-			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID, Amount: amount,
-		})
+			ContractID: customer_settlements.ContractOf(e.ContractID), CurrencyID: e.CurrencyID,
+			Kind: settlements.Debt, SettlementDocument: terms.Document, Amount: amount,
+		}
+		supplier_settlements.Register.Receipt(out, debt)
+		for _, line := range terms.Prepayment {
+			debt.Amount = line.Amount
+			supplier_settlements.Register.Expense(out, debt)
+			advance := debt
+			advance.Kind, advance.SettlementDocument = line.Kind, line.SettlementDocument
+			supplier_settlements.Register.Receipt(out, advance)
+		}
 	}
 	return nil
 }

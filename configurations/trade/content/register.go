@@ -9,11 +9,16 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_payment"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
@@ -24,6 +29,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
@@ -33,6 +39,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
@@ -50,6 +57,14 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 func register(reg *registry.Registry) {
 	registerMoney(reg)
 	registerLabels(reg)
+	metadata.RegisterEnum[settlements.Kind]([]metadata.EnumValue{
+		{Value: string(settlements.Debt), Label: "Долг"},
+		{Value: string(settlements.Advance), Label: "Аванс"},
+	})
+	metadata.RegisterEnum[settlements.Mode]([]metadata.EnumValue{
+		{Value: string(settlements.Auto), Label: "Автоматически"},
+		{Value: string(settlements.Manual), Label: "Вручную"},
+	})
 	metadata.RegisterEnum[vat.Mode]([]metadata.EnumValue{
 		{Value: string(vat.Included), Label: "В сумме"},
 		{Value: string(vat.OnTop), Label: "Сверху"},
@@ -110,6 +125,8 @@ func register(reg *registry.Registry) {
 	// change that, whichever document it is.
 	customer_orders.Register.Control(customer_order.ControlAwaited(customer_order_repo.Orders{}))
 	stock.Register.Control(customer_order.ControlReserve(customer_order_repo.Orders{}))
+	customer_settlements.Register.Control(open_items.ControlCustomers(settlements_repo.Reader{}))
+	supplier_settlements.Register.Control(open_items.ControlSuppliers(settlements_repo.Reader{}))
 	reg.RegisterInformation(order_state_history.Register)
 	reg.RegisterInformation(item_prices.Register)
 	reg.RegisterSettings(customer_order.Settings.Checked(customer_order.CheckSettings(order_state_repo.New())))
@@ -133,6 +150,9 @@ func register(reg *registry.Registry) {
 			if stored == nil {
 				return hook(ctx, doc, true, nil)
 			}
+			if err := open_items.GuardOrder(ctx, doc, stored); err != nil {
+				return err
+			}
 			return hook(ctx, doc, false, stored.PriceTypeID)
 		})
 	})})
@@ -144,6 +164,7 @@ func register(reg *registry.Registry) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
 		configureReceiptVAT(s)
+		configureInvoice(s)
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
@@ -156,6 +177,7 @@ func register(reg *registry.Registry) {
 		pick := goods_issue.PickOrderLines(orderLineReaders{}, goods_issue_repo.StoredLines{})
 		s.GetHooks().OnBeforeCreate(pick)
 		s.GetHooks().OnBeforeUpdate(pick)
+		configureInvoice(s)
 	})})
 	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
@@ -184,6 +206,14 @@ func register(reg *registry.Registry) {
 	}))
 	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
+	reg.RegisterBasis(registry.Basis("Приходный кассовый ордер", open_items.ForIssue[cash_receipt.CashReceipt](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Поступление на счёт", open_items.ForIssue[bank_receipt.BankReceipt](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Расходный кассовый ордер", open_items.ForReceipt[cash_payment.CashPayment](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Списание со счёта", open_items.ForReceipt[bank_payment.BankPayment](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Предоплата в кассу", open_items.ForOrder[cash_receipt.CashReceipt](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Предоплата на счёт", open_items.ForOrder[bank_receipt.BankReceipt](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Возврат аванса из кассы", open_items.RefundOrder[cash_payment.CashPayment](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Возврат аванса со счёта", open_items.RefundOrder[bank_payment.BankPayment](settlementReaders{})))
 	registerRoles(reg)
 }
 
@@ -278,7 +308,8 @@ func (goodsReceiptRegistration) MovementSources() map[string][]string {
 		"customer_order_id": {"goods.customer_order_id"},
 		"organization_id":   {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"},
-		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
+		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment_amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
+		"kind": {"prepayment_amount"}, "settlement_document": {},
 	}
 }
 
@@ -295,7 +326,8 @@ func (goodsIssueRegistration) MovementSources() map[string][]string {
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
 		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"}, "customer_id": {"customer_id"},
-		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount", "goods.total", "total_amount"},
+		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount", "goods.total", "total_amount", "prepayment.amount"},
+		"kind": {"prepayment.amount"}, "settlement_document": {"prepayment.customer_order_id"},
 		"revenue": {"goods.amount", "goods.vat_amount", "goods.total"}, "vat_amount": {"goods.vat_amount"}, "cost": {},
 	}
 }
