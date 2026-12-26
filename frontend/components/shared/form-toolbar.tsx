@@ -28,6 +28,8 @@ interface FormToolbarProps {
     label: string
     variant?: "default" | "secondary" | "outline" | "destructive" | "success"
   }
+  /** The stage of work the document is at, beside whether it is posted: in the colour of the lists. */
+  stage?: string
   primaryAction?: {
     label: string
     variant?: "default" | "success"
@@ -59,12 +61,14 @@ interface FormToolbarProps {
   children?: React.ReactNode
 }
 
+import { getStatusColorClass } from "@/lib/status-colors"
 import { cn } from "@/lib/utils"
 
 export function FormToolbar({
   title,
   onHelp,
   status,
+  stage,
   primaryAction,
   secondaryActions = [],
   extraMenuItems,
@@ -120,6 +124,15 @@ export function FormToolbar({
                 )}
               >
                 {status.label}
+              </Badge>
+            )}
+            {stage && (
+              <Badge
+                variant="secondary"
+                data-stage
+                className={cn("rounded-full px-2.5 text-[11px] font-bold uppercase tracking-wider", compact ? "h-5" : "h-6", getStatusColorClass(stage))}
+              >
+                {stage}
               </Badge>
             )}
           </div>

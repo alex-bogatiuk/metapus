@@ -14,12 +14,14 @@ import type { MetadataField } from "@/lib/schemas/metadata"
  *    "Даты", "Реквизиты" and "Признаки" (booleans) once there are more than
  *    AUTO_GROUP_LIMIT of them. Required fields lead their group, booleans close it;
  *  - wide: long texts (comment, description), full width after the groups;
- *  - extra: fields the form cannot write (read-only in metadata or absent from
- *    the form's request contract): server state, shown apart and read-only;
+ *  - fields the form cannot write (read-only in metadata or absent from the
+ *    form's request contract) go by what they mean, never into one heap: the
+ *    status stands beside the title, the amounts of a document with lines are
+ *    its totals under the lines, and the rest is the section "Сведения";
  *  - parts: table parts inline under the form when there is one and the form is
- *    short, otherwise on tabs together with "Дополнительно".
+ *    short, otherwise on tabs together with "Сведения".
  *
- * Required writable fields are never placed in extra or on a tab.
+ * Required writable fields are never placed in "Сведения" or on a tab.
  */
 export interface FormFieldGroup {
     key: string
@@ -31,7 +33,12 @@ export interface FormLayout {
     header: MetadataField[]
     groups: FormFieldGroup[]
     wide: MetadataField[]
-    extra: MetadataField[]
+    /** The status the server keeps, for the badge beside the title. */
+    status?: MetadataField
+    /** What the document comes to, in its currency: shown under the lines. */
+    totals: MetadataField[]
+    /** Other fields only the server fills: the section "Сведения". */
+    details: MetadataField[]
     partsMode: "inline" | "tabs"
 }
 
@@ -41,6 +48,8 @@ export interface FormLayoutInput {
     partCount: number
     /** Fields the form's write request accepts; null when no contract is known. */
     accepted: ReadonlySet<string> | null
+    /** The field of the document's status model. */
+    statusField?: string
 }
 
 /** Above this many automatically placed fields, they are split by kind. */
@@ -232,12 +241,16 @@ function autoGroups(fields: MetadataField[], anyUnit: boolean): FormFieldGroup[]
         }))
 }
 
-export function planFormLayout({ kind, fields, partCount, accepted }: FormLayoutInput): FormLayout {
+export function planFormLayout({ kind, fields, partCount, accepted, statusField }: FormLayoutInput): FormLayout {
     const identity = IDENTITY[kind]
     const header = identity.map((name) => fields.find((field) => field.name === name)).filter((field): field is MetadataField => !!field)
     const rest = fields.filter((field) => !header.includes(field))
 
-    const extra: MetadataField[] = []
+    // Amounts of a document without a currency are in tokens, each in its own.
+    const hasTotals = kind === "document" && partCount > 0 && fields.some((field) => field.type === "reference" && field.referenceType === "currency")
+    let status: MetadataField | undefined
+    const totals: MetadataField[] = []
+    const details: MetadataField[] = []
     const wide: MetadataField[] = []
     const explicit = new Map<string, MetadataField[]>()
     const automatic: MetadataField[] = []
@@ -247,7 +260,9 @@ export function planFormLayout({ kind, fields, partCount, accepted }: FormLayout
             explicit.set(field.group, [...(explicit.get(field.group) ?? []), field])
         } else if (!isWritableField(field, accepted) && !field.required && !field.calc) {
             // Server state goes apart; a calculated field stays among its inputs.
-            extra.push(field)
+            if (field.name === statusField) status = field
+            else if (hasTotals && field.type === "money") totals.push(field)
+            else details.push(field)
         } else if (isWideField(field)) {
             wide.push(field)
         } else {
@@ -265,5 +280,5 @@ export function planFormLayout({ kind, fields, partCount, accepted }: FormLayout
 
     const visibleFieldCount = header.length + groups.reduce((total, group) => total + group.fields.length, 0) + wide.length
     const partsMode = partCount >= 2 || (partCount === 1 && visibleFieldCount > INLINE_PART_FIELD_LIMIT) ? "tabs" : "inline"
-    return { header, groups, wide, extra, partsMode }
+    return { header, groups, wide, status, totals, details, partsMode }
 }

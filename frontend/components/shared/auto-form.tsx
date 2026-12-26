@@ -60,7 +60,7 @@ import { availableBasisTargets } from "@/lib/option-access"
 import { useFieldMetadataRevision, useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { codePlaceholder } from "@/lib/catalog-code"
-import { Save, ArrowLeft, ArrowRightLeft, ChevronRight, History, Network } from "lucide-react"
+import { Save, ArrowLeft, ArrowRightLeft, History, Network } from "lucide-react"
 import { FormSkeleton } from "@/components/shared/form-skeleton"
 import { toast } from "sonner"
 import { useTabTitle } from "@/hooks/useTabTitle"
@@ -97,7 +97,6 @@ import { parseEntityValues } from "@/lib/schemas/entity-values"
 import { formRequestFieldNames, formRequestParts, projectFormRequest } from "@/lib/http-contracts"
 import { displayValue, isWideField, isWritableField, planFormLayout } from "@/lib/form-layout"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
@@ -169,7 +168,7 @@ export interface AutoFormFieldContext {
 }
 
 /** System/auto-managed fields that should not appear in the form */
-/** Tab value of the "Дополнительно" zone when table parts are on tabs. */
+/** Tab value of the "Сведения" section when table parts are on tabs. */
 /**
  * Requisites of a document with lines: one column, two or four by the form's
  * own width. Never three: an amount would part from its currency.
@@ -177,7 +176,8 @@ export interface AutoFormFieldContext {
 const DENSE_FIELD_GRID = "grid grid-cols-1 gap-x-4 gap-y-3 [@container(min-width:28rem)_and_(max-width:51.99rem)]:grid-cols-2 [@container(min-width:52rem)]:grid-cols-4"
 /** Takes the height left in the form's column, and no less than some five lines with the header and the totals. */
 const FILL_COLUMN = "md:flex md:min-h-72 md:shrink-0 md:grow md:basis-0 md:flex-col"
-const EXTRA_TAB = "__extra"
+const DETAILS_TAB = "__details"
+const DETAILS_TITLE = "Сведения"
 
 const HIDDEN_FIELDS = new Set([
     "id", "version", "deletionMark", "attributes",
@@ -696,8 +696,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // for a new document, update (repost takes the same request) otherwise.
     const formRoute = isNew ? basePath : `${basePath}/${id}`
     const tablePartFields = React.useMemo(() => formRequestParts(isNew ? "POST" : "PUT", formRoute), [isNew, formRoute])
-    // Fields the form's own request does not accept are shown read-only under
-    // "Дополнительно" instead of as inputs whose values would be dropped.
+    // Fields the form's own request does not accept are shown read-only, placed by
+    // lib/form-layout, instead of as inputs whose values would be dropped.
     const formRequestFields = React.useMemo(() => formRequestFieldNames(isNew ? "POST" : "PUT", formRoute), [isNew, formRoute])
     // A catalog's blank name shows under the field as soon as the user leaves it.
     const nameRules: FieldRule<JsonObject>[] = !isDocument && !formReadOnly && meta?.fields.some((field) =>
@@ -1160,15 +1160,27 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         .filter((f) => !(storedGroupOrItem && f.name === "isFolder"))
         .map((f) => withReachableStatuses(f, meta.statuses, typeof storedStatus === "string" ? storedStatus : undefined))
     const tableParts = meta.tableParts ?? []
-    const layout = planFormLayout({ kind: entityType, fields: editableFields, partCount: tableParts.length, accepted: formRequestFields })
+    const layout = planFormLayout({ kind: entityType, fields: editableFields, partCount: tableParts.length, accepted: formRequestFields,
+        // The field a list colours as the status, too.
+        statusField: isDocument ? meta.statuses?.field ?? "status" : undefined })
+    // The server fills these on saving: a new record has nothing to tell yet.
+    const details = isNew ? layout.details.filter(({ name }) => formData[name] !== undefined && formData[name] !== null && formData[name] !== "") : layout.details
+    // The server counts the totals: they are of the lines and the terms last saved.
+    const totalsStale = isNew || formState.dirty && Object.keys(formData).some((name) =>
+        formData[name] !== formState.serverSnapshot?.[name] && ![...layout.header, ...layout.wide].some((field) => field.name === name))
     // A document with lines: the lines get the screen, the requisites step aside.
     const partsFill = isDocument && tableParts.length > 0
-    const activeTab = activePart ?? tableParts[0]?.name ?? EXTRA_TAB
+    const activeTab = activePart ?? tableParts[0]?.name ?? DETAILS_TAB
     // M7: autoFocus on the first editable non-boolean field of a new entity, in layout order
     const firstEditable = isNew && !formReadOnly
         ? [...layout.header, ...layout.groups.flatMap((group) => group.fields), ...layout.wide]
             .find((f) => isWritableField(f, formRequestFields) && f.type !== "boolean")?.name
         : undefined
+
+    const readOnlyText = (field: FieldDef) => {
+        const money = field.type === "money" && currency ? moneyText(formData[field.name], currency.scale) : ""
+        return money && currency ? `${formatSummaryNumber(money.replace(",", "."))} ${currency.code}` : displayValue(field, formData[field.name])
+    }
 
     const renderFieldBlock = (field: FieldDef, forceReadOnly = false) => {
         // Server-owned values read as text, not as inputs that look editable;
@@ -1185,11 +1197,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         {field.label || field.name}
                         {field.calc && <span className="ml-1 font-serif italic text-muted-foreground/70" aria-label="рассчитывается">ƒ</span>}
                     </p>
-                    <p className="mt-1 break-words text-sm">
-                        {field.type === "money" && currency && moneyText(value, currency.scale)
-                            ? `${formatSummaryNumber(moneyText(value, currency.scale).replace(",", "."))} ${currency.code}`
-                            : displayValue(field, value)}
-                    </p>
+                    <p className="mt-1 break-words text-sm">{readOnlyText(field)}</p>
                 </div>
             )
         }
@@ -1308,6 +1316,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     // ── Build document status badge ──────────────────────────────────────
     const hasReasonedActions = meta.actions?.some((action) => action.input?.kind === "reasonedDecision")
+    // A document waiting for a decision, or refused one, says so in its own badge.
+    const decided = hasReasonedActions && (formData.status === "rejected" || formData.status === "pending_approval")
+    const stage = !isNew && !decided && layout.status && formData[layout.status.name] ? displayValue(layout.status, formData[layout.status.name]) : undefined
     const docStatus = isDocument && !isNew
         ? hasReasonedActions && formData.status === "rejected"
             ? { label: "Отклонён", variant: "destructive" as const }
@@ -1391,9 +1402,37 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // Without a heading of its own the first group continues the number and the date.
     const joinedGroup = partsFill && layout.groups[0] && !layout.groups[0].title ? layout.groups[0] : undefined
     const wideFields = layout.wide.length > 0 && (
-        <div className={cn("grid grid-cols-1 gap-y-4", partsFill && "max-w-6xl")} data-form-zone="wide">
+        <div className={cn("grid grid-cols-1 gap-y-4", partsFill && "min-w-0 max-w-6xl md:flex-1")} data-form-zone="wide">
             {layout.wide.map((field) => renderFieldBlock(field))}
         </div>
+    )
+    const totalsHint = isNew ? "Рассчитается при записи" : "Пересчитается при записи"
+    // What closes a document with lines: the comment and, under the lines' own totals, what it comes to.
+    const closingRow = (wideFields || layout.totals.length > 0) && (
+        <div className="flex shrink-0 flex-col gap-x-8 gap-y-3 md:flex-row md:items-end">
+            {wideFields}
+            {layout.totals.length > 0 && (
+                <div className="flex flex-wrap justify-end gap-x-8 gap-y-3 text-right md:ml-auto" data-form-zone="totals">
+                    {layout.totals.map((field) => (
+                        <div key={field.name} data-field={field.name} data-stale={totalsStale || undefined} title={totalsStale ? totalsHint : undefined}>
+                            <p className="text-xs text-muted-foreground">
+                                {field.label || field.name}
+                                {totalsStale && <span className="md:sr-only">. {totalsHint}</span>}
+                            </p>
+                            <p className={cn("mt-1 text-lg font-semibold leading-8 tabular-nums", totalsStale && "text-muted-foreground")}>
+                                {isNew || !currency ? "—" : readOnlyText(field)}
+                            </p>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    )
+    const detailsSection = details.length > 0 && layout.partsMode === "inline" && (
+        <section aria-label={DETAILS_TITLE} className="space-y-3" data-form-zone="details">
+            <h3 className="border-b pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{DETAILS_TITLE}</h3>
+            <div className={fieldGrid}>{details.map((field) => renderFieldBlock(field, true))}</div>
+        </section>
     )
 
     return (
@@ -1421,6 +1460,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             <FormToolbar
                 title={title}
                 status={docStatus}
+                stage={stage}
                 primaryAction={toolbarPrimaryAction}
                 secondaryActions={toolbarSecondaryActions}
                 extraMenuItems={toolbarExtraMenuItems.length > 0 ? toolbarExtraMenuItems : undefined}
@@ -1450,8 +1490,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 content out as a table that grows to its widest child), so a wide
                 table part scrolls sideways inside its own frame, not the page.
                 A document's lines are its main content: its requisites go in up to
-                four columns, the lines take the height left and the comment closes
-                the form. The page scrolls only when the lines would get too little. */}
+                four columns, the lines take the height left, the comment and the
+                total close the form. The page scrolls only when the lines would get too little. */}
             <ScrollArea className={cn("flex-1 [&_[data-radix-scroll-area-viewport]>div]:!min-w-0", partsFill
                 ? "[&_[data-radix-scroll-area-viewport]>div]:!flex [&_[data-radix-scroll-area-viewport]>div]:!min-h-full [&_[data-radix-scroll-area-viewport]>div]:!flex-col"
                 : "[&_[data-radix-scroll-area-viewport]>div]:!block")}>
@@ -1489,36 +1529,24 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                             </section>
                         ))}
                         {!partsFill && wideFields}
+                        {detailsSection}
                     </div>
 
                     {/* Table parts take the full width of the form, as in 1C and SAP:
                         the header fields stay a readable column, the grid gets room
-                        for its columns. "Дополнительно" goes back to the column. */}
+                        for its columns. */}
                     <div className={partsFill ? "contents" : "space-y-6"}>
                         {layout.partsMode === "inline" && (
                             <>
                                 <div className={partsFill ? cn("space-y-2", FILL_COLUMN) : "space-y-6"}>
                                     {tableParts.map((tp) => renderTablePart(tp, false))}
                                 </div>
-                                {partsFill && wideFields}
-                                {layout.extra.length > 0 && (
-                                    <Collapsible className={cn("max-w-3xl rounded border", !partsFill && "mt-6")} data-form-zone="extra">
-                                        <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium">
-                                            <ChevronRight className="h-3.5 w-3.5 transition-transform group-data-[state=open]:rotate-90" />
-                                            Дополнительно <span className="text-muted-foreground">({layout.extra.length})</span>
-                                        </CollapsibleTrigger>
-                                        <CollapsibleContent>
-                                            <div className="grid grid-cols-1 gap-x-6 gap-y-4 border-t px-3 py-3 md:grid-cols-2">
-                                                {layout.extra.map((field) => renderFieldBlock(field, true))}
-                                            </div>
-                                        </CollapsibleContent>
-                                    </Collapsible>
-                                )}
+                                {partsFill && closingRow}
                             </>
                         )}
                         {layout.partsMode === "tabs" && (
                             <Tabs value={activeTab} onValueChange={setActivePart} data-form-zone="parts"
-                                className={partsFill ? activeTab === EXTRA_TAB ? undefined : FILL_COLUMN : "mt-6"}>
+                                className={partsFill ? activeTab === DETAILS_TAB ? undefined : FILL_COLUMN : "mt-6"}>
                                 <TabsList className={partsFill ? "shrink-0 self-start" : undefined}>
                                     {tableParts.map((tp) => {
                                         const count = Array.isArray(formData[tp.name]) ? (formData[tp.name] as JsonValue[]).length : 0
@@ -1530,9 +1558,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                                             </TabsTrigger>
                                         )
                                     })}
-                                    {layout.extra.length > 0 && (
-                                        <TabsTrigger value={EXTRA_TAB} className="gap-1.5">
-                                            Дополнительно <span className="tabular-nums text-muted-foreground">{layout.extra.length}</span>
+                                    {details.length > 0 && (
+                                        <TabsTrigger value={DETAILS_TAB} className="gap-1.5">
+                                            {DETAILS_TITLE} <span className="tabular-nums text-muted-foreground">{details.length}</span>
                                         </TabsTrigger>
                                     )}
                                 </TabsList>
@@ -1542,14 +1570,14 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                                         {renderTablePart(tp, true)}
                                     </TabsContent>
                                 ))}
-                                {layout.extra.length > 0 && (
-                                    <TabsContent value={EXTRA_TAB} className="mt-3 grid max-w-3xl grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
-                                        {layout.extra.map((field) => renderFieldBlock(field, true))}
+                                {details.length > 0 && (
+                                    <TabsContent value={DETAILS_TAB} className="mt-3 grid max-w-3xl grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+                                        {details.map((field) => renderFieldBlock(field, true))}
                                     </TabsContent>
                                 )}
                             </Tabs>
                         )}
-                        {partsFill && layout.partsMode === "tabs" && wideFields}
+                        {partsFill && layout.partsMode === "tabs" && closingRow}
                     </div>
 
                     {!isDocument && <SubordinateSections ownerKey={meta.key} ownerLabel={meta.presentation.singular} ownerId={isNew ? undefined : id} />}

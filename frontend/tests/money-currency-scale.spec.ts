@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import { minorUnits } from "@/lib/money"
-import type { GoodsReceiptResponse } from "@/configuration/trade/types/generated/http-contracts"
+import type { CustomerOrderResponse, GoodsReceiptResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json, refreshForm } from "./helpers"
 
@@ -691,4 +691,75 @@ test("a fractional line amount blocks JPY save until corrected", async ({ page }
   await total.fill("126")
   await save(page).click()
   await expect.poll(() => writes).toMatchObject([{ currencyId: ids.merchant, goods: [{ price: "126", amount: "126" }] }])
+})
+
+const order: EntityMetadataResponse = {
+  key: "customer_order", name: "CustomerOrder", type: "document", capabilities, routePrefix: "customer-order",
+  presentation: { singular: "Заказ покупателя", plural: "Заказы покупателей" },
+  fields: [
+    { name: "number", type: "string", label: "Номер" },
+    { name: "date", type: "datetime", label: "Дата" },
+    { name: "warehouseId", type: "reference", referenceType: "warehouse", label: "Склад", required: true },
+    currency,
+    { name: "status", type: "enum", label: "Статус", readOnly: true, enumValues: [{ value: "in_progress", label: "В работе" }] },
+    { name: "totalAmount", type: "money", label: "Сумма", readOnly: true },
+    { name: "description", type: "string", label: "Комментарий" },
+  ],
+  statuses: { field: "status", initial: "in_progress", values: [{ value: "in_progress", label: "В работе" }] },
+  tableParts: [{ name: "goods", label: "Товары", columns: [{ name: "quantity", type: "number", label: "Количество", valueScale: 10000 }] }],
+}
+async function openOrder(page: Page, record: string) {
+  await setup(page)
+  const saved: CustomerOrderResponse = {
+    id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ЗП-1", date: "2026-12-10T09:00:00Z", description: "Позвонить",
+    customerId: ids.user, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", status: "in_progress", totalAmount: minorUnits("450000"), goods: [],
+  }
+  const { fields: _fields, tableParts: _parts, statuses: _statuses, ...summary } = order
+  await page.route("**/api/v1/meta/entities", (route) => json(route, [summary]))
+  await page.route(/\/api\/v1\/meta\/(customer_order|CustomerOrder)$/, (route) => json(route, order))
+  await page.route(`**/api/v1/document/customer-order/${ids.outflow}**`, (route) =>
+    json(route, route.request().method() === "GET" ? saved : { ...saved, ...route.request().postDataJSON(), totalAmount: "500000", version: 2 }))
+  await page.goto(`/documents/customer-orders/${record}`)
+}
+const total = (page: Page) => page.locator('[data-form-zone="totals"] [data-field="totalAmount"]')
+
+test("an order tells its status beside the title and its total beside the comment", async ({ page }) => {
+  await openOrder(page, ids.outflow)
+  await expect(page.locator("[data-stage]")).toHaveText("В работе")
+  await expect(total(page)).toContainText("4 500,00 RUB")
+  await expect(field(page, "status")).toHaveCount(0)
+  await expect(page.getByText("Сведения", { exact: true })).toHaveCount(0)
+  const comment = field(page, "description").locator("input")
+  const [left, right] = [(await comment.boundingBox())!, (await total(page).boundingBox())!]
+  expect(right.x).toBeGreaterThan(left.x + left.width)
+  expect(right.y).toBeLessThan(left.y + left.height)
+
+  // The comment changes no amount; a line or a term does, until it is saved.
+  await comment.fill("Позвонить завтра")
+  await expect(total(page)).not.toHaveAttribute("data-stale")
+  await page.getByRole("button", { name: "Добавить строку", exact: true }).click()
+  await expect(total(page)).toHaveAttribute("title", "Пересчитается при записи")
+  await expect(total(page)).toContainText("4 500,00 RUB")
+
+  await page.setViewportSize({ width: 375, height: 700 })
+  await expect(total(page).getByText("Пересчитается при записи")).toBeVisible()
+  expect((await total(page).boundingBox())!.y).toBeGreaterThan((await comment.boundingBox())!.y)
+})
+
+test("a new order has no status yet, and its total waits for saving", async ({ page }) => {
+  await openOrder(page, "new")
+  await expect(total(page)).toContainText("—")
+  await expect(total(page)).toHaveAttribute("title", "Рассчитается при записи")
+  await expect(page.locator("[data-stage]")).toHaveCount(0)
+})
+
+test("what only the server fills is in an open section among the requisites", async ({ page }) => {
+  await setup(page)
+  await page.route(/\/api\/v1\/meta\/(month_closing|MonthClosing)$/, (route) => json(route, { ...closing, fields: closing.fields.map((field) => ({ ...field, required: false })) }))
+  await page.route(`**/api/v1/document/month-closing/${ids.outflow}`, (route) => json(route, {
+    id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ЗМ-1", date: "2026-12-31T00:00:00Z", currencyId: ids.network,
+  }))
+  await page.goto(`/documents/month-closings/${ids.outflow}`)
+  const details = page.getByRole("region", { name: "Сведения" })
+  await expect(details.locator('[data-field="currencyId"]')).toContainText("RUB")
 })

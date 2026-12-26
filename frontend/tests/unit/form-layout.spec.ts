@@ -18,13 +18,28 @@ test("a short document keeps one untitled group, its identity row and inline lin
   expect(layout.partsMode).toBe("inline")
 })
 
-test("fields the form cannot write move to extra; required ones never do", () => {
+test("fields the form cannot write go to the details; required ones never do", () => {
   const layout = planFormLayout({
     kind: "document", partCount: 0, accepted: new Set(["number", "date", "amount", "mustHave"]),
     fields: [f("number", "string"), f("date", "datetime"), f("amount", "money"), f("txHash", "string"), f("checkedAt", "datetime", { readOnly: true }), f("mustHave", "string", { required: true, readOnly: true })],
   })
-  expect(names(layout.extra)).toEqual(["txHash", "checkedAt"])
+  expect(names(layout.details)).toEqual(["txHash", "checkedAt"])
   expect(names(layout.groups.flatMap((group) => group.fields))).toEqual(["mustHave", "amount"])
+})
+
+test("the status and the totals of a document with lines have places of their own", () => {
+  const currency = f("currencyId", "reference", { referenceType: "currency", required: true })
+  const fields = [f("number", "string"), f("date", "datetime"), currency, f("stage", "enum", { readOnly: true }), f("total", "money", { readOnly: true }), f("fee", "money"), f("closedAt", "datetime", { readOnly: true })]
+  const plan = (over: Partial<Parameters<typeof planFormLayout>[0]> = {}) => {
+    const { status, totals, details } = planFormLayout({ kind: "document", fields, partCount: 1, accepted: null, statusField: "stage", ...over })
+    return [status?.name, names(totals), names(details)]
+  }
+  expect(plan()).toEqual(["stage", ["total"], ["closedAt"]])
+  // Nothing to sum up without lines, and amounts in tokens have no common currency.
+  expect(plan({ partCount: 0 })).toEqual(["stage", [], ["total", "closedAt"]])
+  expect(plan({ fields: fields.filter((field) => field !== currency) })).toEqual(["stage", [], ["total", "closedAt"]])
+  // A status the person picks stays a field.
+  expect(plan({ fields: fields.map((field) => field.name === "stage" ? { ...field, readOnly: false } : field) })).toEqual([undefined, ["total"], ["closedAt"]])
 })
 
 test("an amount keeps its currency or token beside it", () => {
@@ -58,7 +73,7 @@ test("explicit groups override the rules and follow the automatic ones", () => {
   expect(names(layout.header)).toEqual(["code", "name"])
   expect(layout.groups.map((group) => group.title)).toEqual(["Основное", "Реквизиты"])
   expect(names(layout.groups[1].fields)).toEqual(["inn", "kpp", "note"])
-  expect(layout.extra).toEqual([])
+  expect(layout.details).toEqual([])
 })
 
 test("table parts go on tabs when there are several or the form is long", () => {
@@ -89,7 +104,7 @@ test("a catalog pairs an amount only with a unit named like it", () => {
   expect(names(pairAmountsWithUnits([fields[1], fields[0]], false))).toEqual(["currencyId", "sweepKeepAmount"])
 })
 
-test("a calculated field stays among its inputs instead of going to Дополнительно", () => {
+test("a calculated field stays among its inputs instead of going to the details", () => {
     const fields = [
         { name: "number", type: "string" },
         { name: "date", type: "date" },
@@ -99,5 +114,5 @@ test("a calculated field stays among its inputs instead of going to Дополн
     ] as MetadataField[]
     const layout = planFormLayout({ kind: "document", fields, partCount: 0, accepted: new Set(["number", "date", "base"]) })
     expect(layout.groups.flatMap((group) => group.fields.map((field) => field.name))).toEqual(["base", "fee"])
-    expect(layout.extra.map((field) => field.name)).toEqual(["postedAt"])
+    expect(layout.details.map((field) => field.name)).toEqual(["postedAt"])
 })
