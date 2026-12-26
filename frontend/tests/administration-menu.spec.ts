@@ -45,7 +45,7 @@ test("the section holds administration only, below the others, and marks where t
   const sections = page.locator('[data-sidebar="menu-button"]')
   const names = (await sections.allInnerTexts()).map((text) => text.trim())
   expect(names.indexOf("Администрирование")).toBeGreaterThan(names.indexOf("Справочники"))
-  expect(names[names.indexOf("Администрирование") + 1]).toMatch(/^(Горячие клавиши|Расширения)/)
+  expect(names[names.indexOf("Администрирование") + 1]).toMatch(/^(Недавнее|Расширения)/)
 })
 
 test("the section opens along the edge of the page, whether the menu is expanded or collapsed", async ({ page }) => {

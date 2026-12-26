@@ -263,7 +263,9 @@ test("a closed form opened again before the list is ready shows the saved record
   await expect(page).toHaveURL(path)
 
   await page.getByRole("button", { name: "Поиск и команды" }).click()
-  await page.getByRole("option", { name: /Брошенный черновик/ }).click()
+  // The recent page has the saved name, not the one that was discarded.
+  await expect(page.getByRole("option", { name: /Брошенный черновик/ })).toHaveCount(0)
+  await page.getByRole("option", { name: /Запись исходная/ }).click()
   await expect(tab).toHaveCount(1)
   await expect(autoField(page, "name")).toHaveValue("Запись исходная")
   await expect(tab).not.toHaveAttribute("data-dirty", "true")

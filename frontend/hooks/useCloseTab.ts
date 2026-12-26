@@ -1,7 +1,6 @@
 import { useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { useTabsStore, type Tab } from "@/stores/useTabsStore"
-import { useRecentStore } from "@/stores/useRecentStore"
+import { useTabsStore } from "@/stores/useTabsStore"
 import { useTabStateStore } from "@/stores/useTabStateStore"
 import { resolveTitleFromUrl, tabIdForLocation } from "@/lib/tab-utils"
 
@@ -24,24 +23,12 @@ export function useCloseTab() {
   const clearTabState = useTabStateStore((s) => s.clearTab)
   const clearTabStateOnLeave = useTabStateStore((s) => s.clearTabOnLeave)
 
-  /**
-   * Record closed tabs as recent and clean up associated state.
-   * @param closedIds - IDs of tabs that were closed
-   * @param tabSnapshot - pre-mutation snapshot of tabs
-   */
+  /** Clean up the state of closed tabs. */
   const cleanupClosedTabs = useCallback(
-    (closedIds: string[], tabSnapshot: Tab[]) => {
+    (closedIds: string[]) => {
       const { pathname, search } = window.location
       const shownId = tabIdForLocation(pathname, new URLSearchParams(search))
       for (const id of closedIds) {
-        // Record as recent using pre-mutation snapshot
-        const tab = tabSnapshot.find((t) => t.id === id)
-        if (tab && tab.id !== "/") {
-          useRecentStore.getState().addRecent({
-            url: tab.url,
-            title: tab.title,
-          })
-        }
         if (id === shownId) clearTabStateOnLeave(id)
         else clearTabState(id)
       }
@@ -62,7 +49,6 @@ export function useCloseTab() {
   /** Close a single tab with Apple-style fluid collapse and exit animation. */
   const closeOne = useCallback(
     (id: string) => {
-      const tabSnapshot = useTabsStore.getState().tabs
       const result = useTabsStore.getState().startClosingTabs([id])
       if (!result) return false // cannot close (last tab or already closing)
 
@@ -72,7 +58,7 @@ export function useCloseTab() {
       // Allow 180ms for the Apple-style exit animation to complete before removing from DOM & store
       setTimeout(() => {
         useTabsStore.getState().finalizeCloseTabs([id])
-        cleanupClosedTabs([id], tabSnapshot)
+        cleanupClosedTabs([id])
       }, TAB_CLOSE_ANIMATION_MS)
 
       return true
@@ -143,7 +129,7 @@ export function useCloseTab() {
 
       setTimeout(() => {
         useTabsStore.getState().finalizeCloseTabs(idsToClose)
-        cleanupClosedTabs(idsToClose, tabSnapshot)
+        cleanupClosedTabs(idsToClose)
       }, TAB_CLOSE_ANIMATION_MS)
 
       return idsToClose
@@ -165,7 +151,7 @@ export function useCloseTab() {
 
       setTimeout(() => {
         useTabsStore.getState().finalizeCloseTabs(idsToClose)
-        cleanupClosedTabs(idsToClose, tabSnapshot)
+        cleanupClosedTabs(idsToClose)
       }, TAB_CLOSE_ANIMATION_MS)
 
       return idsToClose
@@ -186,7 +172,7 @@ export function useCloseTab() {
 
     setTimeout(() => {
       useTabsStore.getState().finalizeCloseTabs(idsToClose)
-      cleanupClosedTabs(idsToClose, tabSnapshot)
+      cleanupClosedTabs(idsToClose)
     }, TAB_CLOSE_ANIMATION_MS)
 
     return idsToClose

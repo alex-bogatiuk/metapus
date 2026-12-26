@@ -71,13 +71,18 @@ export const DEFAULT_TAB: Tab = {
 
 const UUID_TITLE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** Whether a title only stands in for the name of a record that has not loaded. */
+export function isPlaceholderTitle(title: string): boolean {
+  return title.endsWith("…") || UUID_TITLE.test(title)
+}
+
 /**
  * Whether a tab's title is a guess from its URL. Tabs saved before the flag
  * existed are recognised by the shapes such a guess takes: a trailing ellipsis
  * or a raw id.
  */
 export function isGuessedTitle(tab: Tab): boolean {
-  return Boolean(tab.provisional) || tab.title.endsWith("…") || UUID_TITLE.test(tab.title)
+  return Boolean(tab.provisional) || isPlaceholderTitle(tab.title)
 }
 
 /** Push id to front of activation history stack (dedupe, capped). */

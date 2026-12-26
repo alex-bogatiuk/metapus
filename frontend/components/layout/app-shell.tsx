@@ -1,6 +1,7 @@
 "use client"
 
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
+import { useRecordVisit } from "@/hooks/useRecordVisit"
 import { useShortcut } from "@/hooks/useShortcut"
 import { resolveTitleFromUrl, tabIdForLocation } from "@/lib/tab-utils"
 import { useOptionsStore } from "@/stores/useOptionsStore"
@@ -34,13 +35,13 @@ function RouteSync() {
   // set over the saved tabs, so wait for the restore.
   const hydrated = useTabsStore((s) => s._hasHydrated)
   const metadataLoaded = useMetadataStore((s) => s.loaded)
+  const search = searchParams.toString()
+  const fullUrl = search ? `${pathname}?${search}` : pathname
+  const tabId = tabIdForLocation(pathname, searchParams)
+  useRecordVisit(tabId, fullUrl, hydrated)
   useEffect(() => {
     if (!hydrated) return
     const { tabs, openTab, setActiveTab, updateTabUrl } = useTabsStore.getState()
-    const search = searchParams.toString()
-    const fullUrl = search ? `${pathname}?${search}` : pathname
-
-    const tabId = tabIdForLocation(pathname, searchParams)
     const matchingTab = tabs.find((t) => t.id === tabId)
     if (matchingTab) {
       setActiveTab(matchingTab.id)
@@ -60,7 +61,7 @@ function RouteSync() {
     }
     // The page of a tab closed before this navigation is gone: its cache may go too.
     useTabStateStore.getState().clearLeftTabs(tabId, useTabsStore.getState().tabs.map((t) => t.id))
-  }, [pathname, searchParams, hydrated])
+  }, [pathname, fullUrl, tabId, hydrated])
 
   // A closed tab opened again while its page is still on screen changes no
   // route; it starts anew instead of showing what was discarded.

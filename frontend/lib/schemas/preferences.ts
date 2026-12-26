@@ -21,6 +21,6 @@ export const preferencesSchema: z.ZodType<UserPreferencesResponse> = z.object({
   userId: z.uuid(), interface: interfacePrefsSchema,
   listFilters: z.record(z.string(), filterValuesSchema), listColumns: listColumnsSchema,
   dashboardLayout: jsonValueSchema.nullable(),
-  favorites: z.array(z.object({ url: z.string(), title: z.string(), addedAt: z.string() })),
+  favorites: z.array(z.object({ url: z.string(), title: z.string(), addedAt: z.string(), pinned: z.boolean().optional() })),
   updatedAt: z.string(),
 }).transform(prefs => ({ ...prefs, dashboardLayout: prefs.dashboardLayout == null ? null : readDashboardLayout(prefs.dashboardLayout) }))

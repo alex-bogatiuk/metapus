@@ -20,7 +20,7 @@ import { useProcessingNavigation } from "@/hooks/useProcessings"
 
 import { useShallow } from "zustand/react/shallow"
 import { usePermissions } from "@/hooks/use-permissions"
-import { allowed, entryAllowed, withEntityPermissions } from "@/lib/navigation-access"
+import { entryAllowed } from "@/lib/navigation-access"
 import {
   Calculator,
   ChevronRight,
@@ -53,6 +53,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command"
+import { useAccessibleLinks } from "@/hooks/useAccessibleLinks"
 import { useFavorite } from "@/hooks/useFavorite"
 import { useShortcut } from "@/hooks/useShortcut"
 import { api } from "@/lib/api"
@@ -73,7 +74,6 @@ import { resolveTitleFromUrl } from "@/lib/tab-utils"
 import { cn } from "@/lib/utils"
 import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
 import { useFavoritesStore } from "@/stores/useFavoritesStore"
-import { withEntityOptions } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useRecentStore } from "@/stores/useRecentStore"
@@ -176,12 +176,7 @@ export function CommandPalette() {
   const metadata = useMetadataStore(useShallow((state) => ({ entities: state.entities, byKey: state.byKey, byRoute: state.byRoute, loaded: state.loaded })))
   const options = useOptionAccess()
   const permissions = usePermissions()
-  // Lists the user may no longer open are left out; record links stay.
-  const accessible = React.useCallback(<T extends { url: string }>(items: T[]) => withEntityOptions(
-    withEntityPermissions(items, metadata.entities).filter((item) => allowed(item.permission, permissions.has)),
-    metadata,
-    options,
-  ), [metadata, options, permissions])
+  const accessible = useAccessibleLinks()
   const recentItems = React.useMemo(() => accessible(recent), [accessible, recent])
   const favoriteItems = React.useMemo(() => accessible(favorites), [accessible, favorites])
   const activeTab = useTabsStore((s) => s.tabs.find((tab) => tab.id === s.activeTabId))
@@ -705,7 +700,7 @@ export function CommandPalette() {
             {hasRecent && !isDataSearchMode && !isUrlMode && (
               <>
                 {(hasContextActions || hasFavorites) && <CommandSeparator />}
-                <CollapsibleCommandGroup heading="Недавние">
+                <CollapsibleCommandGroup heading="Недавнее">
                   {recentItems.slice(0, _maxRecentInPalette).map((recent) => {
                     const IconComponent = getEntityIcon(recent.entityType ?? "")
                     // Extract UUID from URL for cmdk value (needed for preview resolution)

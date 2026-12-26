@@ -324,7 +324,7 @@ test("recent lists and drafts require their own permissions even when the option
   await fixture(page, { admin: false, options: [{ ...fleet, enabled: true }] })
   await page.goto(currencies)
   const dialog = await palette(page)
-  await expect(dialog.getByRole("option", { name: /Недавний список валют/ })).toBeVisible()
+  await expect(dialog.getByRole("option", { name: "Валюты сейчас", exact: true })).toBeVisible()
   await expect(dialog.getByRole("option", { name: /Недавняя копия/ })).toHaveCount(0)
   await dialog.getByRole("option", { name: /Недавняя карточка/ }).click()
   await expect(page).toHaveURL(`${currencies}/${currency.id}`)
@@ -338,7 +338,7 @@ for (const hasPermission of [false, true]) {
     await fixture(page, { admin: false, options: [{ ...fleet, enabled: true }], permissions })
     await page.goto(currencies)
     const dialog = await palette(page)
-    await expect(dialog.getByRole("option", { name: /Недавний список валют/ })).toBeVisible()
+    await expect(dialog.getByRole("option", { name: "Валюты сейчас", exact: true })).toBeVisible()
     const command = dialog.getByRole("option", { name: "Пополнения кошельков", exact: true })
     const recent = dialog.getByRole("option", { name: /Недавний журнал пополнений/ })
     if (hasPermission) {

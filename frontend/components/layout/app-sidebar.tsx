@@ -29,6 +29,7 @@ import {
   type ResolvedSectionItem,
   type ResolvedNavSection,
 } from "@/components/layout/section-panel"
+import { FAVORITES_BUTTON_ID, usePersonalSections } from "@/components/layout/personal-sections"
 import { UnreadBadge, unreadLabel } from "@/components/layout/unread-badge"
 import { withoutRepeatedSections } from "@/lib/navigation-areas"
 import { Badge } from "@/components/ui/badge"
@@ -60,15 +61,18 @@ import {
 import { useHasRoomForPanel } from "@/hooks/use-mobile"
 import { usePermissions } from "@/hooks/use-permissions"
 import { api } from "@/lib/api"
+import { getTabIdFromHref } from "@/lib/command-intent"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import { formatCombo } from "@/lib/keyboard-utils"
 import { allowed, entityCreatePermission, entityEntryRoute, entryAllowed, entityReadPermission } from "@/lib/navigation-access"
+import { takeVisitSnapshot } from "@/lib/recent-visits"
 import { useAuthStore } from "@/stores/useAuthStore"
 import { hasDocumentCapability } from "@/lib/document-capabilities"
 import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useNotificationStore } from "@/stores/useNotificationStore"
+import { useRecentStore } from "@/stores/useRecentStore"
 import { runShortcut } from "@/stores/useShortcutStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
@@ -157,7 +161,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       }))
       .filter((section) => section.groups.length > 0))
   }, [navSections, entities, entitiesByKey, metadata, options, permissions])
-  const activeSection = resolvedSections.find((section) => section.title === activeSectionTitle) ?? null
+  // The user's own sections stand apart from the areas of work, at the bottom of the menu.
+  const [visits, setVisits] = useState(() => takeVisitSnapshot([]))
+  const { recent, favorites } = usePersonalSections(visits)
+  const personalSections = [recent, favorites]
+  const allSections = [...resolvedSections, ...personalSections]
+  const activeSection = allSections.find((section) => section.title === activeSectionTitle) ?? null
 
   // ── Dynamic extension items from metadata ─────────────────────────────
   // Entities not covered by the registered navigation appear here
@@ -194,11 +203,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const currentSection = pageSections.find((section) => section.title === enteredFrom) ?? pageSections[0]
 
   // A pinned panel shows the section chosen on this page and follows the page to its own section.
-  // A page outside the menu, such as «Главное», leaves the section that was there. Until the
+  // «Недавнее» and «Избранное» hold pages of every section, so they stay until another one is
+  // chosen. A page outside the menu, such as «Главное», leaves the section that was there. Until the
   // metadata is in, the column stands empty, so the page does not move when it comes.
   const panelDocked = panelPinned && roomForPanel && (!metadata.loaded || resolvedSections.length > 0)
-  const chosenSection = resolvedSections.find((section) => section.title === docked?.title)
-  const dockedSection = (docked?.path === pathname ? chosenSection : undefined) ?? currentSection ?? chosenSection ?? resolvedSections[0] ?? null
+  const chosenSection = allSections.find((section) => section.title === docked?.title)
+  const keepsChosen = docked?.path === pathname || personalSections.some((section) => section === chosenSection)
+  const dockedSection = (keepsChosen ? chosenSection : undefined) ?? currentSection ?? chosenSection ?? resolvedSections[0] ?? null
   if (panelDocked && metadata.loaded && dockedSection && (docked?.title !== dockedSection.title || docked.path !== pathname)) {
     setDocked({ title: dockedSection.title, path: pathname })
   }
@@ -208,6 +219,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const chooseSection = (title: string) => {
     if (panelDocked) setDocked({ title, path: pathname })
     else setActiveSectionTitle((prev) => (prev === title ? null : title))
+  }
+
+  /** Opens «Недавнее» with the latest visits; they keep their order while it is open. */
+  const showRecent = (open: (title: string) => void) => {
+    setVisits(takeVisitSnapshot(useRecentStore.getState().items))
+    open(recent.title)
   }
 
   const setPanelPinned = (pinned: boolean) => {
@@ -224,7 +241,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     e.preventDefault()
 
     openTab({
-      id: item.url,
+      id: getTabIdFromHref(item.url),
       title: item.title,
       url: item.url,
     })
@@ -284,7 +301,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarMenu>
         </SidebarHeader>
 
-        <MobileSectionDrill sections={resolvedSections} currentPath={pathname} onItemClick={handleSectionClick}>{(openSection) => (
+        <MobileSectionDrill sections={allSections} currentPath={pathname} onItemClick={handleSectionClick}>{(openSection) => (
         <SidebarContent>
 
           {/* ── Top flat items (Главное) ── */}
@@ -374,11 +391,29 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarGroup>
           )}
 
-          {/* Keeps the keys that open the list of shortcuts in sight. A phone has no keyboard. */}
-          {!isMobile && (
-            <SidebarGroup className="mt-auto">
-              <SidebarGroupContent>
-                <SidebarMenu>
+          <SidebarGroup className="mt-auto">
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {personalSections.map((section) => (
+                  <SidebarMenuItem key={section.title}>
+                    <SidebarMenuButton
+                      id={section === favorites ? FAVORITES_BUTTON_ID : undefined}
+                      tooltip={section.title}
+                      isActive={section === shownSection}
+                      onClick={() => {
+                        const open = isMobile ? openSection : chooseSection
+                        if (section === recent) showRecent(open)
+                        else open(section.title)
+                      }}
+                    >
+                      <section.icon />
+                      <FadeText active={section === shownSection}>{section.title}</FadeText>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+
+                {/* Keeps the keys that open the list of shortcuts in sight. A phone has no keyboard. */}
+                {!isMobile && (
                   <SidebarMenuItem>
                     <SidebarMenuButton
                       type="button"
@@ -393,10 +428,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       </kbd>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          )}
+                )}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
         </SidebarContent>
         )}</MobileSectionDrill>
 

@@ -28,7 +28,6 @@ import { TabOverflow } from "./tab-overflow"
 import { NotificationPanel } from "./notification-panel"
 import { UnreadBadge, unreadLabel } from "./unread-badge"
 import { useNotificationStore } from "@/stores/useNotificationStore"
-import { useRecentStore } from "@/stores/useRecentStore"
 import { useShortcut } from "@/hooks/useShortcut"
 import { formatCombo } from "@/lib/keyboard-utils"
 import { useCommandPaletteStore } from "@/stores/useCommandPaletteStore"
@@ -58,10 +57,6 @@ export function SiteHeader() {
             // The open tab is already on screen; a double click on it changes its bookmark (see TabItem).
             if (tab.id === activeTabId) return
             setActiveTab(tab.id)
-            // Record tab activation as recent visit (updates visitedAt)
-            if (tab.id !== "/") {
-                useRecentStore.getState().addRecent({ url: tab.url, title: tab.title })
-            }
             router.push(tab.url)
         },
         [activeTabId, setActiveTab, router],

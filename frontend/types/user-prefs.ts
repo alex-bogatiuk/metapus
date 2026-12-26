@@ -40,6 +40,8 @@ export interface FavoriteItem {
   url: string          // key: the page's path without query (e.g. "/catalogs/counterparties")
   title: string        // cached tab title (self-heals when the page opens)
   addedAt: string      // ISO 8601
+  /** Stays above the others, in the order of pinning. */
+  pinned?: boolean
 }
 
 // ── API response ────────────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import { ChevronLeft, Pin, Plus, X } from "lucide-react"
 import { ClippedTextTooltip, FadeText } from "@/components/ui/fade-text"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar"
+import { getTabIdFromHref } from "@/lib/command-intent"
 import { cn } from "@/lib/utils"
 
 // ── Types ────────────────────────────────────────────────────────────────
@@ -19,13 +20,18 @@ export interface ResolvedSectionItem {
   url: string
   /** URL prefixes of pages opened from this one */
   covers?: string[]
+  /** Current only on its own page, not on the pages below it: a list and its record are listed apart. */
+  exact?: boolean
   description?: string
   icon?: LucideIcon
   /** The form of a new object, for a user who may create one */
   create?: { label: string; url: string }
+  /** A control in the place of `create`, with the look of rowActionClass */
+  action?: (touch: boolean) => ReactNode
 }
 
 export interface ResolvedSectionGroup {
+  /** No heading when empty */
   label: string
   items: ResolvedSectionItem[]
 }
@@ -34,10 +40,13 @@ export interface ResolvedNavSection {
   title: string
   icon: LucideIcon
   groups: ResolvedSectionGroup[]
+  /** What to say while there is nothing to list */
+  empty?: string
 }
 
 /** Whether the page on screen is the item's own or one opened from it. */
-export function isItemCurrent(item: Pick<ResolvedSectionItem, "url" | "covers">, path: string): boolean {
+export function isItemCurrent(item: Pick<ResolvedSectionItem, "url" | "covers" | "exact">, path: string): boolean {
+  if (item.exact) return getTabIdFromHref(item.url) === path
   return [item.url, ...(item.covers ?? [])].some((url) => path.startsWith(url))
 }
 
@@ -47,27 +56,40 @@ type ItemClick = (e: React.MouseEvent, item: { title?: string; url: string }) =>
 type SectionItemClick = (e: React.MouseEvent, item: { title?: string; url: string }, section: string) => void
 
 /**
+ * The control at the end of a row. It waits for the pointer or the focus on its row,
+ * unless it is `shown`; where there is no hover it stays in sight.
+ */
+export function rowActionClass(touch: boolean, shown = false): string {
+  return cn(
+    "absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground",
+    "hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
+    touch ? "size-11" : "size-9",
+    // Hidden with opacity, not visibility, so Tab still reaches it.
+    !touch && !shown && "opacity-0 focus-visible:opacity-100 group-hover/item:opacity-100 group-focus-within/item:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100",
+  )
+}
+
+/**
  * Groups of a section as a one-column menu: icon, title, optional description.
  * Used by the desktop companion panel and by the drill-down inside the mobile drawer,
  * so a section reads the same everywhere. `touch` gives rows a 44px target.
- * The button of a new object waits for the pointer or the focus on its row; where there
- * is no hover it stays in sight.
  */
-function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
+function SectionGroups({ groups, empty = "В этом разделе пока нет доступных пунктов", currentPath, onItemClick, touch = false }: {
   groups: ResolvedSectionGroup[]
+  empty?: string
   currentPath: string
   onItemClick: ItemClick
   touch?: boolean
 }) {
   const visible = groups.filter((g) => g.items.length > 0)
   if (visible.length === 0) {
-    return <p className="py-8 text-center text-sm text-muted-foreground">В этом разделе пока нет доступных пунктов</p>
+    return <p className="text-pretty px-4 py-8 text-center text-sm text-muted-foreground">{empty}</p>
   }
   return (
     <div className="flex flex-col gap-4">
       {visible.map((group) => (
         <div key={group.label}>
-          <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</h3>
+          {group.label && <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</h3>}
           <ul className="flex flex-col gap-px">
             {group.items.map((item) => {
               const isActive = isItemCurrent(item, currentPath)
@@ -83,7 +105,7 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
                         "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
                         touch ? "min-h-11 py-1.5" : "min-h-9 py-1",
                         // The place of the button is kept, so nothing moves when it shows.
-                        item.create && (touch ? "pr-12" : "pr-10"),
+                        (item.create || item.action) && (touch ? "pr-12" : "pr-10"),
                         isActive
                           ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
                           : "text-sidebar-foreground group-hover/item:bg-sidebar-accent group-hover/item:text-sidebar-accent-foreground",
@@ -116,18 +138,12 @@ function SectionGroups({ groups, currentPath, onItemClick, touch = false }: {
                       onClick={(e) => onItemClick(e, { url: item.create!.url })}
                       aria-label={item.create.label}
                       title={item.create.label}
-                      className={cn(
-                        "absolute right-0 top-1/2 flex -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground",
-                        "hover:bg-foreground/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
-                        touch
-                          ? "size-11"
-                          // Hidden with opacity, not visibility, so Tab still reaches it.
-                          : "size-9 opacity-0 focus-visible:opacity-100 group-hover/item:opacity-100 group-focus-within/item:opacity-100 [@media(hover:none)]:opacity-100",
-                      )}
+                      className={rowActionClass(touch)}
                     >
                       <Plus aria-hidden className="size-4" />
                     </a>
                   )}
+                  {item.action?.(touch)}
                 </li>
               )
             })}
@@ -174,7 +190,8 @@ export function SectionPanel({
   // Close on Escape
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
+      // A menu open over the panel takes the key first.
+      if (e.key === "Escape" && !e.defaultPrevented) onClose()
     },
     [onClose],
   )
@@ -264,7 +281,7 @@ export function SectionPanel({
               // The edge that folds the menu lies over the last 8px: the scrollbar stands before it.
               docked && "mr-2")}>
               <div className="px-2 py-3">
-                <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={handleItemClick} />
+                <SectionGroups groups={section.groups} empty={section.empty} currentPath={currentPath} onItemClick={handleItemClick} />
               </div>
             </ScrollArea>
           </>
@@ -309,7 +326,7 @@ export function MobileSectionDrill({ children, currentPath, onItemClick, section
         <FadeText as="h2" className="text-base font-semibold text-foreground">{section.title}</FadeText>
       </div>
       <div className="px-2 pb-4">
-        <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={(e, item) => onItemClick(e, item, section.title)} touch />
+        <SectionGroups groups={section.groups} empty={section.empty} currentPath={currentPath} onItemClick={(e, item) => onItemClick(e, item, section.title)} touch />
       </div>
     </SidebarContent>
   )
