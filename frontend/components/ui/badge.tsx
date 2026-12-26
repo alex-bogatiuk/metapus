@@ -8,7 +8,8 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default: "border-transparent bg-primary text-primary-foreground",
-        secondary: "border-border bg-muted text-foreground/80",
+        // A tint, not a solid grey: it has no outline and must show on grey surfaces too.
+        secondary: "border-transparent bg-foreground/[0.07] text-foreground/80",
         destructive: "border-destructive/25 bg-destructive/10 text-destructive",
         outline: "border-border text-foreground",
         success: "border-success/25 bg-success/10 text-success",

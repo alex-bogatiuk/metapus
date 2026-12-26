@@ -726,6 +726,10 @@ const total = (page: Page) => page.locator('[data-form-zone="totals"] [data-fiel
 test("an order tells its status beside the title and its total beside the comment", async ({ page }) => {
   await openOrder(page, ids.outflow)
   await expect(page.locator("[data-stage]")).toHaveText("В работе")
+  for (const badge of [page.locator("[data-stage]"), page.getByText("Черновик", { exact: true })]) {
+    await expect(badge).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)")
+    await expect(badge).toHaveCSS("text-transform", "none")
+  }
   await expect(total(page)).toContainText("4 500,00 RUB")
   await expect(field(page, "status")).toHaveCount(0)
   await expect(page.getByText("Сведения", { exact: true })).toHaveCount(0)

@@ -212,15 +212,7 @@ function UsersTable({ search, reloadKey }: { search: string; reloadKey: number }
                   )}
                 </td>
                 <td className="px-3 py-2.5">
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "text-[10px] font-bold uppercase tracking-wider",
-                      user.isActive
-                        ? "bg-success/15 text-success border-success/20"
-                        : "bg-destructive/15 text-destructive border-destructive/20"
-                    )}
-                  >
+                  <Badge variant={user.isActive ? "success" : "destructive"} className="text-[10px]">
                     {user.isActive ? "Активен" : "Неактивен"}
                   </Badge>
                   {user.isAdmin && (

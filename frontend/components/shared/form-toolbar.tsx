@@ -14,6 +14,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
+/** A badge beside the title. */
+const TITLE_BADGE = "rounded-full px-2.5 text-xs font-medium"
+
 export interface FormToolbarMenuItem {
   label: string
   onClick?: () => void
@@ -114,7 +117,7 @@ export function FormToolbar({
               <Badge
                 variant="secondary"
                 className={cn(
-                  "rounded-full px-2.5 text-[11px] font-bold uppercase tracking-wider animate-badge-in",
+                  TITLE_BADGE, "animate-badge-in",
                   compact ? "h-5" : "h-6",
                   status.variant === "success" && "bg-success/10 text-success",
                   status.variant === "destructive" && "bg-destructive/10 text-destructive",
@@ -130,7 +133,7 @@ export function FormToolbar({
               <Badge
                 variant="secondary"
                 data-stage
-                className={cn("rounded-full px-2.5 text-[11px] font-bold uppercase tracking-wider", compact ? "h-5" : "h-6", getStatusColorClass(stage))}
+                className={cn(TITLE_BADGE, compact ? "h-5" : "h-6", getStatusColorClass(stage))}
               >
                 {stage}
               </Badge>

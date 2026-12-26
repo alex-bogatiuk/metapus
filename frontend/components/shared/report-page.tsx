@@ -1111,8 +1111,8 @@ function VariantsDropdown({ report }: { report: UseReportPageReturn }) {
                             >
                                 <span className="truncate">
                                     {v.name}
-                                    {v.visibility === "shared" && <Badge variant="outline" className="ml-2 text-[10px] uppercase">Общий</Badge>}
-                                    {v.visibility === "system" && <Badge variant="outline" className="ml-2 text-[10px] uppercase border-primary text-primary">Системный</Badge>}
+                                    {v.visibility === "shared" && <Badge variant="outline" className="ml-2 text-[10px]">Общий</Badge>}
+                                    {v.visibility === "system" && <Badge variant="outline" className="ml-2 border-primary text-[10px] text-primary">Системный</Badge>}
                                 </span>
                                 {canEditSavedView(v, user) && (
                                     <Button
