@@ -79,7 +79,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition), allow(_read, stock_count.Definition), allow(_read, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
@@ -89,7 +89,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register,
 			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, перемещение и пересчёт товаров, остатки и ячейки складов",
@@ -97,7 +97,7 @@ func registerRoles(reg *registry.Registry) {
 			allow(_read, goods...), parties, allow(_read, customer_order.Definition, supplier_order.Definition), allow(_process, invoices...),
 			allow(_edit, storage_bin.Definition), allow(_process, bin_transfer.Definition, stock_transfer.Definition, stock_count.Definition), allow(_edit, adjustments...),
 			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, item_prices.Register),
-			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport),
+			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport),
 			[]string{"processing:print_labels:run"},
 		),
 	})

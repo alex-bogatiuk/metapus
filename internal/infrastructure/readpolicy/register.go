@@ -28,6 +28,8 @@ type registerSource struct {
 	entity, alias string
 	view          schema.RegisterView
 	meta          *metadata.RegisterMeta
+	// shared is what limits the reader in the other registers of the report.
+	shared []squirrel.Sqlizer
 }
 
 // RegisterQuery is what the report reads of a register view: the period
@@ -85,6 +87,9 @@ func buildRegisterView(ctx context.Context, s *readaccess.Service, src registerS
 		return squirrel.SelectBuilder{}, err
 	}
 	b := squirrel.Select().From(table + " AS r").Where(constraints)
+	for _, condition := range src.shared {
+		b = b.Where(condition)
+	}
 	// Only the balance prefix may use a checkpoint. Header-level CEL can
 	// distinguish original movements, so it must run on the original rows.
 	// RLS uses registered dimensions, all of which the checkpoint preserves.
@@ -381,6 +386,51 @@ func selected(alias string, f metadata.RegisterField) []string {
 }
 
 const _emptyUUID = "'00000000-0000-0000-0000-000000000000'::uuid"
+
+// combineRegisters keeps a report over several registers to what its reader may
+// see in every one of them. A sum over registers of which one is seen in part
+// would be a wrong number, not a smaller one: a reserve the reader may not see
+// would look like goods that are lacking.
+//
+// The dimensions a profile limits in one register limit the others too. Read
+// rules, and a limited dimension another register does not have, cannot be
+// carried over: the report is then refused.
+func combineRegisters(ctx context.Context, s *readaccess.Service, registers map[string]registerSource) error {
+	scope := security.GetDataScope(ctx)
+	unsupported := func(entity string) error {
+		err := apperror.NewForbidden("Отчёт сопоставляет несколько регистров, а ваш профиль безопасности скрывает часть записей одного из них").WithDetail("register", entity)
+		err.Code = "REPORT_POLICY_UNSUPPORTED"
+		return err
+	}
+	for _, limiting := range registers {
+		if len(security.GetApplicableRules(ctx, limiting.entity, "read")) > 0 {
+			return unsupported(limiting.entity)
+		}
+		from, err := s.Require(ctx, limiting.entity)
+		if err != nil {
+			return err
+		}
+		for key, limited := range registers {
+			if limited.entity == limiting.entity {
+				continue
+			}
+			to, err := s.Require(ctx, limited.entity)
+			if err != nil {
+				return err
+			}
+			for dimension := range from.Dimensions {
+				column, ok := to.Dimensions[dimension]
+				conditions := ApplyConditions(scope, limiting.entity, map[string]string{dimension: "r." + column})
+				if !ok && len(conditions) > 0 {
+					return unsupported(limiting.entity)
+				}
+				limited.shared = append(limited.shared, conditions...)
+			}
+			registers[key] = limited
+		}
+	}
+	return nil
+}
 
 // authorizeRegister checks a register source: the register exists and has
 // the view. Its SQL waits for the report's columns and period.

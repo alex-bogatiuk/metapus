@@ -72,6 +72,11 @@ func AuthorizeReport(ctx context.Context, s *readaccess.Service, ds *schema.Data
 		}
 		plan.Sources[source.Key] = q
 	}
+	if len(plan.registers) > 1 {
+		if err := combineRegisters(ctx, s, plan.registers); err != nil {
+			return plan, err
+		}
+	}
 	return plan, nil
 }
 

@@ -142,6 +142,7 @@ func register(reg *registry.Registry) {
 	for _, ds := range reportDatasets() {
 		reg.RegisterDataset(ds)
 	}
+	reg.RegisterDatasetExecutor(CustomerDemandReport, demand_repo.Report{})
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",

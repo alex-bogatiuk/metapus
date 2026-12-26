@@ -41,6 +41,7 @@ export const tradeNavigation: NavigationContribution = {
           items: [
             { entityKey: "report-trade-sales", fallback: "Продажи", url: "/reports/trade-sales", permission: "report:trade-sales:read" },
             { entityKey: "report-trade-customer-orders", fallback: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", permission: "report:trade-customer-orders:read" },
+            { entityKey: "report-trade-customer-demand", fallback: "Обеспечение заказов покупателей", url: "/reports/trade-customer-demand", permission: "report:trade-customer-demand:read" },
           ],
         },
         {
@@ -79,6 +80,7 @@ export const tradeNavigation: NavigationContribution = {
         {
           label: "Отчёты",
           items: [
+            { entityKey: "report-trade-customer-demand", fallback: "Обеспечение заказов покупателей", url: "/reports/trade-customer-demand", permission: "report:trade-customer-demand:read" },
             { entityKey: "report-trade-supplier-orders", fallback: "Исполнение заказов поставщикам", url: "/reports/trade-supplier-orders", permission: "report:trade-supplier-orders:read" },
             { entityKey: "report-trade-stock-balances", fallback: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", permission: "report:trade-stock-balances:read" },
             { entityKey: "report-trade-bin-stock", fallback: "Запасы в ячейках", url: "/reports/trade-bin-stock", permission: "report:trade-bin-stock:read", option: "storage_bins" },
@@ -208,6 +210,7 @@ export const tradeNavigation: NavigationContribution = {
     { id: "report:trade-supplier-settlements", label: "Расчёты с поставщиками", url: "/reports/trade-supplier-settlements", keywords: "расчёты поставщики долг задолженность кредиторка settlements", section: "report", permission: "report:trade-supplier-settlements:read" },
     { id: "report:trade-customer-orders", label: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", keywords: "исполнение заказы покупателей отгрузка осталось отгрузить строки customer orders fulfilment", section: "report", permission: "report:trade-customer-orders:read" },
     { id: "report:trade-supplier-orders", label: "Исполнение заказов поставщикам", url: "/reports/trade-supplier-orders", keywords: "исполнение заказы поставщикам что едет ещё не поступило осталось получить supplier orders fulfilment", section: "report", permission: "report:trade-supplier-orders:read" },
+    { id: "report:trade-customer-demand", label: "Обеспечение заказов покупателей", url: "/reports/trade-customer-demand", keywords: "обеспечение заказы покупателей потребность не хватает дефицит закупить резерв едет customer demand supply", section: "report", permission: "report:trade-customer-demand:read" },
     { id: "create:goods-receipt", label: "Создать приходную накладную", url: "/documents/goods-receipts/new", icon: Plus, keywords: "создать приходная накладная поступление", section: "create" },
   ],
 }

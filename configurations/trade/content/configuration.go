@@ -28,7 +28,7 @@ import (
 const Name = "trade"
 
 // Version is the version of the configuration add-ons are built for.
-const Version = "9.0.1"
+const Version = "9.1.0"
 
 // Trade returns the base configuration «Торговля и сервис».
 func Trade() configuration.Configuration { return trade{} }
@@ -41,7 +41,7 @@ func (trade) Name() string { return Name }
 func (trade) Version() string { return Version }
 
 // APIVersion declares the platform SDK version used by Trade.
-func (trade) APIVersion() string { return "20.0.0" }
+func (trade) APIVersion() string { return "20.1.0" }
 
 func (trade) Register(reg *registry.Registry) { register(reg) }
 

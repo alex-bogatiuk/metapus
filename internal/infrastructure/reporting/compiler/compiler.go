@@ -315,6 +315,15 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 		if err != nil {
 			return squirrel.SelectBuilder{}, fmt.Errorf("dataset executor %q: %w", ds.Key, err)
 		}
+		if ds.Sources[0].View != "" {
+			// Rows over several registers fold and filter as a view of one does.
+			if qb, err = c.foldRegisterRows(ctx, ds, req, selectPaths, qb); err != nil {
+				return squirrel.SelectBuilder{}, err
+			}
+			if qb, err = c.applySimpleFilters(builder, qb, ds, req.Filters); err != nil {
+				return squirrel.SelectBuilder{}, err
+			}
+		}
 	} else if _, _, register := access.RegisterView("base"); register {
 		// Register view — its SQL depends on the columns the report reads.
 		query, err := c.registerQuery(ctx, ds, req, selectPaths, location())

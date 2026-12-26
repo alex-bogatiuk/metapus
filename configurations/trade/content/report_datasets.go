@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/registerreport"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/schema"
 )
@@ -24,13 +25,14 @@ const (
 	BinStockReport            = "trade-bin-stock"
 	StockOperationsReport     = "trade-stock-operations"
 	SupplierOrdersReport      = "trade-supplier-orders"
+	CustomerDemandReport      = "trade-customer-demand"
 )
 
 // reportDatasets are the configuration's reports: stock balances and
 // turnovers by warehouse, item and order; debts and advances of customers and suppliers at a date; sales
 // of a period; what of each customer order line is shipped and awaited and of
-// each supplier order line has arrived and is on the way; where
-// the stock lies; transfers, write-offs and surpluses with their cost.
+// each supplier order line has arrived and is on the way; what customer orders
+// lack; where the stock lies; transfers, write-offs and surpluses with their cost.
 func reportDatasets() []*schema.Dataset {
 	return []*schema.Dataset{
 		registerreport.Dataset(StockBalancesReport, "Остатки и обороты запасов", stock.Register, schema.ViewBalancesAndTurnovers),
@@ -39,6 +41,7 @@ func reportDatasets() []*schema.Dataset {
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
 		customerOrdersReport(),
 		supplierOrdersReport(),
+		customerDemandReport(),
 		registerreport.Dataset(BinStockReport, "Запасы в ячейках", bin_stock.Register, schema.ViewBalances),
 		registerreport.Dataset(StockOperationsReport, "Складские операции", stock_operations.Register, schema.ViewTurnovers),
 	}
@@ -61,6 +64,23 @@ func supplierOrdersReport() *schema.Dataset {
 		"quantity_opening": "Осталось получить на начало", "quantity_receipt": "К поступлению",
 		"quantity_expense": "Поступило", "quantity_closing": "Осталось получить",
 	})
+}
+
+// customerDemandReport shows how each customer order is supplied with an item,
+// as package demand counts it: now, over all the warehouses. An order that was
+// cut keeps its row while something is reserved or on the way for it.
+func customerDemandReport() *schema.Dataset {
+	awaited, reserved, placed := customer_orders.Register, stock.Register, supplier_orders.Register
+	ds := registerreport.Combined(CustomerDemandReport, "Обеспечение заказов покупателей", CustomerDemandReport,
+		[]string{"customer_order_id", "item_id", "organization_id"},
+		registerreport.Sum{Name: demand_repo.ColumnAwaited, Label: "Ждёт отгрузки", Registers: []registerreport.Register{awaited}},
+		registerreport.Sum{Name: demand_repo.ColumnReserved, Label: "Зарезервировано", Registers: []registerreport.Register{reserved}},
+		registerreport.Sum{Name: demand_repo.ColumnPlaced, Label: "Едет от поставщиков", Registers: []registerreport.Register{placed}},
+		registerreport.Sum{Name: demand_repo.ColumnLacking, Label: "Не хватает", Registers: []registerreport.Register{awaited, reserved, placed}},
+	)
+	// An order belongs to one organization: the column tells little by default.
+	ds.FindField("organization_id").Hidden = true
+	return ds
 }
 
 func labelled(ds *schema.Dataset, labels map[string]string) *schema.Dataset {

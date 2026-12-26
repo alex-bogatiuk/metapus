@@ -15,6 +15,9 @@ type (
 	// Each builder already contains FROM, source policies, and secured joins. An
 	// executor can only add its business filters and aggregates to these builders.
 	ReadConstraints = core.ReadConstraints
+	// RegisterQuery is what an executor reads of a register view
+	// (ReadConstraints.RegisterSource): its period and columns.
+	RegisterQuery = core.RegisterQuery
 )
 
 // ApplyConditions returns squirrel WHERE conditions for RLS filtering.

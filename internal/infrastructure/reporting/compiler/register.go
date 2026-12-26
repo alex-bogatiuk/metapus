@@ -3,8 +3,11 @@ package compiler
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/Masterminds/squirrel"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/domain/reports/schema"
@@ -60,6 +63,45 @@ func (c *Compiler) registerQuery(ctx context.Context, ds *schema.Dataset, req Qu
 		query.Columns = append(query.Columns, field.Name)
 	}
 	return query, nil
+}
+
+// foldRegisterRows adds up the rows an executor made of several registers by
+// the dimensions the report reads. As in a view of one register, a row stays
+// for a sum the report reads that is not zero, and for any sum its reader may
+// see when the report reads none.
+func (c *Compiler) foldRegisterRows(ctx context.Context, ds *schema.Dataset, req QueryRequest, selected []string, rows squirrel.SelectBuilder) (squirrel.SelectBuilder, error) {
+	query, err := c.registerQuery(ctx, ds, req, selected, time.UTC)
+	if err != nil {
+		return squirrel.SelectBuilder{}, err
+	}
+	var kept squirrel.Or
+	keep := func(field schema.Field) {
+		if field.Kind == schema.FieldMeasure {
+			kept = append(kept, squirrel.Expr("SUM(base."+field.Name+") <> 0"))
+		}
+	}
+	for _, field := range ds.Fields {
+		if !slices.Contains(query.Columns, field.Name) {
+			continue
+		}
+		column := "base." + field.Name
+		if field.Kind == schema.FieldMeasure {
+			rows = rows.Column("SUM(" + column + ") AS " + field.Name)
+		} else {
+			rows = rows.Column(column).GroupBy(column)
+		}
+		keep(field)
+	}
+	if len(kept) == 0 {
+		for _, field := range c.readableDataset(ctx, ds).Fields {
+			keep(field)
+		}
+	}
+	if len(kept) == 0 {
+		// The reader sees none of the sums: no row may stand for them.
+		return squirrel.Select().FromSelect(rows.Having("FALSE"), "base"), nil
+	}
+	return squirrel.Select().FromSelect(rows.Having(kept), "base"), nil
 }
 
 // registerPeriod reads the period parameters of a register view as [from,

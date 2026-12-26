@@ -13,11 +13,13 @@ import (
 // is the view, every field is a column of the view whose policy names the
 // register (or the currency of its unit), and its parameters are the
 // view's period. A register is never a table source or a joined relation.
+// Only an executor reads several registers (validateCombinedRegisters).
 func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 	if reg == nil {
 		return
 	}
 	fail := func(format string, args ...any) { panic(ds.Key + ": " + fmt.Sprintf(format, args...)) }
+	combined := ds.ExecutorKey != "" && len(ds.Sources) > 1 && slices.ContainsFunc(ds.Sources, func(s schema.Source) bool { return s.View != "" })
 	var view *schema.Source
 	var meta *metadata.RegisterMeta
 	for i, source := range ds.Sources {
@@ -43,6 +45,8 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 			fail("source %s is no accumulation register", source.Entity)
 		case !schema.ViewAllowed(source.View, def.Register.Balances):
 			fail("register %s has no view %q", source.Entity, source.View)
+		case combined:
+			continue
 		case source.Key != "base" || source.Alias != "base" || len(ds.Sources) != 1 || len(source.Relations) > 0:
 			fail("a register view is the dataset's only source, base")
 		case ds.ExecutorKey != "":
@@ -56,6 +60,10 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 				fail("field %s refers to register %s", field.Name, field.RefEntity)
 			}
 		}
+	}
+	if combined {
+		validateCombinedRegisters(reg, ds, fail)
+		return
 	}
 	if view == nil {
 		return
@@ -133,6 +141,67 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 		}
 		if missing, ok := uncovered(param.Access, []schema.FieldAccess{own(schema.ColumnPeriod)}); ok {
 			fail("parameter %s must be read under %s.%s", param.Key, missing.Entity, missing.Fields[0])
+		}
+	}
+}
+
+// validateCombinedRegisters checks a dataset whose executor puts the current
+// balances of several registers side by side. The platform cannot tell what
+// the executor computes a sum from, so the policy of a sum names its registers
+// and is as strict as the rows are: the dimensions of the report and the
+// quantity. A dimension is one of every register.
+func validateCombinedRegisters(reg *metadata.Registry, ds *schema.Dataset, fail func(string, ...any)) {
+	registers := map[string]*metadata.RegisterMeta{}
+	for _, source := range ds.Sources {
+		if source.View != schema.ViewBalances || source.Key != source.Entity || source.Alias != source.Entity || len(source.Relations) > 0 {
+			fail("source %s is not the current balances of a register under its key", source.Key)
+		}
+		if registers[source.Entity] != nil {
+			fail("register %s is combined twice", source.Entity)
+		}
+		def, _ := reg.Get(source.Entity)
+		registers[source.Entity] = def.Register
+	}
+	if len(ds.Filters) > 0 || ds.Movements != nil {
+		fail("current balances of several registers have no period and no movements")
+	}
+	var dimensions []string
+	for _, field := range ds.Fields {
+		if field.Kind == schema.FieldDimension {
+			dimensions = append(dimensions, field.Name)
+		}
+	}
+	for _, field := range ds.Fields {
+		var need []schema.FieldAccess
+		switch {
+		case field.Kind == schema.FieldDimension:
+			for key, register := range registers {
+				if _, ok := register.Dimension(field.Name); !ok {
+					fail("register %s has no dimension %s", key, field.Name)
+				}
+				need = append(need, schema.FieldAccess{Entity: key, Fields: []string{field.Name}})
+			}
+		case field.Kind != schema.FieldMeasure || field.Agg != schema.AggSum || field.Type != schema.TypeQuantity:
+			fail("field %s is neither a dimension nor a sum of quantities", field.Name)
+		case len(field.Access) == 0:
+			fail("sum %s names no register", field.Name)
+		}
+		for _, access := range field.Access {
+			register := registers[access.Entity]
+			if register == nil {
+				fail("field %s names entity %s outside the combined registers", field.Name, access.Entity)
+			}
+			if field.Kind == schema.FieldMeasure {
+				if !slices.ContainsFunc(register.Resources, func(r metadata.RegisterField) bool {
+					return r.Type == metadata.RegisterQuantity && slices.Contains(access.Fields, r.Column)
+				}) {
+					fail("sum %s names no quantity of register %s", field.Name, access.Entity)
+				}
+				need = append(need, schema.FieldAccess{Entity: access.Entity, Fields: dimensions})
+			}
+		}
+		if missing, ok := uncovered(field.Access, need); ok {
+			fail("field %s must be read under %s.%s", field.Name, missing.Entity, missing.Fields[0])
 		}
 	}
 }
