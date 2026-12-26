@@ -52,8 +52,9 @@ type GoodsIssue struct {
 	// VATMode says whether the lines' amounts include VAT; empty takes the
 	// default of the organization.
 	VATMode vat.Mode `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
-	// CustomerOrderID is the order the issue ships, if any.
-	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
+	// CustomerOrderID is the order the issue ships, if any. A copy ships no
+	// order, so it takes neither the order nor what its lines have from it.
+	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order,copy:false"`
 	// TotalAmount is what is owed for the document: the sum of the lines' Total.
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
 	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
@@ -66,7 +67,7 @@ type GoodsLine struct {
 	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
 	// Reserve is how much of Quantity comes from the order's reserve.
-	Reserve types.Quantity   `db:"reserve" json:"reserve" meta:"label:Из резерва"`
+	Reserve types.Quantity   `db:"reserve" json:"reserve" meta:"label:Из резерва,copy:false"`
 	Price   types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
 	Amount  types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
@@ -77,7 +78,7 @@ type GoodsLine struct {
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// OrderLine is the code of the customer order's line this one ships
 	// (customer_order.GoodsLine.Code). PickOrderLines fills an empty one.
-	OrderLine *int `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа,total:false"`
+	OrderLine *int `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа,total:false,copy:false"`
 }
 
 func (GoodsIssue) EntityDefinition() entity.Definition { return Definition }

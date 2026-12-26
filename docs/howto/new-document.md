@@ -69,7 +69,7 @@ ID выделяется в Go до INSERT и проведения. `Validate(ctx
 
 Каждая коллекция модели (срез структур) объявляется в Definition. Табличная часть со своей таблицей — `Parts: []entity.Part{{Key: "lines", Field: "lines"}}`: таблица называется `<Table>__<Key>`, `Field` — JSON-имя коллекции. Коллекция без своей таблицы указывается в `DerivedParts`. Без объявления регистрация метаданных отказывает. В SQL репозитория используйте `Definition.MustPartTable(key)`.
 
-`RegisterDocumentRoutes` публикует только разрешённые capabilities и поддержанные handler-интерфейсы. Явно закройте неподдерживаемые Create/Delete/Copy/Post/Unpost. Для отдельного workflow используйте `CustomDocumentRegistration`.
+`RegisterDocumentRoutes` публикует только разрешённые capabilities и поддержанные handler-интерфейсы. Явно закройте неподдерживаемые Create/Delete/Post/Unpost. Копирование, наоборот, включите сами: `Copy: true` ([правила](../systems/extension-api.md#2-регистрация-новых-сущностей)). Для отдельного workflow используйте `CustomDocumentRegistration`.
 
 Подключите фабрику через `configurations/crypto/content/register.go`. Права `document:<key>:*` для открытых capabilities и объявленных действий создаёт `tenant migrate` (`cmd/crypto-tenant`) и выдаёт роли admin; назначения другим ролям — через seed. Опишите Create/Update/Response DTO, mapper, version и read projection. Стандартные HTTP method/path выводятся из Definition и capabilities. Custom workflow-команды добавляются в bundle той же регистрации. Codegen собирает bundles из общего factory registry; отдельного списка документов в `internal/infrastructure/http/contracts` нет. Обновите generated artifacts:
 

@@ -88,7 +88,7 @@ func TestDerivedDocumentPermissionsFollowItsCapabilities(t *testing.T) {
 	def := entity.Definition{Kind: entity.DocumentKind, Key: "perm_doc", Name: "PermDoc", Route: "perm-docs", Table: "doc_perm_docs"}
 	full := InferDocumentCapabilities(fullDocumentRouteHandler{})
 	readOnly := metadata.DocumentCapabilities{List: true, Read: true, PrintForms: true, Movements: true}
-	approvals := metadata.DocumentCapabilities{List: true, Read: true, BatchAction: true, Copy: true}
+	approvals := metadata.DocumentCapabilities{List: true, Read: true, BatchAction: true}
 	for name, caps := range map[string]metadata.DocumentCapabilities{"full": full, "read only": readOnly, "approvals": approvals} {
 		t.Run(name, func(t *testing.T) {
 			reg := NewFactoryRegistry()

@@ -35,11 +35,6 @@ type DocumentRouteHandler interface {
 	SetDeletionMark(c *gin.Context)
 }
 
-// DocumentCopyHandler is an optional interface for documents that support copying.
-type DocumentCopyHandler interface {
-	Copy(c *gin.Context)
-}
-
 // DocumentPrintHandlerInterface is an optional interface for documents that support print forms.
 // When a handler implements this interface, RegisterDocumentRoutes automatically adds
 // GET /:id/print?format=<name> requiring the entity read permission.
@@ -161,6 +156,8 @@ func RegisterCatalogRoutes(group *gin.RouterGroup, handler CatalogRouteHandler, 
 
 // InferDocumentCapabilities derives the default generic document surface from
 // the required DocumentRouteHandler contract plus optional handler interfaces.
+// Copy has no route: the form reads the source and creates a new document, so
+// a document that may be copied declares it.
 func InferDocumentCapabilities(handler DocumentRouteHandler) metadata.DocumentCapabilities {
 	caps := metadata.DocumentCapabilities{
 		List:            true,
@@ -171,9 +168,6 @@ func InferDocumentCapabilities(handler DocumentRouteHandler) metadata.DocumentCa
 		SetDeletionMark: true,
 		Post:            true,
 		Unpost:          true,
-	}
-	if _, ok := handler.(DocumentCopyHandler); ok {
-		caps.Copy = true
 	}
 	if _, ok := handler.(DocumentRepostHandler); ok {
 		caps.Repost = true
@@ -258,11 +252,6 @@ func RegisterDocumentRoutes(group *gin.RouterGroup, handler DocumentRouteHandler
 	}
 	if caps.SetDeletionMark {
 		group.POST("/:id/deletion-mark", command("delete", handler.SetDeletionMark)...)
-	}
-
-	// Register Copy route if handler supports it (optional)
-	if copyHandler, ok := handler.(DocumentCopyHandler); ok && caps.Copy {
-		group.POST("/:id/copy", command("create", copyHandler.Copy)...)
 	}
 
 	// Register Repost route if handler supports it (optional)

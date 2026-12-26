@@ -43,7 +43,6 @@ type guardedDocumentRouteHandler struct {
 
 func (guardedDocumentRouteHandler) RequiresCommandIdempotency() bool { return true }
 
-func (fullDocumentRouteHandler) Copy(c *gin.Context)                { c.Status(http.StatusCreated) }
 func (fullDocumentRouteHandler) UpdateAndRepost(c *gin.Context)     { c.Status(http.StatusOK) }
 func (fullDocumentRouteHandler) Print(c *gin.Context)               { c.Status(http.StatusOK) }
 func (fullDocumentRouteHandler) ListPrintForms(c *gin.Context)      { c.Status(http.StatusOK) }
@@ -59,7 +58,7 @@ func TestInferDocumentCapabilitiesFromHandler(t *testing.T) {
 	if !caps.List || !caps.Read || !caps.Create || !caps.Update || !caps.Delete || !caps.SetDeletionMark || !caps.Post || !caps.Unpost {
 		t.Fatalf("expected default CRUD/posting capabilities to be enabled: %#v", caps)
 	}
-	if !caps.Copy || !caps.Repost || !caps.PrintForms || !caps.RelatedDocuments || !caps.Movements || !caps.BatchAction || !caps.BatchActionByFilter || !caps.ExportList {
+	if !caps.Repost || !caps.PrintForms || !caps.RelatedDocuments || !caps.Movements || !caps.BatchAction || !caps.BatchActionByFilter || !caps.ExportList {
 		t.Fatalf("expected optional handler capabilities to be enabled: %#v", caps)
 	}
 }

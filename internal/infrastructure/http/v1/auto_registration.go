@@ -196,7 +196,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 var autoDocumentCapabilities = metadata.DocumentCapabilities{
 	List: true, Read: true, Create: true, Update: true, Delete: true, SetDeletionMark: true,
 	Post: true, Unpost: true, Repost: true, ExportList: true, Movements: true, RelatedDocuments: true,
-	BatchAction: true, BatchActionByFilter: true,
+	BatchAction: true, BatchActionByFilter: true, Copy: true,
 }
 
 // AutoDocument is a document registration derived from its model: the header

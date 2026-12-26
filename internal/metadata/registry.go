@@ -349,6 +349,11 @@ type FieldDef struct {
 	// lists and table parts do not add it up. Set via meta:"total:false".
 	NoTotal bool `json:"noTotal,omitzero"`
 
+	// NoCopy marks a value that belongs to the record it was entered in, such
+	// as the state of an order: a copy starts it as a new record does. Set via
+	// meta:"copy:false".
+	NoCopy bool `json:"noCopy,omitzero"`
+
 	// Widget asks forms for a dedicated input instead of the default one for
 	// Type; consumers that do not know it fall back to Type. Set from the Go type.
 	Widget FieldWidget `json:"widget,omitempty"`

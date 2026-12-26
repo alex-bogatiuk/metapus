@@ -38,6 +38,38 @@ func TestInspect_ListHiddenFromMetaTag(t *testing.T) {
 	}
 }
 
+func TestInspect_NoCopyFromMetaTag(t *testing.T) {
+	type line struct {
+		OrderLine int `json:"orderLine" meta:"copy:false"`
+		Quantity  int `json:"quantity" meta:"label:Quantity"`
+	}
+	type sample struct {
+		State string `json:"state" meta:"copy:false"`
+		Note  string `json:"note" meta:"label:Note"`
+		Lines []line `json:"lines" meta:"label:Lines"`
+	}
+
+	def := Inspect(sample{}, "Sample", TypeDocument)
+
+	var got []string
+	for _, f := range append(def.Fields, def.TableParts[0].Columns...) {
+		if f.NoCopy {
+			got = append(got, f.Name)
+		}
+	}
+	require.Equal(t, []string{"state", "orderLine"}, got)
+}
+
+// A table part is copied by its columns: the tag on the part itself would do nothing.
+func TestInspect_NoCopyRefusesATablePart(t *testing.T) {
+	type sample struct {
+		Lines []struct {
+			Quantity int `json:"quantity"`
+		} `json:"lines" meta:"copy:false"`
+	}
+	require.Panics(t, func() { Inspect(sample{}, "Sample", TypeDocument) })
+}
+
 func TestInspect_NoTotalFromMetaTag(t *testing.T) {
 	type line struct {
 		Code     int `json:"code" meta:"label:Code,total:false"`

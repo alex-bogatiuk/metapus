@@ -113,7 +113,7 @@ func documentPermissionActions(caps metadata.DocumentCapabilities) []string {
 		}
 	}
 	add(caps.List || caps.Read || caps.PrintForms || caps.RelatedDocuments || caps.Movements || caps.ExportList, "read")
-	add(caps.Create || caps.Copy, "create")
+	add(caps.Create, "create")
 	add(caps.Update, "update")
 	add(caps.Delete || caps.SetDeletionMark, "delete")
 	add(caps.Post || caps.Repost || ((caps.BatchAction || caps.BatchActionByFilter) && !caps.Unpost && !caps.Delete && !caps.SetDeletionMark), "post")

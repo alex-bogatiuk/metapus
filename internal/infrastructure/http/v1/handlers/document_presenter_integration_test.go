@@ -58,27 +58,6 @@ func (h *replayHandler) Create(c *gin.Context) {
 	h.BaseDocumentHandler.Create(c)
 }
 
-func (h *replayHandler) Copy(c *gin.Context) {
-	ctx := c.Request.Context()
-	uid, err := id.Parse(c.Param("id"))
-	if err != nil {
-		h.Error(c, err)
-		return
-	}
-	src, err := h.service.GetByID(ctx, uid)
-	if err != nil {
-		h.Error(c, err)
-		return
-	}
-	doc := &replayDocument{entity.NewDocument()}
-	doc.Description = src.Description
-	if err := h.service.Create(ctx, doc); err != nil {
-		h.Error(c, err)
-		return
-	}
-	c.JSON(201, doc)
-}
-
 type independentHandler struct{ *replayHandler }
 
 func (independentHandler) KeepsOwnCommandBoundary() bool { return true }
@@ -156,7 +135,7 @@ func newDocumentFixture(t *testing.T) *documentFixture {
 		c.Set("permissions_set", set)
 		c.Next()
 	})
-	caps := metadata.DocumentCapabilities{List: true, ExportList: true, Create: true, Read: true, Update: true, Copy: true, SetDeletionMark: true, BatchAction: true}
+	caps := metadata.DocumentCapabilities{List: true, ExportList: true, Create: true, Read: true, Update: true, SetDeletionMark: true, BatchAction: true}
 	v1.RegisterDocumentRoutes(f.router.Group("/docs"), f.h, "doc", caps)
 	v1.RegisterDocumentRoutes(f.router.Group("/own"), independentHandler{f.h}, "doc", caps)
 	return f
@@ -208,21 +187,19 @@ func (f *documentFixture) masked() context.Context {
 const _privateDoc = `{"description":"private-note"}`
 
 func TestDocumentCommandReplay(t *testing.T) {
-	t.Run("copy", func(t *testing.T) {
+	t.Run("create", func(t *testing.T) {
 		f := newDocumentFixture(t)
-		src := replayID(t, f.call(t, f.ctx, "POST", "/docs", "", _privateDoc, 201))
-		copyDoc := func() *httptest.ResponseRecorder {
-			return f.call(t, f.ctx, "POST", "/docs/"+src+"/copy", "copy", "", 201)
+		create := func() *httptest.ResponseRecorder {
+			return f.call(t, f.ctx, "POST", "/docs", "create", _privateDoc, 201)
 		}
-		first := replayID(t, copyDoc())
-		require.NotEqual(t, src, first)
-		second := copyDoc()
+		first := replayID(t, create())
+		second := create()
 		require.Equal(t, first, replayID(t, second))
 		require.Equal(t, "true", second.Header().Get("Idempotent-Replayed"))
-		require.Equal(t, 2, f.count(t, "SELECT count(*) FROM doc_replay"))
-		require.Equal(t, 2, f.count(t, "SELECT sum(current_val) FROM sys_sequences"))
-		require.Equal(t, 2, f.count(t, "SELECT count(*) FROM sys_event_log"))
-		require.Equal(t, 2, f.commits)
+		require.Equal(t, 1, f.count(t, "SELECT count(*) FROM doc_replay"))
+		require.Equal(t, 1, f.count(t, "SELECT sum(current_val) FROM sys_sequences"))
+		require.Equal(t, 1, f.count(t, "SELECT count(*) FROM sys_event_log"))
+		require.Equal(t, 1, f.commits)
 	})
 }
 

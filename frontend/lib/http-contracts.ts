@@ -166,7 +166,7 @@ function checkSchema(schema: z.ZodType, value: JsonValue, ctx: z.RefinementCtx, 
   return undefined
 }
 
-function isRow(value: JsonValue | undefined): value is JsonObject {
+export function isRow(value: JsonValue | undefined): value is JsonObject {
   return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 

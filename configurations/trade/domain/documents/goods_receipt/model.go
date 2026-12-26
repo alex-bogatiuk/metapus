@@ -70,8 +70,8 @@ type GoodsLine struct {
 	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,clearOn:amount|vatRateId"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// CustomerOrderID is the order the line was bought for; it arrives
-	// reserved for that order (авторезерв).
-	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order"`
+	// reserved for that order (авторезерв). A copy is bought for no order.
+	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order,copy:false"`
 }
 
 func (GoodsReceipt) EntityDefinition() entity.Definition { return Definition }

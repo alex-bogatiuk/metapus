@@ -66,10 +66,10 @@ type CustomerOrder struct {
 	// VATMode says whether the lines' amounts include VAT; empty takes the
 	// default of the organization.
 	VATMode vat.Mode `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
-	// StateID is the order's state; an order without one is new.
-	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state"`
+	// StateID is the order's state; an order without one is new, a copy too.
+	StateID *id.ID `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:customer_order_state,copy:false"`
 	// Status is the status of the state when the order was last saved.
-	Status order_state.Status `db:"status" json:"status" meta:"label:Статус,readOnly:true"`
+	Status order_state.Status `db:"status" json:"status" meta:"label:Статус,readOnly:true,copy:false"`
 	// TotalAmount is what is owed for the document: the sum of the lines' Total.
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
 	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары"`
@@ -83,7 +83,7 @@ type GoodsLine struct {
 	// Code names the line for as long as it exists: lines move and change
 	// their numbers, shipments refer to the code (КодСтроки). Codes come from
 	// one sequence of the tenant, so a code names a line of one order only.
-	Code     int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false"`
+	Code     int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"`
 	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
 	Reserve  types.Quantity `db:"reserve" json:"reserve" meta:"label:Резерв"`
@@ -99,8 +99,8 @@ type GoodsLine struct {
 	// Cancelled is how much of Quantity a closed order no longer ships, and
 	// Released how much reserve it returned to the free stock; ApplyState
 	// fills both when the order is closed.
-	Cancelled types.Quantity `db:"cancelled" json:"cancelled" meta:"label:Отменено,readOnly:true"`
-	Released  types.Quantity `db:"released" json:"released" meta:"label:Снято с резерва,readOnly:true"`
+	Cancelled types.Quantity `db:"cancelled" json:"cancelled" meta:"label:Отменено,readOnly:true,copy:false"`
+	Released  types.Quantity `db:"released" json:"released" meta:"label:Снято с резерва,readOnly:true,copy:false"`
 }
 
 func (CustomerOrder) EntityDefinition() entity.Definition { return Definition }

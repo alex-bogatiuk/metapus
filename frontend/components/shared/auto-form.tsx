@@ -103,6 +103,7 @@ import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
 import { pickDocument } from "@/hooks/usePickColumns"
+import { withoutSourceValues } from "@/lib/record-copy"
 import { documentCurrencyField, loadBaseCurrency, useDocumentCurrency, type DocumentCurrency } from "@/hooks/useDocumentCurrency"
 import { moneyText } from "@/lib/grid-paste"
 import { cn } from "@/lib/utils"
@@ -629,7 +630,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     for (const field of metaData.fields) {
                         if (field.type === "reference" && copiedData[field.name] === NIL_ID) delete copiedData[field.name]
                     }
-                    const filled = await fillCurrency(fillDefaults(copiedData))
+                    const own = copyFromId ? withoutSourceValues(copiedData, metaData) : copiedData
+                    const filled = await fillCurrency(fillDefaults(own))
                     if (cancelled) return
                     finishRead(filled, ticket, true)
                 } else if (isNew && !hasCachedFormData) {
