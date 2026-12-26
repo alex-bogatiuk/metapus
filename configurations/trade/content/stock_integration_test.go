@@ -133,7 +133,7 @@ func (f *stockFixture) order(lines ...customer_order.GoodsLine) *customer_order.
 		line.LineID, line.LineNo = id.New(), i+1
 		doc.Goods = append(doc.Goods, line)
 	}
-	if err := customer_order.AssignCodes(f.ctx, line_code_repo.Codes{}, doc); err != nil {
+	if err := customer_order.AssignCodes(f.ctx, line_code_repo.CustomerOrders, doc); err != nil {
 		panic(err) // the fixture has no test to fail
 	}
 	return doc
@@ -425,7 +425,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	require.Empty(t, supplierMovements)
 
 	purchase := &goods_receipt.GoodsReceipt{}
-	require.NoError(t, goods_receipt.ForCustomerOrder(f.ctx, order, purchase))
+	require.NoError(t, fillPurchase(f.ctx, order, purchase))
 	require.Equal(t, f.warehouse, purchase.WarehouseID)
 	require.Equal(t, order.OrganizationID, purchase.OrganizationID)
 	require.Nil(t, purchase.ContractID)
@@ -453,7 +453,7 @@ func TestDocumentsFilledFromACustomerOrder(t *testing.T) {
 	purchase.Document, purchase.SupplierID = entity.NewDocument(), f.supplier
 	purchase.Date = time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC)
 	require.NoError(t, f.post(purchase))
-	require.ErrorContains(t, goods_receipt.ForCustomerOrder(f.ctx, order, &goods_receipt.GoodsReceipt{}), "Под заказ покупателя нечего закупать")
+	require.ErrorContains(t, fillPurchase(f.ctx, order, &goods_receipt.GoodsReceipt{}), "Под заказ покупателя нечего закупать")
 
 	// Half is shipped; the next issue takes the other half, all from reserve.
 	half := f.issue(goods_issue.GoodsLine{ItemID: f.oil, Quantity: pieces(3), Reserve: pieces(3), Price: 120000, Amount: 360000})

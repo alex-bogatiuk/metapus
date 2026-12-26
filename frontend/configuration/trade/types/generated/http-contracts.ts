@@ -701,6 +701,24 @@ export type CreateStorageBinRequest = {
   "attributes"?: Record<string, JsonValue>
 }
 
+export type CreateSupplierOrderRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "supplierId": string
+  "contractId"?: string | null
+  "warehouseId": string
+  "expectedDate"?: string | null
+  "currencyId": string
+  "vatMode"?: string
+  "status"?: string
+  "goods"?: Array<SupplierOrderGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
 export type CreateVatRateRequest = {
   "code"?: string
   "name": string
@@ -1008,6 +1026,25 @@ export type GoodsReceiptCursorResponse = {
   "totalCount": number | null
 }
 
+export type GoodsReceiptGoodsFillRequest = {
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "contractId"?: string | null
+  "supplierId"?: string | null
+  "warehouseId"?: string | null
+  "currencyId"?: string | null
+  "vatMode"?: string | null
+  "inputVat"?: string | null
+  "dueDate"?: string | null
+  "allocationMode"?: string | null
+  "prepaymentAmount"?: MinorUnits | null
+}
+}
+
 export type GoodsReceiptGoodsLineRequest = {
   "lineId"?: string | null
   "itemId": string
@@ -1018,6 +1055,8 @@ export type GoodsReceiptGoodsLineRequest = {
   "vatRateId"?: string | null
   "vatAmount"?: MinorUnits
   "customerOrderId"?: string | null
+  "supplierOrderId"?: string | null
+  "supplierOrderLine"?: number | null
 }
 
 export type GoodsReceiptGoodsLineResponse = {
@@ -1031,11 +1070,16 @@ export type GoodsReceiptGoodsLineResponse = {
   "vatRateId"?: string
   "vatAmount": MinorUnits
   "customerOrderId"?: string
+  "supplierOrderId"?: string
+  "supplierOrderLine"?: number
   "total": MinorUnits
+  "placedOrderId"?: string
   "item"?: Platform.PostgresRefDisplay
   "bin"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
   "customerOrder"?: Platform.PostgresRefDisplay
+  "supplierOrder"?: Platform.PostgresRefDisplay
+  "placedOrder"?: Platform.PostgresRefDisplay
 }
 
 export type GoodsReceiptListRow = {
@@ -1579,6 +1623,120 @@ export type StorageBinResponse = {
   "owner"?: Platform.PostgresRefDisplay
 }
 
+export type SupplierOrderCursorResponse = {
+  "items": Array<SupplierOrderListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type SupplierOrderGoodsFillRequest = {
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "supplierId"?: string | null
+  "contractId"?: string | null
+  "warehouseId"?: string | null
+  "expectedDate"?: string | null
+  "currencyId"?: string | null
+  "vatMode"?: string | null
+  "status"?: string | null
+}
+}
+
+export type SupplierOrderGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "quantity"?: number | string
+  "price"?: MinorUnits
+  "amount"?: MinorUnits
+  "vatRateId"?: string | null
+  "customerOrderId"?: string | null
+  "refused"?: number | string
+}
+
+export type SupplierOrderGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId": string
+  "quantity": number
+  "price": MinorUnits
+  "amount": MinorUnits
+  "vatRateId"?: string
+  "customerOrderId"?: string
+  "refused": number
+  "code": number
+  "vatAmount": MinorUnits
+  "total": MinorUnits
+  "cancelled": number
+  "item"?: Platform.PostgresRefDisplay
+  "vatRate"?: Platform.PostgresRefDisplay
+  "customerOrder"?: Platform.PostgresRefDisplay
+}
+
+export type SupplierOrderListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string
+  "supplierId"?: string
+  "contractId"?: string
+  "warehouseId"?: string
+  "expectedDate"?: string
+  "currencyId"?: string
+  "vatMode"?: string
+  "status"?: string
+  "totalAmount"?: MinorUnits
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "supplier"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type SupplierOrderResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
+  "organizationId"?: string
+  "supplierId": string
+  "contractId"?: string
+  "warehouseId": string
+  "expectedDate"?: string
+  "currencyId": string
+  "vatMode": string
+  "status": string
+  "totalAmount": MinorUnits
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "supplier"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "goods"?: Array<SupplierOrderGoodsLineResponse>
+}
+
 export type TypedRef = { "refType": string, "refId": string }
 
 export type UpdateBankAccountRequest = {
@@ -1848,6 +2006,24 @@ export type UpdateStorageBinRequest = {
   "name": string
   "ownerId": string
   "attributes"?: Record<string, JsonValue>
+  "version": number
+}
+
+export type UpdateSupplierOrderRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "supplierId": string
+  "contractId"?: string | null
+  "warehouseId": string
+  "expectedDate"?: string | null
+  "currencyId": string
+  "vatMode"?: string
+  "status"?: string
+  "goods"?: Array<SupplierOrderGoodsLineRequest>
   "version": number
 }
 

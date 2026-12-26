@@ -1,22 +1,28 @@
-// Package line_code_repo gives customer order lines their codes from the
-// tenant's sequence.
+// Package line_code_repo gives the lines of orders their codes from the
+// tenant's sequences.
 package line_code_repo
 
 import (
 	"context"
 	"fmt"
 
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/line_codes"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 )
 
-// Codes reads the next codes in the transaction of the context.
-type Codes struct{}
+// Codes is a sequence, read in the transaction of the context.
+type Codes string
 
-// NextLineCodes takes the next n codes in one query; codes taken by a save
-// that rolls back are not given again, which only leaves a gap.
-func (Codes) NextLineCodes(ctx context.Context, n int) ([]int, error) {
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT nextval('customer_order_line_codes') FROM generate_series(1, $1)`, n)
+// The sequences of the configuration.
+const (
+	CustomerOrders Codes = "customer_order_line_codes"
+	SupplierOrders Codes = "supplier_order_line_codes"
+)
+
+// Next takes the next n codes in one query; codes taken by a save that rolls
+// back are not given again, which only leaves a gap.
+func (c Codes) Next(ctx context.Context, n int) ([]int, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT nextval($2::text::regclass) FROM generate_series(1, $1)`, n, string(c))
 	if err != nil {
 		return nil, fmt.Errorf("take order line codes: %w", err)
 	}
@@ -35,4 +41,4 @@ func (Codes) NextLineCodes(ctx context.Context, n int) ([]int, error) {
 	return codes, nil
 }
 
-var _ customer_order.LineCodes = Codes{}
+var _ line_codes.Source = Codes("")

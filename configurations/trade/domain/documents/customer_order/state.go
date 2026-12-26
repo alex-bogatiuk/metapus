@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/line_codes"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/order_state_history"
@@ -34,7 +35,7 @@ import (
 // calculated, the state sets the status and what a closed order gives up
 // (ApplyState), and a changed state is written to the order state history
 // (RecordState).
-func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, taxes vat.Reader, pricer pricing.LinePricer, codes LineCodes) func(context.Context, *CustomerOrder, bool, *id.ID) error {
+func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, taxes vat.Reader, pricer pricing.LinePricer, codes line_codes.Source) func(context.Context, *CustomerOrder, bool, *id.ID) error {
 	return func(ctx context.Context, order *CustomerOrder, creating bool, previousPriceType *id.ID) error {
 		priceType, err := ApplyPriceType(ctx, priceTypes, order, creating, previousPriceType)
 		if err != nil {
@@ -133,35 +134,13 @@ func RecordState(ctx context.Context, order *CustomerOrder, at time.Time) error 
 	})
 }
 
-// LineCodes gives order lines their codes; the configuration's storage
-// implements it (infrastructure/storage/postgres/line_code_repo).
-type LineCodes interface {
-	NextLineCodes(ctx context.Context, n int) ([]int, error)
-}
-
-// AssignCodes gives every line without a code the next one of codes, all
-// taken at once.
-func AssignCodes(ctx context.Context, codes LineCodes, order *CustomerOrder) error {
-	var lines []int
+// AssignCodes gives every line without a code the next one (line_codes).
+func AssignCodes(ctx context.Context, codes line_codes.Source, order *CustomerOrder) error {
+	lines := make([]*int, len(order.Goods))
 	for i := range order.Goods {
-		if order.Goods[i].Code == 0 {
-			lines = append(lines, i)
-		}
+		lines[i] = &order.Goods[i].Code
 	}
-	if len(lines) == 0 {
-		return nil
-	}
-	next, err := codes.NextLineCodes(ctx, len(lines))
-	if err != nil {
-		return err
-	}
-	if len(next) != len(lines) {
-		return fmt.Errorf("took %d order line codes for %d lines", len(next), len(lines))
-	}
-	for k, i := range lines {
-		order.Goods[i].Code = next[k]
-	}
-	return nil
+	return line_codes.Assign(ctx, codes, lines)
 }
 
 // FillPrices prices lines with a zero price through the configured pricer

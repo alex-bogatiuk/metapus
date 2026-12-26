@@ -6,6 +6,7 @@ const overlays: Record<string, EntityOverlay> = {
   Item: { defaultVisibleKeys: ["code", "name", "article", "manufacturer", "unit"] },
   VatRate: { defaultVisibleKeys: ["code", "name", "percent", "exempt", "isMain"] },
   CustomerOrder: { defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "state", "status"], cardBadge: "state" },
+  SupplierOrder: { defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "expectedDate", "status"], cardBadge: "status" },
   GoodsIssue: { defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "warehouse"] },
   BinTransfer: { defaultVisibleKeys: ["number", "date", "warehouse", "organization"] },
   StockTransfer: { defaultVisibleKeys: ["number", "date", "fromWarehouse", "toWarehouse", "description"] },

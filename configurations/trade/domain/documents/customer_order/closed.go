@@ -87,6 +87,20 @@ func checkHeld(ctx context.Context, orders StoredOrders, doc posting.Postable, h
 			return apperror.NewBusinessRule(CodeOtherOrganization, "Организацию заказа нельзя изменить: по нему уже есть поступления или отгрузки")
 		}
 	}
+	return checkStored(ctx, orders, others, held)
+}
+
+// CheckSupplied refuses goods bought in the organization for orders that take
+// none: closed ones and those of another organization.
+func CheckSupplied(ctx context.Context, orders StoredOrders, organization id.ID, supplied []id.ID) error {
+	held := make([]holding, len(supplied))
+	for i, order := range supplied {
+		held[i] = holding{order, organization}
+	}
+	return checkStored(ctx, orders, supplied, held)
+}
+
+func checkStored(ctx context.Context, orders StoredOrders, others []id.ID, held []holding) error {
 	if len(others) == 0 {
 		return nil
 	}

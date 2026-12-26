@@ -1,0 +1,13 @@
+{
+ "id": "050-supplier-order",
+ "plan_ref": "docs/automotive/architecture.md#3",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Order goods from suppliers and place customer demand with them",
+ "architect": null,
+ "note": "Пользователь поручил вести задачи без Astra: решение, реализацию и проверку вёл Lead. Режим движений (перезапись) взят по умолчанию, пользователем не подтверждён.",
+ "executor": "lead"
+}

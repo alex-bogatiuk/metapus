@@ -1,5 +1,5 @@
 // Package printforms fills the print forms of the trade documents: the goods
-// issue, the customer order and the warehouse documents. A form shows what its reader may read: the
+// issue, the customer and the supplier order and the warehouse documents. A form shows what its reader may read: the
 // document's fields by the read policy, referenced entities through readaccess.
 package printforms
 
@@ -12,6 +12,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -36,6 +37,11 @@ var GoodsIssueForm = printing.PrintFormDef{
 // CustomerOrderForm is the customer order's printed form.
 var CustomerOrderForm = printing.PrintFormDef{
 	Name: "standard", Label: "Заказ покупателя", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
+}
+
+// SupplierOrderForm is the supplier order as it is sent to the supplier.
+var SupplierOrderForm = printing.PrintFormDef{
+	Name: "standard", Label: "Заказ поставщику", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
 }
 
 // GoodsIssue fills the goods issue's form.
@@ -66,10 +72,27 @@ func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, polic
 	}, lines)
 }
 
+// SupplierOrder fills the supplier order's form. Whom the goods are bought for
+// is not the supplier's to know.
+func SupplierOrder(ctx context.Context, doc *supplier_order.SupplierOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	lines := make([]line, len(doc.Goods))
+	for i, l := range doc.Goods {
+		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
+	}
+	return fill(ctx, policy, header{
+		title: SupplierOrderForm.Label, number: doc.Number, date: doc.Date,
+		organization: doc.OrganizationID, supplier: &doc.SupplierID, expected: doc.ExpectedDate,
+		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
+		mode: doc.VATMode, total: doc.TotalAmount, signatures: []string{"Менеджер"},
+	}, lines)
+}
+
 type header struct {
 	title, number                           string
 	date                                    time.Time
 	organization, customer, payer, contract *id.ID
+	supplier                                *id.ID // instead of the customer
+	expected                                *types.Date
 	warehouse                               *id.ID
 	currency                                id.ID
 	mode                                    vat.Mode
@@ -135,12 +158,19 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		}
 		return text(true, name)
 	}
+	party := printing.PrintHeaderField{Label: "Покупатель", Value: ref("customer_id", h.customer)}
+	if h.supplier != nil {
+		party = printing.PrintHeaderField{Label: "Поставщик", Value: ref("supplier_id", h.supplier)}
+	}
 	headerRows := [][]printing.PrintHeaderField{
-		{{Label: "Организация", Value: ref("organization_id", h.organization)}, {Label: "Покупатель", Value: ref("customer_id", h.customer)}},
+		{{Label: "Организация", Value: ref("organization_id", h.organization)}, party},
 		{{Label: "Склад", Value: ref("warehouse_id", h.warehouse)}, {Label: "Договор", Value: ref("contract_id", h.contract)}},
 	}
 	if h.payer != nil && !id.IsNil(*h.payer) {
 		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "Плательщик", Value: ref("payer_id", h.payer)}})
+	}
+	if h.expected != nil {
+		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "Ожидаемая дата", Value: text(visible("expected_date"), h.expected.Format("02.01.2006"))}})
 	}
 
 	// A document without VAT prints as one amount; the others also print the
@@ -218,6 +248,7 @@ func referenceNames(ctx context.Context, reads *readaccess.Service, visible func
 	}
 	add("cat_organizations", "organization_id", h.organization)
 	add("cat_counterparties", "customer_id", h.customer)
+	add("cat_counterparties", "supplier_id", h.supplier)
 	add("cat_counterparties", "payer_id", h.payer)
 	add("cat_contracts", "contract_id", h.contract)
 	add("cat_warehouses", "warehouse_id", h.warehouse)

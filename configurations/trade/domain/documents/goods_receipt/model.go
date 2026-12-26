@@ -1,6 +1,8 @@
 // Package goods_receipt is the goods receipt (Приходная накладная): parts
 // received from a supplier into a warehouse. Posting adds them to the stock:
-// free, or reserved for the customer order a line was bought for.
+// free, or reserved for the customer order a line was bought for. A line that
+// brings what was ordered names the supplier order and its line, and that much
+// is no longer awaited from the supplier.
 package goods_receipt
 
 import (
@@ -8,12 +10,14 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
@@ -39,7 +43,7 @@ var Definition = entity.Definition{
 // GoodsReceipt is one delivery from a supplier.
 type GoodsReceipt struct {
 	entity.Document
-	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:customer_order"`
+	Basis entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:customer_order|supplier_order"`
 
 	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	ContractID     *id.ID `db:"contract_id" json:"contractId,omitempty" meta:"label:Договор,ref:contract"`
@@ -81,9 +85,17 @@ type GoodsLine struct {
 	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
 	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,clearOn:amount|vatRateId"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
-	// CustomerOrderID is the order the line was bought for; it arrives
-	// reserved for that order (авторезерв). A copy is bought for no order.
+	// CustomerOrderID is the order the goods arrive reserved for (авторезерв),
+	// none for the free stock. A copy is bought for no order.
 	CustomerOrderID *id.ID `db:"customer_order_id" json:"customerOrderId,omitempty" meta:"label:Заказ покупателя,ref:customer_order,copy:false"`
+	// SupplierOrderID and SupplierOrderLine are the supplier order's line the
+	// goods were ordered by (supplier_order.GoodsLine.Code). An empty code is
+	// filled by PickSupplierOrderLines.
+	SupplierOrderID   *id.ID `db:"supplier_order_id" json:"supplierOrderId,omitempty" meta:"label:Заказ поставщику,ref:supplier_order,copy:false"`
+	SupplierOrderLine *int   `db:"supplier_order_line" json:"supplierOrderLine,omitempty" meta:"label:Строка заказа поставщику,total:false,copy:false"`
+	// PlacedOrderID is the customer order that line was bought for. It differs
+	// from CustomerOrderID when the customer no longer needs the goods.
+	PlacedOrderID *id.ID `db:"placed_order_id" json:"placedOrderId,omitempty" meta:"label:Куплено под заказ,ref:customer_order,readOnly:true,copy:false"`
 }
 
 func (GoodsReceipt) EntityDefinition() entity.Definition { return Definition }
@@ -191,12 +203,17 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 	if len(e.Goods) == 0 {
 		return apperror.NewValidation("Добавьте в накладную хотя бы одну строку")
 	}
+	for _, line := range e.Goods {
+		if line.SupplierOrderID != nil && line.SupplierOrderLine == nil {
+			return apperror.NewValidation(fmt.Sprintf("Строка %d: ни одна строка заказа поставщику не ждёт столько этой номенклатуры. Уменьшите количество, а лишнее примите отдельной строкой без заказа поставщику", line.LineNo))
+		}
+	}
 	return e.Validate(ctx)
 }
 
 // RegisterMovements adds every line's quantity to the organization's stock,
 // free or reserved for the line's customer order, puts it into the line's
-// bin, and records the line as
+// bin, takes it from what the supplier order awaits, and records the line as
 // a purchase, which the month closing takes into the stock's cost. The
 // supplier is owed the total with VAT, less the advance that pays it.
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
@@ -220,6 +237,13 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 		bin_stock.Register.Receipt(out, bin_stock.Movement{
 			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, BinID: bin_stock.BinOf(line.BinID), Quantity: line.Quantity,
 		})
+		if line.SupplierOrderID != nil {
+			supplier_orders.Register.Expense(out, supplier_orders.Movement{
+				OrganizationID: *e.OrganizationID, SupplierID: e.SupplierID, WarehouseID: e.WarehouseID,
+				SupplierOrderID: *line.SupplierOrderID, OrderLine: supplier_orders.Line(*line.SupplierOrderLine), ItemID: line.ItemID,
+				CustomerOrderID: supplier_orders.OrderOf(line.PlacedOrderID), Quantity: line.Quantity,
+			})
+		}
 		purchases.Register.Turnover(out, purchases.Movement{
 			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, SupplierID: e.SupplierID, CurrencyID: e.CurrencyID,
 			Quantity: line.Quantity, Amount: cost, VATAmount: deducted,
@@ -244,8 +268,27 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 	return nil
 }
 
+// Supplies is what the receipt reserves for customer orders and brings of what
+// was placed for them (demand.Check).
+func (e *GoodsReceipt) Supplies() (id.ID, map[demand.Key]demand.Supply) {
+	supplies := map[demand.Key]demand.Supply{}
+	add := func(order *id.ID, item id.ID, reserved, placed types.Quantity) {
+		if order != nil {
+			key := demand.Key{Order: *order, Item: item}
+			s := supplies[key]
+			supplies[key] = demand.Supply{Reserved: s.Reserved + reserved, Placed: s.Placed + placed}
+		}
+	}
+	for _, line := range e.Goods {
+		add(line.CustomerOrderID, line.ItemID, line.Quantity, 0)
+		add(line.PlacedOrderID, line.ItemID, 0, -line.Quantity)
+	}
+	return *e.OrganizationID, supplies
+}
+
 var (
 	_ accumulation.Source         = (*GoodsReceipt)(nil)
+	_ demand.Supplier             = (*GoodsReceipt)(nil)
 	_ bins.Document               = (*GoodsReceipt)(nil)
 	_ settlement_parties.Document = (*GoodsReceipt)(nil)
 )

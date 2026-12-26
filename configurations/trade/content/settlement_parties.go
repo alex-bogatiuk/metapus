@@ -4,10 +4,14 @@ import (
 	"context"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
@@ -86,6 +90,16 @@ func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.Movemen
 		}
 		if d, ok := doc.(stock_count.Taker); ok {
 			if err := stock_count.CheckTaking(ctx, stockCounts, stockCountAccess{}, d); err != nil {
+				return err
+			}
+		}
+		if receipt, ok := doc.(*goods_receipt.GoodsReceipt); ok {
+			if err := goods_receipt.CheckSupplierOrders(ctx, receipt); err != nil {
+				return err
+			}
+		}
+		if d, ok := doc.(demand.Supplier); ok {
+			if err := demand.Check(ctx, demand_repo.Reader{}, customer_order_repo.Orders{}, demandAccess{}, d); err != nil {
 				return err
 			}
 		}

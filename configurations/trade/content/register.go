@@ -18,6 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
@@ -35,6 +36,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
@@ -149,7 +151,7 @@ func register(reg *registry.Registry) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, vat_repo.Reader{}, prices.Get(), line_code_repo.Codes{})
+		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, vat_repo.Reader{}, prices.Get(), line_code_repo.CustomerOrders)
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
 			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
 				return err
@@ -167,10 +169,13 @@ func register(reg *registry.Registry) {
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
 		GenitivePlural: "приходных накладных",
 		Description:    "Поступления товаров от поставщиков. Проведённая накладная увеличивает остатки на складе.",
-	}).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
+	}).FillPart("goods", "Заполнить по заказам поставщику", goods_receipt.FillSupplierOrders(receiptSources)).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
 		configureReceiptVAT(s)
+		pick := goods_receipt.PickSupplierOrderLines(supplierOrderAccess{}, demand_repo.Reader{})
+		s.GetHooks().OnBeforeCreate(pick)
+		s.GetHooks().OnBeforeUpdate(pick)
 		configureInvoice(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_goods_receipts__goods", "bin_id"), binsEnabled)
 	})})
@@ -211,8 +216,10 @@ func register(reg *registry.Registry) {
 		configureAccountingCurrency(s)
 	}))
 	registerWarehouseDocuments(reg, binsEnabled)
+	registerSupplierOrders(reg)
 	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
-	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
+	reg.RegisterBasis(registry.Basis("Заказ поставщику", supplier_order.ForCustomerOrder(demand_repo.Reader{}, demandAccess{})))
+	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder(demand_repo.Reader{}, demandAccess{})))
 	reg.RegisterBasis(registry.Basis("Приходный кассовый ордер", open_items.ForIssue[cash_receipt.CashReceipt](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Поступление на счёт", open_items.ForIssue[bank_receipt.BankReceipt](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Расходный кассовый ордер", open_items.ForReceipt[cash_payment.CashPayment](settlementReaders{})))
@@ -312,7 +319,8 @@ type goodsReceiptRegistration struct {
 func (goodsReceiptRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"},
-		"customer_order_id": {"goods.customer_order_id"}, "bin_id": {"goods.bin_id"},
+		"customer_order_id": {"goods.customer_order_id", "goods.placed_order_id"}, "bin_id": {"goods.bin_id"},
+		"supplier_order_id": {"goods.supplier_order_id"}, "order_line": {"goods.supplier_order_line"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"},
 		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment_amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},

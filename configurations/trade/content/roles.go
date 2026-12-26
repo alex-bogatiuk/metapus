@@ -25,6 +25,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_surplus"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_transfer"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_write_off"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
@@ -35,6 +36,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -73,29 +75,29 @@ func registerRoles(reg *registry.Registry) {
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleUser, Grants: allow(_read, goods...)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(
 		allow(_read, goods...), allow(_edit, item.Definition), allow(_read, money...),
-		allow(_full, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
+		allow(_full, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition), allow(_read, stock_count.Definition), allow(_read, adjustments...),
-		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
+		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
 		allow(_read, goods...), allow(_edit, vat_rate.Definition), allow(_edit, money...),
-		allow(_read, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
+		allow(_read, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, adjustments...),
-		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register,
+		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register,
 			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, перемещение и пересчёт товаров, остатки и ячейки складов",
 		Grants: slices.Concat(
-			allow(_read, goods...), parties, allow(_read, customer_order.Definition), allow(_process, invoices...),
+			allow(_read, goods...), parties, allow(_read, customer_order.Definition, supplier_order.Definition), allow(_process, invoices...),
 			allow(_edit, storage_bin.Definition), allow(_process, bin_transfer.Definition, stock_transfer.Definition, stock_count.Definition), allow(_edit, adjustments...),
-			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, item_prices.Register),
-			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport),
+			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, item_prices.Register),
+			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport),
 			[]string{"processing:print_labels:run"},
 		),
 	})

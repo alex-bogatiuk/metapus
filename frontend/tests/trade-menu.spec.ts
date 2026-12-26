@@ -5,6 +5,7 @@ import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
 // it. The permissions are those of configurations/trade/content/roles.go.
 const documents = {
   customer_order: ["customer-order", "Заказ покупателя", "Заказы покупателей"], goods_issue: ["goods-issue", "Расходная накладная", "Расходные накладные"],
+  supplier_order: ["supplier-order", "Заказ поставщику", "Заказы поставщикам"],
   goods_receipt: ["goods-receipt", "Приходная накладная", "Приходные накладные"], price_setting: ["price-setting", "Установка цен", "Установки цен номенклатуры"],
   bin_transfer: ["bin-transfer", "Перемещение по ячейкам", "Перемещения по ячейкам", "storage_bins"],
   stock_transfer: ["stock-transfer", "Перемещение товаров", "Перемещения товаров"], stock_count: ["stock-count", "Инвентаризация", "Инвентаризации"],
@@ -60,8 +61,8 @@ test("the menu follows the areas of work", async ({ page }) => {
 
   await section(page, "Закупки и склад").click()
   await expect(pages(page, "Закупки и склад")).toHaveText([
-    "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Инвентаризации", "Списания товаров", "Оприходования товаров",
-    "Остатки и обороты запасов", "Складские операции", "Печать ценников и этикеток",
+    "Заказы поставщикам", "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Инвентаризации", "Списания товаров", "Оприходования товаров",
+    "Исполнение заказов поставщикам", "Остатки и обороты запасов", "Складские операции", "Печать ценников и этикеток",
     "Номенклатура", "Контрагенты", "Договоры", "Склады",
   ])
   // The processings no area lists are tools over the data.
@@ -76,8 +77,8 @@ test("the storage bins come with their option", async ({ page }) => {
   await open(page, null, [], true)
   await section(page, "Закупки и склад").click()
   await expect(pages(page, "Закупки и склад")).toHaveText([
-    "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Перемещения по ячейкам", "Инвентаризации", "Списания товаров", "Оприходования товаров",
-    "Остатки и обороты запасов", "Запасы в ячейках", "Складские операции",
+    "Заказы поставщикам", "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Перемещения по ячейкам", "Инвентаризации", "Списания товаров", "Оприходования товаров",
+    "Исполнение заказов поставщикам", "Остатки и обороты запасов", "Запасы в ячейках", "Складские операции",
     "Номенклатура", "Контрагенты", "Договоры", "Склады", "Складские ячейки",
   ])
 })
@@ -100,13 +101,15 @@ test("a person who may read only a common catalog still finds it", async ({ page
 })
 
 test("a storekeeper prints labels in the warehouse and creates only what the role allows", async ({ page }) => {
-  await open(page, [...read("catalog", "counterparty", "contract", "item", "warehouse"), ...read("document", "customer_order", "goods_issue", "goods_receipt"),
+  await open(page, [...read("catalog", "counterparty", "contract", "item", "warehouse"), ...read("document", "customer_order", "supplier_order", "goods_issue", "goods_receipt"),
     "document:goods_issue:create", "document:goods_receipt:create", "report:trade-stock-balances:read", "processing:print_labels:run"], [labels])
   await expect(section(page, "Закупки и склад")).toBeVisible()
   expect(await sections(page)).toEqual(["Продажи", "Закупки и склад"])
   await section(page, "Продажи").click()
   await expect(panel(page, "Продажи").getByRole("link", { name: /^Создать/ })).toHaveCount(1)
   await section(page, "Закупки и склад").click()
+  await expect(panel(page, "Закупки и склад").getByRole("link", { name: "Заказы поставщикам", exact: true })).toBeVisible()
+  await expect(panel(page, "Закупки и склад").getByRole("link", { name: "Создать: Заказ поставщику" })).toHaveCount(0)
   await panel(page, "Закупки и склад").getByRole("link", { name: "Создать: Приходная накладная" }).press("Enter")
   await expect(page).toHaveURL("/documents/goods-receipts/new")
   await expect(panel(page, "Закупки и склад")).toHaveCount(0)
