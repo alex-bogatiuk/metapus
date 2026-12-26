@@ -293,7 +293,7 @@ func TestObjectHistoryAccess(t *testing.T) {
 		})
 		// The record that changed only the comment is not there at all.
 		require.Equal(t, [][]string{{"Изменён", "Товары added №2 Колодки Количество 1"}, {"Создан"}}, o.items(t, page))
-		for _, closed := range []string{"секрет", "Комментарий", "Цена", "Сумма", "Всего", "130"} {
+		for _, closed := range []string{"секрет", "Комментарий", "Цена", "Сумма", "Всего", ":130"} { // with the colon: an ID may hold the digits
 			require.NotContains(t, text, closed)
 		}
 		hidden := withSecurityProfile(user, nil, map[string]*security.FieldPolicy{"customer_order:read": {
