@@ -213,6 +213,7 @@ export function SectionPanel({
         className={cn(
           "flex flex-col bg-sidebar",
           docked
+            // SidebarRail in AppSidebar counts on this width.
             ? "h-svh w-80 shrink-0"
             : [
               "fixed top-0 bottom-0 z-40 border-r border-border shadow-floating",
@@ -259,7 +260,9 @@ export function SectionPanel({
             </div>
 
             {/* Radix sizes the viewport's content by its longest line; keep it to the panel's width. */}
-            <ScrollArea className="flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0">
+            <ScrollArea className={cn("flex-1 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!min-w-0",
+              // The edge that folds the menu lies over the last 8px: the scrollbar stands before it.
+              docked && "mr-2")}>
               <div className="px-2 py-3">
                 <SectionGroups groups={section.groups} currentPath={currentPath} onItemClick={handleItemClick} />
               </div>

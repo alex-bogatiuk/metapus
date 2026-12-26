@@ -467,7 +467,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarMenu>
         </SidebarFooter>
 
-        <SidebarRail />
+        {/* The edge stands before the page: past a pinned panel, by its width (w-80). */}
+        <SidebarRail className={panelDocked ? "-mr-80" : undefined} />
       </Sidebar>
 
       {/* ── Section Panel (companion, non-modal; pinned, a column before the page) ── */}

@@ -103,6 +103,35 @@ test("a pinned panel shows the chosen section and follows the page to its own", 
   await expect(beside(page, "Деньги")).toBeVisible()
 })
 
+test("the edge before the page folds the menu whether a panel is pinned or not", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await open(page, "/documents/cash-receipts", { sectionPanelPinned: true })
+  await expect(beside(page, "Деньги")).toBeVisible()
+  const menu = page.locator("[data-state][data-collapsible]").first()
+  /** Rests on the border of the page and clicks the edge that wakes up there. */
+  const clickEdge = async () => {
+    await page.mouse.move(900, 600)
+    let edge = -1
+    await expect.poll(async () => {
+      const previous = edge
+      edge = (await page.getByRole("main").boundingBox())!.x
+      return edge === previous
+    }).toBe(true)
+    await page.mouse.move(edge, 400, { steps: 4 })
+    await expect(page.locator('[data-sidebar="rail"]')).toHaveAttribute("data-active", "true")
+    await page.mouse.click(edge, 400)
+  }
+  for (const state of ["collapsed", "expanded"]) {
+    await clickEdge()
+    await expect(menu).toHaveAttribute("data-state", state)
+    await expect(beside(page, "Деньги")).toBeVisible()
+  }
+  await pinButton(page).click()
+  await expect(beside(page, "Деньги")).toHaveCount(0)
+  await clickEdge()
+  await expect(menu).toHaveAttribute("data-state", "collapsed")
+})
+
 test("a window without room for a pinned panel opens it over the page", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 })
   await open(page, "/documents/cash-receipts", { sectionPanelPinned: true })
