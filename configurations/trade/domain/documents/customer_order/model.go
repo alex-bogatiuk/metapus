@@ -94,7 +94,7 @@ type GoodsLine struct {
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
 	// The rate belongs to the item as the price does: vat.Fill takes the new item's.
 	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
-	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,readOnly:true"`
+	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,readOnly:true"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// Cancelled is how much of Quantity a closed order no longer ships, and
 	// Released how much reserve it returned to the free stock; ApplyState

@@ -32,7 +32,8 @@ type goodsLine struct {
 	LineNo   int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item"`
 	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
-	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена"`
+	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
+	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 }
 
 type orderCar struct {
@@ -136,6 +137,32 @@ func TestDiffMatchesLinesByID(t *testing.T) {
 	after.Goods = []goodsLine{before.Goods[1], before.Goods[0]}
 	after.Goods[0].LineNo, after.Goods[1].LineNo = 1, 2
 	require.Empty(t, diff(t, before, after).Names())
+}
+
+// An amount the form refilled is told from one a person typed.
+func TestDiffMarksARefilledColumn(t *testing.T) {
+	line := goodsLine{LineID: id.New(), LineNo: 1, ItemID: id.New(), Quantity: types.NewQuantityFromInt64Scaled(15000), Price: 333, Amount: 500}
+	for name, test := range map[string]struct {
+		change  func(*goodsLine)
+		derived bool
+	}{
+		"follows the quantity, rounded": {func(l *goodsLine) { l.Quantity, l.Amount = types.NewQuantityFromInt64Scaled(25000), 833 }, true},
+		"follows the price":             {func(l *goodsLine) { l.Price, l.Amount = 200, 300 }, true},
+		"typed over the formula":        {func(l *goodsLine) { l.Price, l.Amount = 200, 299 }, false},
+		"changed alone":                 {func(l *goodsLine) { l.Amount = 450 }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, after := &order{Document: entity.NewDocument()}, &order{}
+			*after = *before
+			changed := line
+			test.change(&changed)
+			before.Goods, after.Goods = []goodsLine{line}, []goodsLine{changed}
+			fields := diff(t, before, after).Parts["goods"].Changed[0].Fields
+			require.Equal(t, test.derived, fields["amount"].Derived)
+			require.False(t, fields["price"].Derived)
+			require.False(t, fields["quantity"].Derived)
+		})
+	}
 }
 
 func TestDiffLimitsLines(t *testing.T) {

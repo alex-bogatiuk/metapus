@@ -6,7 +6,6 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,11 +39,13 @@ type Reader struct {
 	currency *metadata.FieldDef
 	// documentName names a document type a reference points to.
 	documentName func(refType string) string
+	// model reads the lines an object has now.
+	model *Differ
 }
 
 // NewReader prepares the history of an entity described with its add-ons.
 func NewReader(journal eventlog.HistoryReader, def metadata.EntityDef, documentName func(refType string) string) *Reader {
-	r := &Reader{journal: journal, entity: def, documentName: documentName}
+	r := &Reader{journal: journal, entity: def, documentName: documentName, model: NewDiffer(def)}
 	if at := slices.IndexFunc(def.Fields, holdsCurrency); at >= 0 {
 		r.currency = &def.Fields[at]
 	}
@@ -66,8 +67,8 @@ func (r *Reader) Read(ctx context.Context, object any, objectID id.ID, cursor st
 	if err != nil {
 		return Page{}, err
 	}
-	p := &presenter{Reader: r, policy: security.GetFieldPolicy(ctx, r.entity.Key, "read"), refs: map[string]map[id.ID]struct{}{}}
-	if err := p.startCurrency(object, recorded.Tracked); err != nil {
+	p, err := r.present(ctx, object, recorded.Tracked)
+	if err != nil {
 		return Page{}, err
 	}
 	page := Page{Items: []Record{}, NextCursor: recorded.NextCursor}
@@ -96,6 +97,11 @@ type presenter struct {
 	units bool
 }
 
+func (r *Reader) present(ctx context.Context, object any, tracked json.RawMessage) (*presenter, error) {
+	p := &presenter{Reader: r, policy: security.GetFieldPolicy(ctx, r.entity.Key, "read"), refs: map[string]map[id.ID]struct{}{}}
+	return p, p.startCurrency(object, tracked)
+}
+
 func (p *presenter) startCurrency(object any, tracked json.RawMessage) error {
 	if p.currency == nil || p.policy != nil && !p.policy.IsFieldAllowed(p.currency.PolicyColumn()) {
 		return nil
@@ -120,14 +126,20 @@ func referenceID(raw json.RawMessage) id.ID {
 	return target
 }
 
-func (p *presenter) record(record eventlog.HistoryRecord) (Record, bool) {
-	now, before := p.unit, p.unit
+// stepBack takes the currency back over a record: the one after its write and
+// the one before it.
+func (p *presenter) stepBack(record eventlog.HistoryRecord) (before, now id.ID) {
+	now = p.unit
 	if p.units {
 		if change, changed := record.Changes.Fields[p.currency.PolicyColumn()]; changed {
-			before = referenceID(change.Old)
-			p.unit = before
+			p.unit = referenceID(change.Old)
 		}
 	}
+	return p.unit, now
+}
+
+func (p *presenter) record(record eventlog.HistoryRecord) (Record, bool) {
+	before, now := p.stepBack(record)
 	changed := len(record.Changes.Fields)+len(record.Changes.Parts) > 0
 	shown := Record{ID: record.ID, At: record.At, Author: record.Author, Title: title(record, changed), Parts: []Part{}}
 	allowed := func(column string) bool { return p.policy == nil || p.policy.IsFieldAllowed(column) }
@@ -146,19 +158,26 @@ func (p *presenter) record(record eventlog.HistoryRecord) (Record, bool) {
 func title(record eventlog.HistoryRecord, changed bool) string {
 	switch record.Type {
 	case eventlog.EventCatalogCreate, eventlog.EventDocumentCreate:
-		if record.Posted {
+		if record.Posting == eventlog.PostingPosted {
 			return "Создан и проведён"
 		}
 		return "Создан"
 	case eventlog.EventCatalogUpdate, eventlog.EventDocumentUpdate:
-		if record.Posted && changed {
+		switch {
+		case record.Posting == eventlog.PostingReposted && changed:
+			return "Изменён, перепроведён"
+		case record.Posting == eventlog.PostingReposted:
+			return "Перепроведён"
+		case record.Posting == eventlog.PostingPosted && changed:
 			return "Изменён и проведён"
-		}
-		if record.Posted {
+		case record.Posting == eventlog.PostingPosted:
 			return "Проведён"
 		}
 		return "Изменён"
 	case eventlog.EventDocumentPost:
+		if record.Posting == eventlog.PostingReposted {
+			return "Перепроведён"
+		}
 		return "Проведён"
 	case eventlog.EventDocumentUnpost:
 		return "Проведение отменено"
@@ -175,10 +194,26 @@ type namedChange struct {
 	change Change
 }
 
+// isTotal tells an amount of a document that follows from its lines.
+func isTotal(def metadata.EntityDef, field metadata.FieldDef) bool {
+	return def.Type == metadata.TypeDocument && field.Type == metadata.TypeMoney && field.ReadOnly
+}
+
+// totalLabel tells a total from the column of the lines: they have a «Сумма»
+// of their own.
+func totalLabel(field metadata.FieldDef) string {
+	name := label(field)
+	if !strings.Contains(strings.ToLower(name), "документ") {
+		name += " документа"
+	}
+	return name
+}
+
 func splitTotals(def metadata.EntityDef, changes []namedChange) (fields, totals []Change) {
 	fields, totals = []Change{}, []Change{}
 	for _, c := range changes {
-		if def.Type == metadata.TypeDocument && c.field.Type == metadata.TypeMoney && c.field.ReadOnly {
+		if isTotal(def, c.field) {
+			c.change.Label = totalLabel(c.field)
 			totals = append(totals, c.change)
 		} else {
 			fields = append(fields, c.change)
@@ -287,23 +322,29 @@ func (p *presenter) part(def metadata.TablePartDef, changes eventlog.PartChanges
 	if view.Label == "" {
 		view.Label = def.Name
 	}
-	add := func(line Line, source eventlog.LineChange, key map[string]json.RawMessage) {
+	add := func(line Line, key map[string]json.RawMessage) {
 		view.Lines = append(view.Lines, line)
 		at := len(view.Lines) - 1
-		p.lineTitle(def, source, key, allowed, func(name string) { view.Lines[at].Title = name })
+		p.lineTitle(def, key, allowed, func(name string) { view.Lines[at].Title = name })
 	}
 	for _, line := range changes.Changed {
-		shown := Line{Kind: LineChanged, Changes: []Change{}}
+		shown := Line{Kind: LineChanged, No: line.LineNo, Changes: []Change{}}
+		title := p.titleField(def, line.Key, allowed)
 		for _, c := range p.changes(def.Columns, line.Fields, allowed, before, now) {
+			if title != nil && c.field.PolicyColumn() == title.PolicyColumn() {
+				shown.Was = c.change.Old
+				continue
+			}
+			c.change.Derived = line.Fields[c.field.PolicyColumn()].Derived || followsFromLine(c.field)
 			shown.Changes = append(shown.Changes, c.change)
 		}
-		if len(shown.Changes) > 0 {
-			add(shown, line, line.Key)
+		if len(shown.Changes) > 0 || shown.Was != nil {
+			add(shown, line.Key)
 		}
 	}
 	whole := func(kind LineKind, lines []eventlog.LineChange, unit id.ID) {
 		for _, line := range lines {
-			shown := Line{Kind: kind, Changes: []Change{}}
+			shown := Line{Kind: kind, No: line.LineNo, Changes: []Change{}}
 			title := p.titleField(def, line.Values, allowed)
 			fields := p.known(def.Columns, slices.Collect(maps.Keys(line.Values)), allowed)
 			for _, field := range fields {
@@ -314,7 +355,7 @@ func (p *presenter) part(def metadata.TablePartDef, changes eventlog.PartChanges
 				if named || numbered {
 					continue
 				}
-				change, value := Change{Label: label(field)}, p.value(field, line.Values[column], unit)
+				change, value := Change{Label: label(field), Derived: followsFromLine(field)}, p.value(field, line.Values[column], unit)
 				if kind == LineAdded {
 					change.New = value
 				} else {
@@ -323,7 +364,7 @@ func (p *presenter) part(def metadata.TablePartDef, changes eventlog.PartChanges
 				shown.Changes = append(shown.Changes, change)
 			}
 			if len(fields) > 0 || len(line.Values) == 0 {
-				add(shown, line, line.Values)
+				add(shown, line.Values)
 			}
 		}
 	}
@@ -344,10 +385,14 @@ func (p *presenter) titleField(def metadata.TablePartDef, values map[string]json
 	return nil
 }
 
-func (p *presenter) lineTitle(def metadata.TablePartDef, line eventlog.LineChange, key map[string]json.RawMessage, allowed func(string) bool, set func(string)) {
+// followsFromLine tells an amount the server works out from the rest of a line.
+func followsFromLine(field metadata.FieldDef) bool {
+	return field.Type == metadata.TypeMoney && field.ReadOnly
+}
+
+func (p *presenter) lineTitle(def metadata.TablePartDef, key map[string]json.RawMessage, allowed func(string) bool, set func(string)) {
 	field := p.titleField(def, key, allowed)
 	if field == nil {
-		p.fill = append(p.fill, func(names) { set("Строка " + strconv.Itoa(line.LineNo)) })
 		return
 	}
 	name := p.reference(field.ReferenceType, referenceID(key[field.PolicyColumn()]))

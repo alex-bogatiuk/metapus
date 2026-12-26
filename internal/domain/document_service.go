@@ -406,7 +406,7 @@ func (s *BaseDocumentService[T]) SetDeletionMark(ctx context.Context, docID id.I
 				doc.MarkDeleted()
 				phase, write.kind = TransactionSetDeletionMark, eventlog.EventDocumentSetDeletionMark
 				if unposting {
-					write.posting = postingUnposted
+					write.posting = eventlog.PostingUnposted
 				}
 			} else {
 				doc.Undelete()
@@ -446,11 +446,15 @@ func (s *BaseDocumentService[T]) Post(ctx context.Context, docID id.ID) error {
 		return err
 	}
 
+	write := documentWrite{kind: eventlog.EventDocumentPost, started: started}
+	if doc.IsPosted() {
+		write.posting = eventlog.PostingReposted
+	}
 	updateDoc := func(ctx context.Context) error {
 		if err := s.Repo.Update(ctx, doc); err != nil {
 			return err
 		}
-		return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentPost, started: started})
+		return s.record(ctx, doc, write)
 	}
 	return s.post(ctx, doc, false, updateDoc)
 }
@@ -527,7 +531,7 @@ func (s *BaseDocumentService[T]) CreateAndPost(ctx context.Context, doc T) error
 			if err := s.hooks.Run(ctx, TransactionCreate, doc); err != nil {
 				return err
 			}
-			return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentCreate, started: started, posting: postingPosted})
+			return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentCreate, started: started, posting: eventlog.PostingPosted})
 		}
 		return s.post(ctx, doc, true, create)
 	})
@@ -596,7 +600,7 @@ func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) err
 			if err := s.hooks.Run(ctx, TransactionUpdate, doc); err != nil {
 				return err
 			}
-			return s.recordUpdate(ctx, oldDoc, doc, started, postingPosted)
+			return s.recordUpdate(ctx, oldDoc, doc, started, postingOf(oldDoc.IsPosted()))
 		}
 		return s.post(ctx, doc, false, updateDoc)
 	})

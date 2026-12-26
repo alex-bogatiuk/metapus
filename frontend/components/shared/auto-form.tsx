@@ -92,7 +92,6 @@ import type { AdvancedFilterItem } from "@/types/common"
 import { withReachableStatuses } from "@/lib/document-status"
 import { formRequestErrorMessage } from "@/lib/form-request-error"
 import { withDocumentDate, withFieldDefaults } from "@/lib/field-defaults"
-import { ObjectHistoryPanel } from "@/components/shared/object-history-panel"
 import { SequenceStateAlert } from "@/components/shared/sequence-state-alert"
 import { parseEntityValues } from "@/lib/schemas/entity-values"
 import { formRequestFieldNames, formRequestParts, projectFormRequest } from "@/lib/http-contracts"
@@ -537,7 +536,6 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const creating = useTabState(tabStateKeys.creatingDocument, false)
     const localSaving = useState(false)
     const [saving, setSaving] = isDocument && isNew ? creating : localSaving
-    const [historyOpen, setHistoryOpen] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const getLabel = useMetadataStore((s) => s.getLabel)
 
@@ -1441,16 +1439,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     ...(meta.history || meta.statuses ? [{
                         icon: <History className="h-3.5 w-3.5" />,
                         title: "История",
-                        onClick: () => setHistoryOpen(true),
+                        onClick: () => router.push(`${buildEntityUrlByRoute(routePrefix, entityType, id)}/history`),
                     }] : []),
                 ] : undefined}
                 backHref={listPath}
                 backTargetId={id === "new" ? undefined : id}
             />
-            {(meta.history || meta.statuses) && !isNew && id && (
-                <ObjectHistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} objectPath={`${basePath}/${id}`}
-                    title={displayNumber ? `${title} ${displayNumber}` : title} changes={!!meta.history} statuses={!!meta.statuses} />
-            )}
 
             {/* The form's content keeps the panel's width (Radix lays the viewport's
                 content out as a table that grows to its widest child), so a wide

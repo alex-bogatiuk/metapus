@@ -126,6 +126,7 @@ func (r *AutoCatalog[T, PT]) HTTPContracts() spec.Bundle {
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import/preview", "ImportPreviewRequest", "ImportPreviewResponse")
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import", "ImportCatalogRequest", "ImportCatalogResponse")
 	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history", "", "ObjectHistoryResponse")
+	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history/:recordId", "", "ObjectVersionResponse")
 	return bundle
 }
 
@@ -265,6 +266,7 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 	}
 	r.pickContracts(&bundle, shape)
 	bundle.AddRoute(def, "GET", "/:id/history", "", "ObjectHistoryResponse")
+	bundle.AddRoute(def, "GET", "/:id/history/:recordId", "", "ObjectVersionResponse")
 	if def.Statuses.Declared() {
 		bundle.AddRoute(def, "GET", "/:id/status-history", "", "DocumentStatusHistoryResponse")
 	}

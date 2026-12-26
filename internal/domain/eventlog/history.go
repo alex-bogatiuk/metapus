@@ -42,7 +42,8 @@ type HistoryRecord struct {
 	At   time.Time
 	// Author is the user's name; empty for the system.
 	Author string
-	// Posted marks an update that also posted the document.
-	Posted  bool
+	// Posting is what the write did to the posting of the document besides what
+	// Type says.
+	Posting Posting
 	Changes ObjectChanges
 }

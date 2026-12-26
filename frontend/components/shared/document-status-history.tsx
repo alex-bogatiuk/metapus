@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * DocumentStatusHistory lists a document's status changes, oldest first: when,
+ * DocumentStatusHistory lists a document's status changes, newest first: when,
  * from which status to which, who, and for how long the document stayed there,
  * with the total time in each status. It is a tab of the history of an object.
  */
@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react"
 import { Clock } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { apiFetch, ApiError } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import type * as Contract from "@/types/generated/http-contracts"
@@ -31,6 +32,7 @@ function formatDuration(seconds: number): string {
 export function DocumentStatusHistory({ documentPath }: { documentPath: string }) {
     const [data, setData] = useState<HistoryResponse | null>(null)
     const [error, setError] = useState<string | null>(null)
+    const [attempt, setAttempt] = useState(0)
 
     useEffect(() => {
         let cancelled = false
@@ -41,10 +43,15 @@ export function DocumentStatusHistory({ documentPath }: { documentPath: string }
                 setError(err instanceof ApiError ? err.parsedBody?.message ?? `Ошибка ${err.status}` : "Не удалось загрузить историю")
             })
         return () => { cancelled = true }
-    }, [documentPath])
+    }, [documentPath, attempt])
 
-    if (error) return <p className="text-sm text-destructive">{error}</p>
-    if (data === null) return <p className="text-sm text-muted-foreground">Загрузка…</p>
+    if (error) return (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="text-destructive">{error}</span>
+            <Button variant="outline" size="sm" onClick={() => { setError(null); setAttempt(attempt + 1) }}>Повторить</Button>
+        </div>
+    )
+    if (data === null) return <p role="status" className="text-sm text-muted-foreground">Загрузка…</p>
     if (data.items.length === 0) return <p className="text-sm text-muted-foreground">Статус не менялся.</p>
     return (
         <div className="space-y-3">
@@ -57,7 +64,7 @@ export function DocumentStatusHistory({ documentPath }: { documentPath: string }
                         </span>
                         {data.workSeconds > 0 && (
                             <span className="tabular-nums">
-                                Всего в незакрытых: {formatDuration(data.workSeconds)}
+                                До закрытия: {formatDuration(data.workSeconds)}
                             </span>
                         )}
                     </div>
@@ -77,7 +84,7 @@ export function DocumentStatusHistory({ documentPath }: { documentPath: string }
                 </div>
             )}
             <ol className="space-y-2 text-sm">
-                {data.items.map((change, index) => (
+                {[...data.items].reverse().map((change, index) => (
                     <li key={index} className="grid grid-cols-[9rem_minmax(0,1fr)_auto] items-start gap-x-3">
                         <span className="tabular-nums text-muted-foreground">{formatDateTime(change.changedAt)}</span>
                         <span>

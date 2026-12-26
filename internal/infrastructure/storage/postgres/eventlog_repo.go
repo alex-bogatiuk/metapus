@@ -474,7 +474,7 @@ func (r *EventLogRepo) ObjectHistory(ctx context.Context, query eventlog.History
 	object := squirrel.Eq{"e.entity_type": query.EntityType, "e.entity_id": query.EntityID}
 	records := r.psql().Select("e.id", "e.event_type", "e.created_at",
 		"COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email, e.user_id, '')",
-		"COALESCE(e.details->>'posting', '') = 'posted'", "e.changes").
+		"COALESCE(e.details->>'posting', '')", "e.changes").
 		From("sys_event_log e").LeftJoin("auth_users u ON u.id::text = e.user_id").
 		Where(object).Where(squirrel.Eq{"e.event_type": objectHistoryTypes, "e.severity": eventlog.SeverityInfo}).
 		Where(squirrel.Or{
@@ -506,7 +506,7 @@ func (r *EventLogRepo) ObjectHistory(ctx context.Context, query eventlog.History
 	page.Records, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (eventlog.HistoryRecord, error) {
 		var record eventlog.HistoryRecord
 		var changes []byte
-		if err := row.Scan(&record.ID, &record.Type, &record.At, &record.Author, &record.Posted, &changes); err != nil {
+		if err := row.Scan(&record.ID, &record.Type, &record.At, &record.Author, &record.Posting, &changes); err != nil {
 			return record, err
 		}
 		if changes == nil {

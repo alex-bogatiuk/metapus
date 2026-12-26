@@ -13,3 +13,14 @@ type (
 	ObjectHistoryPart     = objecthistory.Part
 	ObjectHistoryLine     = objecthistory.Line
 )
+
+// ObjectVersionResponse is GET /catalog/<route>/:id/history/<recordId> and
+// GET /document/<route>/:id/history/<recordId>: the lines of the object as the
+// write of the record left them.
+type (
+	ObjectVersionResponse = objecthistory.Version
+	ObjectVersionPart     = objecthistory.VersionPart
+	ObjectVersionColumn   = objecthistory.VersionColumn
+	ObjectVersionLine     = objecthistory.VersionLine
+	ObjectVersionCell     = objecthistory.VersionCell
+)

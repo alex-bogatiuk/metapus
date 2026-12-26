@@ -1738,11 +1738,14 @@ export type ObjectHistoryChange = {
   "old"?: ObjectHistoryValue
   "new"?: ObjectHistoryValue
   "hidden": boolean
+  "derived": boolean
 }
 
 export type ObjectHistoryLine = {
   "kind": string
+  "no": number
   "title": string
+  "was"?: ObjectHistoryValue
   "changes": Array<ObjectHistoryChange>
 }
 
@@ -1771,6 +1774,38 @@ export type ObjectHistoryValue = {
   "kind": string
   "text": string
   "decimalPlaces"?: number
+}
+
+export type ObjectVersionCell = {
+  "value"?: ObjectHistoryValue
+  "was"?: ObjectHistoryValue
+  "hidden": boolean
+  "derived": boolean
+}
+
+export type ObjectVersionColumn = {
+  "label": string
+  "numeric": boolean
+  "names": boolean
+}
+
+export type ObjectVersionLine = {
+  "kind": string
+  "no": number
+  "cells": Array<ObjectVersionCell>
+}
+
+export type ObjectVersionPart = {
+  "label": string
+  "columns": Array<ObjectVersionColumn>
+  "lines": Array<ObjectVersionLine>
+  "complete": boolean
+  "omitted": number
+}
+
+export type ObjectVersionResponse = {
+  "parts": Array<ObjectVersionPart>
+  "totals": Array<ObjectHistoryChange>
 }
 
 export type OperationProgress = {

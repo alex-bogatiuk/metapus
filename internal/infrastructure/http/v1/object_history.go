@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/objecthistory"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -20,15 +21,18 @@ import (
 )
 
 // ObjectHistoryHandler serves GET /:id/history: what each write changed in a
-// catalog item or a document.
+// catalog item or a document, and GET /:id/history/:recordId: its lines right
+// after one of the writes.
 type ObjectHistoryHandler interface {
 	ObjectHistory(c *gin.Context)
+	ObjectVersion(c *gin.Context)
 }
 
-// objectHistory is the history route of one entity, embedded in its handler.
-type objectHistory struct{ serve gin.HandlerFunc }
+// objectHistory is the history routes of one entity, embedded in its handler.
+type objectHistory struct{ page, version gin.HandlerFunc }
 
-func (h objectHistory) ObjectHistory(c *gin.Context) { h.serve(c) }
+func (h objectHistory) ObjectHistory(c *gin.Context) { h.page(c) }
+func (h objectHistory) ObjectVersion(c *gin.Context) { h.version(c) }
 
 // keepsHistory marks the registrations whose objects have a history; the form
 // offers it by EntityDef.History.
@@ -39,7 +43,9 @@ func (r *AutoDocument[T, PT]) keepsHistory() {}
 
 func mountObjectHistory(group *gin.RouterGroup, handler any, permission string) {
 	if history, ok := handler.(ObjectHistoryHandler); ok {
-		group.GET("/:id/history", middleware.RequirePermission(permission+":read"), history.ObjectHistory)
+		read := middleware.RequirePermission(permission + ":read")
+		group.GET("/:id/history", read, history.ObjectHistory)
+		group.GET("/:id/history/:recordId", read, history.ObjectVersion)
 	}
 }
 
@@ -50,15 +56,51 @@ func newObjectHistory[PT any](registration ReadMetadataRegistration, kind metada
 	reader := sync.OnceValue(func() *objecthistory.Reader {
 		return objecthistory.NewReader(postgres.NewEventLogRepo(), describeEntity(registration, kind, factories), factories.referenceName)
 	})
-	return objectHistory{serve: func(c *gin.Context) {
-		page, err := readObjectHistory(c, reader(), get)
+	return objectHistory{
+		page: func(c *gin.Context) {
+			page, err := readObjectHistory(c, reader(), get)
+			answerHistory(c, page, err)
+		},
+		version: func(c *gin.Context) {
+			version, err := readObjectVersion(c, reader(), get)
+			answerHistory(c, version, err)
+		},
+	}
+}
+
+func answerHistory(c *gin.Context, answer any, err error) {
+	if err != nil {
+		_ = c.Error(err)
+		c.Abort()
+		return
+	}
+	c.JSON(http.StatusOK, answer)
+}
+
+// readObjectVersion reads the object and its journal in one snapshot: a write
+// between them would be taken back from an object that does not have it.
+func readObjectVersion[PT any](c *gin.Context, reader *objecthistory.Reader, get func(context.Context, id.ID) (PT, error)) (objecthistory.Version, error) {
+	var version objecthistory.Version
+	objectID, err := id.Parse(c.Param("id"))
+	if err != nil {
+		return version, apperror.NewValidation("invalid id format")
+	}
+	recordID, err := id.Parse(c.Param("recordId"))
+	if err != nil {
+		return version, apperror.NewValidation("invalid record id format")
+	}
+	ctx := c.Request.Context()
+	snapshot := postgres.DefaultTxOptions()
+	snapshot.IsolationLevel, snapshot.AccessMode = pgx.RepeatableRead, pgx.ReadOnly
+	err = postgres.MustGetTxManager(ctx).RunInTransactionWithOptions(ctx, snapshot, func(ctx context.Context) error {
+		object, err := get(ctx, objectID)
 		if err != nil {
-			_ = c.Error(err)
-			c.Abort()
-			return
+			return err
 		}
-		c.JSON(http.StatusOK, page)
-	}}
+		version, err = reader.ReadVersion(ctx, object, objectID, recordID)
+		return err
+	})
+	return version, err
 }
 
 func readObjectHistory[PT any](c *gin.Context, reader *objecthistory.Reader, get func(context.Context, id.ID) (PT, error)) (objecthistory.Page, error) {

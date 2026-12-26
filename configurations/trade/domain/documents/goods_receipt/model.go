@@ -67,7 +67,7 @@ type GoodsLine struct {
 	// vat.Fill takes the new item's. The price stays: nothing prices a receipt.
 	// The user may correct VATAmount to the supplier's (vat.Terms.SupplierTax).
 	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
-	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС,clearOn:amount|vatRateId"`
+	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,clearOn:amount|vatRateId"`
 	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
 	// CustomerOrderID is the order the line was bought for; it arrives
 	// reserved for that order (авторезерв).

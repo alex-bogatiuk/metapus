@@ -72,11 +72,13 @@ func versionOf(object any) int {
 	return 0
 }
 
-// Posting effects of a command that also writes the document (Details).
-const (
-	postingPosted   = "posted"
-	postingUnposted = "unposted"
-)
+// postingOf is the effect of a command that posts a document.
+func postingOf(wasPosted bool) eventlog.Posting {
+	if wasPosted {
+		return eventlog.PostingReposted
+	}
+	return eventlog.PostingPosted
+}
 
 // documentWrite is what a command did to a document.
 type documentWrite struct {
@@ -84,7 +86,7 @@ type documentWrite struct {
 	started time.Time
 	// posting is the effect of a command that posts or unposts besides
 	// writing the document; empty when the kind says it.
-	posting string
+	posting eventlog.Posting
 	changes eventlog.ObjectChanges
 }
 
@@ -95,12 +97,12 @@ func (s *BaseDocumentService[T]) record(ctx context.Context, doc T, write docume
 	uid := doc.GetID()
 	details := eventlog.ObjectDetails(write.kind, doc.GetVersion(), write.changes)
 	if write.posting != "" {
-		details["posting"] = write.posting
+		details["posting"] = string(write.posting)
 	}
 	return s.journal.write(ctx, documentEvent(s.EntityName, write.kind, &uid, extractNumber(doc), write.started, details, write.changes.Payload()))
 }
 
-func (s *BaseDocumentService[T]) recordUpdate(ctx context.Context, before, after T, started time.Time, posting string) error {
+func (s *BaseDocumentService[T]) recordUpdate(ctx context.Context, before, after T, started time.Time, posting eventlog.Posting) error {
 	if s.journal == nil {
 		return nil
 	}

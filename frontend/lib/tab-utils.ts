@@ -35,6 +35,7 @@ const sectionLabels: Record<string, string> = {
   help: "Помощь",
   related: "Связанные документы",
   movements: "Движения документа",
+  history: "История изменений",
 }
 
 /** Static fallback for entity route segments when metadata has not loaded yet */
@@ -152,11 +153,11 @@ export function resolveTitleFromUrl(pathname: string): string {
   if (label) {
     // For sub-pages like /documents/goods-receipts/{uuid}/movements,
     // include the parent entity type so the tab is identifiable before data loads.
-    if ((lastSegment === "movements" || lastSegment === "related") && segments.length >= 3) {
+    const prefix = { movements: "Движения", related: "Связанные", history: "История" }[lastSegment]
+    if (prefix && segments.length >= 3) {
       const entitySegment = segments[segments.length - 3]
       const entityLabel = resolveSegmentLabel(entitySegment)
       if (entityLabel) {
-        const prefix = lastSegment === "movements" ? "Движения" : "Связанные"
         return `${prefix}: ${entityLabel}…`
       }
     }

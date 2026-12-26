@@ -35,7 +35,7 @@ test("offers to repeat only a channel delivery and explains why the others canno
     await expect(repeat).toBeDisabled()
     await expect(repeat).toHaveAccessibleDescription(new RegExp(reason))
     await expect(dialog.getByText(new RegExp(reason))).toBeVisible()
-    await dialog.getByRole("button", { name: "Закрыть" }).click()
+    await dialog.getByRole("button", { name: "Закрыть" }).first().click()
   }
 
   await page.getByRole("row", { name: /Channel rule/ }).click()

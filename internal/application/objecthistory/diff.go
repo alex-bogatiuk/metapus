@@ -11,7 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/formula"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
@@ -48,6 +51,11 @@ type field struct {
 	secret    bool
 	reference bool
 	keyed     bool // a map whose changed keys are recorded, not the whole
+	// refill is the formula the form refills a column of a line by when any of
+	// the columns it reads changes; places is the scale of its result.
+	name   string
+	refill *formula.Expr
+	places int32
 }
 
 type part struct {
@@ -76,7 +84,7 @@ func NewDiffer(def metadata.EntityDef) *Differ {
 		}
 		owner := def.Name + "." + tp.Name
 		p.lineID, p.lineNo = fieldNamed(owner, line, "lineId").Index, fieldNamed(owner, line, "lineNo").Index
-		// A calculated column follows from the others.
+		// A calculated column follows from the others, so it is not recorded.
 		p.fields = fieldsOf(owner, line, slices.DeleteFunc(slices.Clone(tp.Columns), func(c metadata.FieldDef) bool { return c.Calc != "" }))
 		d.parts = append(d.parts, p)
 	}
@@ -91,7 +99,17 @@ func fieldsOf(owner string, model reflect.Type, defs []metadata.FieldDef) []fiel
 		if !stored || slices.Contains(serviceColumns, column) || def.Type == metadata.TypeID {
 			continue
 		}
-		f := field{column: column, reference: def.Type == metadata.TypeReference, keyed: column == "attributes"}
+		f := field{name: def.Name, column: column, reference: def.Type == metadata.TypeReference, keyed: column == "attributes"}
+		if def.Recalc != "" && def.RecalcOn == "" {
+			expr, err := formula.Parse(def.Recalc)
+			if err != nil {
+				panic(fmt.Sprintf("history of %s: %s: %v", owner, def.Name, err))
+			}
+			f.refill = expr
+			if def.Type != metadata.TypeMoney && def.Type != metadata.TypeInteger {
+				f.places = 4
+			}
+		}
 		source := model
 		if def.Extension != nil {
 			source = def.Extension.Model
@@ -324,6 +342,9 @@ func (p part) diff(before, after any, was, now reflect.Value, room *int) (eventl
 		if len(fields) == 0 {
 			continue
 		}
+		if err := p.markDerived(fields, values); err != nil {
+			return changes, false, err
+		}
 		change.Fields = fields
 		if change.Key, err = p.key(values); err != nil {
 			return changes, false, err
@@ -344,6 +365,51 @@ func (p part) diff(before, after any, was, now reflect.Value, room *int) (eventl
 		}
 	}
 	return changes, len(changes.Added)+len(changes.Removed)+len(changes.Changed)+changes.Omitted > 0, nil
+}
+
+// markDerived marks the changed columns of a line that are what their formulas
+// give for the other columns it changed. A result typed over differs from the
+// formula and stays a change of its own.
+func (p part) markDerived(changes map[string]eventlog.FieldChange, line source) error {
+	for _, f := range p.fields {
+		change, changed := changes[f.column]
+		if f.refill == nil || !changed || change.Hidden {
+			continue
+		}
+		operands, follows := map[string]decimal.Decimal{}, false
+		for _, operand := range p.fields {
+			if !slices.Contains(f.refill.Vars(), operand.name) {
+				continue
+			}
+			value, err := numeric(line(operand.extension).FieldByIndex(operand.index))
+			if err != nil {
+				return fmt.Errorf("%s: %w", operand.column, err)
+			}
+			operands[operand.name] = value
+			_, moved := changes[operand.column]
+			follows = follows || moved
+		}
+		written, err := numeric(line(f.extension).FieldByIndex(f.index))
+		if err != nil {
+			return fmt.Errorf("%s: %w", f.column, err)
+		}
+		result := f.refill.Eval(formula.Env{Value: func(name string) decimal.Decimal { return operands[name] }})
+		if follows && result.Round(f.places).Equal(written) {
+			change.Derived = true
+			changes[f.column] = change
+		}
+	}
+	return nil
+}
+
+// numeric reads a number the way formulas take it: money in minor units, a
+// quantity as its decimal value.
+func numeric(value reflect.Value) (decimal.Decimal, error) {
+	raw, err := encode(value)
+	if err != nil || bytes.Equal(raw, null) {
+		return decimal.Zero, err
+	}
+	return decimal.NewFromString(plain(raw).Text)
 }
 
 func (p part) id(line reflect.Value) id.ID { return line.FieldByIndex(p.lineID).Interface().(id.ID) }

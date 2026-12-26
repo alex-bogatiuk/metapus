@@ -3,6 +3,7 @@
 package content_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -46,25 +47,31 @@ func (o *historyOrder) save(t *testing.T, change func(body map[string]any, goods
 	o.saved = callDocument(t, o.router, o.f.ctx, http.MethodPut, o.object, o.body, 200)
 }
 
+func valueText(raw any) string {
+	if raw == nil {
+		return "-"
+	}
+	v := raw.(map[string]any)
+	text := v["text"].(string)
+	if places, ok := v["decimalPlaces"]; ok {
+		text += fmt.Sprintf("e-%v", places)
+	}
+	return text
+}
+
 // shownRecord writes a record the way a person reads it, one change a row.
 func shownRecord(raw any) []string {
 	record := raw.(map[string]any)
 	rows := []string{record["title"].(string)}
-	value := func(raw any) string {
-		if raw == nil {
-			return "-"
-		}
-		v := raw.(map[string]any)
-		text := v["text"].(string)
-		if places, ok := v["decimalPlaces"]; ok {
-			text += fmt.Sprintf("e-%v", places)
-		}
-		return text
-	}
+	value := valueText
 	changes := func(prefix string, list any) {
 		for _, raw := range list.([]any) {
 			c := raw.(map[string]any)
-			rows = append(rows, fmt.Sprintf("%s%s: %s → %s", prefix, c["label"], value(c["old"]), value(c["new"])))
+			row := fmt.Sprintf("%s%s: %s → %s", prefix, c["label"], value(c["old"]), value(c["new"]))
+			if c["derived"].(bool) {
+				row += " (пересчёт)"
+			}
+			rows = append(rows, row)
 		}
 	}
 	changes("", record["fields"])
@@ -72,7 +79,10 @@ func shownRecord(raw any) []string {
 		part := raw.(map[string]any)
 		for _, raw := range part["lines"].([]any) {
 			line := raw.(map[string]any)
-			prefix := fmt.Sprintf("%s %s %s ", part["label"], line["kind"], line["title"])
+			prefix := fmt.Sprintf("%s %s №%v %s ", part["label"], line["kind"], line["no"], line["title"])
+			if was, replaced := line["was"]; replaced {
+				rows = append(rows, prefix+"вместо "+value(was))
+			}
 			if line["kind"] == "changed" {
 				changes(prefix, line["changes"])
 				continue
@@ -97,6 +107,40 @@ func (o *historyOrder) items(t *testing.T, page map[string]any) [][]string {
 		shown = append(shown, shownRecord(item))
 	}
 	return shown
+}
+
+// version writes the lines of the order right after a record of its page.
+func (o *historyOrder) version(t *testing.T, ctx context.Context, page map[string]any, record int) []string {
+	t.Helper()
+	recordID := page["items"].([]any)[record].(map[string]any)["id"].(string)
+	version := callDocument(t, o.router, ctx, http.MethodGet, o.object+"/history/"+recordID, nil, 200)
+	rows := []string{}
+	for _, raw := range version["parts"].([]any) {
+		part := raw.(map[string]any)
+		require.Equal(t, true, part["complete"])
+		for _, raw := range part["lines"].([]any) {
+			line := raw.(map[string]any)
+			row := fmt.Sprintf("%v №%v", line["kind"], line["no"])
+			for i, raw := range line["cells"].([]any) {
+				cell := raw.(map[string]any)
+				row += fmt.Sprintf(" %v ", part["columns"].([]any)[i].(map[string]any)["label"])
+				if was, changed := cell["was"]; changed {
+					row += valueText(was) + "→"
+				}
+				row += valueText(cell["value"])
+			}
+			rows = append(rows, row)
+		}
+	}
+	for _, raw := range version["totals"].([]any) {
+		total := raw.(map[string]any)
+		row := fmt.Sprintf("= %v ", total["label"])
+		if was, changed := total["old"]; changed {
+			row += valueText(was) + "→"
+		}
+		rows = append(rows, row+valueText(total["new"]))
+	}
+	return rows
 }
 
 // The history names fields, objects and events for a person and keeps the
@@ -129,18 +173,32 @@ func TestObjectHistory(t *testing.T) {
 		{"Помечен на удаление"},
 		{
 			"Изменён", "Комментарий: срочно → не заполнено", "Валюта: Рубль → Иена",
-			"Товары removed Колодки Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
-			"= Сумма: 290e-2 → 240e-0",
+			"Товары removed №2 Колодки Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
+			"= Сумма документа: 290e-2 → 240e-0",
 		},
 		{
 			"Изменён", "Комментарий: не заполнено → срочно",
-			"Товары changed Масло 5W-30 Количество: 1 → 2", "Товары changed Масло 5W-30 Сумма: 120e-2 → 240e-2", "Товары changed Масло 5W-30 Всего: 120e-2 → 240e-2",
-			"Товары added Колодки Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
-			"= Сумма: 120e-2 → 290e-2",
+			"Товары changed №1 Масло 5W-30 Количество: 1 → 2", "Товары changed №1 Масло 5W-30 Сумма: 120e-2 → 240e-2 (пересчёт)", "Товары changed №1 Масло 5W-30 Всего: 120e-2 → 240e-2 (пересчёт)",
+			"Товары added №2 Колодки Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
+			"= Сумма документа: 120e-2 → 290e-2",
 		},
 		{"Создан"},
 	}
 	require.Equal(t, want, o.items(t, page))
+
+	// Each record opens the lines as it left them, in the currency of the time.
+	oil, pads := " Номенклатура Масло 5W-30 Количество ", " Номенклатура Колодки Количество "
+	yens := "same №1" + oil + "2 Цена 120e-0 Сумма 240e-0 Всего 240e-0"
+	require.Equal(t, []string{yens, "= Сумма документа 240e-0"}, o.version(t, f.ctx, page, 0))
+	require.Equal(t, []string{yens, "removed №2" + pads + "1 Цена 50e-2 Сумма 50e-2 Всего 50e-2", "= Сумма документа 290e-2→240e-0"}, o.version(t, f.ctx, page, 2))
+	require.Equal(t, []string{
+		"changed №1" + oil + "1→2 Цена 120e-2 Сумма 120e-2→240e-2 Всего 120e-2→240e-2",
+		"added №2" + pads + "1 Цена 50e-2 Сумма 50e-2 Всего 50e-2",
+		"= Сумма документа 120e-2→290e-2",
+	}, o.version(t, f.ctx, page, 3))
+	require.Equal(t, []string{"same №1" + oil + "1 Цена 120e-2 Сумма 120e-2 Всего 120e-2", "= Сумма документа 120e-2"}, o.version(t, f.ctx, page, 4))
+	callDocument(t, o.router, f.ctx, http.MethodGet, o.object+"/history/"+id.New().String(), nil, 404)
+	callDocument(t, o.router, f.ctx, http.MethodGet, o.object+"/history/x", nil, 400)
 
 	// One record a page: the same history, with the same currencies.
 	var paged [][]string
@@ -157,6 +215,44 @@ func TestObjectHistory(t *testing.T) {
 		callDocument(t, o.router, f.ctx, http.MethodGet, o.object+"/history?"+query, nil, 400)
 	}
 	callDocument(t, o.router, f.ctx, http.MethodGet, o.path+"/"+id.New().String()+"/history", nil, 404)
+}
+
+// A line whose item was replaced keeps its number and says what it was, and a
+// document posted again is told from one posted for the first time.
+func TestObjectHistoryOfAReplacedItemAndPosting(t *testing.T) {
+	o := newHistoryOrder(t)
+	f := o.f
+	repost := func(price string, item id.ID) {
+		o.body["version"], o.body["organizationId"] = o.saved["version"], o.saved["organizationId"]
+		goods := savedGoods(o.saved)
+		goods[0]["itemId"], goods[0]["price"], goods[0]["amount"] = item, price, price
+		o.body["goods"] = goods
+		o.saved = callDocument(t, o.router, f.ctx, http.MethodPut, o.object+"/repost", o.body, 200)
+	}
+	repost("130", f.oil)
+	repost("50", f.pads)
+	callDocument(t, o.router, f.ctx, http.MethodPost, o.object+"/post", nil, 200)
+	callDocument(t, o.router, f.ctx, http.MethodPost, o.object+"/unpost", nil, 200)
+	callDocument(t, o.router, f.ctx, http.MethodPost, o.object+"/post", nil, 200)
+
+	page := callDocument(t, o.router, f.ctx, http.MethodGet, o.object+"/history", nil, 200)
+	require.Equal(t, [][]string{
+		{"Проведён"},
+		{"Проведение отменено"},
+		{"Перепроведён"},
+		{
+			"Изменён, перепроведён", "Товары changed №1 Колодки вместо Масло 5W-30",
+			"Товары changed №1 Колодки Цена: 130e-2 → 50e-2", "Товары changed №1 Колодки Сумма: 130e-2 → 50e-2 (пересчёт)", "Товары changed №1 Колодки Всего: 130e-2 → 50e-2 (пересчёт)",
+			"= Сумма документа: 130e-2 → 50e-2",
+		},
+		{
+			"Изменён и проведён",
+			"Товары changed №1 Масло 5W-30 Цена: 120e-2 → 130e-2", "Товары changed №1 Масло 5W-30 Сумма: 120e-2 → 130e-2 (пересчёт)", "Товары changed №1 Масло 5W-30 Всего: 120e-2 → 130e-2 (пересчёт)",
+			"= Сумма документа: 120e-2 → 130e-2",
+		},
+		{"Создан"},
+	}, o.items(t, page))
+	require.Equal(t, []string{"changed №1 Номенклатура Масло 5W-30→Колодки Количество 1 Цена 130e-2→50e-2 Сумма 130e-2→50e-2 Всего 130e-2→50e-2", "= Сумма документа 130e-2→50e-2"}, o.version(t, f.ctx, page, 3))
 }
 
 func TestObjectHistoryOfACatalog(t *testing.T) {
@@ -196,17 +292,28 @@ func TestObjectHistoryAccess(t *testing.T) {
 			TableParts:    map[string][]string{"goods": {"*", "-price", "-amount", "-total"}},
 		})
 		// The record that changed only the comment is not there at all.
-		require.Equal(t, [][]string{{"Изменён", "Товары added Колодки Количество 1"}, {"Создан"}}, o.items(t, page))
+		require.Equal(t, [][]string{{"Изменён", "Товары added №2 Колодки Количество 1"}, {"Создан"}}, o.items(t, page))
 		for _, closed := range []string{"секрет", "Комментарий", "Цена", "Сумма", "Всего", "130"} {
 			require.NotContains(t, text, closed)
 		}
+		hidden := withSecurityProfile(user, nil, map[string]*security.FieldPolicy{"customer_order:read": {
+			AllowedFields: []string{"*", "-description", "-total_amount"},
+			TableParts:    map[string][]string{"goods": {"*", "-price", "-amount", "-total"}},
+		}})
+		require.Equal(t, []string{"same №1 Номенклатура Масло 5W-30 Количество 1", "added №2 Номенклатура Колодки Количество 1"}, o.version(t, hidden, page, 0))
+		// A record left out of the history has no version either.
+		all := callDocument(t, o.router, f.ctx, http.MethodGet, o.object+"/history", nil, 200)["items"].([]any)
+		closedRecord := o.object + "/history/" + all[1].(map[string]any)["id"].(string)
+		callDocument(t, o.router, hidden, http.MethodGet, closedRecord, nil, 404)
 
-		page, _ = read(t, &security.FieldPolicy{AllowedFields: []string{"*", "-description"}, TableParts: map[string][]string{"goods": {"line_id"}}})
-		require.Equal(t, [][]string{{"Изменён", "= Сумма: 120e-2 → 180e-2"}, {"Создан"}}, o.items(t, page))
+		onlyTotal := &security.FieldPolicy{AllowedFields: []string{"*", "-description"}, TableParts: map[string][]string{"goods": {"line_id"}}}
+		page, _ = read(t, onlyTotal)
+		require.Equal(t, []string{"= Сумма документа 120e-2→180e-2"}, o.version(t, withSecurityProfile(user, nil, map[string]*security.FieldPolicy{"customer_order:read": onlyTotal}), page, 0))
+		require.Equal(t, [][]string{{"Изменён", "= Сумма документа: 120e-2 → 180e-2"}, {"Создан"}}, o.items(t, page))
 
 		// Amounts without their currency are not shown in a guessed one.
 		page, _ = read(t, &security.FieldPolicy{AllowedFields: []string{"*", "-currency_id", "-description"}, TableParts: map[string][]string{"goods": {"line_id"}}})
-		require.Equal(t, [][]string{{"Изменён", "= Сумма: Недоступно → Недоступно"}, {"Создан"}}, o.items(t, page))
+		require.Equal(t, [][]string{{"Изменён", "= Сумма документа: Недоступно → Недоступно"}, {"Создан"}}, o.items(t, page))
 
 		// A field the metadata no longer has goes by its column, and only to a
 		// person without a policy.
@@ -228,6 +335,8 @@ func TestObjectHistoryAccess(t *testing.T) {
 		history := callDocument(t, o.router, scoped, http.MethodGet, o.object+"/history", nil, 403)
 		require.Equal(t, card["error"], history["error"])
 		require.NotContains(t, fmt.Sprint(history), "items")
+		version := callDocument(t, o.router, scoped, http.MethodGet, o.object+"/history/"+id.New().String(), nil, 403)
+		require.Equal(t, card["error"], version["error"])
 		stranger := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{"catalog:item:read"}})
 		callDocument(t, o.router, stranger, http.MethodGet, o.object+"/history", nil, 403)
 	})
@@ -236,8 +345,9 @@ func TestObjectHistoryAccess(t *testing.T) {
 		clerk := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{"document:customer_order:read", "catalog:currency:read"}})
 		page := callDocument(t, o.router, clerk, http.MethodGet, o.object+"/history", nil, 200)
 		text := fmt.Sprint(o.items(t, page))
-		require.Contains(t, text, "Товары added Недоступно Количество 1")
+		require.Contains(t, text, "Товары added №2 Недоступно Количество 1")
 		require.NotContains(t, fmt.Sprint(page), "Колодки")
 		require.NotContains(t, fmt.Sprint(page), f.pads.String())
+		require.Contains(t, o.version(t, clerk, page, 1)[1], "added №2 Номенклатура Недоступно Количество 1")
 	})
 }

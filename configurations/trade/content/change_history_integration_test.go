@@ -154,7 +154,7 @@ func TestDocumentHistory(t *testing.T) {
 	resave("/repost", "очень срочно")
 	reposted := f.last(t, uid)
 	require.Equal(t, "document.update", reposted.Type)
-	require.Equal(t, "posted", reposted.Details["posting"])
+	require.Equal(t, "reposted", reposted.Details["posting"])
 	require.Equal(t, map[string]any{"fields": map[string]any{"description": change("срочно", "очень срочно")}}, reposted.Changes)
 
 	callDocument(t, router, f.ctx, http.MethodPost, object+"/unpost", nil, 200)

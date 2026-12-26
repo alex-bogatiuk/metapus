@@ -15,6 +15,16 @@ const (
 	EventDocumentClearDeletionMark EventType = "document.clear_deletion_mark"
 )
 
+// Posting is the effect a write of a document had on its posting; empty when
+// there was none or the event type says it.
+type Posting string
+
+const (
+	PostingPosted   Posting = "posted"
+	PostingReposted Posting = "reposted" // the document was posted before the write too
+	PostingUnposted Posting = "unposted"
+)
+
 // ObjectChanges is what one write changed in a catalog item or a document.
 // Fields and columns go by the names field policies use, so a reader's policy
 // applies to a record as it does to the object. References are kept as IDs:
@@ -26,10 +36,13 @@ type ObjectChanges struct {
 
 // FieldChange holds the values in the JSON form of their types: an amount is in
 // minor units. An empty text, date or reference is null. Hidden marks a secret: that it changed is recorded, the values are not.
+// Derived marks a column that the form refilled by its formula after the others
+// of the line changed.
 type FieldChange struct {
-	Old    json.RawMessage `json:"old,omitzero"`
-	New    json.RawMessage `json:"new,omitzero"`
-	Hidden bool            `json:"hidden,omitzero"`
+	Old     json.RawMessage `json:"old,omitzero"`
+	New     json.RawMessage `json:"new,omitzero"`
+	Hidden  bool            `json:"hidden,omitzero"`
+	Derived bool            `json:"derived,omitzero"`
 }
 
 // PartChanges are the changed lines of a table part. Omitted counts the ones

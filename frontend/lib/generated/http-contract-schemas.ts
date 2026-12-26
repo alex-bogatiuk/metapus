@@ -1742,11 +1742,14 @@ export const ObjectHistoryChangeSchema: z.ZodType<Wire.ObjectHistoryChange> = z.
   "old": ObjectHistoryValueSchema.optional(),
   "new": ObjectHistoryValueSchema.optional(),
   "hidden": z.boolean(),
+  "derived": z.boolean(),
 }))
 
 export const ObjectHistoryLineSchema: z.ZodType<Wire.ObjectHistoryLine> = z.lazy(() => z.object({
   "kind": z.string(),
+  "no": z.number().int(),
   "title": z.string(),
+  "was": ObjectHistoryValueSchema.optional(),
   "changes": z.array(ObjectHistoryChangeSchema),
 }))
 
@@ -1775,6 +1778,38 @@ export const ObjectHistoryValueSchema: z.ZodType<Wire.ObjectHistoryValue> = z.la
   "kind": z.string(),
   "text": z.string(),
   "decimalPlaces": z.number().int().optional(),
+}))
+
+export const ObjectVersionCellSchema: z.ZodType<Wire.ObjectVersionCell> = z.lazy(() => z.object({
+  "value": ObjectHistoryValueSchema.optional(),
+  "was": ObjectHistoryValueSchema.optional(),
+  "hidden": z.boolean(),
+  "derived": z.boolean(),
+}))
+
+export const ObjectVersionColumnSchema: z.ZodType<Wire.ObjectVersionColumn> = z.lazy(() => z.object({
+  "label": z.string(),
+  "numeric": z.boolean(),
+  "names": z.boolean(),
+}))
+
+export const ObjectVersionLineSchema: z.ZodType<Wire.ObjectVersionLine> = z.lazy(() => z.object({
+  "kind": z.string(),
+  "no": z.number().int(),
+  "cells": z.array(ObjectVersionCellSchema),
+}))
+
+export const ObjectVersionPartSchema: z.ZodType<Wire.ObjectVersionPart> = z.lazy(() => z.object({
+  "label": z.string(),
+  "columns": z.array(ObjectVersionColumnSchema),
+  "lines": z.array(ObjectVersionLineSchema),
+  "complete": z.boolean(),
+  "omitted": z.number().int(),
+}))
+
+export const ObjectVersionResponseSchema: z.ZodType<Wire.ObjectVersionResponse> = z.lazy(() => z.object({
+  "parts": z.array(ObjectVersionPartSchema),
+  "totals": z.array(ObjectHistoryChangeSchema),
 }))
 
 export const OperationProgressSchema: z.ZodType<Wire.OperationProgress> = z.lazy(() => z.object({
