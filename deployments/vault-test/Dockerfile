@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/vault-p
 
 FROM hashicorp/vault:2.0.3@sha256:a296a888b118615dc01d5f1a6846e6d4a7277946caaed5b447008fff5fe06b54
 USER root
-COPY LICENSE /usr/share/licenses/metapus/LICENSE
+COPY LICENSE NOTICE /usr/share/licenses/metapus/
 COPY --from=plugin-builder --chown=vault:vault /out/vault-plugin-secrets-tron /vault/plugins/vault-plugin-secrets-tron
 COPY --from=evm-plugin-builder --chown=vault:vault /out/vault-plugin-secrets-evm /vault/plugins/vault-plugin-secrets-evm
 RUN mkdir -p /vault/data \

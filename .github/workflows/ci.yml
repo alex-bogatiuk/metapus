@@ -27,7 +27,7 @@ jobs:
       - name: Verify license copies in SDKs and isolated Docker build contexts
         run: |
           for dir in sdk/go sdk/python sdk/typescript frontend/public deployments/d-audit/alerter deployments/stand-webhook-relay; do
-            cmp LICENSE "$dir/LICENSE"
+            { cat NOTICE; echo; cat LICENSE; } | cmp - "$dir/LICENSE"
           done
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

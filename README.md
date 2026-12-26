@@ -204,4 +204,4 @@ Metapus распространяется по [GNU Affero General Public License
 
 По вопросам [отдельной коммерческой лицензии](mailto:alex.bogatiuk@gmail.com) обращайтесь к правообладателю. Для ранее полученных версий действуют условия, на которых они были предоставлены.
 
-Copyright © 2025–present [Aleksandr Bogatiuk](mailto:alex.bogatiuk@gmail.com)
+[Copyright © 2025–present](NOTICE) [Aleksandr Bogatiuk](mailto:alex.bogatiuk@gmail.com)
