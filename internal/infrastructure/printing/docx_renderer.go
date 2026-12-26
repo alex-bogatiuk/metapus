@@ -59,15 +59,18 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 	hRow := tbl.AddRow()
 	for _, col := range t.Columns {
 		cell := hRow.AddCell()
-		cell.AddParagraph(col)
+		cell.AddParagraph(col.Label)
 	}
 
 	// Data rows
 	for _, row := range t.Rows {
 		r := tbl.AddRow()
-		for _, val := range row.Values {
+		for i, val := range row.Values {
 			cell := r.AddCell()
-			cell.AddParagraph(val)
+			p := cell.AddParagraph(val)
+			if t.NumberColumn(i) {
+				p.Justification(stypes.JustificationRight)
+			}
 		}
 	}
 

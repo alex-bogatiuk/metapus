@@ -1,9 +1,11 @@
 package printing
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -196,4 +198,73 @@ func TestAFormPrintsTheTenantTemplateAndTheBuiltInWithoutIt(t *testing.T) {
 	if strings.Contains(builtIn.String(), `class="own"`) || !strings.Contains(builtIn.String(), "lines-table") {
 		t.Fatalf("without the tenant template the built-in one prints: %.200s", builtIn.String())
 	}
+}
+
+// Text stays on the left and numbers go to the right, in the built-in page, in
+// a tenant's own and in Word. A value past the columns is a text.
+func TestColumnsAlignTheirValues(t *testing.T) {
+	r := newRenderer(t)
+	data := SamplePrintData("Накладная")
+	data.Table.Rows[0].Values = append(data.Table.Rows[0].Values, "лишнее")
+	var builtIn bytes.Buffer
+	if err := r.Render(&builtIn, printmodel.TableTemplate, data); err != nil {
+		t.Fatal(err)
+	}
+	own, err := r.RenderCustom(`{{with .Table}}<table><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}</tr>`+
+		`{{range .Rows}}<tr>{{range $i, $v := .Values}}<td{{if $.Table.NumberColumn $i}} class="number"{{end}}>{{$v}}</td>{{end}}</tr>{{end}}</table>{{end}}`, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, page := range map[string]string{"built-in": builtIn.String(), "own": string(own)} {
+		for _, want := range []string{
+			"<th>Номенклатура</th><th>Количество</th>",
+			`<td>1</td><td>Фильтр масляный</td><td class="number">2</td><td class="number">450,00</td><td class="number">900,00</td><td>лишнее</td>`,
+		} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s page lacks %q", name, want)
+			}
+		}
+	}
+	if !strings.Contains(builtIn.String(), `<div class="sig-hint">подпись / ФИО</div>`) {
+		t.Error("the signature lines lack their hint")
+	}
+
+	document := docxText(t, data)
+	for text, right := range map[string]bool{"Фильтр масляный": false, "450,00": true, "1 100,00": true, "лишнее": false, "Номенклатура": false} {
+		at := strings.Index(document, ">"+text+"<")
+		if at < 0 {
+			t.Errorf("the Word file lacks %q", text)
+			continue
+		}
+		paragraph := document[strings.LastIndex(document[:at], "<w:p>"):at]
+		if got := strings.Contains(paragraph, `<w:jc w:val="right"`); got != right {
+			t.Errorf("Word: %q on the right = %v, want %v", text, got, right)
+		}
+	}
+	if !strings.Contains(document, "подпись / ФИО") {
+		t.Error("the Word file lacks the hint of the signature lines")
+	}
+}
+
+// docxText is the main part of the Word file of data.
+func docxText(t *testing.T, data *printmodel.PrintData) string {
+	t.Helper()
+	var file bytes.Buffer
+	if err := RenderDOCX(&file, data); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(file.Bytes()), int64(file.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := archive.Open("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = part.Close() }()
+	text, err := io.ReadAll(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
 }

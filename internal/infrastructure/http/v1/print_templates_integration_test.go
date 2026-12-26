@@ -40,7 +40,7 @@ func buildPrintedNote(_ context.Context, doc *printedNote, policy *security.Fiel
 		note = "скрыто"
 	}
 	return &printing.PrintData{Table: &printing.PrintTable{Title: "Записка", Subtitle: "№ " + doc.Number,
-		Columns: []string{"Примечание"}, Rows: []printing.PrintTableRow{{Values: []string{note}}}}}, nil
+		Columns: []printing.PrintColumn{{Label: "Примечание"}}, Rows: []printing.PrintTableRow{{Values: []string{note}}}}}, nil
 }
 
 // A tenant's template replaces one form's page for that tenant only, is saved

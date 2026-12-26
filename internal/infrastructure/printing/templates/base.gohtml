@@ -75,10 +75,7 @@
     padding: 3px 6px;
     vertical-align: top;
   }
-  .lines-table td.num { text-align: center; width: 8mm; }
-  .lines-table td.qty  { text-align: right; white-space: nowrap; }
-  .lines-table td.money { text-align: right; white-space: nowrap; }
-  .lines-table td.center { text-align: center; }
+  .lines-table td.number { text-align: right; white-space: nowrap; }
   .lines-table tr:nth-child(even) { background: #fafafa; }
 
   /* ── Totals ── */
@@ -165,10 +162,10 @@
   {{end}}
   {{if .Columns}}
   <table class="lines-table">
-    <thead><tr>{{range .Columns}}<th>{{.}}</th>{{end}}</tr></thead>
+    <thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}</tr></thead>
     <tbody>
       {{range .Rows}}
-      <tr>{{range $i, $v := .Values}}<td{{if $i}} class="money"{{end}}>{{$v}}</td>{{end}}</tr>
+      <tr>{{range $i, $v := .Values}}<td{{if $.Table.NumberColumn $i}} class="number"{{end}}>{{$v}}</td>{{end}}</tr>
       {{end}}
     </tbody>
   </table>

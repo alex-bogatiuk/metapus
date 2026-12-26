@@ -148,9 +148,11 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 	// The tax and the total tell the amount, so they are hidden with it.
 	amounts := lineVisible("amount") && lineVisible("total")
 	taxed := h.mode != vat.None && h.mode != "" || !visible("vat_mode")
-	columns := []string{"№", "Номенклатура", "Количество", "Цена", "Сумма"}
+	columns := []printing.PrintColumn{
+		{Label: "№"}, {Label: "Номенклатура"}, {Label: "Количество", Number: true}, {Label: "Цена", Number: true}, {Label: "Сумма", Number: true},
+	}
 	if taxed {
-		columns = append(columns, "Ставка НДС", "НДС", "Всего")
+		columns = append(columns, printing.PrintColumn{Label: "Ставка НДС"}, printing.PrintColumn{Label: "НДС", Number: true}, printing.PrintColumn{Label: "Всего", Number: true})
 	}
 	rows := make([]printing.PrintTableRow, len(lines))
 	var tax int64

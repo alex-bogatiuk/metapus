@@ -592,10 +592,10 @@ func TestWarehousePrintForms(t *testing.T) {
 		require.NotContains(t, page, "скрыто")
 	}
 	sheet := page(get(stock_transfer.Definition, transfer))
-	contains(sheet, "Накладная на перемещение", "от 02.11.2026", "Основной склад", "Зал", "Масло 5W-30", "Из ячейки", "А-01", "1,5", "Отпустил", "Получил")
+	contains(sheet, "Накладная на перемещение", "от 02.11.2026", "Основной склад", "Зал", "<td>Масло 5W-30</td>", "Из ячейки", "<td>А-01</td>", `<td class="number">1,5</td>`, "Отпустил", "Получил")
 	require.NotContains(t, sheet, "В ячейку", "no line names one")
-	contains(page(get(stock_write_off.Definition, writeOff)), "Акт списания товаров", "Разбита канистра", "Утвердил")
-	contains(page(get(stock_count.Definition, count)), "Инвентаризационная опись", "По учёту", "Факт", "Отклонение", "А-01", "Колодки")
+	contains(page(get(stock_write_off.Definition, writeOff)), "Акт списания товаров", "Разбита канистра", "<td>Масло 5W-30</td>", `<td class="number">1</td>`, "Утвердил")
+	contains(page(get(stock_count.Definition, count)), "Инвентаризационная опись", "По учёту", "Факт", "Отклонение", "<td>А-01</td>", "Колодки", `<td class="number">4</td>`)
 
 	user := f.roleUser(t, content.RoleStorekeeper)
 	restricted := withSecurityProfile(user, nil, map[string]*security.FieldPolicy{stock_count.Definition.Key + ":read": {

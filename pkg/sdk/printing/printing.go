@@ -19,10 +19,13 @@ type (
 	// PrintHeaderField is a label-value pair in the document header area.
 	PrintHeaderField = core.PrintHeaderField
 	// PrintTable is a format-agnostic representation of a document print form.
-	// The HTML, XLSX and DOCX renderers all use this flat structure.
+	// The HTML and DOCX renderers both use this flat structure.
 	// All layout decisions (signature orientation, header grid, etc.) are expressed here —
 	// renderers must NOT hardcode layout, they interpret this struct.
 	PrintTable = core.PrintTable
+	// PrintColumn is a column of the line items table: its label and whether
+	// its values are numbers, which are put to the right.
+	PrintColumn = core.PrintColumn
 	// PrintTableRow is a single line item row with pre-formatted cell values.
 	PrintTableRow = core.PrintTableRow
 	// PrintTotalLine is a label-value pair in the totals section.

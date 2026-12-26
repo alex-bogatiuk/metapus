@@ -1,7 +1,7 @@
 package printing
 
 // PrintTable is a format-agnostic representation of a document print form.
-// The HTML, XLSX and DOCX renderers all use this flat structure.
+// The HTML and DOCX renderers both use this flat structure.
 // All layout decisions (signature orientation, header grid, etc.) are expressed here —
 // renderers must NOT hardcode layout, they interpret this struct.
 type PrintTable struct {
@@ -12,14 +12,28 @@ type PrintTable struct {
 	// HeaderRows contains key-value pairs displayed above the table.
 	// Each inner slice represents one visual row (typically 2 pairs per row for 2-column layout).
 	HeaderRows [][]PrintHeaderField
-	// Columns is the list of column headers for the line items table.
-	Columns []string
+	// Columns are the columns of the line items table.
+	Columns []PrintColumn
 	// Rows contains pre-formatted string values for each line item.
 	Rows []PrintTableRow
 	// Totals are label-value pairs shown below the table.
 	Totals []PrintTotalLine
 	// SignatureBlock describes the signature area with layout mode and entries.
 	SignatureBlock *PrintSignatureBlock
+}
+
+// PrintColumn is a column of the line items table.
+type PrintColumn struct {
+	Label string
+	// Number puts the values to the right, digit under digit, and never breaks
+	// them; a text column stays on the left.
+	Number bool
+}
+
+// NumberColumn tells whether the values of column i are numbers. The renderers
+// ask it by a value's place in its row.
+func (t *PrintTable) NumberColumn(i int) bool {
+	return i >= 0 && i < len(t.Columns) && t.Columns[i].Number
 }
 
 // SignatureLayout determines how signature entries are arranged.
@@ -43,9 +57,9 @@ type PrintSignatureBlock struct {
 
 // PrintSignatureEntry is a single signature slot with role label and hint text.
 type PrintSignatureEntry struct {
-	// Role is the signer role label, e.g. "Shipper (Supplier):".
+	// Role is the signer role label, e.g. "Отпустил".
 	Role string
-	// Hint is the text below the signature line, e.g. "signature / full name".
+	// Hint is the text below the signature line, e.g. "подпись / ФИО".
 	Hint string
 }
 
@@ -69,11 +83,11 @@ type PrintTotalLine struct {
 
 // ── Convenience constructors ─────────────────────────────────────────────
 
-// HorizontalSignatures builds a horizontal signature block with the default hint "signature / full name".
+// HorizontalSignatures builds a horizontal signature block with the default hint "подпись / ФИО".
 func HorizontalSignatures(roles ...string) *PrintSignatureBlock {
 	entries := make([]PrintSignatureEntry, len(roles))
 	for i, r := range roles {
-		entries[i] = PrintSignatureEntry{Role: r, Hint: "signature / full name"}
+		entries[i] = PrintSignatureEntry{Role: r, Hint: "подпись / ФИО"}
 	}
 	return &PrintSignatureBlock{Layout: SignatureLayoutHorizontal, Entries: entries}
 }

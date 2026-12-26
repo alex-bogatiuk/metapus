@@ -189,12 +189,12 @@ func fillSheet(ctx context.Context, policy *security.FieldPolicy, s sheet) (*pri
 		header = append(header, []printing.PrintHeaderField{{Label: "Причина", Value: text(visible("description"), s.reason)}})
 	}
 
-	columns := []string{"№", "Номенклатура"}
+	columns := []printing.PrintColumn{{Label: "№"}, {Label: "Номенклатура"}}
 	for _, column := range bins {
-		columns = append(columns, column.label)
+		columns = append(columns, printing.PrintColumn{Label: column.label})
 	}
 	for _, column := range s.quantities {
-		columns = append(columns, column.label)
+		columns = append(columns, printing.PrintColumn{Label: column.label, Number: true})
 	}
 	rows := make([]printing.PrintTableRow, len(s.items))
 	for i := range s.items {

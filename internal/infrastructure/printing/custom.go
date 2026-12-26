@@ -336,7 +336,9 @@ func SamplePrintData(label string) *printmodel.PrintData {
 				{{Label: "Организация", Value: "ООО «Пример»"}, {Label: "Контрагент", Value: "ООО «Покупатель»"}},
 				{{Label: "Склад", Value: "Основной склад"}},
 			},
-			Columns: []string{"№", "Номенклатура", "Количество", "Цена", "Сумма"},
+			Columns: []printmodel.PrintColumn{
+				{Label: "№"}, {Label: "Номенклатура"}, {Label: "Количество", Number: true}, {Label: "Цена", Number: true}, {Label: "Сумма", Number: true},
+			},
 			Rows: []printmodel.PrintTableRow{
 				{Values: []string{"1", "Фильтр масляный", "2", "450,00", "900,00"}},
 				{Values: []string{"2", "Свеча зажигания", "4", "275,00", "1 100,00"}},

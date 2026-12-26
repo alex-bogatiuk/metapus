@@ -35,8 +35,9 @@ const variables: [string, string][] = [
   [".FormLabel", "название формы"],
   [".Table.Title, .Table.Subtitle", "заголовок и «№ … от …»"],
   [".Table.HeaderRows", "строки реквизитов: {{range .}}{{.Label}} {{.Value}}{{end}}"],
-  [".Table.Columns", "заголовки колонок"],
+  [".Table.Columns", "колонки: .Label — заголовок, .Number — колонка с числами"],
   [".Table.Rows", "строки: {{range .Rows}}{{range .Values}}…{{end}}{{end}}"],
+  ["$.Table.NumberColumn $i", "значение номер $i в строке — число: {{range $i, $v := .Values}}"],
   [".Table.Totals", "итоги: .Label, .Value, .Grand"],
   [".Table.SignatureBlock.Entries", "подписи: .Role, .Hint"],
 ]

@@ -128,6 +128,7 @@ func TestCryptoInvoicePrintDataShowsAuthorizedValuesExactly(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, "№ INV-42 от 10.11.2026", data.Table.Subtitle)
+	require.Equal(t, []printing.PrintColumn{{Label: "Показатель"}, {Label: "Сумма", Number: true}}, data.Table.Columns)
 	tests := []struct {
 		give string
 		want string

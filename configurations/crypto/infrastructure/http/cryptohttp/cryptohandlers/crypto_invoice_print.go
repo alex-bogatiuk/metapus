@@ -126,7 +126,7 @@ func buildCryptoInvoicePrintData(ctx context.Context, doc *crypto_invoice.Crypto
 			Title:      "Инвойс",
 			Subtitle:   subtitle,
 			HeaderRows: header,
-			Columns:    []string{"Показатель", "Сумма"},
+			Columns:    []printing.PrintColumn{{Label: "Показатель"}, {Label: "Сумма", Number: true}},
 			Rows:       rows,
 			Totals:     []printing.PrintTotalLine{{Label: "Сумма к оплате", Value: amount("expected_amount", doc.ExpectedAmount), Grand: true}},
 		},

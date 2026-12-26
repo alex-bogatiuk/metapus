@@ -44,7 +44,7 @@ func TestTradeDocumentsPrint(t *testing.T) {
 	page := rec.Body.String()
 	for _, want := range []string{
 		"Заказ покупателя", "№ ЗК-777 от 25.11.2026", "Организация А", "Дистрибьютор", "Основной склад",
-		"Масло 5W-30", "<td class=\"money\">1,5</td>", "1\u00a0000,00", "4\u00a0500,00", "6\u00a0500,00 RUB", "Менеджер", "Покупатель",
+		"<td>Масло 5W-30</td>", "<td class=\"number\">1,5</td>", "подпись / ФИО", "1\u00a0000,00", "4\u00a0500,00", "6\u00a0500,00 RUB", "Менеджер", "Покупатель",
 	} {
 		require.Contains(t, page, want)
 	}
