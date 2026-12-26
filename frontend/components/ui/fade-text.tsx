@@ -26,6 +26,14 @@ function useOverflowFlag<E extends HTMLElement>(measureKey: string) {
   return [ref, overflow] as const
 }
 
+/**
+ * Starts and ends unnoticeably, with most of the fall near the end: a letter
+ * stays readable for longer than under an even gradient, and no edge is seen.
+ */
+const FADE =
+  "data-[overflow=true]:[--fade:linear-gradient(to_right,#000_calc(100%_-_1.75rem),rgb(0_0_0/0.93)_calc(100%_-_1.3rem),rgb(0_0_0/0.72)_calc(100%_-_0.9rem),rgb(0_0_0/0.42)_calc(100%_-_0.55rem),rgb(0_0_0/0.14)_calc(100%_-_0.25rem),transparent)] " +
+  "data-[overflow=true]:[-webkit-mask-image:var(--fade)] data-[overflow=true]:[mask-image:var(--fade)]"
+
 interface FadeTextProps extends React.HTMLAttributes<HTMLElement> {
   as?: "span" | "h2"
   /** The text itself, when `children` is more than a string. */
@@ -49,7 +57,7 @@ export function FadeText({ as = "span", text, active = false, className, childre
       className={cn(
         // !text-clip: sidebar buttons put an ellipsis on their last span.
         "min-w-0 overflow-hidden whitespace-nowrap !text-clip",
-        "data-[overflow=true]:[-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.25rem),transparent)] data-[overflow=true]:[mask-image:linear-gradient(to_right,black_calc(100%_-_1.25rem),transparent)]",
+        FADE,
         className,
       )}
       {...props}

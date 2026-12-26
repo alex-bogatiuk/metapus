@@ -441,6 +441,14 @@
     display: none;
   }
 
+  /* A new tab grows from nothing while its neighbours make room for it. */
+  @starting-style {
+    .tab-enter {
+      flex-basis: 0 !important;
+      min-width: 0 !important;
+    }
+  }
+
   /* Badge appear animation (status badges, counters): scales in, or with
      reduced motion only fades in. */
   .animate-badge-in {

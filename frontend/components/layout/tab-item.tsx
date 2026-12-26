@@ -32,6 +32,12 @@ interface TabItemProps {
   tab: Tab
   isActive: boolean
   tabCount: number
+  /** Px; none before the strip is measured. */
+  width?: number
+  /** The width it may be squeezed to while its neighbours still move, px. */
+  narrowest?: number
+  /** Whether a new width is reached by a movement. */
+  animated: boolean
   onTabClick: (tab: Tab) => void
   onTabClose: (e: React.SyntheticEvent, tab: Tab) => void
   onCloseOthers: (keepId: string) => void
@@ -41,6 +47,8 @@ interface TabItemProps {
 /** Color and border transitions for hover/active tab styling. */
 const TAB_COLOR_TRANSITION =
   "background-color 150ms ease, color 150ms ease, border-color 150ms ease"
+const TAB_WIDTH_TRANSITION =
+  "flex-basis 200ms cubic-bezier(0.2, 0, 0, 1), min-width 200ms cubic-bezier(0.2, 0, 0, 1)"
 
 /**
  * Browser-style divider on each tab's left edge, centred in the 2px strip gap.
@@ -55,21 +63,24 @@ const TAB_SEPARATOR =
 function tabClassName({
   isActive,
   isDragging,
+  animated,
 }: {
   isActive: boolean
   isDragging?: boolean
+  animated: boolean
 }) {
   return cn(
-    "group relative flex h-7 min-w-[7.5rem] max-w-[12.5rem] flex-[1_1_0] items-center gap-1.5 rounded-md pl-2 pr-1.5 text-[13px] select-none focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
+    "group relative flex h-7 shrink grow-0 basis-[9.5rem] items-center gap-1.5 rounded-md pl-2 pr-1.5 text-[13px] select-none focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25",
     TAB_SEPARATOR,
     isActive
       ? "z-10 bg-accent font-medium text-foreground"
       : "text-muted-foreground hover:bg-muted hover:text-foreground",
+    animated && "tab-enter",
     isDragging && "z-50 bg-popover shadow-floating ring-1 ring-border before:opacity-0",
   )
 }
 
-function TabTitle({ tab, isActive }: { tab: Tab; isActive: boolean }) {
+function TabTitle({ tab, isActive, closable }: { tab: Tab; isActive: boolean; closable: boolean }) {
   // Metadata may arrive after the tab opens; re-render so entity tabs pick up their icon.
   useMetadataStore((s) => s.loaded)
   return (
@@ -82,7 +93,12 @@ function TabTitle({ tab, isActive }: { tab: Tab; isActive: boolean }) {
         isActive ? "opacity-100" : "opacity-75 group-hover:opacity-100",
       ),
     })}
-    <FadeText active={isActive} text={`${tab.isDirty ? "● " : ""}${tab.title}`} className="flex-1 text-left">
+    <FadeText active={isActive} text={`${tab.isDirty ? "● " : ""}${tab.title}`} className={cn(
+      "flex-1 text-left transition-[margin] duration-150",
+      // Takes half the place of the close button while that is hidden: any closer
+      // to the edge, the fading end runs into the divider.
+      closable && (isActive ? "mr-6" : "mr-3 group-hover:mr-6 group-focus-within:mr-6"),
+    )}>
       {tab.isDirty && (
         <span className="mr-1 text-destructive">●</span>
       )}
@@ -96,6 +112,9 @@ export const TabItem = React.memo(function TabItem({
   tab,
   isActive,
   tabCount,
+  width,
+  narrowest,
+  animated,
   onTabClick,
   onTabClose,
   onCloseOthers,
@@ -131,7 +150,7 @@ export const TabItem = React.memo(function TabItem({
     () => {
       if (isClosing) {
         return {
-          maxWidth: 0,
+          flexBasis: 0,
           minWidth: 0,
           paddingLeft: 0,
           paddingRight: 0,
@@ -144,18 +163,21 @@ export const TabItem = React.memo(function TabItem({
           overflow: "hidden",
         }
       }
+      const colors = animated ? `${TAB_COLOR_TRANSITION}, ${TAB_WIDTH_TRANSITION}` : TAB_COLOR_TRANSITION
       return {
+        flexBasis: width,
+        minWidth: narrowest,
         // Translate-only: strips scaleX/scaleY that deform text and cause subpixel blur
         transform: CSS.Translate.toString(transform),
         // Only apply transform transition when dnd-kit specifies it (displaced neighbors).
         // During active drag or upon drop reordering, transition is undefined to avoid double displacement overshoot ("замах").
         transition: transition
-          ? `${transition}, ${TAB_COLOR_TRANSITION}`
-          : TAB_COLOR_TRANSITION,
+          ? `${transition}, ${colors}`
+          : colors,
         willChange: isDragging ? 'transform' : undefined,
       }
     },
-    [isClosing, transform, transition, isDragging],
+    [isClosing, transform, transition, isDragging, width, narrowest, animated],
   )
 
   const handleTooltipOpen = (open: boolean) => setTooltipOpen(open && !isClosing && !isDragging && !menuOpen)
@@ -222,6 +244,7 @@ export const TabItem = React.memo(function TabItem({
                 className={tabClassName({
                   isActive,
                   isDragging,
+                  animated,
                 })}
                 {...attributes}
                 {...listeners}
@@ -237,7 +260,7 @@ export const TabItem = React.memo(function TabItem({
                 )}
 
                 {/* Title + dirty indicator */}
-                <TabTitle tab={tab} isActive={isActive} />
+                <TabTitle tab={tab} isActive={isActive} closable={tabCount > 1} />
 
                 {/* Close button — show if not the only tab */}
                 {tabCount > 1 && (
@@ -248,11 +271,11 @@ export const TabItem = React.memo(function TabItem({
                     onKeyDown={handleCloseKeyDown}
                     onPointerDown={(e) => e.stopPropagation()}
                     className={cn(
-                      "flex size-[18px] shrink-0 items-center justify-center rounded-[5px] transition-colors",
+                      "absolute right-1.5 top-[5px] flex size-[18px] items-center justify-center rounded-[5px] transition-[color,background-color,opacity] duration-150",
                       "hover:bg-foreground/10 hover:text-foreground",
                       isActive
                         ? "text-muted-foreground"
-                        : "opacity-0 group-hover:opacity-100 text-muted-foreground/60",
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-muted-foreground/60",
                     )}
                   >
                     <X className="size-3" />
