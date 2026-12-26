@@ -868,6 +868,25 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         else void refetchDoc(true).catch(() => undefined)
     }
 
+    // Someone else saved the record first: the warning over the form tells it and
+    // offers to refresh. A form without edits simply takes the new data.
+    const reportFailure = useCallback(async (err: ApiError, fallback: string) => {
+        if (err.parsedBody?.code === "CONCURRENT_MODIFICATION") {
+            const { baseVersion: shown, conflict: told } = currentDraft()
+            await refetchDoc().catch(() => undefined)
+            if (!isCurrentSession(generation)) return
+            if (currentDraft().conflict) {
+                if (told) toast.error("Сначала обновите карточку: её данные на сервере уже другие.")
+                return
+            }
+            if (currentDraft().baseVersion !== shown) {
+                toast.error("Эти данные успел записать кто-то ещё. Показаны новые, повторите действие.")
+                return
+            }
+        }
+        toast.error(err.parsedBody?.message ?? fallback)
+    }, [currentDraft, refetchDoc, generation])
+
     const decision = useReasonedDecision(refetchDoc)
     const actionAvailabilityResult = z.record(z.string(), z.object({
         allowed: z.boolean(), reasonCode: z.string().optional(), decisionMode: z.enum(["independent", "admin_self"]).optional(),
@@ -923,7 +942,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } catch (err) {
             if (!isCurrentSession(generation)) return
             if (err instanceof ApiError) {
-                toast.error(err.parsedBody?.message ?? `${andPost ? "Не удалось провести документ" : "Не удалось сохранить данные"} (код ${err.status})`)
+                await reportFailure(err, `${andPost ? "Не удалось провести документ" : "Не удалось сохранить данные"} (код ${err.status})`)
             } else if (err instanceof LineInputError) {
                 setPartError(err.part)
                 setActivePart(err.part)
@@ -988,7 +1007,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } catch (err) {
             if (!isCurrentSession(generation)) return
             if (err instanceof ApiError) {
-                toast.error(err.parsedBody?.message ?? "Не удалось провести документ")
+                await reportFailure(err, "Не удалось провести документ")
             } else if (err instanceof LineInputError) {
                 setPartError(err.part)
                 setActivePart(err.part)
@@ -1017,7 +1036,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } catch (err) {
             if (!isCurrentSession(generation)) return
             if (err instanceof ApiError) {
-                toast.error(err.parsedBody?.message ?? "Не удалось отменить проведение")
+                await reportFailure(err, "Не удалось отменить проведение")
             } else {
                 toast.error("Не удалось отменить проведение")
             }
@@ -1045,7 +1064,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } catch (err) {
             if (!isCurrentSession(generation)) return
             if (err instanceof ApiError) {
-                toast.error(err.parsedBody?.message ?? "Не удалось изменить пометку")
+                await reportFailure(err, "Не удалось изменить пометку")
             } else {
                 toast.error("Не удалось изменить пометку")
             }
@@ -1067,14 +1086,14 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         } catch (err) {
             if (!isCurrentSession(generation)) return
             if (err instanceof ApiError) {
-                toast.error(err.parsedBody?.message ?? `Не удалось выполнить действие "${action.label}"`)
+                await reportFailure(err, `Не удалось выполнить действие "${action.label}"`)
             } else {
                 toast.error(`Не удалось выполнить действие "${action.label}"`)
             }
         } finally {
             if (isCurrentSession(generation)) setSaving(false)
         }
-    }, [basePath, id, isNew, refetchDoc, generation, setSaving])
+    }, [basePath, id, isNew, refetchDoc, reportFailure, generation, setSaving])
 
     const requestCustomAction = useCallback((action: EntityActionDef) => {
         if (decision.pending || decision.busy || saving) return
@@ -1338,7 +1357,6 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             : undefined
 
     const toolbarSecondaryActions = [
-        ...(!isNew ? [{ label: "Перезагрузить", onClick: requestReload, disabled: saving || refreshing }] : []),
         ...(supportsSaveCurrent ? [{ label: "Записать", onClick: () => handleSave(false), disabled: saving || !canSaveCurrent }] : []),
         ...(showsPost ? [{ label: "Провести", onClick: () => postDocument(false), disabled: postDisabled }] : []),
         ...(supportsUnpostCurrent ? [{ label: "Отменить проведение", onClick: handleUnpost, disabled: saving || !canUnpostCurrent }] : []),
@@ -1362,6 +1380,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     const toolbarExtraMenuItems = [
         ...basedOnMenuItems,
+        ...(!isNew ? [{ label: "Обновить", onClick: requestReload, disabled: saving || refreshing }] : []),
         ...(supportsSetDeletionMark ? [{
             label: formData.deletionMark ? "Снять пометку удаления" : "Пометить на удаление",
             onClick: handleToggleDeletionMark,
@@ -1389,7 +1408,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             {formState.conflict && (
                 <Alert variant="destructive">
                     <AlertTitle>Данные на сервере изменились</AlertTitle>
-                    <AlertDescription>Ваш ввод сохранён. Перезагрузите карточку, чтобы принять серверную версию; несохранённые изменения будут удалены после подтверждения.</AlertDescription>
+                    <AlertDescription>
+                        Пока вы вносили изменения, эти данные записал кто-то ещё. Ваш ввод остался в форме, но записать его нельзя: сначала обновите карточку, введённое при этом пропадёт.
+                    </AlertDescription>
+                    <Button type="button" variant="outline" size="sm" className="mt-1 justify-self-start text-foreground" onClick={requestReload} disabled={saving || refreshing}>Обновить</Button>
                 </Alert>
             )}
             {meta?.restoresSequence && !isNew && id && (
@@ -1552,12 +1574,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             <AlertDialog open={confirmReload} onOpenChange={setConfirmReload}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>Перезагрузить карточку?</AlertDialogTitle>
+                        <AlertDialogTitle>Обновить карточку?</AlertDialogTitle>
                         <AlertDialogDescription>Несохранённые изменения будут заменены данными с сервера.</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>Отмена</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => { setConfirmReload(false); void refetchDoc(true).catch(() => undefined) }}>Перезагрузить</AlertDialogAction>
+                        <AlertDialogAction onClick={() => { setConfirmReload(false); void refetchDoc(true).catch(() => undefined) }}>Обновить</AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>

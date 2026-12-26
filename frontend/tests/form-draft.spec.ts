@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
-import { commonAPIResponse, erpUser, ids, installSession, json, tokenRecord, tokenRequiredFields } from "./helpers"
+import { commonAPIResponse, erpUser, ids, installSession, json, refreshForm, tokenRecord, tokenRequiredFields } from "./helpers"
 
 const uiPath = `/catalogs/tokens/${ids.token}`
 const apiPath = `/api/v1/catalog/tokens/${ids.token}`
@@ -25,6 +25,7 @@ async function setup(page: Page) {
       if (route.request().method() === "PUT") {
         const body = route.request().postDataJSON()
         writes.push(body)
+        if (body.version !== record.version) return json(route, { code: "CONCURRENT_MODIFICATION", message: "Документ изменен другим пользователем. Обновите страницу." }, 409)
         record = { ...record, name: body.name, code: body.code, version: record.version + 1 }
         if (holdWrite) { pendingWrite = route; return }
       } else if (holdRead) { pendingRead = route; return }
@@ -41,6 +42,7 @@ async function setup(page: Page) {
     hasRead: () => pendingRead !== null,
     hasWrite: () => pendingWrite !== null,
     releaseRead: async (name = "Сервер изменился") => { record = { ...record, name, version: record.version + 1 }; if (pendingRead) await json(pendingRead, record); holdRead = false; pendingRead = null },
+    saveElsewhere: (name: string) => { record = { ...record, name, version: record.version + 1 } },
     releaseWrite: async () => { if (pendingWrite) await json(pendingWrite, record); holdWrite = false; pendingWrite = null },
   }
 }
@@ -48,21 +50,55 @@ async function setup(page: Page) {
 test("AutoForm keeps input made during GET and confirms destructive reload", async ({ page }) => {
   const server = await setup(page)
   server.holdRead()
-  await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
+  await refreshForm(page)
   await expect.poll(server.hasRead).toBe(true)
   await field(page, "name").fill("Мой ввод во время GET")
   await server.releaseRead()
   await expect(field(page, "name")).toHaveValue("Мой ввод во время GET")
   await expect(page.getByText("Данные на сервере изменились", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
+  await page.getByRole("alert").getByRole("button", { name: "Обновить", exact: true }).click()
   const dialog = page.getByRole("alertdialog")
   await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "Отмена", exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(field(page, "name")).toHaveValue("Мой ввод во время GET")
-  await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
-  await dialog.getByRole("button", { name: "Перезагрузить", exact: true }).click()
+  await page.getByRole("alert").getByRole("button", { name: "Обновить", exact: true }).click()
+  await dialog.getByRole("button", { name: "Обновить", exact: true }).click()
   await expect(field(page, "name")).toHaveValue("Сервер изменился")
+})
+
+test("a save over someone else's keeps the input and offers to refresh", async ({ page }) => {
+  const server = await setup(page)
+  const warning = page.getByRole("alert").filter({ hasText: "Данные на сервере изменились" })
+  const save = page.getByRole("button", { name: "Записать", exact: true })
+  await field(page, "code").fill("Мой ввод")
+  server.saveElsewhere("Чужая запись")
+  await save.click()
+  await expect(warning).toBeVisible()
+  await expect(field(page, "code")).toHaveValue("Мой ввод")
+  // The warning says it all: no message about reloading the page beside it.
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0)
+  // Saving again cannot help, and says why.
+  await save.click()
+  await expect(page.locator("[data-sonner-toast]")).toContainText("Сначала обновите карточку")
+
+  await warning.getByRole("button", { name: "Обновить", exact: true }).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Обновить", exact: true }).click()
+  await expect(field(page, "name")).toHaveValue("Чужая запись")
+  await expect(field(page, "code")).toHaveValue("Исходный")
+  await expect(warning).toHaveCount(0)
+  await field(page, "code").fill("Мой ввод")
+  await save.click()
+  await expect.poll(() => server.writes.at(-1)).toMatchObject({ name: "Чужая запись", code: "Мой ввод", version: 2 })
+})
+
+test("a form without edits takes what someone else saved", async ({ page }) => {
+  const server = await setup(page)
+  server.saveElsewhere("Чужая запись")
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  await expect(field(page, "name")).toHaveValue("Чужая запись")
+  await expect(page.locator("[data-sonner-toast]")).toContainText("Показаны новые")
+  await expect(page.getByText("Данные на сервере изменились")).toHaveCount(0)
 })
 
 test("AutoForm keeps edits during save-and-close and sends the acknowledged version on retry", async ({ page }) => {

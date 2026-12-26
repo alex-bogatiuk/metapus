@@ -170,6 +170,12 @@ export function unvaluedPortalBalance(assets: { tokenId: string; symbol: string 
   }
 }
 
+/** «Обновить» of a record's form is in the «Ещё» menu. */
+export async function refreshForm(page: Page) {
+  await page.getByRole("button", { name: "Ещё", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Обновить", exact: true }).click()
+}
+
 /** Reads a list anew by «Обновить» in its menu. */
 export async function refreshList(page: Page) {
   await page.getByRole("button", { name: "Еще", exact: true }).click()

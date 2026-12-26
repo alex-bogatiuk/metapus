@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test"
 import { minorUnits } from "@/lib/money"
 import type { GoodsReceiptResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
-import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
+import { commonAPIResponse, erpUser, ids, installSession, json, refreshForm } from "./helpers"
 
 const admin = { ...erpUser, isAdmin: true }
 const units = [
@@ -312,8 +312,8 @@ test("reload discards a pending conversion with the draft", async ({ page }) => 
   await expect(amount(page)).toHaveValue("123,00")
   await choose(page, "currencyId", "KWD")
   await expect(field(page, "currencyId")).toContainText(currencyError)
-  await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
-  await page.getByRole("alertdialog").getByRole("button", { name: "Перезагрузить" }).click()
+  await refreshForm(page)
+  await page.getByRole("alertdialog").getByRole("button", { name: "Обновить" }).click()
   await expect(field(page, "amount")).toContainText("JPY")
   await expect(amount(page)).toHaveValue("123")
   await save(page).click()

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
-import { commonAPIResponse, ids, installSession, json, tokenRecord, tokenRequiredFields } from "./helpers"
+import { commonAPIResponse, ids, installSession, json, refreshForm, tokenRecord, tokenRequiredFields } from "./helpers"
 import { jsonObjectSchema, type JsonObject } from "../lib/json-value"
 
 const reportPath = "/api/v1/reports/document-journal"
@@ -158,7 +158,7 @@ test("AutoForm rejects a malformed monetary response without replacing its snaps
   const sweepThreshold = page.locator('label[for="sweepThreshold"]').locator("..").locator("input")
   await expect(sweepThreshold).toHaveValue("9007199254740993")
   corrupt = true
-  await page.getByRole("button", { name: "Перезагрузить", exact: true }).click()
+  await refreshForm(page)
   await expect(page.getByRole("alert").filter({ hasText: "Не удалось обновить карточку" })).toBeVisible()
   await expect(sweepThreshold).toHaveValue("9007199254740993")
 })
