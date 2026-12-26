@@ -162,6 +162,9 @@ export function formulaScale(field: MetadataField): number {
     return field.scale ?? 4
 }
 
+/** Whether a cell has no value; zero is one. */
+const isBlank = (value: JsonValue | undefined) => value === undefined || value === null || value === ""
+
 function operand(value: JsonValue | undefined): Decimal {
     if (typeof value === "number" && Number.isFinite(value)) return new MoneyDecimal(value)
     if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) return new MoneyDecimal(value.trim())
@@ -203,6 +206,11 @@ export function applyFormulas(row: JsonObject, fields: readonly MetadataField[])
         const formula = parseFormula(field.calc ?? "")
         if (!formula) continue
         const row = next
+        // Unknown while a value it reads is: what a shelf nobody has counted differs by.
+        if (field.blank && formula.vars.some((name) => isBlank(row[name]))) {
+            if (!isBlank(row[field.name])) next = { ...next, [field.name]: null }
+            continue
+        }
         const result = formula.evaluate({
             value: (name) => operand(row[name]),
             // A header totals its table part's lines, already recomputed by the part.

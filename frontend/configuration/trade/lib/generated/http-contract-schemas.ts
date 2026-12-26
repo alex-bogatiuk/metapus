@@ -650,6 +650,53 @@ export const CreatePriceTypeRequestSchema: z.ZodType<Wire.CreatePriceTypeRequest
   "withoutVat": z.boolean().optional(),
 }))
 
+export const CreateStockCountRequestSchema: z.ZodType<Wire.CreateStockCountRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(StockCountGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateStockSurplusRequestSchema: z.ZodType<Wire.CreateStockSurplusRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(StockSurplusGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateStockTransferRequestSchema: z.ZodType<Wire.CreateStockTransferRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "fromWarehouseId": z.string(),
+  "toWarehouseId": z.string(),
+  "goods": z.array(BinTransferGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateStockWriteOffRequestSchema: z.ZodType<Wire.CreateStockWriteOffRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(StockWriteOffGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
 export const CreateStorageBinRequestSchema: z.ZodType<Wire.CreateStorageBinRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
@@ -1236,6 +1283,273 @@ export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy
   "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
+export const StockCountCursorResponseSchema: z.ZodType<Wire.StockCountCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(StockCountListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const StockCountGoodsFillRequestSchema: z.ZodType<Wire.StockCountGoodsFillRequest> = z.lazy(() => z.strictObject({
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+}).optional(),
+}))
+
+export const StockCountGoodsLineRequestSchema: z.ZodType<Wire.StockCountGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "binId": z.string().nullable().optional(),
+  "actual": quantityInputSchema.nullable().optional(),
+}))
+
+export const StockCountGoodsLineResponseSchema: z.ZodType<Wire.StockCountGoodsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "itemId": z.string(),
+  "binId": z.string().optional(),
+  "actual": z.number().finite().optional(),
+  "book": z.number().finite(),
+  "difference": z.number().finite().optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockCountListRowSchema: z.ZodType<Wire.StockCountListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "byBins": z.boolean().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockCountResponseSchema: z.ZodType<Wire.StockCountResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string(),
+  "byBins": z.boolean(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(StockCountGoodsLineResponseSchema).optional(),
+}))
+
+export const StockSurplusCursorResponseSchema: z.ZodType<Wire.StockSurplusCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(StockSurplusListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const StockSurplusGoodsLineRequestSchema: z.ZodType<Wire.StockSurplusGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "binId": z.string().nullable().optional(),
+  "price": minorUnitsSchema.optional(),
+  "amount": minorUnitsSchema.optional(),
+}))
+
+export const StockSurplusGoodsLineResponseSchema: z.ZodType<Wire.StockSurplusGoodsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "binId": z.string().optional(),
+  "price": minorUnitsSchema,
+  "amount": minorUnitsSchema,
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockSurplusListRowSchema: z.ZodType<Wire.StockSurplusListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "totalAmount": minorUnitsSchema.optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockSurplusResponseSchema: z.ZodType<Wire.StockSurplusResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string(),
+  "currencyId": z.string(),
+  "totalAmount": minorUnitsSchema,
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(StockSurplusGoodsLineResponseSchema).optional(),
+}))
+
+export const StockTransferCursorResponseSchema: z.ZodType<Wire.StockTransferCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(StockTransferListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const StockTransferListRowSchema: z.ZodType<Wire.StockTransferListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "fromWarehouseId": z.string().optional(),
+  "toWarehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "fromWarehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "toWarehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockTransferResponseSchema: z.ZodType<Wire.StockTransferResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "fromWarehouseId": z.string(),
+  "toWarehouseId": z.string(),
+  "currencyId": z.string(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "fromWarehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "toWarehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(BinTransferGoodsLineResponseSchema).optional(),
+}))
+
+export const StockWriteOffCursorResponseSchema: z.ZodType<Wire.StockWriteOffCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(StockWriteOffListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const StockWriteOffGoodsLineRequestSchema: z.ZodType<Wire.StockWriteOffGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "binId": z.string().nullable().optional(),
+}))
+
+export const StockWriteOffGoodsLineResponseSchema: z.ZodType<Wire.StockWriteOffGoodsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "binId": z.string().optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockWriteOffListRowSchema: z.ZodType<Wire.StockWriteOffListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StockWriteOffResponseSchema: z.ZodType<Wire.StockWriteOffResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string(),
+  "currencyId": z.string(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(StockWriteOffGoodsLineResponseSchema).optional(),
+}))
+
 export const StorageBinCursorResponseSchema: z.ZodType<Wire.StorageBinCursorResponse> = z.lazy(() => z.object({
   "items": z.array(StorageBinListRowSchema),
   "nextCursor": z.string().optional(),
@@ -1482,6 +1796,53 @@ export const UpdatePriceTypeRequestSchema: z.ZodType<Wire.UpdatePriceTypeRequest
   "currencyId": z.string(),
   "isMain": z.boolean().optional(),
   "withoutVat": z.boolean().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateStockCountRequestSchema: z.ZodType<Wire.UpdateStockCountRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(StockCountGoodsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateStockSurplusRequestSchema: z.ZodType<Wire.UpdateStockSurplusRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(StockSurplusGoodsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateStockTransferRequestSchema: z.ZodType<Wire.UpdateStockTransferRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "fromWarehouseId": z.string(),
+  "toWarehouseId": z.string(),
+  "goods": z.array(BinTransferGoodsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateStockWriteOffRequestSchema: z.ZodType<Wire.UpdateStockWriteOffRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(StockWriteOffGoodsLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 

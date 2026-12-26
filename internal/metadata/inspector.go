@@ -125,6 +125,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 
 		// Type mapping
 		mapFieldType(&fDef, field, def.Name)
+		fDef.Blank = blankNumber(fDef)
 		fDef.Default = fieldDefault(&fDef, field, def.Name)
 
 		// Filter out ignored fields (json:"-") unless needed
@@ -207,6 +208,7 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			ClearOn:    metaList(field, "clearOn"),
 		}
 		mapFieldType(&fDef, field, owner)
+		fDef.Blank = blankNumber(fDef)
 		fDef.Default = fieldDefault(&fDef, field, owner)
 		if fDef.Name == "-" {
 			continue
@@ -263,6 +265,16 @@ func metaFieldType(field reflect.StructField) FieldType {
 		}
 	}
 	return ""
+}
+
+// blankNumber tells whether the field is a number that may be empty.
+func blankNumber(def FieldDef) bool {
+	switch def.Type {
+	case TypeInteger, TypeNumber, TypeDecimal, TypeMoney:
+		return def.Nullable
+	default:
+		return false
+	}
 }
 
 func mapFieldType(def *FieldDef, field reflect.StructField, owner string) {

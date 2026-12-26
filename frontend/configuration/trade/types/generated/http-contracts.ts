@@ -647,6 +647,53 @@ export type CreatePriceTypeRequest = {
   "withoutVat"?: boolean
 }
 
+export type CreateStockCountRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<StockCountGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
+export type CreateStockSurplusRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<StockSurplusGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
+export type CreateStockTransferRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "fromWarehouseId": string
+  "toWarehouseId": string
+  "goods"?: Array<BinTransferGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
+export type CreateStockWriteOffRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<StockWriteOffGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
 export type CreateStorageBinRequest = {
   "code"?: string
   "name": string
@@ -1233,6 +1280,273 @@ export type PriceTypeResponse = {
   "currency"?: Platform.PostgresRefDisplay
 }
 
+export type StockCountCursorResponse = {
+  "items": Array<StockCountListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type StockCountGoodsFillRequest = {
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "warehouseId"?: string | null
+}
+}
+
+export type StockCountGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "binId"?: string | null
+  "actual"?: number | string | null
+}
+
+export type StockCountGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId": string
+  "binId"?: string
+  "actual"?: number
+  "book": number
+  "difference"?: number
+  "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+}
+
+export type StockCountListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "warehouseId"?: string
+  "byBins"?: boolean
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+}
+
+export type StockCountResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "warehouseId": string
+  "byBins": boolean
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "goods"?: Array<StockCountGoodsLineResponse>
+}
+
+export type StockSurplusCursorResponse = {
+  "items": Array<StockSurplusListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type StockSurplusGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "quantity"?: number | string
+  "binId"?: string | null
+  "price"?: MinorUnits
+  "amount"?: MinorUnits
+}
+
+export type StockSurplusGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId": string
+  "quantity": number
+  "binId"?: string
+  "price": MinorUnits
+  "amount": MinorUnits
+  "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+}
+
+export type StockSurplusListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string
+  "warehouseId"?: string
+  "currencyId"?: string
+  "totalAmount"?: MinorUnits
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type StockSurplusResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
+  "organizationId"?: string
+  "warehouseId": string
+  "currencyId": string
+  "totalAmount": MinorUnits
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "goods"?: Array<StockSurplusGoodsLineResponse>
+}
+
+export type StockTransferCursorResponse = {
+  "items": Array<StockTransferListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type StockTransferListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "fromWarehouseId"?: string
+  "toWarehouseId"?: string
+  "currencyId"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "fromWarehouse"?: Platform.PostgresRefDisplay
+  "toWarehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type StockTransferResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "fromWarehouseId": string
+  "toWarehouseId": string
+  "currencyId": string
+  "organization"?: Platform.PostgresRefDisplay
+  "fromWarehouse"?: Platform.PostgresRefDisplay
+  "toWarehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "goods"?: Array<BinTransferGoodsLineResponse>
+}
+
+export type StockWriteOffCursorResponse = {
+  "items": Array<StockWriteOffListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type StockWriteOffGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "quantity"?: number | string
+  "binId"?: string | null
+}
+
+export type StockWriteOffGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId": string
+  "quantity": number
+  "binId"?: string
+  "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+}
+
+export type StockWriteOffListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string
+  "warehouseId"?: string
+  "currencyId"?: string
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+}
+
+export type StockWriteOffResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis": TypedRef | null
+  "organizationId"?: string
+  "warehouseId": string
+  "currencyId": string
+  "basisDisplay"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "goods"?: Array<StockWriteOffGoodsLineResponse>
+}
+
 export type StorageBinCursorResponse = {
   "items": Array<StorageBinListRow>
   "nextCursor"?: string
@@ -1479,6 +1793,53 @@ export type UpdatePriceTypeRequest = {
   "currencyId": string
   "isMain"?: boolean
   "withoutVat"?: boolean
+  "version": number
+}
+
+export type UpdateStockCountRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<StockCountGoodsLineRequest>
+  "version": number
+}
+
+export type UpdateStockSurplusRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<StockSurplusGoodsLineRequest>
+  "version": number
+}
+
+export type UpdateStockTransferRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "fromWarehouseId": string
+  "toWarehouseId": string
+  "goods"?: Array<BinTransferGoodsLineRequest>
+  "version": number
+}
+
+export type UpdateStockWriteOffRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "basis"?: TypedRef | null
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<StockWriteOffGoodsLineRequest>
   "version": number
 }
 

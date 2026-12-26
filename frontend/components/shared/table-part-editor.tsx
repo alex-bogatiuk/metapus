@@ -1,8 +1,11 @@
 "use client"
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, MoreHorizontal, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
+import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, ListRestart, MoreHorizontal, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
 import { toast } from "sonner"
+import {
+    AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -12,6 +15,7 @@ import {
     DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
     DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { showApiError } from "@/components/shared/show-api-error"
 import { TablePartLinePanel } from "@/components/shared/table-part-line-panel"
 import { useRowMotion } from "@/hooks/useRowMotion"
 import { SCAN_TARGET_ATTR, useBarcodeScan } from "@/hooks/useBarcodeScan"
@@ -81,6 +85,8 @@ export interface TablePartEditorProps {
     currencyId: string
     /** The document's own columns of «Каталог» and «Подбор» (metadata pickColumns). */
     pick?: PickColumnsSource
+    /** The command that fills the part on the server (metadata fillLabel). */
+    serverFill?: { label: string; load: () => Promise<JsonObject[]> }
     /** The owner whose records a column picks (lib/owner-field); undefined for a column without one. */
     ownerOf?: (column: MetadataField) => FieldOwner | undefined
     /** Offers «Создать» in the pickers of the lines; the line is its key, null for the entry line. */
@@ -326,7 +332,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, ownerOf, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, serverFill, ownerOf, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     // The popover with the totals wraps its cell, so a click that closes it replaces the cell.
     const isDoubleClick = useSameTargetDoubleClick("data-field")
@@ -689,6 +695,34 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         const parts = [result.added && `добавлено строк: ${result.added}`, result.merged && `дополнено: ${result.merged}`].filter(Boolean)
         toast.success(`Перенесено позиций: ${cart.length}`, { description: parts.join(", "), action: undoAction })
         if (cellMode) requestAnimationFrame(focusGrid)
+    }
+
+    // The lines the server gives take the place of all there are, so a part
+    // that has some asks first.
+    const [confirmFill, setConfirmFill] = useState(false)
+    const [filling, setFilling] = useState(false)
+    // An answer comes to the lines as they are by then, not as they were when it was asked for.
+    const putFilled = useRef<(next: JsonObject[]) => void>(() => undefined)
+    useLayoutEffect(() => {
+        putFilled.current = (next) => {
+            change(next, "заполнение таблицы")
+            select(EMPTY_ROW_SELECTION)
+            toast.success(`Заполнено строк: ${next.length}`, { action: undoAction })
+        }
+    })
+    const fillFromServer = async () => {
+        if (!serverFill || filling) return
+        setFilling(true)
+        try {
+            const next = await serverFill.load()
+            // Only a part the server found nothing for keeps what it had.
+            if (!next.length) toast.info("Заполнить нечем: подходящих строк нет")
+            else putFilled.current(next)
+        } catch (error) {
+            showApiError(error instanceof Error ? error : null, "Не удалось заполнить таблицу")
+        } finally {
+            setFilling(false)
+        }
     }
 
     const deleteLines = () => {
@@ -1217,8 +1251,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                 <NumberCellInput value={row[column.name]} disabled={disabled}
                     integer={column.type === "integer" || (column.type === "money" && (currency?.scale ?? 0) === 0)}
                     money={column.type === "money" ? currency?.scale ?? null : null}
-                    // The server works out an empty one (meta:"clearOn:…").
-                    onClear={column.clearOn?.length ? () => updateCell(index, column.name, null) : undefined}
+                    // The server works out an empty one (meta:"clearOn:…"), or empty is a value of its own.
+                    onClear={column.clearOn?.length || column.blank ? () => updateCell(index, column.name, null) : undefined}
                     // Money travels as a string of minor units; a decimal the server sent as text stays text.
                     onValue={(value) => updateCell(index, column.name, column.type === "money"
                         ? (currency ? moneyFromNumber(value, currency.scale) : String(Math.round(value)))
@@ -1301,6 +1335,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                             {target && pickEndpoint && (
                                 <CommandButton label={`Подбор: ${target.item.label || target.item.name}`} shortcut={cellMode ? "f7" : undefined} caption="Подбор"
                                     icon={<PackagePlus className="h-3.5 w-3.5" />} disabled={!canPick} onClick={() => setPickOpen(true)} />
+                            )}
+                            {serverFill && (
+                                <CommandButton label={serverFill.label} caption={serverFill.label} icon={<ListRestart className="h-3.5 w-3.5" />}
+                                    disabled={disabled || filling} onClick={() => { if (rows.length) setConfirmFill(true); else void fillFromServer() }} />
                             )}
                             <CommandButton label={hasMany ? "Скопировать строки" : "Скопировать строку"} shortcut={cellMode ? "f9" : undefined}
                                 icon={<CopyPlus className="h-3.5 w-3.5" />} disabled={disabled || !hasTarget} onClick={duplicateLines} />
@@ -1629,6 +1667,20 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                 <TablePartPickDialog open={pickOpen} onOpenChange={(open) => { setPickOpen(open); if (!open && cellMode) requestAnimationFrame(focusGrid) }}
                     title={title} target={target} endpoint={pickEndpoint}
                     inDocument={inDocumentMap} pickColumns={pick} currency={currency} onTransfer={transferPicked} />
+            )}
+            {serverFill && (
+                <AlertDialog open={confirmFill} onOpenChange={setConfirmFill}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>{serverFill.label}?</AlertDialogTitle>
+                            <AlertDialogDescription>{`Сейчас в таблице ${linesLabel(rows.length)}. Новые данные заменят их вместе с тем, что вы ввели.`}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>Отмена</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => void fillFromServer()}>Заполнить</AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             )}
         </section>
     )

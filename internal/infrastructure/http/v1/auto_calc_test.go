@@ -72,6 +72,34 @@ func TestAutoCalculatedFieldsAreTheServersAndComputedInOrder(t *testing.T) {
 	require.Contains(t, appErr.Message, "Комиссия")
 }
 
+// A calculated field of a pointer type is empty while a field it reads is: an
+// item nobody has counted does not differ from the books by all of them.
+func TestAutoCalculatedPointerIsEmptyWithoutItsOperand(t *testing.T) {
+	type line struct {
+		LineID     id.ID           `db:"line_id" json:"lineId" meta:"type:id"`
+		LineNo     int             `db:"line_no" json:"lineNo"`
+		Book       types.Quantity  `db:"book" json:"book"`
+		Actual     *types.Quantity `db:"actual" json:"actual"`
+		Difference *types.Quantity `db:"difference" json:"difference" meta:"calc:actual-book"`
+	}
+	type count struct {
+		entity.Document
+		Lines []line `db:"-" json:"lines"`
+	}
+	shape, err := deriveAutoShape(reflect.TypeFor[count](), autoInvoiceDefinition)
+	require.NoError(t, err)
+	quantity := func(n int64) *types.Quantity { return new(types.NewQuantityFromInt64Scaled(n)) }
+	doc := &count{Document: entity.NewDocument(), Lines: []line{
+		{Book: *quantity(50_000), Actual: quantity(30_000)},
+		{Book: *quantity(50_000), Actual: quantity(0)},
+		{Book: *quantity(50_000), Difference: quantity(1)},
+	}}
+	require.NoError(t, shape.computeAutoCalcs(doc))
+	require.Equal(t, quantity(-20_000), doc.Lines[0].Difference)
+	require.Equal(t, quantity(-50_000), doc.Lines[1].Difference, "zero is a value")
+	require.Nil(t, doc.Lines[2].Difference, "what was there is not kept")
+}
+
 type calcProbeLoop struct {
 	entity.Document
 	A int64 `db:"a" json:"a" meta:"calc:b+1"`

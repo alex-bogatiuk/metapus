@@ -1,5 +1,5 @@
 // Package printforms fills the print forms of the trade documents: the goods
-// issue and the customer order. A form shows what its reader may read: the
+// issue, the customer order and the warehouse documents. A form shows what its reader may read: the
 // document's fields by the read policy, referenced entities through readaccess.
 package printforms
 
@@ -227,6 +227,12 @@ func referenceNames(ctx context.Context, reads *readaccess.Service, visible func
 			byTable["cat_vat_rates"] = append(byTable["cat_vat_rates"], *l.rate)
 		}
 	}
+	return readNames(ctx, reads, byTable)
+}
+
+// readNames reads the names of the entities of each table that the reader may
+// see; without the right to read a table its entities stay without names.
+func readNames(ctx context.Context, reads *readaccess.Service, byTable map[string][]id.ID) (map[id.ID]string, error) {
 	names := map[id.ID]string{}
 	for table, ids := range byTable {
 		rows, err := reads.ReadIDs(ctx, table, unique(ids))

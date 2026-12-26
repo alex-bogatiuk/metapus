@@ -22,6 +22,10 @@ import (
 // or updated. The frontend recomputes it while the user types
 // (lib/formula.ts); the stored value is the server's.
 //
+// A calculated field of a pointer type stays empty while a pointer field its
+// formula reads is empty: what a counted shelf differs by is unknown until
+// somebody has counted it. A field of a plain type reads an empty one as zero.
+//
 // A header formula can total a table-part column, sum(items.amount): the
 // lines are computed first, so a total sees their calculated amounts.
 //
@@ -83,6 +87,7 @@ type autoCalc struct {
 	label    string
 	index    []int
 	kind     calcKind
+	pointer  bool
 	expr     *formula.Expr
 	operands map[string]calcOperand
 	sums     map[formula.SumRef]calcSum
@@ -146,7 +151,11 @@ func deriveAutoCalcs(t reflect.Type, kind entity.Kind) (autoCalcs, error) {
 	var order []string
 	for _, f := range declared {
 		json, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		target, ok := calcKindOf(f.Type)
+		targetType, blank := f.Type, false
+		if targetType.Kind() == reflect.Pointer {
+			targetType, blank = targetType.Elem(), true
+		}
+		target, ok := calcKindOf(targetType)
 		if !ok {
 			return nil, fmt.Errorf("calculated field %s must be an integer, MinorUnits, Quantity or decimal, not %v", f.Name, f.Type)
 		}
@@ -154,7 +163,7 @@ func deriveAutoCalcs(t reflect.Type, kind entity.Kind) (autoCalcs, error) {
 		if err != nil {
 			return nil, fmt.Errorf("calculated field %s: %w", f.Name, err)
 		}
-		c := autoCalc{label: calcLabel(f, json), index: f.Index, kind: target, expr: expr, operands: map[string]calcOperand{}, sums: map[formula.SumRef]calcSum{}}
+		c := autoCalc{label: calcLabel(f, json), index: f.Index, kind: target, pointer: blank, expr: expr, operands: map[string]calcOperand{}, sums: map[formula.SumRef]calcSum{}}
 		for _, ref := range expr.Sums() {
 			total, err := deriveCalcSum(byJSON, ref)
 			if err != nil {
@@ -253,10 +262,29 @@ func readCalc(v reflect.Value, operand calcOperand) decimal.Decimal {
 	}
 }
 
+// lacksOperand tells whether a field the formula reads by name is empty.
+func (c autoCalc) lacksOperand(v reflect.Value) bool {
+	for _, operand := range c.operands {
+		if operand.pointer && v.FieldByIndex(operand.index).IsNil() {
+			return true
+		}
+	}
+	return false
+}
+
 // apply computes the struct's calculated fields in place. A result outside
 // the target's range is a validation error naming the field.
 func (calcs autoCalcs) apply(v reflect.Value) error {
 	for _, c := range calcs {
+		target := v.FieldByIndex(c.index)
+		if c.pointer {
+			if c.lacksOperand(v) {
+				target.SetZero()
+				continue
+			}
+			target.Set(reflect.New(target.Type().Elem()))
+			target = target.Elem()
+		}
 		result := c.expr.Eval(formula.Env{
 			Value: func(name string) decimal.Decimal {
 				operand := c.operands[name]
@@ -272,7 +300,6 @@ func (calcs autoCalcs) apply(v reflect.Value) error {
 				return sum
 			},
 		}).Round(c.kind.scale())
-		target := v.FieldByIndex(c.index)
 		switch c.kind {
 		case calcDecimal:
 			target.Set(reflect.ValueOf(result))

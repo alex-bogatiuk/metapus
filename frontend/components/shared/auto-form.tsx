@@ -96,7 +96,7 @@ import { formRequestErrorMessage } from "@/lib/form-request-error"
 import { withDocumentDate, withFieldDefaults } from "@/lib/field-defaults"
 import { SequenceStateAlert } from "@/components/shared/sequence-state-alert"
 import { parseEntityValues } from "@/lib/schemas/entity-values"
-import { formRequestFieldNames, formRequestParts, projectFormRequest } from "@/lib/http-contracts"
+import { formRequestFieldNames, formRequestParts, projectFormRequest, requireHTTPContract } from "@/lib/http-contracts"
 import { displayValue, isWideField, isWritableField, planFormLayout } from "@/lib/form-layout"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
@@ -1293,6 +1293,13 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         )
     }
 
+    /** The lines the server gives a part of the document as the form holds it (AutoDocument.FillPart). */
+    const fillPart = async (path: string, part: string): Promise<JsonObject[]> => {
+        const body = requireHTTPContract("api", "POST", path).request?.parse({ document: pickDocument(path, meta.fields, formData) })
+        const filled = await apiFetch<JsonObject>(path, { method: "POST", body: JSON.stringify(body) })
+        return z.array(jsonObjectSchema).parse(filled[part] ?? [])
+    }
+
     const renderTablePart = (tp: (typeof tableParts)[number], bare: boolean) => (
         <React.Fragment key={tp.name}>
             {moneyError && invalidLine?.part.name === tp.name && (
@@ -1319,6 +1326,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     columns: tp.pickColumns, path: `${basePath}/pick-columns/${tp.name}`, isNew,
                     version: Number(formData.version ?? 0), document: pickDocument(`${basePath}/pick-columns/${tp.name}`, meta.fields, formData),
                 } : undefined}
+                serverFill={tp.fillLabel ? { label: tp.fillLabel, load: () => fillPart(`${basePath}/fill/${tp.name}`, tp.name) } : undefined}
                 ownerOf={(column) => fieldOwner(column, meta.fields, formData)}
                 onCreateReference={(line, column, endpoint, name) => createReference({ field: column, part: { name: tp.name, line } }, endpoint, name)}
                 createdReference={createdToken && created?.created && created.target.part?.name === tp.name

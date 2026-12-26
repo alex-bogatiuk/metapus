@@ -3,7 +3,7 @@
  * the sidebar and the command palette, and the route icons, labels and
  * entity keys the tabs need before metadata loads.
  */
-import { Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardList, ListChecks, PackageCheck, PackageOpen, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Warehouse, Wrench } from "lucide-react"
+import { Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Warehouse, Wrench } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -63,7 +63,16 @@ export const tradeNavigation: NavigationContribution = {
           items: [
             { entityKey: "goods_receipt", fallback: "Приходные накладные", create: true },
             { entityKey: "goods_issue", fallback: "Расходные накладные", create: true },
+          ],
+        },
+        {
+          label: "Внутри склада",
+          items: [
+            { entityKey: "stock_transfer", fallback: "Перемещения товаров", create: true },
             { entityKey: "bin_transfer", fallback: "Перемещения по ячейкам", create: true },
+            { entityKey: "stock_count", fallback: "Инвентаризации", create: true },
+            { entityKey: "stock_write_off", fallback: "Списания товаров", create: true },
+            { entityKey: "stock_surplus", fallback: "Оприходования товаров", create: true },
           ],
         },
         {
@@ -71,6 +80,7 @@ export const tradeNavigation: NavigationContribution = {
           items: [
             { entityKey: "report-trade-stock-balances", fallback: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", permission: "report:trade-stock-balances:read" },
             { entityKey: "report-trade-bin-stock", fallback: "Запасы в ячейках", url: "/reports/trade-bin-stock", permission: "report:trade-bin-stock:read", option: "storage_bins" },
+            { entityKey: "report-trade-stock-operations", fallback: "Складские операции", url: "/reports/trade-stock-operations", permission: "report:trade-stock-operations:read" },
           ],
         },
         {
@@ -177,9 +187,18 @@ export const tradeNavigation: NavigationContribution = {
     { id: "create:goods-issue", label: "Создать расходную накладную", url: "/documents/goods-issues/new", icon: Plus, keywords: "создать расходная накладная продажа отгрузка", section: "create" },
     { id: "nav:bin-transfers", label: "Перемещения по ячейкам", url: "/documents/bin-transfers", keywords: "перемещение по ячейкам раскладка размещение товара bin transfer", section: "navigate" },
     { id: "create:bin-transfer", label: "Создать перемещение по ячейкам", url: "/documents/bin-transfers/new", icon: Plus, keywords: "создать перемещение по ячейкам разложить товар", section: "create" },
+    { id: "nav:stock-transfers", label: "Перемещения товаров", url: "/documents/stock-transfers", keywords: "перемещение товаров между складами stock transfer", section: "navigate" },
+    { id: "create:stock-transfer", label: "Создать перемещение товаров", url: "/documents/stock-transfers/new", icon: Plus, keywords: "создать перемещение товаров на другой склад", section: "create" },
+    { id: "nav:stock-counts", label: "Инвентаризации", url: "/documents/stock-counts", keywords: "инвентаризация пересчёт сверка остатков склада stock count", section: "navigate" },
+    { id: "create:stock-count", label: "Создать инвентаризацию", url: "/documents/stock-counts/new", icon: Plus, keywords: "создать инвентаризацию пересчитать товар", section: "create" },
+    { id: "nav:stock-write-offs", label: "Списания товаров", url: "/documents/stock-write-offs", keywords: "списание товаров недостача порча бой write off", section: "navigate" },
+    { id: "create:stock-write-off", label: "Создать списание товаров", url: "/documents/stock-write-offs/new", icon: Plus, keywords: "создать списание товаров недостача порча", section: "create" },
+    { id: "nav:stock-surpluses", label: "Оприходования товаров", url: "/documents/stock-surpluses", keywords: "оприходование товаров излишки surplus", section: "navigate" },
+    { id: "create:stock-surplus", label: "Создать оприходование товаров", url: "/documents/stock-surpluses/new", icon: Plus, keywords: "создать оприходование товаров излишки", section: "create" },
     { id: "nav:month-closings", label: "Закрытия месяца", url: "/documents/month-closings", keywords: "закрытие месяца себестоимость средняя валовая прибыль month closing cost", section: "navigate" },
     { id: "report:trade-stock-balances", label: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", keywords: "остатки обороты запасы склад ведомость stock balances", section: "report", permission: "report:trade-stock-balances:read" },
     { id: "report:trade-bin-stock", label: "Запасы в ячейках", url: "/reports/trade-bin-stock", keywords: "запасы ячейки остатки полки где лежит bin stock", section: "report", permission: "report:trade-bin-stock:read", option: "storage_bins" },
+    { id: "report:trade-stock-operations", label: "Складские операции", url: "/reports/trade-stock-operations", keywords: "складские операции перемещения списания оприходования себестоимость потери stock operations", section: "report", permission: "report:trade-stock-operations:read" },
     { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
     { id: "report:trade-customer-settlements", label: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", keywords: "расчёты покупатели долг задолженность дебиторка settlements", section: "report", permission: "report:trade-customer-settlements:read" },
     { id: "report:trade-supplier-settlements", label: "Расчёты с поставщиками", url: "/reports/trade-supplier-settlements", keywords: "расчёты поставщики долг задолженность кредиторка settlements", section: "report", permission: "report:trade-supplier-settlements:read" },
@@ -189,9 +208,9 @@ export const tradeNavigation: NavigationContribution = {
 }
 
 export function registerTradeNavigation(): void {
-  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, customer_order: ClipboardList, customer_order_state: ListChecks, price_type: Tag, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer }, pages: { "/processings/print_labels": Printer } })
+  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, customer_order: ClipboardList, customer_order_state: ListChecks, price_type: Tag, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer }, pages: { "/processings/print_labels": Printer } })
 
-  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "customer-orders": "customer_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
+  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", "customer-orders": "customer_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
 
   registerRouteLabels({
     entities: {
@@ -219,6 +238,14 @@ export function registerTradeNavigation(): void {
       "storage-bin": "Складские ячейки",
       "bin-transfers": "Перемещения по ячейкам",
       "bin-transfer": "Перемещения по ячейкам",
+      "stock-transfers": "Перемещения товаров",
+      "stock-transfer": "Перемещения товаров",
+      "stock-counts": "Инвентаризации",
+      "stock-count": "Инвентаризации",
+      "stock-write-offs": "Списания товаров",
+      "stock-write-off": "Списания товаров",
+      "stock-surpluses": "Оприходования товаров",
+      "stock-surplus": "Оприходования товаров",
       "customer-orders": "Заказы покупателей",
       "customer-order": "Заказы покупателей",
       "customer-order-states": "Состояния заказов покупателей",

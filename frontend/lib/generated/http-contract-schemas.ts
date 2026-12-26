@@ -1658,6 +1658,7 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "required": z.boolean().optional(),
   "readOnly": z.boolean().optional(),
   "calc": z.string().optional(),
+  "blank": z.boolean().optional(),
   "recalc": z.string().optional(),
   "recalcOn": z.string().optional(),
   "clearOn": z.array(z.string()).optional(),
@@ -1718,6 +1719,7 @@ export const MetadataTablePartDefSchema: z.ZodType<Wire.MetadataTablePartDef> = 
   "columns": z.array(MetadataFieldDefSchema),
   "noCopy": z.boolean().optional(),
   "pickColumns": z.array(MetadataFieldDefSchema).optional(),
+  "fillLabel": z.string().optional(),
 }))
 
 export const NotificationListResponseSchema: z.ZodType<Wire.NotificationListResponse> = z.lazy(() => z.object({

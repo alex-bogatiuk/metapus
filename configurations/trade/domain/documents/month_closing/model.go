@@ -1,18 +1,20 @@
-// Package month_closing is the month closing (Закрытие месяца): it costs the
-// month's sales of an organization at the month's average cost of each item at
-// each warehouse (средняя за месяц) in the accounting currency.
+// Package month_closing is the month closing (Закрытие месяца): it costs what
+// left the warehouses of an organization in the month, sold, moved or written
+// off, at the month's average cost of each item at each warehouse (средняя за
+// месяц) in the accounting currency.
 //
 // For an item at a warehouse the average is the cost of the stock at the
-// month's start (the register of the stock's cost, which only closings
-// write) plus the month's purchases, over their quantity. Posting the
-// closing puts the month's purchases into the stock's cost, takes the
-// month's sales out of it at the average, and writes the cost of each
-// customer's sales to the sales register; selling all of the stock takes
-// all of its cost.
+// month's start (the register of the stock's cost, which only closings write)
+// plus what came in the month, over their quantity: purchases, goods found at
+// the price they were put on the books, and goods other warehouses sent at the
+// averages of those warehouses (package costing). Posting the closing writes
+// what came and what left into the stock's cost, and the cost of the sales, the
+// transfers and the write-offs to their registers; an item that has all left
+// takes all of its cost.
 //
 // The closing is calculated when it is posted, from the registers as they
 // are then: its movements are a function of the month's documents, and
-// reposting it recalculates the month. Goods receipts and issues are in
+// reposting it recalculates the month. The documents that move goods are in
 // the cost sequence of their organization (inventory_cost.Sequence): changing
 // one in a closed month moves the sequence back, and the organization's
 // closings from that month on must be posted again, in order.
@@ -23,10 +25,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -51,8 +52,8 @@ const (
 	CodeOtherCurrency = "MONTH_CLOSING_OTHER_CURRENCY"
 	// CodeAlreadyClosed: another posted closing has costed the month.
 	CodeAlreadyClosed = "MONTH_CLOSING_ALREADY_CLOSED"
-	// CodeStockShort: more was sold than the stock's cost covers, because
-	// an earlier month with stock is not closed.
+	// CodeStockShort: more has left a warehouse than the stock's cost covers,
+	// because an earlier month with stock is not closed.
 	CodeStockShort = "MONTH_CLOSING_STOCK_SHORT"
 )
 
@@ -91,22 +92,9 @@ func (e *MonthClosing) Validate(ctx context.Context) error {
 	return settlement_parties.ValidateOrganizationReference(e.OrganizationID)
 }
 
-// AccountingCurrency reads the tenant's accounting currency; the
-// configuration gives the platform's reader.
-type AccountingCurrency func(ctx context.Context) (id.ID, error)
-
-// BeforeCreate gives a new closing the tenant's accounting currency. A
-// stored one keeps its own: the cost of its month is in it.
-func BeforeCreate(currency AccountingCurrency) func(context.Context, *MonthClosing) error {
-	return func(ctx context.Context, e *MonthClosing) error {
-		if !id.IsNil(e.CurrencyID) {
-			return nil
-		}
-		var err error
-		e.CurrencyID, err = currency(ctx)
-		return err
-	}
-}
+// AccountingCurrency is the field a new closing takes the tenant's accounting
+// currency in. A stored one keeps its own: the cost of its month is in it.
+func (e *MonthClosing) AccountingCurrency() *id.ID { return &e.CurrencyID }
 
 // SequencePeriod is the calendar month of the closing's date in the tenant's
 // time zone loc.
@@ -127,138 +115,31 @@ func (e *MonthClosing) CanPost(ctx context.Context) error {
 	return settlement_parties.ValidateOrganizationReference(e.OrganizationID)
 }
 
-// stockKey is an item at a warehouse.
-type stockKey struct{ warehouse, item id.ID }
-
-// costing is what the month does to an item at a warehouse.
-type costing struct {
-	openQuantity, receivedQuantity types.Quantity
-	openCost, receivedCost         types.MinorUnits
-	// sold is the quantity sold to each customer, in the order first sold.
-	sold      map[id.ID]types.Quantity
-	customers []id.ID
-}
-
-// RegisterMovements calculates the month: its purchases go into the stock's
-// cost, its sales come out at the average cost and their cost goes to the
-// sales register, all at the month's last moment.
+// RegisterMovements calculates the month (month.go): what came to each
+// warehouse goes into the stock's cost, what left it comes out at the average
+// cost, and the cost of the sales, the transfers and the write-offs goes to
+// their registers, all at the month's last moment.
 func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err
 	}
-	own := accumulation.Filter{"organization_id": *e.OrganizationID}
 	loc, err := inventory_cost.Register.Location(ctx)
 	if err != nil {
 		return err
 	}
 	from, to := e.SequencePeriod(loc)
-	at := to.Add(-time.Microsecond)
-	month := map[stockKey]*costing{}
-	var order []stockKey
-	of := func(warehouse, item id.ID) *costing {
-		key := stockKey{warehouse, item}
-		c, ok := month[key]
-		if !ok {
-			c = &costing{sold: map[id.ID]types.Quantity{}}
-			month[key] = c
-			order = append(order, key)
-		}
-		return c
-	}
-
-	opening, err := inventory_cost.Register.BalancesAt(ctx, from, own)
-	if err != nil {
-		return err
-	}
-	for _, b := range opening {
-		if b.CurrencyID != e.CurrencyID {
-			return apperror.NewBusinessRule(CodeOtherCurrency, "Себестоимость запасов на начало месяца ведётся в другой валюте учёта")
-		}
-		c := of(b.WarehouseID, b.ItemID)
-		c.openQuantity += b.Quantity
-		c.openCost += b.Amount
-	}
+	own := accumulation.Filter{"organization_id": *e.OrganizationID}
 	if err := e.refuseClosedMonth(ctx, from, to, own); err != nil {
 		return err
 	}
-	bought, err := purchases.Register.Turnovers(ctx, from, to, own)
-	if err != nil {
+	m := &month{closing: e, at: to.Add(-time.Microsecond), stocks: map[stockKey]*stock{}}
+	if err := m.read(ctx, from, to, own); err != nil {
 		return err
 	}
-	for _, p := range bought {
-		if p.CurrencyID != e.CurrencyID {
-			return apperror.NewBusinessRule(CodeOtherCurrency, "В месяце есть поступления в другой валюте: себестоимость считается в одной валюте учёта")
-		}
-		c := of(p.WarehouseID, p.ItemID)
-		c.receivedQuantity += p.Quantity
-		c.receivedCost += p.Amount
-	}
-	sold, err := sales.Register.Turnovers(ctx, from, to, own)
-	if err != nil {
+	if err := m.costTransfers(ctx); err != nil {
 		return err
 	}
-	for _, s := range sold {
-		if !s.Quantity.IsPositive() {
-			continue
-		}
-		c := of(s.WarehouseID, s.ItemID)
-		if _, ok := c.sold[s.CustomerID]; !ok {
-			c.customers = append(c.customers, s.CustomerID)
-		}
-		c.sold[s.CustomerID] += s.Quantity
-	}
-
-	for _, key := range order {
-		c := month[key]
-		if c.receivedQuantity != 0 || c.receivedCost != 0 {
-			inventory_cost.Register.Receipt(out, inventory_cost.Movement{
-				MovementBase:   entity.MovementBase{Period: at},
-				OrganizationID: *e.OrganizationID, WarehouseID: key.warehouse, ItemID: key.item, CurrencyID: e.CurrencyID,
-				Quantity: c.receivedQuantity, Amount: c.receivedCost,
-			})
-		}
-		var soldTotal types.Quantity
-		for _, q := range c.sold {
-			soldTotal += q
-		}
-		if soldTotal == 0 {
-			continue
-		}
-		available := c.openQuantity + c.receivedQuantity
-		if soldTotal > available {
-			return apperror.NewBusinessRule(CodeStockShort,
-				"Продано больше, чем учтено в себестоимости запасов: закройте предыдущие месяцы по порядку").
-				WithDetail("warehouseId", key.warehouse).WithDetail("itemId", key.item)
-		}
-		cost, err := proportion.Of(c.openCost+c.receivedCost, soldTotal, available)
-		if err != nil {
-			return fmt.Errorf("cost of the month's sales: %w", err)
-		}
-		inventory_cost.Register.Expense(out, inventory_cost.Movement{
-			MovementBase:   entity.MovementBase{Period: at},
-			OrganizationID: *e.OrganizationID, WarehouseID: key.warehouse, ItemID: key.item, CurrencyID: e.CurrencyID,
-			Quantity: soldTotal, Amount: cost,
-		})
-		// Each customer's sales take their share of the cost; the last
-		// takes what is left, so the shares add up to it.
-		left, leftQuantity := cost, soldTotal
-		for _, customer := range c.customers {
-			part, err := proportion.Of(left, c.sold[customer], leftQuantity)
-			if err != nil {
-				return fmt.Errorf("cost of a customer's sales: %w", err)
-			}
-			left, leftQuantity = left-part, leftQuantity-c.sold[customer]
-			if part == 0 {
-				continue
-			}
-			sales.Register.Turnover(out, sales.Movement{
-				MovementBase:   entity.MovementBase{Period: at},
-				OrganizationID: *e.OrganizationID, WarehouseID: key.warehouse, ItemID: key.item, CustomerID: customer, CurrencyID: e.CurrencyID,
-				Cost: part,
-			})
-		}
-	}
-	return nil
+	return m.write(ctx, out)
 }
 
 // refuseClosedMonth refuses a month another posted closing has costed: the
@@ -285,6 +166,26 @@ func (e *MonthClosing) refuseClosedMonth(ctx context.Context, from, to time.Time
 	for _, s := range ownSales {
 		if inMonth(s.OrganizationID, s.Period) {
 			cost -= s.Cost
+		}
+	}
+	// A month whose goods only moved between warehouses leaves the stock's cost
+	// of the organization as it was: its transfers have cost instead.
+	moved, err := stock_operations.Register.Turnovers(ctx, from, to, own)
+	if err != nil {
+		return err
+	}
+	ownMoved, err := stock_operations.Register.Movements(ctx, e.ID)
+	if err != nil {
+		return err
+	}
+	for _, o := range moved {
+		if o.Kind != stock_operations.Surplus { // the document costs what it found
+			cost += o.Cost
+		}
+	}
+	for _, o := range ownMoved {
+		if inMonth(o.OrganizationID, o.Period) {
+			cost -= o.Cost
 		}
 	}
 	if cost != 0 {

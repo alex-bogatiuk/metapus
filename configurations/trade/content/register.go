@@ -28,6 +28,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
@@ -46,7 +47,6 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/catalog_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -66,6 +66,11 @@ func register(reg *registry.Registry) {
 	metadata.RegisterEnum[settlements.Mode]([]metadata.EnumValue{
 		{Value: string(settlements.Auto), Label: "Автоматически"},
 		{Value: string(settlements.Manual), Label: "Вручную"},
+	})
+	metadata.RegisterEnum[stock_operations.Kind]([]metadata.EnumValue{
+		{Value: string(stock_operations.Transfer), Label: "Перемещение"},
+		{Value: string(stock_operations.WriteOff), Label: "Списание"},
+		{Value: string(stock_operations.Surplus), Label: "Оприходование"},
 	})
 	metadata.RegisterEnum[vat.Mode]([]metadata.EnumValue{
 		{Value: string(vat.Included), Label: "В сумме"},
@@ -200,14 +205,12 @@ func register(reg *registry.Registry) {
 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
 		GenitivePlural: "закрытий месяца",
-		Description:    "Расчёт себестоимости продаж за месяц по средней стоимости товаров.",
+		Description:    "Расчёт себестоимости продаж, перемещений и списаний за месяц по средней стоимости товаров.",
 	}).Configure(func(s *domain.BaseDocumentService[*month_closing.MonthClosing]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		s.GetHooks().OnBeforeCreate(month_closing.BeforeCreate(func(ctx context.Context) (id.ID, error) {
-			currency, err := catalog_repo.AccountingCurrency(ctx)
-			return currency.ID, err
-		}))
+		configureAccountingCurrency(s)
 	}))
+	registerWarehouseDocuments(reg, binsEnabled)
 	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder))
 	reg.RegisterBasis(registry.Basis("Приходный кассовый ордер", open_items.ForIssue[cash_receipt.CashReceipt](settlementReaders{})))

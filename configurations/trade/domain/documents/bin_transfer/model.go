@@ -63,15 +63,14 @@ func (e *BinTransfer) SettlementParties() settlement_parties.Parties {
 // SetOrganizationID assigns the default organization by value.
 func (e *BinTransfer) SetOrganizationID(organization id.ID) { e.OrganizationID = &organization }
 
-// BinWarehouse is the warehouse the bins of the lines are of.
-func (e *BinTransfer) BinWarehouse() id.ID { return e.WarehouseID }
-
 // BinPlaces are the bins the lines name.
 func (e *BinTransfer) BinPlaces() []bins.Place {
 	places := make([]bins.Place, 0, 2*len(e.Goods))
 	for i := range e.Goods {
 		line := &e.Goods[i]
-		places = append(places, bins.Place{LineNo: line.LineNo, Bin: &line.FromBinID}, bins.Place{LineNo: line.LineNo, Bin: &line.ToBinID})
+		places = append(places,
+			bins.Place{LineNo: line.LineNo, Warehouse: e.WarehouseID, Bin: &line.FromBinID},
+			bins.Place{LineNo: line.LineNo, Warehouse: e.WarehouseID, Bin: &line.ToBinID})
 	}
 	return places
 }

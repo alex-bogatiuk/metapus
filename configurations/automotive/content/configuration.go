@@ -44,7 +44,7 @@ func (automotive) APIVersion() string { return "19.0.0" }
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 
 // BaseVersion: the add-on is built for «Торговля и сервис» 8.0.
-func (automotive) BaseVersion() string { return "8.1.0" }
+func (automotive) BaseVersion() string { return "8.2.0" }
 
 func (automotive) Register(reg *registry.Registry) { register(reg) }
 

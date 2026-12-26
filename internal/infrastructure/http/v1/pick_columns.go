@@ -120,9 +120,9 @@ func bindPickColumns(def *metadata.EntityDef, factory ReadMetadataRegistration) 
 
 func pickPath(part string) string { return "/pick-columns/" + part }
 
-// pickRequestType is the body: the header fields a form may write, all
-// optional, and the items.
-func pickRequestType(shape *autoShape) reflect.Type {
+// draftHeaderType is the header of a document as the form holds it: the
+// fields a form may write, all optional.
+func draftHeaderType(shape *autoShape) reflect.Type {
 	var header []reflect.StructField
 	for _, name := range shape.writable {
 		if name == "Attributes" {
@@ -136,9 +136,14 @@ func pickRequestType(shape *autoShape) reflect.Type {
 		jsonName, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		header = append(header, reflect.StructField{Name: name, Type: t, Tag: reflect.StructTag(`json:"` + jsonName + `,omitempty"`)})
 	}
+	return reflect.StructOf(header)
+}
+
+// pickRequestType is the body: the draft's header and the items.
+func pickRequestType(shape *autoShape) reflect.Type {
 	return reflect.StructOf([]reflect.StructField{
 		{Name: "New", Type: reflect.TypeFor[bool](), Tag: `json:"new"`},
-		{Name: "Document", Type: reflect.StructOf(header), Tag: `json:"document"`},
+		{Name: "Document", Type: draftHeaderType(shape), Tag: `json:"document"`},
 		{Name: "ItemIDs", Type: reflect.TypeFor[[]id.ID](), Tag: reflect.StructTag(fmt.Sprintf(`json:"itemIds" binding:"required,min=1,max=%d"`, maxPickItems))},
 	})
 }
@@ -196,7 +201,7 @@ func (r *AutoDocument[T, PT]) pickRoutes(h *handlers.BaseDocumentHandler[PT, Aut
 				h.Error(c, err)
 				return
 			}
-			q := PickQuery[PT]{Document: pickDraft[T, PT](body.Elem().FieldByName("Document")), New: body.Elem().FieldByName("New").Bool(), Items: items}
+			q := PickQuery[PT]{Document: headerDraft[T, PT](body.Elem().FieldByName("Document")), New: body.Elem().FieldByName("New").Bool(), Items: items}
 			rows, hidden, notes, err := pick.columns.fill(ctx, q)
 			if err != nil {
 				h.Error(c, err)
@@ -208,7 +213,9 @@ func (r *AutoDocument[T, PT]) pickRoutes(h *handlers.BaseDocumentHandler[PT, Aut
 	return routes
 }
 
-func pickDraft[T entity.DefinitionProvider, PT documentModel[T]](header reflect.Value) PT {
+// headerDraft is a new document with the header of a request; without a date
+// it is of now.
+func headerDraft[T entity.DefinitionProvider, PT documentModel[T]](header reflect.Value) PT {
 	draft := PT(newAutoModel[T](reflect.Value{}, entity.DocumentKind))
 	target := reflect.ValueOf(draft).Elem()
 	for f, value := range header.Fields() {

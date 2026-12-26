@@ -51,6 +51,20 @@ test("a row's calculated fields follow its inputs, in dependency order, rounded 
     expect(formulaLabel("gross - discount", lineFields)).toBe("Без скидки - Скидка")
 })
 
+test("a result that may be empty stays empty while a value it reads is", () => {
+    // Mirrors TestAutoCalculatedPointerIsEmptyWithoutItsOperand.
+    const fields = [
+        { name: "book", label: "По учёту", type: "number", valueScale: 10000 },
+        { name: "actual", label: "Факт", type: "number", valueScale: 10000, blank: true },
+        { name: "difference", label: "Отклонение", type: "number", valueScale: 10000, blank: true, calc: "actual-book" },
+    ] as MetadataField[]
+    expect(applyFormulas({ book: 5, actual: 3 }, fields)).toEqual({ book: 5, actual: 3, difference: -2 })
+    expect(applyFormulas({ book: 5, actual: 0 }, fields), "zero is a value").toMatchObject({ difference: -5 })
+    const uncounted: JsonObject = { book: 5 }
+    expect(applyFormulas(uncounted, fields)).toBe(uncounted)
+    expect(applyFormulas({ book: 5, actual: null, difference: -2 }, fields), "the count is taken back").toEqual({ book: 5, actual: null, difference: null })
+})
+
 test("editable columns follow the one the user changed", () => {
     const columns = [
         { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },

@@ -184,14 +184,11 @@ func (e *GoodsIssue) VATTerms() vat.Terms {
 	return terms
 }
 
-// BinWarehouse is the warehouse the bins of the lines are of.
-func (e *GoodsIssue) BinWarehouse() id.ID { return e.WarehouseID }
-
 // BinPlaces are the bins the lines name.
 func (e *GoodsIssue) BinPlaces() []bins.Place {
 	places := make([]bins.Place, len(e.Goods))
 	for i := range e.Goods {
-		places[i] = bins.Place{LineNo: e.Goods[i].LineNo, Bin: &e.Goods[i].BinID}
+		places[i] = bins.Place{LineNo: e.Goods[i].LineNo, Warehouse: e.WarehouseID, Bin: &e.Goods[i].BinID}
 	}
 	return places
 }

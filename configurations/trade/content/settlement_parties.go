@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -75,6 +76,11 @@ func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.Movemen
 		}
 		if d, ok := doc.(bins.Document); ok {
 			if err := bins.Check(ctx, storage_bin_repo.Reader{}, d); err != nil {
+				return err
+			}
+		}
+		if count, ok := doc.(*stock_count.StockCount); ok {
+			if err := count.Check(ctx); err != nil {
 				return err
 			}
 		}

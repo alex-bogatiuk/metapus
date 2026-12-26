@@ -25,37 +25,7 @@ import (
 // exact money in the document's currency, the total and the signatures.
 func TestTradeDocumentsPrint(t *testing.T) {
 	f := newStockFixture(t)
-	gin.SetMode(gin.TestMode)
-	deps, reads := f.documentDeps(t)
-	deps.PrintRegistry = printing.NewPrintFormRegistry()
-	renderer, err := render.NewRenderer()
-	require.NoError(t, err)
-	deps.PrintRenderer = renderer
-	router := gin.New()
-	router.Use(func(c *gin.Context) {
-		ctx := c.Request.Context()
-		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))
-		set := map[string]struct{}{}
-		for _, permission := range appctx.GetUser(ctx).Permissions {
-			set[permission] = struct{}{}
-		}
-		c.Set("permissions_set", set)
-		c.Next()
-	}, sdktest.ErrorHandler())
-	for _, document := range f.reg.Documents() {
-		if provider, ok := document.(interface {
-			PrintForms() []printing.PrintFormDef
-		}); ok {
-			for _, form := range provider.PrintForms() {
-				deps.PrintRegistry.Register(document.EntityDefinition().Key, form)
-			}
-		}
-	}
-	for _, document := range f.reg.Documents() {
-		sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
-			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
-	}
-
+	router := f.printRouter(t)
 	body := f.documentBody(customer_order.Definition, "ЗК-777")
 	body["organizationId"] = f.organization
 	body["goods"] = []map[string]any{
@@ -95,6 +65,42 @@ func TestTradeDocumentsPrint(t *testing.T) {
 	require.NotContains(t, page, "6\u00a0500,00")
 	require.Contains(t, page, "1\u00a0000,00", "the price stays")
 	require.Equal(t, 4, strings.Count(page, "скрыто"), "the warehouse, two amounts and the total")
+}
+
+// printRouter serves the documents with their print forms.
+func (f *stockFixture) printRouter(t *testing.T) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	deps, reads := f.documentDeps(t)
+	deps.PrintRegistry = printing.NewPrintFormRegistry()
+	renderer, err := render.NewRenderer()
+	require.NoError(t, err)
+	deps.PrintRenderer = renderer
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		ctx := c.Request.Context()
+		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))
+		set := map[string]struct{}{}
+		for _, permission := range appctx.GetUser(ctx).Permissions {
+			set[permission] = struct{}{}
+		}
+		c.Set("permissions_set", set)
+		c.Next()
+	}, sdktest.ErrorHandler())
+	for _, document := range f.reg.Documents() {
+		if provider, ok := document.(interface {
+			PrintForms() []printing.PrintFormDef
+		}); ok {
+			for _, form := range provider.PrintForms() {
+				deps.PrintRegistry.Register(document.EntityDefinition().Key, form)
+			}
+		}
+	}
+	for _, document := range f.reg.Documents() {
+		sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()), document.Build(deps),
+			document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
+	}
+	return router
 }
 
 func callList(t *testing.T, router *gin.Engine, f *stockFixture, path string) string {

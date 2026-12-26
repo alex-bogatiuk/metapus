@@ -94,6 +94,7 @@ func describeDocument(def *metadata.EntityDef, factory ReadMetadataRegistration,
 	}
 	def.CreateBasedOn = factories.basedOnMetadata(def.Key)
 	bindPickColumns(def, factory)
+	bindPartFills(def, factory)
 	bindListViews(def, factory)
 }
 

@@ -3,7 +3,6 @@ package v1
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -178,7 +177,7 @@ type DocumentBasisHandler interface {
 }
 
 // autoDocumentHandler adds to a declared document's handler its basis
-// routes, its pick columns, its related documents, its history, the status
+// routes, its pick columns, its part fills, its related documents, its history, the status
 // history of its status model and the state of the sequence it restores; the embedded
 // handler keeps its optional interfaces.
 type autoDocumentHandler[PT, C, U any] struct {
@@ -186,6 +185,7 @@ type autoDocumentHandler[PT, C, U any] struct {
 	objectHistory
 	routes        []BasisRoute
 	picks         []PickRoute
+	fills         []PartFillRoute
 	related       *handlers.RelatedDocumentsHandler
 	statusHistory gin.HandlerFunc
 	sequence      gin.HandlerFunc
@@ -270,22 +270,7 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 					h.Error(c, err)
 					return
 				}
-				for _, part := range shape.parts {
-					if part.added {
-						part.lines(draft, true)
-					}
-				}
-				if err := shape.computeAutoCalcs(draft); err != nil {
-					h.Error(c, err)
-					return
-				}
-				refs, err := h.ResolveRefs(ctx, draft)
-				if err != nil {
-					h.Error(c, err)
-					return
-				}
-				h.ApplyFLSRead(c, draft)
-				c.JSON(http.StatusOK, h.ToDTO(draft, refs))
+				answerDraft(c, h, shape, draft)
 			},
 		})
 	}

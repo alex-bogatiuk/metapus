@@ -1654,6 +1654,7 @@ export type MetadataFieldDef = {
   "required"?: boolean
   "readOnly"?: boolean
   "calc"?: string
+  "blank"?: boolean
   "recalc"?: string
   "recalcOn"?: string
   "clearOn"?: Array<string>
@@ -1714,6 +1715,7 @@ export type MetadataTablePartDef = {
   "columns": Array<MetadataFieldDef>
   "noCopy"?: boolean
   "pickColumns"?: Array<MetadataFieldDef>
+  "fillLabel"?: string
 }
 
 export type NotificationListResponse = {

@@ -169,20 +169,27 @@ func TestBinsOff(t *testing.T) {
 	f.call(t, http.MethodPost, "/reports/"+content.BinStockReport, map[string]any{}, 403)
 }
 
+// binsMatchStock checks that over the bins of each warehouse the quantities add
+// up to its stock.
+func (f *binFixture) binsMatchStock(t *testing.T, step string) {
+	t.Helper()
+	var differ, stocked int
+	require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
+		SELECT count(*) FILTER (WHERE s.q IS DISTINCT FROM b.q), count(*) FILTER (WHERE s.q <> 0) FROM
+		(SELECT organization_id, warehouse_id, item_id, sum(quantity) q FROM reg_stock_balances GROUP BY 1, 2, 3) s FULL JOIN
+		(SELECT organization_id, warehouse_id, item_id, sum(quantity) q FROM reg_bin_stock_balances GROUP BY 1, 2, 3) b
+		USING (organization_id, warehouse_id, item_id)`).Scan(&differ, &stocked))
+	require.Zero(t, differ, step)
+	require.Positive(t, stocked, step)
+}
+
 // Over the bins the quantities add up to the stock after every step.
 func TestBinTotalsMatchStock(t *testing.T) {
 	f := newBins(t)
 	f.enable(t)
 	match := func(step string) {
 		t.Helper()
-		var differ, stocked int
-		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `
-			SELECT count(*) FILTER (WHERE s.q IS DISTINCT FROM b.q), count(*) FILTER (WHERE s.q <> 0) FROM
-			(SELECT organization_id, warehouse_id, item_id, sum(quantity) q FROM reg_stock_balances GROUP BY 1, 2, 3) s FULL JOIN
-			(SELECT organization_id, warehouse_id, item_id, sum(quantity) q FROM reg_bin_stock_balances GROUP BY 1, 2, 3) b
-			USING (organization_id, warehouse_id, item_id)`).Scan(&differ, &stocked))
-		require.Zero(t, differ, step)
-		require.Positive(t, stocked, step)
+		f.binsMatchStock(t, step)
 	}
 	receipt := f.body(goods_receipt.Definition, f.line(10, "binId", f.a), f.line(5), binLine{"itemId": f.pads, "quantity": 3, "binId": f.b})
 	receipt["postImmediately"] = true
@@ -437,7 +444,7 @@ func TestBinOfAnotherWarehouse(t *testing.T) {
 		field string
 	}{{goods_receipt.Definition, "binId"}, {goods_issue.Definition, "binId"}, {bin_transfer.Definition, "toBinId"}} {
 		message := f.call(t, http.MethodPost, documentPath(tt.def), f.body(tt.def, f.line(1, tt.field, f.foreign)), 400)["message"]
-		require.Equal(t, "Строка 1: ячейка «Б-01» относится к другому складу. Выберите ячейку склада документа", message)
+		require.Equal(t, "Строка 1: ячейка «Б-01» относится к другому складу. Выберите ячейку склада, указанного в документе", message)
 	}
 
 	draft := f.call(t, http.MethodPost, documentPath(goods_receipt.Definition), f.body(goods_receipt.Definition, f.line(1, "binId", f.b)), 201)

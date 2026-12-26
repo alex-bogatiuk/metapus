@@ -1,0 +1,13 @@
+{
+ "id": "049-warehouse-documents",
+ "plan_ref": "docs/automotive/architecture.md#3",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Move, write off, receive and count stock with their cost",
+ "architect": null,
+ "note": "Пользователь поручил вести задачи без Astra: решение, реализацию и проверку вёл Lead. Режим движений (перезапись) подтверждён пользователем 2026-12-26.",
+ "executor": "lead"
+}

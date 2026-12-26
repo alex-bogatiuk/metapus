@@ -1,9 +1,10 @@
 // Package inventory_cost is the accumulation register of the cost of the
 // stock (Себестоимость запасов): quantities and their cost by organization,
-// warehouse, item and the accounting currency. Only the month closing writes it: the
-// month's purchases come in, the month's sales go out at the month's
-// average cost, so the balance at a month's start is the cost of the stock
-// left from the closed months.
+// warehouse, item and the accounting currency. Only the month closing writes
+// it: the month's purchases, surpluses and transfers from other warehouses
+// come in; its sales, write-offs and transfers to other warehouses go out at
+// the average cost. So the balance at a month's start is the cost of the
+// stock left from the closed months.
 package inventory_cost
 
 import (
@@ -14,8 +15,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
-// Movement is the month's purchases (receipt) or sales (expense) of an
-// item at a warehouse.
+// Movement is what came in (receipt) or went out (expense) of an item at a
+// warehouse in the month.
 type Movement struct {
 	entity.MovementBase
 

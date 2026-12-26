@@ -29,16 +29,17 @@ const (
 // maxNamed keeps a message readable.
 const maxNamed = 5
 
-// Place is a bin a line of a document names. Bin points at the line's field.
+// Place is a bin a line of a document names. Warehouse is the one the bin must
+// be of; Bin points at the line's field.
 type Place struct {
-	LineNo int
-	Bin    **id.ID
+	LineNo    int
+	Warehouse id.ID
+	Bin       **id.ID
 }
 
-// Document is a document whose lines name bins of one warehouse.
+// Document is a document whose lines name bins.
 type Document interface {
 	GetID() id.ID
-	BinWarehouse() id.ID
 	BinPlaces() []Place
 }
 
@@ -61,8 +62,8 @@ type Stored func(ctx context.Context, document id.ID) (map[id.ID]bool, error)
 // Enabled tells whether the option is enabled, until the transaction ends.
 type Enabled func(ctx context.Context) (bool, error)
 
-// Save is the check of a document before it is written. A bin is one of the
-// document's warehouse and, unless the document named it before, is not marked
+// Save is the check of a document before it is written. A bin is one of
+// its place's warehouse and, unless the document named it before, is not marked
 // for deletion. With the bins disabled the user does not see them, so
 // another warehouse takes the document's former bins away, as the form does with
 // the bins enabled.
@@ -74,7 +75,7 @@ func Save(ctx context.Context, reader Reader, stored Stored, enabled Enabled, do
 	var former map[id.ID]bool
 	for _, place := range places {
 		bin := found[**place.Bin]
-		foreign := bin.Warehouse != doc.BinWarehouse()
+		foreign := bin.Warehouse != place.Warehouse
 		if !foreign && !bin.DeletionMark {
 			continue
 		}
@@ -105,14 +106,14 @@ func Save(ctx context.Context, reader Reader, stored Stored, enabled Enabled, do
 }
 
 // Check is the check of a document before it is posted: its bins are still
-// those of its warehouse.
+// those of their warehouses.
 func Check(ctx context.Context, reader Reader, doc Document) error {
 	places, found, err := read(ctx, reader, doc)
 	if err != nil {
 		return err
 	}
 	for _, place := range places {
-		if bin := found[**place.Bin]; bin.Warehouse != doc.BinWarehouse() {
+		if bin := found[**place.Bin]; bin.Warehouse != place.Warehouse {
 			return foreignBin(place, bin)
 		}
 	}
@@ -120,7 +121,7 @@ func Check(ctx context.Context, reader Reader, doc Document) error {
 }
 
 func foreignBin(place Place, bin Bin) error {
-	return apperror.NewValidation(fmt.Sprintf("Строка %d: ячейка «%s» относится к другому складу. Выберите ячейку склада документа", place.LineNo, bin.Name))
+	return apperror.NewValidation(fmt.Sprintf("Строка %d: ячейка «%s» относится к другому складу. Выберите ячейку склада, указанного в документе", place.LineNo, bin.Name))
 }
 
 // read returns the places that name a bin with the bins as they are stored.

@@ -311,6 +311,13 @@ func RegisterDocumentRoutes(group *gin.RouterGroup, handler DocumentRouteHandler
 		}
 	}
 
+	// The commands that fill a table part, for whoever may fill the document.
+	if fills, ok := handler.(DocumentPartFillHandler); ok && (caps.Create || caps.Update) {
+		for _, route := range fills.PartFillRoutes() {
+			group.POST(route.Path, middleware.RequireAnyPermission(permission+":create", permission+":update"), route.Handler)
+		}
+	}
+
 	// Register BatchAction route if handler supports it (optional).
 	// Mounted on /batch-action (no :id) — route gate checks any supported batch
 	// mutation permission, and the handler checks the exact per-action permission.

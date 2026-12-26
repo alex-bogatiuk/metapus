@@ -287,6 +287,9 @@ type TablePartDef struct {
 	// PickColumns are the columns the catalog in the form shows beside the
 	// items this part picks (AutoDocument.PickColumns).
 	PickColumns []FieldDef `json:"pickColumns,omitempty"`
+	// FillLabel names the command that fills the part on the server
+	// (AutoDocument.FillPart); empty when there is none.
+	FillLabel string `json:"fillLabel,omitempty"`
 }
 
 // FieldDef describes a field.
@@ -304,6 +307,10 @@ type FieldDef struct {
 	// arithmetic over sibling fields' json names. The server computes and
 	// stores it; forms recompute it as the user types (lib/formula.ts).
 	Calc string `json:"calc,omitempty"`
+	// Blank marks a number that may be empty, which is not zero: a field of
+	// a pointer type. A form can empty it, and a calculated one stays empty
+	// while a field its formula reads is empty.
+	Blank bool `json:"blank,omitzero"`
 	// Recalc is the formula a form refills an editable table-part column by
 	// (meta:"recalc:quantity*price") when the user changes a column it reads,
 	// or only RecalcOn (meta:"recalcOn:amount"). The user may then type over

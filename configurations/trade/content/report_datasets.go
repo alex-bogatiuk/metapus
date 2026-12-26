@@ -6,6 +6,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/registerreport"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/schema"
@@ -20,12 +21,13 @@ const (
 	SalesReport               = "trade-sales"
 	CustomerOrdersReport      = "trade-customer-orders"
 	BinStockReport            = "trade-bin-stock"
+	StockOperationsReport     = "trade-stock-operations"
 )
 
 // reportDatasets are the configuration's reports: stock balances and
 // turnovers by warehouse, item and order; debts and advances of customers and suppliers at a date; sales
 // of a period; what of each customer order line is shipped and awaited; where
-// the stock lies.
+// the stock lies; transfers, write-offs and surpluses with their cost.
 func reportDatasets() []*schema.Dataset {
 	return []*schema.Dataset{
 		registerreport.Dataset(StockBalancesReport, "Остатки и обороты запасов", stock.Register, schema.ViewBalancesAndTurnovers),
@@ -34,6 +36,7 @@ func reportDatasets() []*schema.Dataset {
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
 		customerOrdersReport(),
 		registerreport.Dataset(BinStockReport, "Запасы в ячейках", bin_stock.Register, schema.ViewBalances),
+		registerreport.Dataset(StockOperationsReport, "Складские операции", stock_operations.Register, schema.ViewTurnovers),
 	}
 }
 

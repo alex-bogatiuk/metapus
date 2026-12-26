@@ -209,6 +209,7 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	reader       atomic.Pointer[basisReader]
 	print        autoPrint[PT]
 	picks        []autoPick[PT]
+	fills        []autoFill[PT]
 	listViews    []metadata.ListViewDef
 	readOnly     bool
 }
@@ -265,6 +266,7 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 		}
 	}
 	r.pickContracts(&bundle, shape)
+	r.fillContracts(&bundle, shape)
 	bundle.AddRoute(def, "GET", "/:id/history", "", "ObjectHistoryResponse")
 	bundle.AddRoute(def, "GET", "/:id/history/:recordId", "", "ObjectVersionResponse")
 	if def.Statuses.Declared() {
@@ -376,6 +378,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		BaseDocumentHandler: handler,
 		routes:              r.basisRoutes(handler, shape, gate),
 		picks:               r.pickRoutes(handler, shape, gate),
+		fills:               r.fillRoutes(handler, shape, gate),
 		related:             handlers.NewRelatedDocumentsHandler(deps.RelatedDocFinder, def.Name),
 		objectHistory:       newObjectHistory(r, metadata.TypeDocument, r.registry, service.GetByID),
 	}

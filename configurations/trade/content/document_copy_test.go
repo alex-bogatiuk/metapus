@@ -16,13 +16,16 @@ import (
 // Not parallel: composing binds the registers the configuration shares.
 func TestDocumentsAreCopiedWithoutWhatBelongsToTheirSource(t *testing.T) {
 	want := map[string][]string{
-		"customer_order": {"stateId", "status", "goods.code", "goods.cancelled", "goods.released"},
-		"goods_issue":    {"customerOrderId", "dueDate", "allocationMode", "goods.reserve", "goods.orderLine", "prepayment"},
-		"goods_receipt":  {"dueDate", "allocationMode", "prepaymentAmount", "goods.customerOrderId"},
-		"cash_receipt":   {"basis", "allocationMode", "allocation"},
-		"cash_payment":   {"basis", "allocationMode", "allocation"},
-		"bank_receipt":   {"basis", "allocationMode", "allocation"},
-		"bank_payment":   {"basis", "allocationMode", "allocation"},
+		"customer_order":  {"stateId", "status", "goods.code", "goods.cancelled", "goods.released"},
+		"goods_issue":     {"customerOrderId", "dueDate", "allocationMode", "goods.reserve", "goods.orderLine", "prepayment"},
+		"goods_receipt":   {"dueDate", "allocationMode", "prepaymentAmount", "goods.customerOrderId"},
+		"stock_count":     {"byBins", "goods.book", "goods.actual", "goods.difference"},
+		"stock_write_off": {"basis"},
+		"stock_surplus":   {"basis"},
+		"cash_receipt":    {"basis", "allocationMode", "allocation"},
+		"cash_payment":    {"basis", "allocationMode", "allocation"},
+		"bank_receipt":    {"basis", "allocationMode", "allocation"},
+		"bank_payment":    {"basis", "allocationMode", "allocation"},
 	}
 	reg := sdktest.Compose(content.Trade())
 	entities := sdktest.BuildReadRegistry(reg)
