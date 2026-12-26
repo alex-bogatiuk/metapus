@@ -20,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readaccess"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -53,6 +54,31 @@ func registerSupplierOrders(reg *registry.Registry) {
 		})})
 	reg.RegisterBasis(registry.Basis("Приходная накладная", goods_receipt.FromSupplierOrder(receiptSources)))
 }
+
+// customerOrderLocks takes the rows of customer orders before a posting takes
+// its register balances (posting.PostingResourceLocker). It writes nothing.
+type customerOrderLocks struct{}
+
+func (customerOrderLocks) Name() string { return "customer order locks" }
+
+func (customerOrderLocks) RecordFromSet(context.Context, *posting.MovementSet) error { return nil }
+
+func (customerOrderLocks) ReverseMovements(context.Context, id.ID, int) error { return nil }
+
+func (customerOrderLocks) LockPostingResources(ctx context.Context, doc posting.Postable) error {
+	if d, ok := doc.(demand.Supplier); ok {
+		return demand.Lock(ctx, demand_repo.Reader{}, d)
+	}
+	return nil
+}
+
+// LockReversalResources is for a customer order being unposted, which writes
+// its row last. Another document has no such row, and none is locked.
+func (customerOrderLocks) LockReversalResources(ctx context.Context, document id.ID) error {
+	return demand_repo.Reader{}.Lock(ctx, []id.ID{document})
+}
+
+var _ posting.PostingResourceLocker = customerOrderLocks{}
 
 // supplierOrderListViews are the ready views of the orders' list: one for each status.
 func supplierOrderListViews() []registry.ListView {

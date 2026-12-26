@@ -34,7 +34,30 @@ type Supplier interface {
 	Supplies() (organization id.ID, supplies map[Key]Supply)
 }
 
-// Check is the check of a document before it is posted: with the others it
+// Lock makes the other documents that supply the same customer orders, and
+// changes of the orders, wait until the transaction ends. It comes before the
+// document locks its register balances: a customer order locks its own row
+// before its balances too, so nobody waits in a circle.
+func Lock(ctx context.Context, reader Reader, doc Supplier) error {
+	_, supplies := doc.Supplies()
+	changed, err := addedTo(ctx, doc.GetID(), supplies)
+	if err != nil || len(changed) == 0 {
+		return err
+	}
+	return reader.Lock(ctx, ordersOf(changed))
+}
+
+func ordersOf(supplies map[Key]Supply) []id.ID {
+	orders := make([]id.ID, 0, len(supplies))
+	for key := range supplies {
+		orders = append(orders, key.Order)
+	}
+	slices.SortFunc(orders, compare)
+	return slices.Compact(orders)
+}
+
+// Check is the check of a document before it is posted, once it holds Lock:
+// with the others it
 // supplies no customer order with more than the order awaits. The forms fill in
 // what is lacking, but two people may have opened them before either saved.
 //
@@ -53,16 +76,7 @@ func Check(ctx context.Context, reader Reader, stored customer_order.StoredOrder
 	if len(added) == 0 {
 		return nil
 	}
-	orders := make([]id.ID, 0, len(added))
-	for key := range added {
-		orders = append(orders, key.Order)
-	}
-	slices.SortFunc(orders, compare)
-	orders = slices.Compact(orders)
-	if err := reader.Lock(ctx, orders); err != nil {
-		return err
-	}
-	now, err := reader.Supply(ctx, organization, orders...)
+	now, err := reader.Supply(ctx, organization, ordersOf(added)...)
 	if err != nil {
 		return err
 	}

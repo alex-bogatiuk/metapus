@@ -68,6 +68,7 @@ func configureInvoice[T any, PT interface {
 type settlementPosting struct{}
 
 func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.MovementProvider {
+	engine.AddRecorder(customerOrderLocks{})
 	engine.ValidateInTransaction(func(ctx context.Context, doc posting.Postable) error {
 		if d, ok := doc.(payments.Document); ok {
 			if err := payments.Check(ctx, payments_repo.Reader{}, d); err != nil {

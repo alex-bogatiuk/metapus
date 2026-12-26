@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -552,6 +553,38 @@ func TestSupplierOrderRaces(t *testing.T) {
 			return nil
 		}))
 		require.Equal(t, 201, (<-second).status)
+	})
+	// A customer order being changed holds its row and goes on to the balances. A
+	// document waiting for the row must hold none of them.
+	t.Run("whoever waits for a customer order holds no balance", func(t *testing.T) {
+		f.bought(t, day(11, 1), f.warehouse, 5, 100)
+		for name, begin := range map[string]func(customer fields) <-chan answer{
+			"purchase": func(customer fields) <-chan answer {
+				return post(goods_receipt.Definition, f.supplier, f.line(1, "customerOrderId", customer["id"]))
+			},
+			"unposting": func(customer fields) <-chan answer {
+				return f.start(t, http.MethodPost, pathOf(customer_order.Definition, customer)+"/unpost", nil)
+			},
+		} {
+			customer := f.wanted(t, f.line(5, "reserve", 1))
+			var waiting <-chan answer
+			require.NoError(t, f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
+				if err := (demand_repo.Reader{}).Lock(ctx, []id.ID{idOf(customer)}); err != nil {
+					return err
+				}
+				waiting = begin(customer)
+				f.waiting(t)
+				select {
+				case free := <-post(goods_receipt.Definition, f.supplier, f.line(1)):
+					require.Equal(t, 201, free.status, free.body)
+				case <-time.After(5 * time.Second):
+					t.Errorf("%s holds the balances while it waits", name)
+				}
+				return nil
+			}))
+			got := <-waiting
+			require.Less(t, got.status, 300, got.body)
+		}
 	})
 	t.Run("meeting orders", func(t *testing.T) {
 		a, b := f.wanted(t, f.line(8)), f.wanted(t, f.line(8))

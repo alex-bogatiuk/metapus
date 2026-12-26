@@ -50,9 +50,7 @@ func (Reader) Supply(ctx context.Context, organization id.ID, orders ...id.ID) (
 }
 
 // Lock locks the orders' rows in the order of their IDs, so two documents that
-// supply the same orders never wait for each other in a circle. A posting holds
-// its register balances by then, and so does a customer order when it writes
-// its own row.
+// supply the same orders never wait for each other in a circle.
 func (Reader) Lock(ctx context.Context, orders []id.ID) error {
 	if _, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, `
 		SELECT id FROM doc_customer_orders WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE`, orders); err != nil {
