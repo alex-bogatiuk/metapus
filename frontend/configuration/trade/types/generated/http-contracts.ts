@@ -178,6 +178,69 @@ export type BankReceiptResponse = {
   "allocation"?: Array<CashReceiptAllocationLineResponse>
 }
 
+export type BinTransferCursorResponse = {
+  "items": Array<BinTransferListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type BinTransferGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "quantity"?: number | string
+  "fromBinId"?: string | null
+  "toBinId"?: string | null
+}
+
+export type BinTransferGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId": string
+  "quantity": number
+  "fromBinId"?: string
+  "toBinId"?: string
+  "item"?: Platform.PostgresRefDisplay
+  "fromBin"?: Platform.PostgresRefDisplay
+  "toBin"?: Platform.PostgresRefDisplay
+}
+
+export type BinTransferListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "warehouseId"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+}
+
+export type BinTransferResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "warehouseId": string
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "goods"?: Array<BinTransferGoodsLineResponse>
+}
+
 export type CashDeskCursorResponse = {
   "items": Array<CashDeskListRow>
   "nextCursor"?: string
@@ -422,6 +485,17 @@ export type CreateBankReceiptRequest = {
   "postImmediately"?: boolean
 }
 
+export type CreateBinTransferRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<BinTransferGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
 export type CreateCashDeskRequest = {
   "code"?: string
   "name": string
@@ -571,6 +645,13 @@ export type CreatePriceTypeRequest = {
   "currencyId": string
   "isMain"?: boolean
   "withoutVat"?: boolean
+}
+
+export type CreateStorageBinRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
 }
 
 export type CreateVatRateRequest = {
@@ -765,6 +846,7 @@ export type GoodsIssueGoodsLineRequest = {
   "itemId": string
   "quantity"?: number | string
   "reserve"?: number | string
+  "binId"?: string | null
   "price"?: MinorUnits
   "amount"?: MinorUnits
   "vatRateId"?: string | null
@@ -777,6 +859,7 @@ export type GoodsIssueGoodsLineResponse = {
   "itemId": string
   "quantity": number
   "reserve": number
+  "binId"?: string
   "price": MinorUnits
   "amount": MinorUnits
   "vatRateId"?: string
@@ -784,6 +867,7 @@ export type GoodsIssueGoodsLineResponse = {
   "vatAmount": MinorUnits
   "total": MinorUnits
   "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
 }
 
@@ -881,6 +965,7 @@ export type GoodsReceiptGoodsLineRequest = {
   "lineId"?: string | null
   "itemId": string
   "quantity"?: number | string
+  "binId"?: string | null
   "price"?: MinorUnits
   "amount"?: MinorUnits
   "vatRateId"?: string | null
@@ -893,6 +978,7 @@ export type GoodsReceiptGoodsLineResponse = {
   "lineNo": number
   "itemId": string
   "quantity": number
+  "binId"?: string
   "price": MinorUnits
   "amount": MinorUnits
   "vatRateId"?: string
@@ -900,6 +986,7 @@ export type GoodsReceiptGoodsLineResponse = {
   "customerOrderId"?: string
   "total": MinorUnits
   "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
   "customerOrder"?: Platform.PostgresRefDisplay
 }
@@ -1146,6 +1233,38 @@ export type PriceTypeResponse = {
   "currency"?: Platform.PostgresRefDisplay
 }
 
+export type StorageBinCursorResponse = {
+  "items": Array<StorageBinListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type StorageBinListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "ownerId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "owner"?: Platform.PostgresRefDisplay
+}
+
+export type StorageBinResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "owner"?: Platform.PostgresRefDisplay
+}
+
 export type TypedRef = { "refType": string, "refId": string }
 
 export type UpdateBankAccountRequest = {
@@ -1194,6 +1313,17 @@ export type UpdateBankReceiptRequest = {
   "amount"?: MinorUnits
   "allocationMode"?: string
   "allocation"?: Array<CashReceiptAllocationLineRequest>
+  "version": number
+}
+
+export type UpdateBinTransferRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "warehouseId": string
+  "goods"?: Array<BinTransferGoodsLineRequest>
   "version": number
 }
 
@@ -1349,6 +1479,14 @@ export type UpdatePriceTypeRequest = {
   "currencyId": string
   "isMain"?: boolean
   "withoutVat"?: boolean
+  "version": number
+}
+
+export type UpdateStorageBinRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
   "version": number
 }
 

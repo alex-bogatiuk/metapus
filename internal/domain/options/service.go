@@ -13,6 +13,9 @@ import (
 
 type Repository interface {
 	Stored(ctx context.Context) (map[string]bool, error)
+	// StoredHeld is Stored that also keeps every option as it is until the
+	// caller's transaction ends.
+	StoredHeld(ctx context.Context) (map[string]bool, error)
 	WithWriteLock(ctx context.Context, fn func(context.Context) error) error
 	Set(ctx context.Context, key string, enabled bool, userID *id.ID) error
 }
@@ -70,6 +73,21 @@ func (s *Service) Enabled(ctx context.Context, key string) (bool, error) {
 	return effective[key], nil
 }
 
+// Hold reports whether the option is enabled and keeps it so until the caller's
+// transaction ends: an option that is being changed is waited for, and a
+// later change waits for the caller. Use it for what is only right with the
+// option in this state, such as goods put where it lets them be.
+func (s *Service) Hold(ctx context.Context, key string) (bool, error) {
+	if s.find(key) == nil {
+		return false, apperror.NewOptionNotFound(key)
+	}
+	stored, err := s.repo.StoredHeld(ctx)
+	if err != nil {
+		return false, err
+	}
+	return Effective(s.declared, stored)[key], nil
+}
+
 func (s *Service) Set(ctx context.Context, key string, enabled bool, user *id.ID) ([]State, error) {
 	var result []State
 	err := s.repo.WithWriteLock(ctx, func(ctx context.Context) error {
@@ -90,6 +108,11 @@ func (s *Service) Set(ctx context.Context, key string, enabled bool, user *id.ID
 			return nil
 		}
 
+		if check := opt.settings.canDisable; check != nil && before[key] && !enabled {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		}
 		if err := s.repo.Set(ctx, key, enabled, user); err != nil {
 			return err
 		}

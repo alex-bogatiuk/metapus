@@ -113,7 +113,8 @@ func (f *stockFixture) documentDeps(t *testing.T) (v1.DocumentDeps, *readaccess.
 	}, sdktest.NewAuthorizedReadService(meta, policies)
 }
 
-func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
+// settlementRouter serves the documents behind the middleware given.
+func (f *stockFixture) settlementRouter(t *testing.T, middleware ...gin.HandlerFunc) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	deps, reads := f.documentDeps(t)
@@ -121,6 +122,7 @@ func (f *stockFixture) settlementRouter(t *testing.T) *gin.Engine {
 		register.BindNames(deps.MovementRefResolver)
 	}
 	router := gin.New()
+	router.Use(middleware...)
 	router.Use(func(c *gin.Context) {
 		ctx := c.Request.Context()
 		c.Request = c.Request.WithContext(sdktest.WithReadService(ctx, reads))

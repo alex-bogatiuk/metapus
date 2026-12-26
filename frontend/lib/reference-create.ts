@@ -21,6 +21,8 @@ export interface ReferenceTarget {
 export interface ReferenceRequest {
   target: ReferenceTarget
   endpoint: string
+  /** The owner of the new record, when the field picks the records of one. */
+  ownerId?: string
   /** What the user typed in the picker: the new record's name. */
   name: string
   /** The written record, waiting for the form that asked to come back on screen. */
@@ -43,13 +45,14 @@ export function requestReference(tabId: string, request: ReferenceRequest): stri
   const resolved = resolveEntityFromEndpoint(request.endpoint)
   if (!resolved) return null
   const path = buildEntityUrlByRoute(resolved.entity.routePrefix ?? resolved.entity.key, "catalog", undefined, "new")
-  const urlFor = (token: string) => `${path}?${new URLSearchParams({ [REFERENCE_REQUEST_PARAM]: token })}`
+  const paramsFor = (token: string) => new URLSearchParams({ ...(request.ownerId ? { ownerId: request.ownerId } : {}), [REFERENCE_REQUEST_PARAM]: token })
+  const urlFor = (token: string) => `${path}?${paramsFor(token)}`
   const requests = useTabStateStore.getState().get(tabId, REFERENCE_REQUESTS) ?? {}
   const target = JSON.stringify(request.target)
   const same = Object.entries(requests).find(([, other]) => JSON.stringify(other.target) === target)
   // Asked again for the same thing: back to the form already being filled.
-  if (same && same[1].endpoint === request.endpoint && same[1].name === request.name
-    && useTabsStore.getState().tabs.some((tab) => tab.id === tabIdForLocation(path, new URLSearchParams({ [REFERENCE_REQUEST_PARAM]: same[0] })))) {
+  if (same && same[1].endpoint === request.endpoint && same[1].name === request.name && same[1].ownerId === request.ownerId
+    && useTabsStore.getState().tabs.some((tab) => tab.id === tabIdForLocation(path, paramsFor(same[0])))) {
     return urlFor(same[0])
   }
   // A field takes one record: its latest request replaces the one before.

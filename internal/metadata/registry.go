@@ -315,6 +315,12 @@ type FieldDef struct {
 	// one in the form (meta:"clearOn:amount|vatRateId"): its value belonged to
 	// the old ones, and the server works out a new one when it is saved.
 	ClearOn []string `json:"clearOn,omitempty"`
+	// OwnerField is the reference of the header that owns what this one may
+	// refer to (meta:"ref:storage_bin,ownedBy:warehouseId"): the target is a
+	// subordinate catalog, and the form offers only the records of the chosen
+	// owner and empties the field when the owner changes. It only guides the
+	// form: the server's own check belongs to the document.
+	OwnerField string `json:"ownerField,omitempty"`
 	// Default is what a form puts into the field of a new record or line
 	// (meta:"default:company"), in text: an enum's value, true, 30, 0.20. It
 	// only fills the form; a write request without the field stays without it.

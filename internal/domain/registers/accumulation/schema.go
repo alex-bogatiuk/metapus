@@ -86,6 +86,11 @@ type Definition struct {
 	// movements show only the rows the reader's profile allows. A register
 	// without it is limited by its read permission alone.
 	RLSDimensions map[string]string
+	// Option is the key of the functional option the register belongs to. With
+	// the option disabled documents keep moving it, so enabling the option finds
+	// the balances right, but nobody sees it: it is left out of the document's
+	// movements, the reports over it are refused and the menus do not offer them.
+	Option string
 }
 
 // Field is a dimension, resource or attribute of a register.

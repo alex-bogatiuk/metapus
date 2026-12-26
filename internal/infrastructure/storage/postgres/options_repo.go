@@ -41,6 +41,19 @@ func (*OptionsRepo) Stored(ctx context.Context) (map[string]bool, error) {
 	return result, nil
 }
 
+// StoredHeld takes the writers' lock shared. The statement that reads the
+// options comes after the wait, so it sees what the writer committed.
+func (r *OptionsRepo) StoredHeld(ctx context.Context) (map[string]bool, error) {
+	tx := MustGetTxManager(ctx).GetTx(ctx)
+	if tx == nil {
+		return nil, fmt.Errorf("holding functional options requires a transaction")
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1, 0)`, _optionLockClass); err != nil {
+		return nil, fmt.Errorf("hold functional options: %w", err)
+	}
+	return r.Stored(ctx)
+}
+
 func (*OptionsRepo) WithWriteLock(ctx context.Context, fn func(context.Context) error) error {
 	txm := MustGetTxManager(ctx)
 	return txm.RunInTransaction(ctx, func(ctx context.Context) error {

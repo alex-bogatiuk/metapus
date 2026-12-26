@@ -11,8 +11,10 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
@@ -84,9 +86,11 @@ type GoodsLine struct {
 	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
 	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
 	// Reserve is how much of Quantity comes from the order's reserve.
-	Reserve types.Quantity   `db:"reserve" json:"reserve" meta:"label:Из резерва,copy:false"`
-	Price   types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
-	Amount  types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	Reserve types.Quantity `db:"reserve" json:"reserve" meta:"label:Из резерва,copy:false"`
+	// BinID is the bin the goods are taken from; without one they lie outside the bins.
+	BinID  *id.ID           `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
+	Price  types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
+	Amount types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
 	// The rate belongs to the item: with another one the form empties it, and
 	// vat.Fill takes the new item's. The price stays: nothing prices an issue.
@@ -180,6 +184,18 @@ func (e *GoodsIssue) VATTerms() vat.Terms {
 	return terms
 }
 
+// BinWarehouse is the warehouse the bins of the lines are of.
+func (e *GoodsIssue) BinWarehouse() id.ID { return e.WarehouseID }
+
+// BinPlaces are the bins the lines name.
+func (e *GoodsIssue) BinPlaces() []bins.Place {
+	places := make([]bins.Place, len(e.Goods))
+	for i := range e.Goods {
+		places[i] = bins.Place{LineNo: e.Goods[i].LineNo, Bin: &e.Goods[i].BinID}
+	}
+	return places
+}
+
 func (e *GoodsIssue) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
 		return err
@@ -228,7 +244,8 @@ func (e *GoodsIssue) CanPost(ctx context.Context) error {
 }
 
 // RegisterMovements takes every line's quantity from the organization's stock:
-// its reserve from the order's, the rest from the free stock; under an order
+// its reserve from the order's, the rest from the free stock, and all of it
+// from the line's bin; under an order
 // it also takes the quantity from the order. The line is a sale: its
 // quantity, revenue and VAT, costed by the month closing. The customer owes
 // the total with VAT, less the advances that pay it.
@@ -257,6 +274,9 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 				OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.Free(), Quantity: free,
 			})
 		}
+		bin_stock.Register.Expense(out, bin_stock.Movement{
+			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, BinID: bin_stock.BinOf(line.BinID), Quantity: line.Quantity,
+		})
 		if order != stock.Free() {
 			customer_orders.Register.Expense(out, customer_orders.Movement{
 				OrganizationID: *e.OrganizationID, CustomerOrderID: order, OrderLine: customer_orders.Line(*line.OrderLine),
@@ -289,5 +309,6 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 
 var (
 	_ accumulation.Source         = (*GoodsIssue)(nil)
+	_ bins.Document               = (*GoodsIssue)(nil)
 	_ settlement_parties.Document = (*GoodsIssue)(nil)
 )

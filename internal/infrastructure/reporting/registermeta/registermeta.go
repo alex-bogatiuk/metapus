@@ -30,6 +30,7 @@ func Describe(s *accumulation.Schema, documents []string) metadata.EntityDef {
 		MonthlyTotalsTable: s.MonthlyTotalsTable(), MonthlyBoundariesTable: s.MonthlyBoundariesTable(), MonthlyDirtyTable: s.MonthlyDirtyTable(),
 	}
 	def := metadata.EntityDef{
+		Option:         s.Option,
 		Name:           s.Key,
 		Key:            s.Key,
 		Type:           metadata.TypeRegister,

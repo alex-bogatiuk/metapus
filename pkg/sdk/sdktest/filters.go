@@ -27,7 +27,8 @@ import (
 // register and dataset, and each field behind their references. A field of the
 // record itself or of the object it names is tried by the operators the panel
 // has for its type, a further one, which differs only by its path, by one; a
-// reference to a hierarchical catalog is also compared with a group.
+// reference to a hierarchical catalog is also compared with a group. Every option
+// is enabled: a disabled one offers nothing to check.
 func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -36,6 +37,10 @@ func CheckFilters(t *testing.T, cfg configuration.Configuration) {
 	reg := Compose(assembled)
 	db, meta := NewTenant(t, cfg), BuildReadRegistry(reg)
 	ctx := WithReadService(db.AdminContext(), NewAuthorizedReadService(meta, nil))
+	for _, declared := range reg.DeclaredOptions() {
+		_, err := db.Pool.Exec(ctx, `INSERT INTO sys_functional_options (key, enabled) VALUES ($1, TRUE)`, declared.Option.Key())
+		require.NoError(t, err)
+	}
 	router := gin.New()
 	router.Use(ErrorHandler())
 	EntityRoutes(router.Group(""), reg, meta, nil)

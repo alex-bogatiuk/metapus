@@ -1,0 +1,13 @@
+{
+ "id": "047-storage-bins",
+ "plan_ref": "docs/automotive/field-option-followups.md#trade--складские-ячейки",
+ "stage": "approved",
+ "design_round": 1,
+ "review_cycle": 0,
+ "gates_failures": 0,
+ "status": "approved",
+ "commit": "Keep stock in storage bins behind an option",
+ "architect": null,
+ "note": "Пользователь поручил вести задачи без Astra: решение, реализацию и проверку вёл Lead. Режим движений перемещения (перезапись) пользователем не подтверждён.",
+ "executor": "lead"
+}

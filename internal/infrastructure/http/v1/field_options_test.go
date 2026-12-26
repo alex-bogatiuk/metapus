@@ -122,6 +122,68 @@ func (optionValidRefsCatalog) EntityDefinition() entity.Definition {
 	return entity.Definition{Key: "opt_valid_refs", Name: "OptValidRefs", Kind: entity.CatalogKind, Table: "cat_opt_valid_refs", Route: "opt-valid-refs"}
 }
 
+type ownedBin struct {
+	entity.Catalog
+	entity.Owned
+}
+
+func (ownedBin) EntityDefinition() entity.Definition {
+	return entity.Definition{Key: "owned_bin", Name: "OwnedBin", Kind: entity.CatalogKind, Table: "cat_owned_bins", Route: "owned-bins", Owner: "auto_probe"}
+}
+
+type ownedPickDoc struct {
+	entity.Document
+	StoreID id.ID             `db:"store_id" json:"storeId" meta:"ref:auto_probe"`
+	OtherID id.ID             `db:"other_id" json:"otherId" meta:"ref:owned_bin"`
+	Items   []ownedPickedLine `db:"-" json:"items"`
+}
+type ownedPickedLine struct {
+	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo int    `db:"line_no" json:"lineNo"`
+	BinID  *id.ID `db:"bin_id" json:"binId" meta:"ref:owned_bin,ownedBy:storeId"`
+}
+
+func (ownedPickDoc) EntityDefinition() entity.Definition {
+	return entity.Definition{Key: "owned_pick", Name: "OwnedPick", Kind: entity.DocumentKind, Table: "doc_owned_picks", Route: "owned-picks",
+		Parts: []entity.Part{{Key: "items", Field: "items"}}}
+}
+func (*ownedPickDoc) GetDocumentType() string { return "OwnedPick" }
+
+// A reference that follows an owner names a header field that refers to it.
+func TestOwnerFieldGuards(t *testing.T) {
+	t.Parallel()
+
+	r := NewFactoryRegistry()
+	RegisterInLayer(r, RegistrationLayer{Kind: LayerBase}, func(r *FactoryRegistry) {
+		DeclareOption(r, options.NewOption("details", "Детали"))
+		r.RegisterCatalog(Catalog[optionItem](metadata.Presentation{Singular: "Проба"}))
+		r.RegisterCatalog(Catalog[ownedBin](metadata.Presentation{Singular: "Ячейка"}))
+		r.RegisterDocument(Document[ownedPickDoc](metadata.Presentation{Singular: "Отбор"}))
+	})
+	require.NotPanics(t, r.ResolveMetadata)
+	def := describeEntity(r.documents[0].(ReadMetadataRegistration), metadata.TypeDocument, r)
+	require.Equal(t, "storeId", def.TableParts[0].Columns[2].OwnerField)
+
+	tests := []struct {
+		name, ref, ownedBy, wantPanic string
+	}{
+		{"free catalog", "auto_probe", "storeId", `OwnedPick.items.binId: ownedBy "storeId" needs a reference to a subordinate catalog`},
+		{"unknown header field", "owned_bin", "missing", `OwnedPick.items.binId: ownedBy "missing" is not a header field that refers to "auto_probe"`},
+		{"header field of another catalog", "owned_bin", "otherId", `OwnedPick.items.binId: ownedBy "otherId" is not a header field that refers to "auto_probe"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			wrong := def
+			column := def.TableParts[0].Columns[2]
+			column.ReferenceType, column.OwnerField = tt.ref, tt.ownedBy
+			wrong.TableParts = []metadata.TablePartDef{{Name: "items", Columns: []metadata.FieldDef{column}}}
+			require.PanicsWithValue(t, tt.wantPanic, func() { r.checkOwnerFields(wrong) })
+		})
+	}
+}
+
 func TestFieldOptionDeclarationGuards(t *testing.T) {
 	t.Parallel()
 
@@ -209,6 +271,22 @@ func TestFieldOptionDeclarationGuards(t *testing.T) {
 				})
 			},
 			wantPanic: "opt_rls_acc.organizationId: a field option cannot hide an RLS dimension",
+		},
+		{
+			name: "accumulation register of an undeclared option",
+			setup: func(r *FactoryRegistry) {
+				type move struct {
+					entity.MovementBase
+					ProbeID id.ID          `db:"probe_id" json:"probeId" register:"dimension" meta:"label:Проба,ref:auto_probe"`
+					Qty     types.Quantity `db:"qty" json:"qty" register:"resource" meta:"label:Кол-во"`
+				}
+				RegisterInLayer(r, RegistrationLayer{Kind: LayerBase}, func(r *FactoryRegistry) {
+					r.RegisterAccumulation(accumulation.New[move](accumulation.Definition{
+						Key: "opt_whole_acc", Label: "Целиком", Kind: accumulation.Balances, Table: "reg_opt_whole_acc", Option: "missing",
+					}))
+				})
+			},
+			wantPanic: `opt_whole_acc.option: option "missing" is not declared in an eligible layer`,
 		},
 		{
 			name: "information currency dimension",

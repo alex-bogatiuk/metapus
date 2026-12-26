@@ -21,6 +21,7 @@ import { ReferenceField } from "@/components/shared/reference-field"
 import { OVERLAY_SELECTOR } from "@/components/shared/data-table"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { MetadataField } from "@/lib/schemas/metadata"
+import { ownerFilter, ownerHint, type FieldOwner } from "@/lib/owner-field"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
 import { amountUnitPairs, displayValue } from "@/lib/form-layout"
 import { EMPTY_ROW_SELECTION, clickRow, keepExisting, rowMoveTarget, summaryRows, type RowSelection } from "@/lib/row-selection"
@@ -80,6 +81,8 @@ export interface TablePartEditorProps {
     currencyId: string
     /** The document's own columns of «Каталог» and «Подбор» (metadata pickColumns). */
     pick?: PickColumnsSource
+    /** The owner whose records a column picks (lib/owner-field); undefined for a column without one. */
+    ownerOf?: (column: MetadataField) => FieldOwner | undefined
     /** Offers «Создать» in the pickers of the lines; the line is its key, null for the entry line. */
     onCreateReference?: (line: string | null, column: string, endpoint: string, name: string) => void
     /** The record created for a cell of this part, to put into it once. */
@@ -323,7 +326,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, ownerOf, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     // The popover with the totals wraps its cell, so a click that closes it replaces the cell.
     const isDoubleClick = useSameTargetDoubleClick("data-field")
@@ -756,10 +759,12 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     const resolveReferences = async (column: MetadataField, texts: string[]) => {
         const found = new Map<string, { id: string; name: string }>()
         const endpoint = column.referenceType ? resolveRefEndpoint(column.referenceType) : null
-        if (!endpoint) return found
+        const owner = ownerOf?.(column)
+        if (!endpoint || ownerHint(owner)) return found
+        const filter = ownerFilter(owner)
         await Promise.all(texts.map(async (text) => {
             try {
-                const result = await apiFetch<CursorListResponse<JsonObject & { id: string }>>(withReferenceListParams(endpoint, { search: text, limit: 10 }))
+                const result = await apiFetch<CursorListResponse<JsonObject & { id: string }>>(withReferenceListParams(endpoint, { search: text, limit: 10, filter }))
                 const items = (result.items ?? []).filter((item) => item.isFolder !== true)
                 const wanted = text.toLowerCase()
                 const exact = items.find((item) => [item.code, item.name].some((value) => typeof value === "string" && value.toLowerCase() === wanted))
@@ -1188,6 +1193,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         }
         const endpoint = column.type === "reference" && column.referenceType ? resolveRefEndpoint(column.referenceType) : null
         if (endpoint) {
+            const owner = ownerOf?.(column)
+            const hint = ownerHint(owner)
             return (
                 <ReferenceField
                     value={typeof row[column.name] === "string" ? String(row[column.name]) : ""}
@@ -1197,9 +1204,10 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                         picked(!!value)
                     }}
                     apiEndpoint={endpoint}
-                    placeholder={options.isGhost ? "" : "Выберите…"}
+                    filter={ownerFilter(owner)}
+                    placeholder={options.isGhost ? "" : hint ?? "Выберите…"}
                     compact={options.compact}
-                    disabled={disabled}
+                    disabled={disabled || (!!hint && !row[column.name])}
                     onCreate={onCreateReference && ((name) => onCreateReference(options.isGhost ? null : navKeys[index], column.name, endpoint, name))}
                 />
             )

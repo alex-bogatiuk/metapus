@@ -181,6 +181,69 @@ export const BankReceiptResponseSchema: z.ZodType<Wire.BankReceiptResponse> = z.
   "allocation": z.array(CashReceiptAllocationLineResponseSchema).optional(),
 }))
 
+export const BinTransferCursorResponseSchema: z.ZodType<Wire.BinTransferCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(BinTransferListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const BinTransferGoodsLineRequestSchema: z.ZodType<Wire.BinTransferGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "fromBinId": z.string().nullable().optional(),
+  "toBinId": z.string().nullable().optional(),
+}))
+
+export const BinTransferGoodsLineResponseSchema: z.ZodType<Wire.BinTransferGoodsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "fromBinId": z.string().optional(),
+  "toBinId": z.string().optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "fromBin": Platform.PostgresRefDisplaySchema.optional(),
+  "toBin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const BinTransferListRowSchema: z.ZodType<Wire.BinTransferListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const BinTransferResponseSchema: z.ZodType<Wire.BinTransferResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(BinTransferGoodsLineResponseSchema).optional(),
+}))
+
 export const CashDeskCursorResponseSchema: z.ZodType<Wire.CashDeskCursorResponse> = z.lazy(() => z.object({
   "items": z.array(CashDeskListRowSchema),
   "nextCursor": z.string().optional(),
@@ -425,6 +488,17 @@ export const CreateBankReceiptRequestSchema: z.ZodType<Wire.CreateBankReceiptReq
   "postImmediately": z.boolean().optional(),
 }))
 
+export const CreateBinTransferRequestSchema: z.ZodType<Wire.CreateBinTransferRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(BinTransferGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
 export const CreateCashDeskRequestSchema: z.ZodType<Wire.CreateCashDeskRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
@@ -574,6 +648,13 @@ export const CreatePriceTypeRequestSchema: z.ZodType<Wire.CreatePriceTypeRequest
   "currencyId": z.string(),
   "isMain": z.boolean().optional(),
   "withoutVat": z.boolean().optional(),
+}))
+
+export const CreateStorageBinRequestSchema: z.ZodType<Wire.CreateStorageBinRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
 export const CreateVatRateRequestSchema: z.ZodType<Wire.CreateVatRateRequest> = z.lazy(() => z.strictObject({
@@ -768,6 +849,7 @@ export const GoodsIssueGoodsLineRequestSchema: z.ZodType<Wire.GoodsIssueGoodsLin
   "itemId": z.string(),
   "quantity": quantityInputSchema.optional(),
   "reserve": quantityInputSchema.optional(),
+  "binId": z.string().nullable().optional(),
   "price": minorUnitsSchema.optional(),
   "amount": minorUnitsSchema.optional(),
   "vatRateId": z.string().nullable().optional(),
@@ -780,6 +862,7 @@ export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLi
   "itemId": z.string(),
   "quantity": z.number().finite(),
   "reserve": z.number().finite(),
+  "binId": z.string().optional(),
   "price": minorUnitsSchema,
   "amount": minorUnitsSchema,
   "vatRateId": z.string().optional(),
@@ -787,6 +870,7 @@ export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLi
   "vatAmount": minorUnitsSchema,
   "total": minorUnitsSchema,
   "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
   "vatRate": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
@@ -884,6 +968,7 @@ export const GoodsReceiptGoodsLineRequestSchema: z.ZodType<Wire.GoodsReceiptGood
   "lineId": z.string().nullable().optional(),
   "itemId": z.string(),
   "quantity": quantityInputSchema.optional(),
+  "binId": z.string().nullable().optional(),
   "price": minorUnitsSchema.optional(),
   "amount": minorUnitsSchema.optional(),
   "vatRateId": z.string().nullable().optional(),
@@ -896,6 +981,7 @@ export const GoodsReceiptGoodsLineResponseSchema: z.ZodType<Wire.GoodsReceiptGoo
   "lineNo": z.number().int(),
   "itemId": z.string(),
   "quantity": z.number().finite(),
+  "binId": z.string().optional(),
   "price": minorUnitsSchema,
   "amount": minorUnitsSchema,
   "vatRateId": z.string().optional(),
@@ -903,6 +989,7 @@ export const GoodsReceiptGoodsLineResponseSchema: z.ZodType<Wire.GoodsReceiptGoo
   "customerOrderId": z.string().optional(),
   "total": minorUnitsSchema,
   "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
   "vatRate": Platform.PostgresRefDisplaySchema.optional(),
   "customerOrder": Platform.PostgresRefDisplaySchema.optional(),
 }))
@@ -1149,6 +1236,38 @@ export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy
   "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
+export const StorageBinCursorResponseSchema: z.ZodType<Wire.StorageBinCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(StorageBinListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const StorageBinListRowSchema: z.ZodType<Wire.StorageBinListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "ownerId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StorageBinResponseSchema: z.ZodType<Wire.StorageBinResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
 export const TypedRefSchema: z.ZodType<Wire.TypedRef> = z.lazy(() => z.object({refType:z.string().min(1),refId:z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000")}))
 
 export const UpdateBankAccountRequestSchema: z.ZodType<Wire.UpdateBankAccountRequest> = z.lazy(() => z.strictObject({
@@ -1197,6 +1316,17 @@ export const UpdateBankReceiptRequestSchema: z.ZodType<Wire.UpdateBankReceiptReq
   "amount": minorUnitsSchema.optional(),
   "allocationMode": z.string().optional(),
   "allocation": z.array(CashReceiptAllocationLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateBinTransferRequestSchema: z.ZodType<Wire.UpdateBinTransferRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string(),
+  "goods": z.array(BinTransferGoodsLineRequestSchema).optional(),
   "version": z.number().int(),
 }))
 
@@ -1352,6 +1482,14 @@ export const UpdatePriceTypeRequestSchema: z.ZodType<Wire.UpdatePriceTypeRequest
   "currencyId": z.string(),
   "isMain": z.boolean().optional(),
   "withoutVat": z.boolean().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateStorageBinRequestSchema: z.ZodType<Wire.UpdateStorageBinRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "version": z.number().int(),
 }))
 

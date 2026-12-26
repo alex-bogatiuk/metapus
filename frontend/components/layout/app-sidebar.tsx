@@ -68,7 +68,7 @@ import { allowed, entityCreatePermission, entityEntryRoute, entryAllowed, entity
 import { takeVisitSnapshot } from "@/lib/recent-visits"
 import { useAuthStore } from "@/stores/useAuthStore"
 import { hasDocumentCapability } from "@/lib/document-capabilities"
-import { entityOptionState, optionAllowsEntry } from "@/lib/option-access"
+import { entityOptionState, optionAllowsEntry, optionState } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
 import { useNotificationStore } from "@/stores/useNotificationStore"
@@ -140,6 +140,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               if ((entity || entry) && !optionAllowsEntry(entityOptionState(
                 entity?.key ?? (entry || item.entityKey), metadata, options,
               ))) return []
+              if (!optionAllowsEntry(optionState(item.option, options))) return []
               if (!entryAllowed({ permission: item.permission ?? entityReadPermission(entity), lists: item.lists }, entities, permissions.has)) return []
               if (item.url) {
                 return [{ title: item.fallback, url: item.url, covers: item.covers, description: item.description, icon: getNavItemIcon(item.entityKey, item.url) }]

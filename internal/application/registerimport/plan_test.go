@@ -54,6 +54,9 @@ func TestPlanRequiresCatalogReference(t *testing.T) {
 type stubOptionsRepo struct{ stored map[string]bool }
 
 func (r stubOptionsRepo) Stored(context.Context) (map[string]bool, error) { return r.stored, nil }
+func (r stubOptionsRepo) StoredHeld(context.Context) (map[string]bool, error) {
+	return r.stored, nil
+}
 func (r stubOptionsRepo) WithWriteLock(ctx context.Context, fn func(context.Context) error) error {
 	return fn(ctx)
 }

@@ -39,6 +39,8 @@ export interface NavSectionItem {
   covers?: string[]
   /** Permission the user needs to see the item */
   permission?: string
+  /** Functional option the page belongs to; an entity's list takes the entity's own */
+  option?: string
   /** The page lists objects of this type: a user who may read none of them does not see the item */
   lists?: EntityType
   /**
@@ -77,6 +79,8 @@ export interface CommandNavItem {
   section: "navigate" | "create" | "system" | "report"
   /** Permission the user needs to see the item */
   permission?: string
+  /** Functional option the page belongs to; an entity's list takes the entity's own */
+  option?: string
   /** The page lists objects of this type: a user who may read none of them does not see the item */
   lists?: EntityType
 }

@@ -120,6 +120,7 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 			NoCopy:     metaValue(field, "copy") == "false",
 			Group:      metaValue(field, "group"),
 			Calc:       metaValue(field, "calc"),
+			OwnerField: metaValue(field, "ownedBy"),
 		}
 
 		// Type mapping
@@ -200,6 +201,7 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			NoTotal:    metaValue(field, "total") == "false",
 			NoCopy:     metaValue(field, "copy") == "false",
 			Calc:       metaValue(field, "calc"),
+			OwnerField: metaValue(field, "ownedBy"),
 			Recalc:     metaValue(field, "recalc"),
 			RecalcOn:   metaValue(field, "recalcOn"),
 			ClearOn:    metaList(field, "clearOn"),

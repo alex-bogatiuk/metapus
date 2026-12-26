@@ -100,6 +100,15 @@ func (r *FactoryRegistry) checkEntityOption(reg entity.DefinitionProvider) {
 	}
 }
 
+// HoldOption returns the function that keeps opt as it is until the caller's
+// transaction ends and tells whether it is enabled (options.Service.Hold).
+// The option is declared in reg by the time the function is called.
+func HoldOption(reg *FactoryRegistry, opt *options.Option) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		return options.NewService(reg.options, postgres.NewOptionsRepo(), nil).Hold(ctx, opt.Key())
+	}
+}
+
 type optionGate struct {
 	opt      *options.Option
 	service  *options.Service

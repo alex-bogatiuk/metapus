@@ -59,7 +59,8 @@ CREATE TABLE doc_goods_issues__goods (
  vat_rate_id UUID REFERENCES cat_vat_rates(id),
  vat_amount BIGINT NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
  total BIGINT NOT NULL DEFAULT 0 CHECK (total >= vat_amount),
- order_line INT CHECK (order_line > 0)
+ order_line INT CHECK (order_line > 0),
+ bin_id UUID REFERENCES cat_storage_bins(id)
 );
 CREATE INDEX idx_doc_goods_issues__goods_document ON doc_goods_issues__goods (document_id, line_no);
 

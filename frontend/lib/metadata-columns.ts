@@ -71,6 +71,8 @@ export interface MetadataField {
     label?: string
     type: string
     referenceType?: string
+    /** The header reference whose records' subordinates this column picks. */
+    ownerField?: string
     /** When true, the field stays on the form but is omitted from list choosers. */
     listHidden?: boolean
     /** The field may be changed for many selected items at once. */

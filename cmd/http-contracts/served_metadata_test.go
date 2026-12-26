@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/dto"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/middleware"
@@ -36,15 +38,39 @@ func composeServingStack(cfg configuration.Configuration) *v1.FactoryRegistry {
 	return configuration.Compose(cfg, extensions.Register)
 }
 
+// everyOption stores every option enabled: a disabled one serves no metadata.
+type everyOption struct {
+	options.Repository
+	stored map[string]bool
+}
+
+func (o everyOption) Stored(context.Context) (map[string]bool, error) { return o.stored, nil }
+
+// optionsEnabled binds the state of the options the server would read from the
+// tenant database.
+func optionsEnabled(factories *v1.FactoryRegistry) *options.Fields {
+	stored := map[string]bool{}
+	for _, declared := range factories.DeclaredOptions() {
+		stored[declared.Option.Key()] = true
+	}
+	return options.NewFields(options.NewService(factories.DeclaredOptions(), everyOption{stored: stored}, nil), []options.Field{{}})
+}
+
 func servedMetadataRouter(factories *v1.FactoryRegistry) *gin.Engine {
 	cfg := v1test.RouterConfig(factories)
 	cfg.MFARepo = auth_repo.NewMFARepo()
 	server := v1.NewRouter(cfg)
 	// Exercise the exact registered handlers without the tenant database and session middleware.
 	// The reader is an administrator, so that a report's metadata is served in full.
-	router := gin.New()
+	router, enabled := gin.New(), optionsEnabled(factories)
 	router.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true}))
+		ctx, err := enabled.Bind(appctx.WithUser(c.Request.Context(), &appctx.UserContext{UserID: id.New().String(), IsAdmin: true}))
+		if err != nil {
+			_ = c.Error(err)
+			c.Abort()
+			return
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}, middleware.ErrorHandler())
 	for _, route := range server.Routes() {

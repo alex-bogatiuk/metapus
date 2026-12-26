@@ -81,6 +81,44 @@ func TestOptionWritesSerialize(t *testing.T) {
 		require.True(t, stored["snapshot"])
 	})
 
+	t.Run("a holder waits for the writer and sees what it committed", func(t *testing.T) {
+		var held map[string]bool
+		require.NoError(t, runQueuedWrite(t, func(ctx context.Context) error {
+			return repo.Set(ctx, "held", true, nil)
+		}, func(ctx context.Context) error {
+			return db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+				// The read before the wait must not decide what is seen after it.
+				if _, err := repo.Stored(ctx); err != nil {
+					return err
+				}
+				var err error
+				held, err = repo.StoredHeld(ctx)
+				return err
+			})
+		}))
+		require.True(t, held["held"])
+	})
+
+	t.Run("holders do not wait for each other, a writer waits for them", func(t *testing.T) {
+		ctx := db.Context(appctx.UserContext{})
+		_, err := repo.StoredHeld(ctx)
+		require.ErrorContains(t, err, "requires a transaction")
+		require.NoError(t, db.Tx.RunInTransaction(ctx, func(ctx context.Context) error {
+			if _, err := repo.StoredHeld(ctx); err != nil {
+				return err
+			}
+			other, err := db.Pool.Begin(t.Context())
+			require.NoError(t, err)
+			defer func() { require.NoError(t, other.Rollback(t.Context())) }()
+			var shared, exclusive bool
+			require.NoError(t, other.QueryRow(t.Context(), "SELECT pg_try_advisory_xact_lock_shared($1, 0)", _functionalOptionLockClass).Scan(&shared))
+			require.NoError(t, other.QueryRow(t.Context(), "SELECT pg_try_advisory_xact_lock($1, 0)", _functionalOptionLockClass).Scan(&exclusive))
+			require.True(t, shared)
+			require.False(t, exclusive)
+			return nil
+		}))
+	})
+
 	t.Run("reject writes without the option lock", func(t *testing.T) {
 		ctx := db.Context(appctx.UserContext{})
 		require.ErrorContains(t, repo.Set(ctx, "outside", true, nil), "require WithWriteLock")

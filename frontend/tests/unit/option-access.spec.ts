@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { allowed, withEntityPermissions } from "@/lib/navigation-access"
+import { registerNavigation } from "@/lib/navigation"
 import { availableBasisTargets, entityOptionState, withEntityOptions } from "@/lib/option-access"
 import type { EntityMeta } from "@/types/metadata"
 import type { OptionResponse } from "@/types/generated/http-contracts"
@@ -67,5 +68,16 @@ test("navigation and basis targets require the option and permission independent
         .toEqual(enabled && permitted ? hidden.slice(1) : [])
       expect(availableBasisTargets([target], options, has)).toEqual(enabled && permitted ? [target] : [])
     }
+  }
+})
+
+test("a page of an option follows it by its own entry and by a saved link to it", () => {
+  const url = "/reports/option-access-probe"
+  registerNavigation({ commands: [{ id: "report:option-access-probe", label: "Проба", url, keywords: "проба", section: "report", option: fleet.key }] })
+  for (const enabled of [false, true]) {
+    const options = { status: "loaded" as const, byKey: new Map([[fleet.key, { ...fleet, enabled }]]) }
+    const entries = [{ url: "/registers/fleet_register", option: fleet.key }, { url: `${url}?variant=1` }]
+    expect(withEntityOptions([...entries, { url: "/reports/other" }], metadata, options).map((entry) => entry.url))
+      .toEqual([...(enabled ? entries.map((entry) => entry.url) : []), "/reports/other"])
   }
 })

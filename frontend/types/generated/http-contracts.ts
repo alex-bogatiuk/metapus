@@ -1657,6 +1657,7 @@ export type MetadataFieldDef = {
   "recalc"?: string
   "recalcOn"?: string
   "clearOn"?: Array<string>
+  "ownerField"?: string
   "default"?: string
   "writeOnly"?: boolean
   "scale"?: number

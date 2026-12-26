@@ -12,6 +12,7 @@ import (
 	appctx "github.com/alex-bogatiuk/metapus/internal/core/context"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -101,6 +102,9 @@ func (s *Service) Require(ctx context.Context, key string) (Definition, error) {
 	}
 	if d.Permission != "" && !user.IsAdmin && !slices.Contains(user.Permissions, d.Permission) {
 		return Definition{}, apperror.NewForbidden("insufficient permissions").WithDetail("required_permission", d.Permission)
+	}
+	if options.EntityHidden(ctx, key) {
+		return Definition{}, apperror.NewForbidden("Учёт выключен в функциональных опциях. Включите опцию в настройках, чтобы видеть эти данные.")
 	}
 	return d, nil
 }

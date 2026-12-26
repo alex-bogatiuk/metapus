@@ -164,23 +164,26 @@ func (f *stockFixture) awaited(t *testing.T, item, order id.ID) types.Quantity {
 
 // post posts doc as the service does, after the hooks a goods issue needs.
 func (f *stockFixture) post(doc posting.Postable) error {
-	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error {
-		if issue, ok := doc.(*goods_issue.GoodsIssue); ok {
-			if err := goods_issue.PickOrderLines(serverReaders{}, goods_issue_repo.StoredLines{})(ctx, issue); err != nil {
-				return err
-			}
-		}
-		if err := calculateVAT(ctx, doc); err != nil {
+	return f.db.RunInTransaction(f.ctx, func(ctx context.Context) error { return f.postIn(ctx, doc) })
+}
+
+// postIn is post in the caller's transaction.
+func (f *stockFixture) postIn(ctx context.Context, doc posting.Postable) error {
+	if issue, ok := doc.(*goods_issue.GoodsIssue); ok {
+		if err := goods_issue.PickOrderLines(serverReaders{}, goods_issue_repo.StoredLines{})(ctx, issue); err != nil {
 			return err
 		}
-		if err := settle(ctx, doc); err != nil {
-			return err
-		}
-		if err := storeInvoiceHeader(ctx, doc); err != nil {
-			return err
-		}
-		return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
-	})
+	}
+	if err := calculateVAT(ctx, doc); err != nil {
+		return err
+	}
+	if err := settle(ctx, doc); err != nil {
+		return err
+	}
+	if err := storeInvoiceHeader(ctx, doc); err != nil {
+		return err
+	}
+	return f.engine.Post(ctx, doc, func(ctx context.Context) (posting.Postable, error) { return doc, nil }, noUpdate)
 }
 
 // settle gives an invoice its due day and prepayment as its service's hook does.

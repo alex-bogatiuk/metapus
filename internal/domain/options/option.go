@@ -2,6 +2,7 @@
 package options
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ type optionSettings struct {
 	key              string
 	enabledByDefault bool
 	dependsOn        []*Option
+	canDisable       func(context.Context) error
 }
 
 // Setting configures an option descriptor at construction time.
@@ -58,6 +60,19 @@ func DependsOn(opts ...*Option) Setting {
 			}
 			s.dependsOn = append(s.dependsOn, dep)
 		}
+	}
+}
+
+// CanDisable lets check refuse to switch the option off, for example while the
+// objects it adds still hold something. It runs in the transaction of the
+// change with the other changes of options and every holder (Service.Hold)
+// waiting; its error rolls the change back and reaches the user as it is.
+func CanDisable(check func(context.Context) error) Setting {
+	return func(s *optionSettings) {
+		if check == nil || s.canDisable != nil {
+			panic(fmt.Sprintf("option %q: one check before it is disabled is expected", s.key))
+		}
+		s.canDisable = check
 	}
 }
 

@@ -8,10 +8,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bin_transfer"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/cash_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
@@ -19,6 +21,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
@@ -51,7 +54,7 @@ var (
 // cash, the accountant keeps the documents, the money and the cost. Reopening
 // a closed order stays with the administrator.
 func registerRoles(reg *registry.Registry) {
-	goods := []entity.Definition{item.Definition, warehouse.Definition, vat_rate.Definition, price_type.Definition, order_state.Definition}
+	goods := []entity.Definition{item.Definition, warehouse.Definition, storage_bin.Definition, vat_rate.Definition, price_type.Definition, order_state.Definition}
 	money := []entity.Definition{cash_desk.Definition, bank_account.Definition}
 	parties := []string{"catalog:organization:read", "catalog:counterparty:read", "catalog:contract:read", "catalog:currency:read"}
 	cash := []entity.Definition{cash_receipt.Definition, cash_payment.Definition}
@@ -62,24 +65,26 @@ func registerRoles(reg *registry.Registry) {
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(
 		allow(_read, goods...), allow(_edit, item.Definition), allow(_read, money...),
 		allow(_full, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
-		allow(_read, cash...), allow(_read, bank...),
-		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register),
-		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport),
+		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
+		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
 		allow(_read, goods...), allow(_edit, vat_rate.Definition), allow(_edit, money...),
 		allow(_read, customer_order.Definition, price_setting.Definition), allow(_full, invoices...),
-		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition),
-		readRegisters(stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register,
+		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition), allow(_read, bin_transfer.Definition),
+		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, customer_settlements.Register, supplier_settlements.Register,
 			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register),
-		readReports(StockBalancesReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
-		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка и отгрузка товаров, остатки на складах",
+		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка и отгрузка товаров, остатки и ячейки складов",
 		Grants: slices.Concat(
 			allow(_read, goods...), parties, allow(_read, customer_order.Definition), allow(_process, invoices...),
-			readRegisters(stock.Register, customer_orders.Register, item_prices.Register), readReports(StockBalancesReport, CustomerOrdersReport),
+			allow(_edit, storage_bin.Definition), allow(_process, bin_transfer.Definition),
+			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, item_prices.Register),
+			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport),
 			[]string{"processing:print_labels:run"},
 		),
 	})

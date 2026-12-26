@@ -40,6 +40,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
@@ -57,6 +58,7 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 func register(reg *registry.Registry) {
 	registerMoney(reg)
 	registerLabels(reg)
+	binsEnabled := registerBins(reg)
 	metadata.RegisterEnum[settlements.Kind]([]metadata.EnumValue{
 		{Value: string(settlements.Debt), Label: "Долг"},
 		{Value: string(settlements.Advance), Label: "Аванс"},
@@ -165,6 +167,7 @@ func register(reg *registry.Registry) {
 		configureAmounts(s)
 		configureReceiptVAT(s)
 		configureInvoice(s)
+		configureBins(s, storage_bin_repo.StoredIn("doc_goods_receipts__goods", "bin_id"), binsEnabled)
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
@@ -178,6 +181,7 @@ func register(reg *registry.Registry) {
 		s.GetHooks().OnBeforeCreate(pick)
 		s.GetHooks().OnBeforeUpdate(pick)
 		configureInvoice(s)
+		configureBins(s, storage_bin_repo.StoredIn("doc_goods_issues__goods", "bin_id"), binsEnabled)
 	})})
 	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
@@ -305,8 +309,8 @@ type goodsReceiptRegistration struct {
 func (goodsReceiptRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"},
-		"customer_order_id": {"goods.customer_order_id"},
-		"organization_id":   {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
+		"customer_order_id": {"goods.customer_order_id"}, "bin_id": {"goods.bin_id"},
+		"organization_id": {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"},
 		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment_amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
 		"kind": {"prepayment_amount"}, "settlement_document": {},
@@ -324,7 +328,7 @@ type goodsIssueRegistration struct {
 func (goodsIssueRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
-		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"},
+		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"}, "bin_id": {"goods.bin_id"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"}, "customer_id": {"customer_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount", "goods.total", "total_amount", "prepayment.amount"},
 		"kind": {"prepayment.amount"}, "settlement_document": {"prepayment.customer_order_id"},

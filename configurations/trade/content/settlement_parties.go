@@ -3,12 +3,14 @@ package content
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -68,6 +70,11 @@ func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.Movemen
 			}
 		} else if d, ok := doc.(settlement_parties.Document); ok {
 			if err := settlement_parties.Check(ctx, settlement_parties_repo.Reader{}, d.SettlementParties()); err != nil {
+				return err
+			}
+		}
+		if d, ok := doc.(bins.Document); ok {
+			if err := bins.Check(ctx, storage_bin_repo.Reader{}, d); err != nil {
 				return err
 			}
 		}

@@ -93,6 +93,28 @@ CREATE UNIQUE INDEX idx_cat_warehouses_code ON cat_warehouses (code)
 CREATE INDEX idx_cat_warehouses_keyset ON cat_warehouses (name,id);
 CREATE TRIGGER trg_cat_warehouses_updated_at BEFORE UPDATE ON cat_warehouses FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+-- The bins of the option «Складские ячейки», each of one warehouse. The lines of
+-- the goods receipts and issues name them.
+CREATE TABLE cat_storage_bins (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ owner_id UUID NOT NULL REFERENCES cat_warehouses(id),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_storage_bins(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_storage_bins IS 'Складские ячейки: места хранения внутри склада — стеллаж, полка, короб';
+CREATE UNIQUE INDEX idx_cat_storage_bins_owner_code ON cat_storage_bins (owner_id, code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE INDEX idx_cat_storage_bins_owner ON cat_storage_bins (owner_id);
+CREATE INDEX idx_cat_storage_bins_keyset ON cat_storage_bins (name,id);
+CREATE TRIGGER trg_cat_storage_bins_updated_at BEFORE UPDATE ON cat_storage_bins FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
 CREATE TABLE cat_customer_order_states (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
  code TEXT NOT NULL DEFAULT '',
@@ -165,6 +187,7 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 DROP TABLE cat_contracts__trade;
 DROP TABLE cat_price_types;
 DROP TABLE cat_customer_order_states;
+DROP TABLE cat_storage_bins;
 DROP TABLE cat_warehouses;
 DROP TABLE cat_items;
 DROP TABLE cat_vat_rates;

@@ -6,15 +6,16 @@ import { commonAPIResponse, erpUser, installSession, json } from "./helpers"
 const documents = {
   customer_order: ["customer-order", "Заказ покупателя", "Заказы покупателей"], goods_issue: ["goods-issue", "Расходная накладная", "Расходные накладные"],
   goods_receipt: ["goods-receipt", "Приходная накладная", "Приходные накладные"], price_setting: ["price-setting", "Установка цен", "Установки цен номенклатуры"],
+  bin_transfer: ["bin-transfer", "Перемещение по ячейкам", "Перемещения по ячейкам", "storage_bins"],
   cash_receipt: ["cash-receipt", "Приходный кассовый ордер", "Приходные кассовые ордера"], cash_payment: ["cash-payment", "Расходный кассовый ордер", "Расходные кассовые ордера"],
 }
 const catalogs = {
   counterparty: ["counterparties", "Контрагент", "Контрагенты"], contract: ["contracts", "Договор", "Договоры"], item: ["items", "Номенклатура", "Номенклатура"],
-  warehouse: ["warehouses", "Склад", "Склады"], cash_desk: ["cash-desks", "Касса", "Кассы"], organization: ["organizations", "Организация", "Организации"],
+  warehouse: ["warehouses", "Склад", "Склады"], storage_bin: ["storage-bins", "Складская ячейка", "Складские ячейки", "storage_bins"], cash_desk: ["cash-desks", "Касса", "Кассы"], organization: ["organizations", "Организация", "Организации"],
 }
 const entities = [[documents, "document"], [catalogs, "catalog"]].flatMap(([group, type]) =>
-  Object.entries(group as typeof documents).map(([key, [routePrefix, singular, plural]]) => ({
-    key, name: key, type, routePrefix, readPermission: `${type}:${key}:read`, presentation: { singular, plural },
+  Object.entries(group as Record<string, string[]>).map(([key, [routePrefix, singular, plural, option]]) => ({
+    key, name: key, type, routePrefix, readPermission: `${type}:${key}:read`, presentation: { singular, plural }, option,
     ...(type === "document" ? { capabilities: {
       list: true, read: true, create: true, update: true, delete: false, setDeletionMark: true, post: true, unpost: true, repost: true, copy: false,
       batchAction: true, batchActionByFilter: false, exportList: false, printForms: false, relatedDocuments: false, movements: false,
@@ -26,13 +27,14 @@ const labels = processing("print_labels", "Печать ценников и эт
 const massEdit = processing("change_catalog", "Групповое изменение справочников", "Справочники")
 const read = (type: string, ...keys: string[]) => keys.map((key) => `${type}:${key}:read`)
 
-async function open(page: Page, permissions: string[] | null, processings: object[] = []) {
+async function open(page: Page, permissions: string[] | null, processings: object[] = [], bins = false) {
   const user = { ...erpUser, isAdmin: permissions === null }
   await installSession(page, user)
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: permissions ?? [] })
     if (path === "/api/v1/meta/entities") return json(route, entities)
+    if (path === "/api/v1/options") return json(route, [{ key: "storage_bins", label: "Складские ячейки", layer: "base", enabled: bins, enabledByDefault: false, dependsOn: [] }])
     if (path === "/api/v1/processings") return json(route, processings)
     if (/^\/api\/v1\/meta\/.+\/filters$/.test(path) || path.startsWith("/api/v1/me/list-views/")) return json(route, [])
     return json(route, commonAPIResponse(path, user) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
@@ -65,6 +67,15 @@ test("the menu follows the areas of work", async ({ page }) => {
   await expect(tools.filter({ hasText: "Все обработки" })).toBeVisible()
   await expect(tools.filter({ hasText: massEdit.label })).toBeVisible()
   await expect(tools.filter({ hasText: labels.label })).toHaveCount(0)
+})
+
+test("the storage bins come with their option", async ({ page }) => {
+  await open(page, null, [], true)
+  await section(page, "Закупки и склад").click()
+  await expect(pages(page, "Закупки и склад")).toHaveText([
+    "Приходные накладные", "Расходные накладные", "Перемещения по ячейкам", "Остатки и обороты запасов", "Запасы в ячейках",
+    "Номенклатура", "Контрагенты", "Договоры", "Склады", "Складские ячейки",
+  ])
 })
 
 test("a cashier has the money and no area that only repeats it", async ({ page }) => {

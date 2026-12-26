@@ -7,7 +7,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
@@ -64,12 +66,14 @@ type GoodsReceipt struct {
 
 // GoodsLine is a row of the goods table part (doc_goods_receipts__goods).
 type GoodsLine struct {
-	LineID   id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo   int              `db:"line_no" json:"lineNo" meta:"label:№"`
-	ItemID   id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество"`
-	Price    types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
-	Amount   types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	LineID   id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo   int            `db:"line_no" json:"lineNo" meta:"label:№"`
+	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
+	// BinID is the bin the goods are put into; without one they lie outside the bins.
+	BinID  *id.ID           `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
+	Price  types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
+	Amount types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
 	// VATRateID, VATAmount and Total: see vat.Apply. Total is what is owed.
 	// The rate belongs to the item: with another one the form empties it, and
 	// vat.Fill takes the new item's. The price stays: nothing prices a receipt.
@@ -146,6 +150,18 @@ func (e *GoodsReceipt) VATTerms() vat.Terms {
 	return terms
 }
 
+// BinWarehouse is the warehouse the bins of the lines are of.
+func (e *GoodsReceipt) BinWarehouse() id.ID { return e.WarehouseID }
+
+// BinPlaces are the bins the lines name.
+func (e *GoodsReceipt) BinPlaces() []bins.Place {
+	places := make([]bins.Place, len(e.Goods))
+	for i := range e.Goods {
+		places[i] = bins.Place{LineNo: e.Goods[i].LineNo, Bin: &e.Goods[i].BinID}
+	}
+	return places
+}
+
 func (e *GoodsReceipt) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
 		return err
@@ -182,7 +198,8 @@ func (e *GoodsReceipt) CanPost(ctx context.Context) error {
 }
 
 // RegisterMovements adds every line's quantity to the organization's stock,
-// free or reserved for the line's customer order, and records the line as
+// free or reserved for the line's customer order, puts it into the line's
+// bin, and records the line as
 // a purchase, which the month closing takes into the stock's cost. The
 // supplier is owed the total with VAT, less the advance that pays it.
 func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
@@ -202,6 +219,9 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 		}
 		stock.Register.Receipt(out, stock.Movement{
 			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.OrderOf(line.CustomerOrderID), Quantity: line.Quantity,
+		})
+		bin_stock.Register.Receipt(out, bin_stock.Movement{
+			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, BinID: bin_stock.BinOf(line.BinID), Quantity: line.Quantity,
 		})
 		purchases.Register.Turnover(out, purchases.Movement{
 			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID, SupplierID: e.SupplierID, CurrencyID: e.CurrencyID,
@@ -229,5 +249,6 @@ func (e *GoodsReceipt) RegisterMovements(_ context.Context, out *accumulation.Mo
 
 var (
 	_ accumulation.Source         = (*GoodsReceipt)(nil)
+	_ bins.Document               = (*GoodsReceipt)(nil)
 	_ settlement_parties.Document = (*GoodsReceipt)(nil)
 )

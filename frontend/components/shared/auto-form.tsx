@@ -100,6 +100,7 @@ import { formRequestFieldNames, formRequestParts, projectFormRequest } from "@/l
 import { displayValue, isWideField, isWritableField, planFormLayout } from "@/lib/form-layout"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
+import { fieldOwner, ownerFilter, ownerHint, withoutOwned, type FieldOwner } from "@/lib/owner-field"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
 import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
@@ -275,6 +276,8 @@ export function fieldToInput(
     errorId?: string,
     /** Lets the picker create a record for this field; only a form that takes it back passes it. */
     onCreateReference?: (field: string, endpoint: string, name: string) => void,
+    /** The owner whose records a reference to a subordinate catalog picks. */
+    owner?: FieldOwner,
 ) {
     const v = value ?? ""
     const handleChange = (val: JsonValue) => onChange(field.name, val)
@@ -408,8 +411,9 @@ export function fieldToInput(
                             value={typeof v === "string" ? v : ""}
                             onChange={changeReference}
                             apiEndpoint={endpoint}
-                            placeholder="Выберите…"
-                            disabled={disabled}
+                            filter={ownerFilter(owner)}
+                            placeholder={ownerHint(owner) ?? "Выберите…"}
+                            disabled={disabled || (!!ownerHint(owner) && !v)}
                             readOnly={effectiveReadOnly}
                             onCreate={onCreateReference && ((name) => onCreateReference(field.name, endpoint, name))}
                         />
@@ -755,9 +759,13 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
         const next = editDraft(name, value)
         void followAccountCurrency(name, value)
+        const fields = meta?.fields ?? []
+        // What was chosen among the records of another owner goes with it.
+        if ((formData[name] ?? null) !== value) {
+            for (const [owned, empty] of Object.entries(withoutOwned(name, fields, meta?.tableParts ?? [], next.draft))) editDraft(owned, empty)
+        }
         // Calculated header fields follow their inputs as the user types; the
         // server computes the stored value on save.
-        const fields = meta?.fields ?? []
         if (!hasFormulas(fields)) return
         const computed = applyFormulas(next.draft, fields)
         for (const field of fields) {
@@ -767,9 +775,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
 
     // «Создать» in a picker of this form, and the record coming back to its field.
     const createReference = useCallback((target: ReferenceTarget, endpoint: string, name: string) => {
-        const url = requestReference(tabId, { target, endpoint, name })
+        const columns = target.part ? meta?.tableParts?.find((part) => part.name === target.part?.name)?.columns : meta?.fields
+        const field = columns?.find((item) => item.name === target.field)
+        const ownerId = field && fieldOwner(field, meta?.fields ?? [], currentDraft().draft)?.id
+        const url = requestReference(tabId, { target, endpoint, name, ...(ownerId ? { ownerId } : {}) })
         if (url) router.push(url)
-    }, [tabId, router])
+    }, [tabId, router, meta, currentDraft])
     const references = useTabStateStore((store) => store.get(tabId, REFERENCE_REQUESTS))
     const [createdToken, created] = Object.entries(references ?? {}).find(([, request]) => request.created) ?? []
     useEffect(() => {
@@ -1241,6 +1252,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                         parentPicker,
                         errorId,
                         (name, endpoint, typed) => createReference({ field: name }, endpoint, typed),
+                        fieldOwner(field, meta.fields, formData),
                     )}
                 </div>
                 {fieldError && <FieldError id={errorId} className="mt-1 text-xs">{fieldError}</FieldError>}
@@ -1307,6 +1319,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     columns: tp.pickColumns, path: `${basePath}/pick-columns/${tp.name}`, isNew,
                     version: Number(formData.version ?? 0), document: pickDocument(`${basePath}/pick-columns/${tp.name}`, meta.fields, formData),
                 } : undefined}
+                ownerOf={(column) => fieldOwner(column, meta.fields, formData)}
                 onCreateReference={(line, column, endpoint, name) => createReference({ field: column, part: { name: tp.name, line } }, endpoint, name)}
                 createdReference={createdToken && created?.created && created.target.part?.name === tp.name
                     ? { token: createdToken, line: created.target.part.line, column: created.target.field, ...created.created } : null}

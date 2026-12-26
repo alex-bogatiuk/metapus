@@ -44,6 +44,34 @@ func bindCatalogOwnerMetadata(def *metadata.EntityDef, entityDef entity.Definiti
 	}
 }
 
+// checkOwnerFields verifies meta:"ownedBy:…": the field refers to a
+// subordinate catalog, and the header field it names refers to the owner.
+func (r *FactoryRegistry) checkOwnerFields(def metadata.EntityDef) {
+	check := func(path string, field metadata.FieldDef) {
+		if field.OwnerField == "" {
+			return
+		}
+		target := r.catalogByKey(field.ReferenceType)
+		if field.Type != metadata.TypeReference || target == nil || target.EntityDefinition().Owner == "" {
+			panic(fmt.Sprintf("%s%s: ownedBy %q needs a reference to a subordinate catalog", path, field.Name, field.OwnerField))
+		}
+		owner := target.EntityDefinition().Owner
+		if !slices.ContainsFunc(def.Fields, func(f metadata.FieldDef) bool {
+			return f.Name == field.OwnerField && f.Type == metadata.TypeReference && f.ReferenceType == owner
+		}) {
+			panic(fmt.Sprintf("%s%s: ownedBy %q is not a header field that refers to %q", path, field.Name, field.OwnerField, owner))
+		}
+	}
+	for _, field := range def.Fields {
+		check(def.Name+".", field)
+	}
+	for _, part := range def.TableParts {
+		for _, column := range part.Columns {
+			check(def.Name+"."+part.Name+".", column)
+		}
+	}
+}
+
 func (r *FactoryRegistry) checkCatalogOwnership() {
 	for _, catalog := range r.catalogs {
 		def := catalog.EntityDefinition()

@@ -9,6 +9,7 @@ import (
 
 // Field binds a model field to its option. Name is the public JSON name,
 // Column the field policy key. Part is empty for headers and dimensions.
+// Without a Name the option is that of the whole Entity, a register.
 type Field struct {
 	Entity, Part, Name, Column, Option string
 }
@@ -67,6 +68,9 @@ func (f *Fields) bind(ctx context.Context, replaceHidden bool) (context.Context,
 			state.hidden[b.Entity] = map[string]bool{}
 		}
 		state.hidden[b.Entity][b.Part+"."+b.Name] = true
+		if b.Name == "" {
+			continue
+		}
 		hidden = append(hidden, security.HiddenField{Entity: b.Entity, Part: b.Part, Column: b.Column})
 	}
 	if len(hidden) > 0 || replaceHidden {
@@ -84,6 +88,9 @@ func HasHidden(ctx context.Context, entity string) bool {
 	s, _ := ctx.Value(snapshotKey{}).(*snapshot)
 	return s != nil && len(s.hidden[entity]) > 0
 }
+
+// EntityHidden reports whether a disabled option takes the whole entity away.
+func EntityHidden(ctx context.Context, entity string) bool { return Hidden(ctx, entity, "", "") }
 
 // HiddenFields returns the tenant's predicate when a projection is needed.
 func HiddenFields(ctx context.Context) func(string, string, string) bool {

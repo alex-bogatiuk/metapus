@@ -58,6 +58,7 @@ export function getDynamicNavItems(entities: EntityMeta[] = useMetadataStore.get
       keywords: `${label.toLowerCase()} ${entity.key.replace(/_/g, " ")}`,
       section: "navigate",
       permission: entityReadPermission(entity),
+      option: entity.option,
     })
   }
 

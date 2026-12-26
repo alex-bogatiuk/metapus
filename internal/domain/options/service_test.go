@@ -24,6 +24,7 @@ type optionMemory struct {
 	events []eventlog.Event
 	user   id.ID
 	locked bool
+	held   int
 }
 
 type memoryWriteLock struct{}
@@ -36,6 +37,11 @@ func (r *optionMemory) Stored(ctx context.Context) (map[string]bool, error) {
 		return nil, nil
 	}
 	return maps.Clone(r.stored), nil
+}
+
+func (r *optionMemory) StoredHeld(ctx context.Context) (map[string]bool, error) {
+	r.held++
+	return r.Stored(ctx)
 }
 
 func (r *optionMemory) WithWriteLock(ctx context.Context, fn func(context.Context) error) error {
@@ -165,6 +171,79 @@ func TestServiceEnabledRejectsUnknownKey(t *testing.T) {
 	a := NewOption("a", "A")
 	mem := &optionMemory{t: t, stored: map[string]bool{}, user: id.New()}
 	_, err := NewService([]Declared{{a, LayerBase}}, mem, mem).Enabled(t.Context(), "unknown")
+	appErr, ok := apperror.AsAppError(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, apperror.CodeOptionNotFound, appErr.Code)
+}
+
+// The check before disabling runs once the change is really a disabling, under
+// the writers' lock, and its refusal leaves the option as it was.
+func TestServiceSetCanDisable(t *testing.T) {
+	t.Parallel()
+
+	refusal := apperror.NewBusinessRule("BINS_NOT_EMPTY", "В ячейках остались запасы.")
+	tests := []struct {
+		name      string
+		give      map[string]bool
+		enabled   bool
+		refuse    error
+		wantCalls int
+		wantWrite bool
+	}{
+		{name: "enable", enabled: true, refuse: refusal, wantWrite: true},
+		{name: "already disabled", refuse: refusal},
+		{name: "hidden value under a disabled parent", give: map[string]bool{"parent": false, "bins": true}, refuse: refusal, wantWrite: true},
+		{name: "refused", give: map[string]bool{"bins": true}, refuse: refusal, wantCalls: 1},
+		{name: "allowed", give: map[string]bool{"bins": true}, wantCalls: 1, wantWrite: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mem := &optionMemory{t: t, stored: map[string]bool{}, user: id.New()}
+			maps.Copy(mem.stored, tt.give)
+			calls := 0
+			parent := NewOption("parent", "Parent", EnabledByDefault())
+			bins := NewOption("bins", "Bins", DependsOn(parent), CanDisable(func(ctx context.Context) error {
+				require.Equal(t, mem, ctx.Value(memoryWriteLock{}))
+				calls++
+				return tt.refuse
+			}))
+			service := NewService([]Declared{{parent, LayerBase}, {bins, LayerBase}}, mem, mem)
+
+			_, err := service.Set(t.Context(), "bins", tt.enabled, &mem.user)
+			if tt.wantCalls > 0 && tt.refuse != nil {
+				require.ErrorIs(t, err, tt.refuse)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantCalls, calls)
+			require.Equal(t, tt.wantWrite, len(mem.writes) > 0)
+		})
+	}
+	require.Panics(t, func() { NewOption("nil", "Nil", CanDisable(nil)) })
+}
+
+// Hold reads the options anew, whatever the request saw at its start.
+func TestServiceHold(t *testing.T) {
+	t.Parallel()
+
+	parent := NewOption("parent", "Parent")
+	child := NewOption("child", "Child", EnabledByDefault(), DependsOn(parent))
+	mem := &optionMemory{t: t, stored: map[string]bool{"parent": true}}
+	service := NewService([]Declared{{parent, LayerBase}, {child, LayerBase}}, mem, mem)
+
+	enabled, err := service.Hold(t.Context(), "child")
+	require.NoError(t, err)
+	require.True(t, enabled)
+	require.Equal(t, 1, mem.held)
+
+	mem.stored["parent"] = false
+	enabled, err = service.Hold(t.Context(), "child")
+	require.NoError(t, err)
+	require.False(t, enabled)
+
+	_, err = service.Hold(t.Context(), "unknown")
 	appErr, ok := apperror.AsAppError(err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, apperror.CodeOptionNotFound, appErr.Code)

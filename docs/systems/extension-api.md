@@ -245,9 +245,12 @@ Enter, Tab, ↑/↓ применяют число и переходят к со�
 | `.MassEdit(поля…)` у `registry.Catalog` и `registry.Extend` | реквизиты справочника, которые можно изменить сразу у выбранных в списке объектов ([групповое изменение](../METADATA.md#групповое-изменение-справочников)) | `configurations/trade/content/register.go`, `configurations/automotive/content/register.go` |
 | `registry.NewOption` | неизменяемый дескриптор с подписью, значением по умолчанию и зависимостями | [Функциональные опции](configuration-layers.md#функциональные-опции-срезы-019020) |
 | `registry.DeclareOption` | объявление в `Register` базы или надстройки после зависимостей | `registry.DeclareOption(reg, opt)` |
+| `registry.OptionCanDisable`, `registry.HoldOption` | проверка перед выключением опции и чтение опции, удерживаемой до конца проведения | [Правила](configuration-layers.md#проверка-перед-выключением-и-чтение-опции-в-проведении) |
 | `registry.DeclareRole` | [роль конфигурации](auth-security.md#роли-конфигурации) с правами или права к готовой роли | `configurations/trade/content/roles.go` |
 | `settings.NewGroup` + `Registry.RegisterSettings` | [настройки конфигурации](settings-system.md#настройки-конфигурации): типизированные значения, форма и журнал | `configurations/trade/domain/documents/customer_order/settings.go` |
 | `meta:"option:lots"` | [Опция реквизита, колонки табличной части или измерения регистра](configuration-layers.md#опции-полей-и-измерений-срез-032) | `meta:"label:Партия,option:lots"` |
+| `meta:"ownedBy:warehouseId"` | [выбор в пределах владельца](subordinate-catalogs.md#ссылка-в-пределах-владельца), указанного в реквизите шапки | `meta:"ref:storage_bin,ownedBy:warehouseId"` |
+| `accumulation.Definition.Option` | [опция регистра целиком](configuration-layers.md#регистр-целиком) | `Option: "storage_bins"` |
 | `meta:"default:company"` | [Значение по умолчанию](#2-регистрация-новых-сущностей) реквизита или колонки табличной части в новой записи и строке | `meta:"label:Юр. форма,default:company"` |
 | `meta:"copy:false"` | [Поле или табличная часть, которые не переносятся в копию объекта](#2-регистрация-новых-сущностей) | `meta:"label:Состояние,ref:customer_order_state,copy:false"` |
 | `meta:"recalc:quantity*price"` | [Пересчёт редактируемой колонки](#2-регистрация-новых-сущностей) табличной части в форме; `recalcOn` ограничивает его одним полем | `meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"` |

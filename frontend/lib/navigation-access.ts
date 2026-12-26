@@ -57,7 +57,7 @@ export function entityEntryRoute(url: string): string | undefined {
   return entryPath(url).match(/^\/(?:catalogs|documents)\/([^/]+)(?:\/new)?$/)?.[1]
 }
 
-function entryPath(url: string): string {
+export function entryPath(url: string): string {
   return url.split(/[?#]/, 1)[0].replace(/\/$/, "")
 }
 

@@ -221,6 +221,7 @@ func (r *FactoryRegistry) ResolveMetadata() {
 	for _, f := range models {
 		d := describeEntity(f.ReadMetadataRegistration, f.kind, r)
 		fields = r.bindModelOptions(fields, d.Key, d)
+		r.checkOwnerFields(d)
 		for _, field := range d.Fields {
 			hasRefs = hasRefs || field.Type == metadata.TypeTypedRef
 		}
@@ -244,6 +245,10 @@ func (r *FactoryRegistry) ResolveMetadata() {
 		rlsCols := map[string]bool{}
 		for _, col := range reg.Schema().RLSDimensions {
 			rlsCols[col] = true
+		}
+		if option := reg.Schema().Option; option != "" {
+			r.checkFieldOption(r.registerOwners[reg.Schema().Key].Kind, reg.Schema().Key, "option", option)
+			fields = append(fields, options.Field{Entity: reg.Schema().Key, Option: option})
 		}
 		for _, dim := range reg.Schema().Dimensions {
 			fields = r.bindDimension(fields, reg.Schema().Key, dim.Column, dim.JSON, dim.Option, currencyCols[dim.Column], rlsCols[dim.Column])

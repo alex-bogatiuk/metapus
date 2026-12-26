@@ -50,6 +50,20 @@ func OptionEnabledByDefault() OptionSetting { return options.EnabledByDefault() 
 // OptionDependsOn requires the given options to be enabled first.
 func OptionDependsOn(opts ...*Option) OptionSetting { return options.DependsOn(opts...) }
 
+// OptionCanDisable lets check refuse to switch the option off, for example
+// while the objects it adds still hold something. It runs in the transaction
+// of the change; its error reaches the user as it is.
+func OptionCanDisable(check func(context.Context) error) OptionSetting {
+	return options.CanDisable(check)
+}
+
+// HoldOption returns the function that tells whether opt is enabled and keeps
+// it so until the caller's transaction ends: a posting that is only right with
+// the option on calls it, and a change of the option waits for the posting.
+func HoldOption(reg *Registry, opt *Option) func(context.Context) (bool, error) {
+	return v1.HoldOption(reg, opt)
+}
+
 // DeclareOption registers the option in the current base or add-on.
 func DeclareOption(reg *Registry, opt *Option) { v1.DeclareOption(reg, opt) }
 
