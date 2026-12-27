@@ -8,6 +8,11 @@ type Source struct {
 	// is the register's key); a catalog or document source leaves it empty.
 	View      RegisterView
 	Relations []SourceRelation
+	// Optional lets the report run while the option the source belongs to is
+	// disabled: without the source and the fields whose Access names it. The
+	// executor asks ReadConstraints.RegisterView whether it is there. A missing
+	// right refuses the report as for any source.
+	Optional bool
 }
 
 // RegisterView is a virtual table of an accumulation register.

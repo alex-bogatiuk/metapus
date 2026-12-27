@@ -14,7 +14,8 @@ import (
 )
 
 // ForWorkOrder fills a new customer order with all the goods and materials of
-// the work order, for the same organization and customer. The prices stay
+// the work order that the workshop does not have yet, for the same organization
+// and customer. The prices stay
 // empty: the customer pays for the work order.
 func ForWorkOrder(reader Reader, access Access) func(context.Context, *work_order.WorkOrder, *customer_order.CustomerOrder) error {
 	return func(ctx context.Context, source *work_order.WorkOrder, order *customer_order.CustomerOrder) error {
@@ -83,7 +84,7 @@ func readNeed(ctx context.Context, reader Reader, access Access, workOrder id.ID
 	if err != nil {
 		return nil, err
 	}
-	if !need.Active {
+	if !need.Active() {
 		return nil, apperror.NewBusinessRule(CodeSupplied, "Заказ-наряд закрыт, отменён или помечен на удаление: заказывать для него нечего")
 	}
 	if len(need.Lines) == 0 {
@@ -97,18 +98,27 @@ func fill(ctx context.Context, access Access, need *Need, order *customer_order.
 	if err != nil {
 		return err
 	}
-	order.Goods = make([]customer_order.GoodsLine, len(need.Lines))
-	for i, needed := range need.Lines {
+	order.Goods = make([]customer_order.GoodsLine, 0, len(need.Lines))
+	for _, needed := range need.Lines {
 		line := customer_order.GoodsLine{
-			LineID: id.New(), LineNo: i + 1, ItemID: needed.ItemID, ItemKind: item.Goods, Quantity: needed.Quantity, WorkOrderLine: new(needed.Code),
+			LineID: id.New(), LineNo: len(order.Goods) + 1, ItemID: needed.ItemID, ItemKind: item.Goods, Quantity: needed.Quantity - needed.Issued, WorkOrderLine: new(needed.Code),
 		}
-		if stored, ok := kept[needed.Code]; ok && stored.ItemID == needed.ItemID {
-			line.LineID, line.Code, line.Reserve = stored.LineID, stored.Code, min(stored.Reserve, needed.Quantity)
-		} else {
-			line.Reserve = max(0, min(needed.Quantity, free[needed.ItemID]))
+		stored, ok := kept[needed.Code]
+		if ok = ok && stored.ItemID == needed.ItemID; ok {
+			line.Quantity += stored.Fulfilled // the line stays as big as what it has given
+			line.LineID, line.Code, line.Reserve = stored.LineID, stored.Code, min(stored.Reserve, line.Quantity)
+		}
+		if !line.Quantity.IsPositive() {
+			continue
+		}
+		if !ok {
+			line.Reserve = max(0, min(line.Quantity, free[needed.ItemID]))
 			free[needed.ItemID] -= line.Reserve
 		}
-		order.Goods[i] = line
+		order.Goods = append(order.Goods, line)
+	}
+	if len(order.Goods) == 0 {
+		return apperror.NewBusinessRule(CodeSupplied, "Всё, что нужно по наряду, уже выдали в цех: заказывать нечего")
 	}
 	return nil
 }

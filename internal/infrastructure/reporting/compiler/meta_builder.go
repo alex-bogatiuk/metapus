@@ -178,7 +178,7 @@ func (c *Compiler) ReadableMeta(ctx context.Context, key string) (reportcontract
 	if !ok {
 		return reportcontract.ReportMeta{}, apperror.NewNotFound("report", key)
 	}
-	return c.readableMeta(ctx, ds)
+	return c.readableMeta(ctx, withoutDisabled(ctx, ds))
 }
 
 func (c *Compiler) readableMeta(ctx context.Context, ds *schema.Dataset) (reportcontract.ReportMeta, error) {

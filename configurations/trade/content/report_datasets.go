@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/registerreport"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/schema"
@@ -29,13 +30,14 @@ const (
 	WorkOutputReport          = "trade-work-output"
 	CustomerDemandReport      = "trade-customer-demand"
 	WorkOrderSupplyReport     = "trade-work-order-supply"
+	WorkInProgressReport      = "trade-work-in-progress"
 )
 
 // reportDatasets are the configuration's reports: stock balances and
 // turnovers by warehouse, item and order; debts and advances of customers and suppliers at a date; sales
 // of a period; what of each customer order line is shipped and awaited and of
 // each supplier order line has arrived and is on the way; what customer orders
-// lack; how the goods of work orders are supplied; where the stock lies; transfers, write-offs and surpluses with their cost.
+// lack; how the goods of work orders are supplied and what of them the workshop has; where the stock lies; transfers, write-offs and surpluses with their cost.
 func reportDatasets() []*schema.Dataset {
 	return []*schema.Dataset{
 		registerreport.Dataset(StockBalancesReport, "Остатки и обороты запасов", stock.Register, schema.ViewBalancesAndTurnovers),
@@ -44,7 +46,7 @@ func reportDatasets() []*schema.Dataset {
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
 		customerOrdersReport(),
 		supplierOrdersReport(),
-		customerDemandReport(), workOrdersReport(), workOutputReport(), workOrderSupplyReport(),
+		customerDemandReport(), workOrdersReport(), workOutputReport(), workOrderSupplyReport(), workInProgressReport(),
 		registerreport.Dataset(BinStockReport, "Запасы в ячейках", bin_stock.Register, schema.ViewBalances),
 		registerreport.Dataset(StockOperationsReport, "Складские операции", stock_operations.Register, schema.ViewTurnovers),
 	}
@@ -84,6 +86,15 @@ func customerDemandReport() *schema.Dataset {
 	// An order belongs to one organization: the column tells little by default.
 	ds.FindField("organization_id").Hidden = true
 	return ds
+}
+
+// workInProgressReport shows what the workshop was given for the lines of work
+// orders, what has left it and what it has.
+func workInProgressReport() *schema.Dataset {
+	return labelled(registerreport.Dataset(WorkInProgressReport, "Детали в цехе", work_in_progress.Register, schema.ViewBalancesAndTurnovers), map[string]string{
+		"quantity_opening": "Было в цехе", "quantity_receipt": "Выдано",
+		"quantity_expense": "Возвращено и израсходовано", "quantity_closing": "Осталось в цехе",
+	})
 }
 
 func labelled(ds *schema.Dataset, labels map[string]string) *schema.Dataset {

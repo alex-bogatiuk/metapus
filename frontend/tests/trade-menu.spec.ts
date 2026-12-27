@@ -10,6 +10,7 @@ const documents = {
   bin_transfer: ["bin-transfer", "Перемещение по ячейкам", "Перемещения по ячейкам", "storage_bins"],
   stock_transfer: ["stock-transfer", "Перемещение товаров", "Перемещения товаров"], stock_count: ["stock-count", "Инвентаризация", "Инвентаризации"],
   stock_write_off: ["stock-write-off", "Списание товаров", "Списания товаров"], stock_surplus: ["stock-surplus", "Оприходование товаров", "Оприходования товаров"],
+  workshop_issue: ["workshop-issues", "Выдача в цех", "Выдачи в цех", "workshop_stock"], workshop_return: ["workshop-returns", "Возврат из цеха", "Возвраты из цеха", "workshop_stock"],
   cash_receipt: ["cash-receipt", "Приходный кассовый ордер", "Приходные кассовые ордера"], cash_payment: ["cash-payment", "Расходный кассовый ордер", "Расходные кассовые ордера"],
 }
 const catalogs = {
@@ -30,7 +31,7 @@ const labels = processing("print_labels", "Печать ценников и эт
 const massEdit = processing("change_catalog", "Групповое изменение справочников", "Справочники")
 const read = (type: string, ...keys: string[]) => keys.map((key) => `${type}:${key}:read`)
 
-async function open(page: Page, permissions: string[] | null, processings: object[] = [], bins = false, workOrders = false) {
+async function open(page: Page, permissions: string[] | null, processings: object[] = [], bins = false, workOrders = false, workshop = false) {
   const user = { ...erpUser, isAdmin: permissions === null }
   await installSession(page, user)
   await page.route("**/api/v1/**", (route) => {
@@ -38,7 +39,8 @@ async function open(page: Page, permissions: string[] | null, processings: objec
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: permissions ?? [] })
     if (path === "/api/v1/meta/entities") return json(route, entities)
     if (path === "/api/v1/options") return json(route, [{ key: "storage_bins", label: "Складские ячейки", layer: "base", enabled: bins, enabledByDefault: false, dependsOn: [] },
-      { key: "work_orders", label: "Заказ-наряды", layer: "base", enabled: workOrders, enabledByDefault: false, dependsOn: [] }])
+      { key: "work_orders", label: "Заказ-наряды", layer: "base", enabled: workOrders, enabledByDefault: false, dependsOn: [] },
+      { key: "workshop_stock", label: "Выдача деталей в цех", layer: "base", enabled: workshop, enabledByDefault: false, dependsOn: ["work_orders"] }])
     if (path === "/api/v1/processings") return json(route, processings)
     if (/^\/api\/v1\/meta\/.+\/filters$/.test(path) || path.startsWith("/api/v1/me/list-views/")) return json(route, [])
     return json(route, commonAPIResponse(path, user) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
@@ -90,6 +92,15 @@ test("the storage bins come with their option", async ({ page }) => {
     "Обеспечение заказов покупателей", "Исполнение заказов поставщикам", "Остатки и обороты запасов", "Запасы в ячейках", "Складские операции",
     "Номенклатура", "Контрагенты", "Договоры", "Склады", "Складские ячейки",
   ])
+})
+
+test("the workshop comes with its option, and a storekeeper creates its documents", async ({ page }) => {
+  await open(page, [...read("document", "workshop_issue", "workshop_return"), "document:workshop_issue:create", "report:trade-work-in-progress:read"], [], false, true, true)
+  await section(page, "Закупки и склад").click()
+  await expect(pages(page, "Закупки и склад")).toHaveText(["Выдачи в цех", "Возвраты из цеха", "Детали в цехе"])
+  await expect(panel(page, "Закупки и склад").getByRole("link", { name: "Создать: Возврат из цеха" })).toHaveCount(0)
+  await panel(page, "Закупки и склад").getByRole("link", { name: "Создать: Выдача в цех" }).press("Enter")
+  await expect(page).toHaveURL("/documents/workshop-issues/new")
 })
 
 test("a cashier has the money and no area that only repeats it", async ({ page }) => {

@@ -85,6 +85,7 @@ CREATE TABLE doc_work_orders (
  closed_at TIMESTAMPTZ,
  state_id UUID NOT NULL REFERENCES cat_work_order_states(id),
  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'in_progress', 'completed', 'closed', 'cancelled')),
+ workshop_stock BOOLEAN NOT NULL DEFAULT FALSE,
  applied_advance BIGINT NOT NULL DEFAULT 0 CHECK (applied_advance >= 0 AND applied_advance <= total_amount AND (status = 'closed' OR applied_advance=0)),
  total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
  supply_order_id UUID REFERENCES doc_customer_orders(id) CHECK (supply_order_id IS NULL OR status = 'closed'),

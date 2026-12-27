@@ -80,7 +80,7 @@ for (const how of ["F9", "the button"]) {
 const job: WorkOrderResponse = {
   id: ids.token, number: "ЗН-020", date: issue.date, posted: true, postedVersion: 1, deletionMark: false, version: 3,
   customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", totalAmount: money("1000"),
-  responsibleId: ids.address, stateId: ids.wallet, status: "closed", closedAt: issue.date, appliedAdvance: money("300"),
+  responsibleId: ids.address, stateId: ids.wallet, status: "closed", closedAt: issue.date, appliedAdvance: money("300"), workshopStock: true,
   works: [{ lineId: ids.address, lineNo: 1, workCode: 23, itemId: ids.outflow, quantity: 1, itemKind: "work", unit: "шт", timeNorm: 0, coefficient: 0, tariff: money("0"), price: money("1000"), amount: money("1000"), vatAmount: money("0"), total: money("1000") }],
   materials: [{ lineId: ids.network, lineNo: 1, itemId: ids.adjustment, workCode: 23, quantity: 2, code: 2, supplied: 0, reserve: 0 }],
   performers: [{ lineId: ids.wallet, lineNo: 1, workCode: 23, employeeId: ids.address, share: 100 }],
@@ -95,6 +95,7 @@ const jobMeta: EntityMetadataResponse = {
     { name: "responsibleId", type: "reference", referenceType: "employee", label: "Ответственный", noCopy: true },
     { name: "appliedAdvance", type: "number", label: "Зачтено аванса", readOnly: true, noCopy: true },
     { name: "closedAt", type: "datetime", label: "Закрытие", readOnly: true, noCopy: true },
+    { name: "workshopStock", type: "boolean", label: "Детали выдаются в цех", readOnly: true, noCopy: true },
   ],
   tableParts: [
     ...["works", "materials"].map((name) => ({ name, label: name === "works" ? "Работы" : "Материалы", columns: [
@@ -142,5 +143,5 @@ test("a completed job shows its own history and copies only the estimate", async
   expect(copy.materials).toMatchObject([{ workCode: 23, itemId: ids.adjustment }])
   expect(copy.works?.[0]?.lineId).not.toBe(ids.address)
   expect(copy.performers ?? []).toEqual([])
-  for (const field of ["responsibleId", "stateId", "status", "closedAt", "appliedAdvance"]) expect(copy).not.toHaveProperty(field)
+  for (const field of ["responsibleId", "stateId", "status", "closedAt", "appliedAdvance", "workshopStock"]) expect(copy).not.toHaveProperty(field)
 })

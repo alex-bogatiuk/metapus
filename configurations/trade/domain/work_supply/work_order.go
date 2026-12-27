@@ -30,7 +30,19 @@ func SaveWorkOrder(ctx context.Context, reader Reader, doc *work_order.WorkOrder
 	if order != nil && !order.Moves {
 		order = nil // it holds nothing and is checked when it is posted
 	}
-	if err := checkWorkOrder(ctx, doc, order); err != nil {
+	issued := map[int]types.Quantity{}
+	if order != nil && doc.WorkshopStock {
+		need, err := reader.WorkOrder(ctx, doc.ID)
+		if err != nil {
+			return err
+		}
+		if need != nil {
+			for _, line := range need.Lines {
+				issued[line.Code] = line.Issued
+			}
+		}
+	}
+	if err := checkWorkOrder(ctx, doc, order, issued); err != nil {
 		return err
 	}
 	return take(ctx, doc, order)
@@ -46,7 +58,9 @@ func CheckDeletion(ctx context.Context, reader Reader, doc *work_order.WorkOrder
 	return stillSupplied(ctx, order.ID)
 }
 
-func checkWorkOrder(ctx context.Context, doc *work_order.WorkOrder, order *Order) error {
+// issued is what the workshop has of the lines: the order may await only the
+// rest.
+func checkWorkOrder(ctx context.Context, doc *work_order.WorkOrder, order *Order, issued map[int]types.Quantity) error {
 	if order == nil {
 		return nil
 	}
@@ -72,7 +86,7 @@ func checkWorkOrder(ctx context.Context, doc *work_order.WorkOrder, order *Order
 		if !ok || line.ItemID != ordered.ItemID {
 			return refuse(fmt.Sprintf("обеспечивает строку с кодом %d. Чтобы удалить её или заменить номенклатуру, сначала измените заказ", ordered.WorkOrderLine))
 		}
-		if line.Quantity < ordered.Quantity {
+		if line.Quantity < issued[ordered.WorkOrderLine]+ordered.Awaited() {
 			return refuse(fmt.Sprintf("обеспечивает строку с кодом %d на большее количество. Сначала уменьшите его в заказе", ordered.WorkOrderLine))
 		}
 	}
@@ -92,7 +106,8 @@ func stillSupplied(ctx context.Context, order id.ID) error {
 // reserve is the order's in the work order's warehouse, spread over the lines
 // by their codes; what it lacks comes from the free stock, and then the order
 // awaits that no more either. A work order that is not closed has taken
-// nothing, so reopening one gives everything back.
+// nothing, so reopening one gives everything back. Neither has one whose goods
+// went through the workshop: the issues took what the order had.
 //
 // The order's row is locked, so no receipt, supplier order or change of the
 // order moves the balances read here before they are posted.
@@ -103,7 +118,7 @@ func take(ctx context.Context, doc *work_order.WorkOrder, order *Order) error {
 		*line.OrderLine, *line.Supplied, *line.Reserve = nil, 0, 0
 		lines[*line.Code] = line
 	}
-	if doc.Status != state.Closed || order == nil {
+	if doc.Status != state.Closed || doc.WorkshopStock || order == nil {
 		return nil
 	}
 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"organization_id": order.OrganizationID, "customer_order_id": order.ID})

@@ -28,6 +28,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_write_off"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_return"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
@@ -40,6 +42,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -60,7 +63,7 @@ var (
 
 // registerRoles declares who does what in the trade: the manager sells, buys
 // and sets prices, the storekeeper ships, receives, moves
-// and counts the goods, the cashier handles
+// and counts the goods and gives them to the workshop, the cashier handles
 // cash, the accountant keeps the documents, the money and the cost. Reopening
 // a closed order stays with the administrator.
 func registerRoles(reg *registry.Registry) {
@@ -70,6 +73,7 @@ func registerRoles(reg *registry.Registry) {
 	cash := []entity.Definition{cash_receipt.Definition, cash_payment.Definition}
 	bank := []entity.Definition{bank_receipt.Definition, bank_payment.Definition}
 	invoices := []entity.Definition{goods_issue.Definition, goods_receipt.Definition}
+	workshop := []entity.Definition{workshop_issue.Definition, workshop_return.Definition}
 	// Whoever answers for the goods prepares these and does not post them:
 	// nobody writes off what they are short of themselves.
 	adjustments := []entity.Definition{stock_write_off.Definition, stock_surplus.Definition}
@@ -79,27 +83,29 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, goods...), allow(_edit, item.Definition), allow(_read, money...),
 		allow(_full, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
-		allow(_full, stock_transfer.Definition), allow(_read, stock_count.Definition), allow(_read, adjustments...),
-		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport),
+		allow(_full, stock_transfer.Definition), allow(_full, workshop...), allow(_read, stock_count.Definition), allow(_read, adjustments...),
+		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
 		allow(_read, goods...), allow(_edit, vat_rate.Definition), allow(_edit, money...),
 		allow(_read, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition), allow(_read, bin_transfer.Definition),
-		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, adjustments...),
+		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, workshop...), allow(_full, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register,
-			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport),
+			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
-		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, перемещение и пересчёт товаров, остатки и ячейки складов",
+		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, выдача в цех, перемещение и пересчёт товаров, остатки и ячейки складов",
 		Grants: slices.Concat(
 			allow(_read, goods...), parties, allow(_read, customer_order.Definition, supplier_order.Definition), allow(_process, invoices...),
 			allow(_edit, storage_bin.Definition), allow(_process, bin_transfer.Definition, stock_transfer.Definition, stock_count.Definition), allow(_edit, adjustments...),
-			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, item_prices.Register),
-			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport),
+			// What the workshop is given is in the lines of the work order.
+			allow(_process, workshop...), allow(_read, work_order.Definition, work_order_state.Definition),
+			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, item_prices.Register, work_in_progress.Register),
+			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, WorkInProgressReport),
 			[]string{"processing:print_labels:run"},
 		),
 	})

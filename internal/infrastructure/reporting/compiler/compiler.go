@@ -218,7 +218,27 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 	if !ok {
 		return squirrel.SelectBuilder{}, apperror.NewNotFound("dataset", req.Dataset)
 	}
-	return c.buildQuery(ctx, ds, req)
+	return c.buildQuery(ctx, withoutDisabled(ctx, ds), req)
+}
+
+// withoutDisabled is the dataset without its optional sources whose option is
+// disabled for the tenant of ctx.
+func withoutDisabled(ctx context.Context, ds *schema.Dataset) *schema.Dataset {
+	disabled := map[string]bool{}
+	for _, source := range ds.Sources {
+		if source.Optional && options.EntityHidden(ctx, source.Entity) {
+			disabled[source.Entity] = true
+		}
+	}
+	if len(disabled) == 0 {
+		return ds
+	}
+	uses := func(access schema.FieldAccess) bool { return disabled[access.Entity] }
+	left := *ds
+	left.Sources = slices.DeleteFunc(slices.Clone(ds.Sources), func(s schema.Source) bool { return disabled[s.Entity] })
+	left.ImplicitAccess = slices.DeleteFunc(slices.Clone(ds.ImplicitAccess), uses)
+	left.Fields = slices.DeleteFunc(slices.Clone(ds.Fields), func(f schema.Field) bool { return slices.ContainsFunc(f.Access, uses) })
+	return &left
 }
 
 func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req QueryRequest) (squirrel.SelectBuilder, error) {

@@ -109,6 +109,12 @@ func testHandover(t *testing.T, db *sdktest.Tenant, key string, customer, curren
 // A fully prepaid visit has no payment against the closed order that would
 // otherwise block reopening. Only the handover should prevent it.
 func TestVehicleHandoverExpress(t *testing.T) {
+	t.Run("straight from the warehouse", func(t *testing.T) { testHandoverExpress(t, false) })
+	t.Run("through the workshop", func(t *testing.T) { testHandoverExpress(t, true) })
+}
+
+func testHandoverExpress(t *testing.T, workshop bool) {
+	t.Helper()
 	db := sdktest.NewTenant(t, content.Automotive())
 	ctx := db.AdminContext()
 	customer, currency, warehouse, oil := seedCustomerOrderRefs(t, db)
@@ -136,6 +142,9 @@ func TestVehicleHandoverExpress(t *testing.T) {
 	for _, key := range []string{"work_orders", "auto_service"} {
 		request("PUT", "/options/"+key, fields{"enabled": true}, 200)
 	}
+	if workshop {
+		request("PUT", "/options/workshop_stock", fields{"enabled": true}, 200)
+	}
 	request("POST", "/document/goods-receipt", fields{
 		"number": "ПН-1", "supplierId": customer, "organizationId": organization, "currencyId": currency, "warehouseId": warehouse,
 		"date": "2026-11-25T10:00:00Z", "postImmediately": true, "goods": []fields{{"itemId": oil, "quantity": 2, "price": "80"}},
@@ -161,11 +170,27 @@ func TestVehicleHandoverExpress(t *testing.T) {
 	}, 201)
 	delete(body, "postImmediately")
 	line["lineId"] = order["works"].([]any)[0].(fields)["lineId"]
+	if workshop {
+		var parts []fields
+		for _, part := range []string{"goods", "materials"} {
+			stored := order[part].([]any)[0].(fields)
+			body[part].([]fields)[0]["lineId"] = stored["lineId"]
+			parts = append(parts, fields{"itemId": oil, "quantity": 1, "workOrderLine": stored["code"]})
+		}
+		body["stateId"], body["version"] = "01960000-0000-7000-8000-000000000103", order["version"]
+		require.Equal(t, "WORKSHOP_NOT_ISSUED", request("PUT", path+"/repost", body, 422)["code"])
+		request("POST", "/document/workshop-issues", fields{
+			"number": "ВЦ-1", "date": "2026-11-28T11:00:00Z", "workOrderId": order["id"], "warehouseId": warehouse, "goods": parts, "postImmediately": true,
+		}, 201)
+	}
 	for _, stage := range []string{"01960000-0000-7000-8000-000000000103", "01960000-0000-7000-8000-000000000104"} {
 		body["stateId"], body["version"] = stage, order["version"]
 		order = request("PUT", path+"/repost", body, 200)
 	}
 	require.Equal(t, "1200", order["appliedAdvance"])
+	var left int64
+	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT COALESCE((SELECT SUM(quantity) FROM reg_stock_balances),0) + COALESCE((SELECT SUM(quantity) FROM reg_work_in_progress_balances),0)`).Scan(&left))
+	require.Zero(t, left, "both pieces are used, once")
 	for _, name := range []string{"service_act", "service_compact"} {
 		status, out = call("GET", path+"/print?format="+name, "")
 		require.Equal(t, 200, status, out)

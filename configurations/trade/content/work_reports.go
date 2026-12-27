@@ -4,6 +4,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_supply_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/reports/schema"
@@ -76,6 +77,9 @@ func workOutputReport() *schema.Dataset {
 // are supplied, line by line (work_supply_repo.Report).
 func workOrderSupplyReport() *schema.Dataset {
 	required := workAccess("goods.code", "goods.item_id", "goods.quantity", "materials.code", "materials.item_id", "materials.quantity", "status")
+	inWorkshop := append([]schema.FieldAccess{
+		{Entity: work_in_progress.Register.Key(), Fields: []string{"organization_id", "work_order_id", "line_code", "item_id", "warehouse_id", "customer_order_id", "quantity"}},
+	}, required...)
 	ordered := append([]schema.FieldAccess{
 		{Entity: "customer_order", Fields: []string{"work_order_id", "goods.code", "goods.work_order_line"}},
 		{Entity: customer_orders.Register.Key(), Fields: []string{"organization_id", "customer_order_id", "order_line", "item_id", "quantity"}},
@@ -89,6 +93,9 @@ func workOrderSupplyReport() *schema.Dataset {
 	quantity := func(name, label string, access []schema.FieldAccess) schema.Field {
 		return schema.Field{Name: name, Label: label, Kind: schema.FieldMeasure, Type: schema.TypeQuantity, Agg: schema.AggSum, Sortable: true, Access: access}
 	}
+	// Without the option of the workshop the report has neither its source nor
+	// its column. With it the rest is computed from the workshop too, and
+	// ImplicitAccess asks for that.
 	return &schema.Dataset{
 		Key: WorkOrderSupplyReport, ExecutorKey: WorkOrderSupplyReport, Name: "Обеспечение заказ-нарядов", Permission: "report:" + WorkOrderSupplyReport + ":read",
 		Sources: []schema.Source{
@@ -97,10 +104,11 @@ func workOrderSupplyReport() *schema.Dataset {
 			{Key: customer_orders.Register.Key(), Entity: customer_orders.Register.Key(), Alias: customer_orders.Register.Key(), View: schema.ViewBalances},
 			{Key: stock.Register.Key(), Entity: stock.Register.Key(), Alias: stock.Register.Key(), View: schema.ViewBalances},
 			{Key: supplier_orders.Register.Key(), Entity: supplier_orders.Register.Key(), Alias: supplier_orders.Register.Key(), View: schema.ViewBalances},
+			{Key: work_in_progress.Register.Key(), Entity: work_in_progress.Register.Key(), Alias: work_in_progress.Register.Key(), View: schema.ViewBalances, Optional: true},
 		},
 		// Which rows there are depends on all of it.
 		ImplicitAccess: append(workAccess("deletion_mark", "warehouse_id", "organization_id"),
-			append(placed, schema.FieldAccess{Entity: "customer_order", Fields: []string{"deletion_mark", "posted", "status", "organization_id"}})...),
+			append(append(placed, inWorkshop[0]), schema.FieldAccess{Entity: "customer_order", Fields: []string{"deletion_mark", "posted", "status", "organization_id"}})...),
 		Fields: []schema.Field{
 			workRef("work_order_id", "Заказ-наряд", "work_order", "id", "number"),
 			{Name: "date", Label: "Дата наряда", Kind: schema.FieldDimension, Type: schema.TypeDate, Access: workAccess("date"), Sortable: true, Hidden: true},
@@ -111,6 +119,7 @@ func workOrderSupplyReport() *schema.Dataset {
 				Access: []schema.FieldAccess{{Entity: "customer_order", Fields: []string{"id", "number", "work_order_id"}}}, Sortable: true},
 			{Name: "organization_id", Label: "Организация", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "organization", Access: workAccess("organization_id"), Sortable: true, Hidden: true},
 			quantity(work_supply_repo.ColumnRequired, "Нужно", required),
+			quantity(work_supply_repo.ColumnInWorkshop, "В цехе", inWorkshop),
 			quantity(work_supply_repo.ColumnNotOrdered, "Не заказано", ordered),
 			quantity(work_supply_repo.ColumnOrdered, "Ждёт заказ", ordered),
 			quantity(work_supply_repo.ColumnReserved, "Зарезервировано", reserved),

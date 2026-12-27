@@ -18,6 +18,7 @@ package work_supply
 import (
 	"context"
 
+	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -32,10 +33,19 @@ const CodeSupplied = "WORK_ORDER_SUPPLIED"
 // Need is a work order as its supply sees it.
 type Need struct {
 	OrganizationID, CustomerID id.ID
-	// Active tells that the work order may still consume goods: it is neither
-	// closed nor cancelled nor marked for deletion.
-	Active bool
-	Lines  []NeedLine // goods, then materials, in the order of the document
+	WarehouseID                id.ID // zero without goods and materials
+	Status                     state.Status
+	Marked                     bool // for deletion
+	// Workshop tells a work order whose goods go to the workshop before it is
+	// closed (package workshop).
+	Workshop bool
+	Lines    []NeedLine // goods, then materials, in the order of the document
+}
+
+// Active tells that the work order may still consume goods: it is neither
+// closed nor cancelled nor marked for deletion.
+func (n Need) Active() bool {
+	return !n.Marked && n.Status != state.Closed && n.Status != state.Cancelled
 }
 
 // NeedLine is a line of goods or materials.
@@ -43,6 +53,10 @@ type NeedLine struct {
 	Code     int
 	ItemID   id.ID
 	Quantity types.Quantity
+	BinID    *id.ID
+	// Issued is what the workshop was given for the line and has not returned,
+	// the consumption of a closed work order included.
+	Issued types.Quantity
 }
 
 func (n Need) line(code int) (NeedLine, bool) {
@@ -70,7 +84,13 @@ type OrderLine struct {
 	WorkOrderLine     int
 	ItemID            id.ID
 	Quantity, Reserve types.Quantity
+	// Fulfilled is what the line awaits no more because the goods are given:
+	// issued to the workshop or consumed by a closed work order.
+	Fulfilled types.Quantity
 }
+
+// Awaited is what a line of an order that moves awaits yet.
+func (l OrderLine) Awaited() types.Quantity { return max(0, l.Quantity-l.Fulfilled) }
 
 // Reader reads both documents as they are stored; the configuration's storage
 // implements it (infrastructure/storage/postgres/work_supply_repo).
@@ -88,6 +108,9 @@ type Reader interface {
 	LockOrder(ctx context.Context, workOrder id.ID) (*Order, error)
 	// Another is an order, as Order finds it, other than the one given.
 	Another(ctx context.Context, workOrder, order id.ID) (*id.ID, error)
+	// OrderLines are the lines of a customer order as they are stored, also of
+	// a closed one.
+	OrderLines(ctx context.Context, order id.ID) ([]OrderLine, error)
 }
 
 // Access tells what the user may see. Code of the server itself may see all.

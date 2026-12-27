@@ -18,6 +18,8 @@ const overlays: Record<string, EntityOverlay> = {
   StockWriteOff: { defaultVisibleKeys: ["number", "date", "warehouse", "basisDisplay", "description"] },
   StockSurplus: { defaultVisibleKeys: ["number", "date", "warehouse", "totalAmount", "basisDisplay"] },
   StockCount: { defaultVisibleKeys: ["number", "date", "warehouse", "description"] },
+  WorkshopIssue: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "description"] },
+  WorkshopReturn: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "description"] },
   StorageBin: { defaultVisibleKeys: ["code", "name", "owner"] },
   GoodsReceipt: { defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "warehouse"] },
 }

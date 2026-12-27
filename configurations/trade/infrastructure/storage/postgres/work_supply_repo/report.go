@@ -8,12 +8,14 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readpolicy"
 )
 
 // Columns of the report of supply.
 const (
 	ColumnRequired    = "required"
+	ColumnInWorkshop  = "in_workshop"
 	ColumnOrdered     = "ordered"
 	ColumnNotOrdered  = "not_ordered"
 	ColumnReserved    = "reserved"
@@ -57,20 +59,21 @@ const _supply = `
 			FROM have WHERE have.customer_order_id = d.customer_order_id AND have.item_id = d.item_id
 		) h
 	), need AS (
-		SELECT w.id AS work_order_id, w.organization_id, l.code, l.work_code, l.item_id, l.quantity
+		SELECT w.id AS work_order_id, w.organization_id, l.code, l.work_code, l.item_id, l.quantity, COALESCE(i.quantity, 0) AS in_workshop
 		FROM work_orders w JOIN (
 			SELECT document_id, code, NULL::int AS work_code, item_id, quantity FROM doc_work_orders__goods
 			UNION ALL SELECT document_id, code, work_code, item_id, quantity FROM doc_work_orders__materials
 		) l ON l.document_id = w.id
+		LEFT JOIN (SELECT work_order_id, line_code, SUM(quantity) AS quantity FROM issued GROUP BY 1, 2) i ON i.work_order_id = w.id AND i.line_code = l.code::text
 		WHERE w.active
 	), lines AS (
 		SELECT COALESCE(n.work_order_id, s.work_order_id) AS work_order_id, COALESCE(n.organization_id, s.organization_id) AS organization_id,
 			COALESCE(n.code, s.work_order_line) AS line_code, n.work_code, COALESCE(n.item_id, s.item_id) AS item_id, s.customer_order_id,
-			COALESCE(n.quantity, 0) AS required, COALESCE(s.awaited, 0) AS ordered, COALESCE(s.reserved, 0) AS reserved,
+			COALESCE(n.quantity, 0) AS required, COALESCE(n.in_workshop, 0) AS in_workshop, COALESCE(s.awaited, 0) AS ordered, COALESCE(s.reserved, 0) AS reserved,
 			COALESCE(s.in_warehouse, 0) AS in_warehouse, COALESCE(s.had - s.reserved, 0) AS placed
 		FROM need n FULL JOIN spread s ON s.work_order_id = n.work_order_id AND s.work_order_line = n.code
 		UNION ALL
-		SELECT h.work_order_id, h.organization_id, NULL, NULL, h.item_id, h.customer_order_id, 0, 0,
+		SELECT h.work_order_id, h.organization_id, NULL, NULL, h.item_id, h.customer_order_id, 0, 0, 0,
 			h.reserved - COALESCE(s.reserved, 0), h.in_warehouse - COALESCE(s.in_warehouse, 0), h.placed - COALESCE(s.had - s.reserved, 0)
 		FROM have h LEFT JOIN (
 			SELECT customer_order_id, item_id, SUM(reserved) AS reserved, SUM(in_warehouse) AS in_warehouse, SUM(had) AS had FROM spread GROUP BY 1, 2
@@ -111,18 +114,27 @@ func (Report) BuildQuery(ctx context.Context, _ map[string]any, access readpolic
 	if err != nil {
 		return fail(err)
 	}
+	issued := squirrel.Select("NULL::uuid AS work_order_id", "NULL::text AS line_code", "0::bigint AS quantity").Where("FALSE")
+	if _, _, enabled := access.RegisterView(work_in_progress.Register.Key()); enabled {
+		columns := []string{"work_order_id", "line_code", "quantity"}
+		if issued, err = access.RegisterSource(ctx, work_in_progress.Register.Key(), readpolicy.RegisterQuery{Columns: columns}); err != nil {
+			return fail(err)
+		}
+		issued = issued.Columns(columns...).Where("quantity <> 0")
+	}
 	rows := squirrel.Select("l.work_order_id", "w.date", "l.organization_id", "l.line_code", "l.work_code", "l.item_id", "l.customer_order_id",
-		"l.required AS "+ColumnRequired, "l.ordered AS "+ColumnOrdered, "GREATEST(0, l.required - l.ordered) AS "+ColumnNotOrdered,
+		"l.required AS "+ColumnRequired, "l.ordered AS "+ColumnOrdered, "l.in_workshop AS "+ColumnInWorkshop,
+		"GREATEST(0, l.required - l.in_workshop - l.ordered) AS "+ColumnNotOrdered,
 		"l.reserved AS "+ColumnReserved, "l.in_warehouse AS "+ColumnInWarehouse, "l.placed AS "+ColumnPlaced,
 		"GREATEST(0, l.ordered - l.reserved - l.placed) AS "+ColumnLacking).
 		From("lines l").Join("all_work_orders w ON w.id = l.work_order_id").
-		PrefixExpr(squirrel.Expr(`WITH all_work_orders AS (?), readable_orders AS (?), awaited AS (?), reserve AS (?), placed AS (?), work_orders AS (
+		PrefixExpr(squirrel.Expr(`WITH all_work_orders AS (?), readable_orders AS (?), awaited AS (?), reserve AS (?), placed AS (?), issued AS (?), work_orders AS (
 		SELECT * FROM all_work_orders w WHERE NOT EXISTS (
 			SELECT 1 FROM doc_customer_orders o WHERE o.work_order_id = w.id AND NOT o.deletion_mark AND o.posted AND o.status = 'in_progress'
 				AND o.id NOT IN (SELECT id FROM readable_orders))
 	), orders AS (
 		SELECT o.*, w.warehouse_id FROM readable_orders o JOIN work_orders w ON w.id = o.work_order_id
-	),`+_supply, workOrders, orders, awaited, reserve, placed))
+	),`+_supply, workOrders, orders, awaited, reserve, placed, issued))
 	return squirrel.Select().FromSelect(rows, "base"), nil
 }
 

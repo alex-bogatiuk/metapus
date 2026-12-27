@@ -39,12 +39,12 @@ type automotive struct{}
 func (automotive) Name() string { return Name }
 
 // APIVersion declares the platform SDK version used by Automotive.
-func (automotive) APIVersion() string { return "20.8.0" }
+func (automotive) APIVersion() string { return "20.9.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 
-// BaseVersion: the add-on is built for «Торговля и сервис» 11.6.
-func (automotive) BaseVersion() string { return "11.6.0" }
+// BaseVersion: the add-on is built for «Торговля и сервис» 11.7.
+func (automotive) BaseVersion() string { return "11.7.0" }
 
 func (automotive) Register(reg *registry.Registry) { register(reg) }
 

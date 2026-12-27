@@ -782,6 +782,30 @@ export type CreateWorkOrderStateRequest = {
   "status": string
 }
 
+export type CreateWorkshopIssueRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "workOrderId": string
+  "warehouseId": string
+  "goods"?: Array<WorkshopIssueGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
+export type CreateWorkshopReturnRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "workOrderId": string
+  "warehouseId": string
+  "goods"?: Array<WorkshopIssueGoodsLineRequest>
+  "postImmediately"?: boolean
+}
+
 export type CrewCursorResponse = {
   "items": Array<CrewListRow>
   "nextCursor"?: string
@@ -2252,6 +2276,30 @@ export type UpdateWorkOrderStateRequest = {
   "version": number
 }
 
+export type UpdateWorkshopIssueRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "workOrderId": string
+  "warehouseId": string
+  "goods"?: Array<WorkshopIssueGoodsLineRequest>
+  "version": number
+}
+
+export type UpdateWorkshopReturnRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "workOrderId": string
+  "warehouseId": string
+  "goods"?: Array<WorkshopIssueGoodsLineRequest>
+  "version": number
+}
+
 export type VatRateCursorResponse = {
   "items": Array<VatRateListRow>
   "nextCursor"?: string
@@ -2405,6 +2453,7 @@ export type WorkOrderListRow = {
   "stateId"?: string
   "costCurrencyId"?: string
   "status"?: string
+  "workshopStock"?: boolean
   "startedAt"?: string
   "completedAt"?: string
   "closedAt"?: string
@@ -2514,6 +2563,7 @@ export type WorkOrderResponse = {
   "stateId"?: string
   "costCurrencyId"?: string
   "status": string
+  "workshopStock": boolean
   "startedAt"?: string
   "completedAt"?: string
   "closedAt"?: string
@@ -2627,5 +2677,122 @@ export type WorkOrderWorksPickResponse = {
 export type WorkOrderWorksPickRow = {
   "free"?: number
   "price"?: MinorUnits
+}
+
+export type WorkshopIssueCursorResponse = {
+  "items": Array<WorkshopIssueListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type WorkshopIssueGoodsFillRequest = {
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "workOrderId"?: string | null
+  "warehouseId"?: string | null
+}
+}
+
+export type WorkshopIssueGoodsLineRequest = {
+  "lineId"?: string | null
+  "workOrderLine"?: number | null
+  "itemId": string
+  "quantity"?: number | string
+  "binId"?: string | null
+}
+
+export type WorkshopIssueGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "workOrderLine"?: number
+  "itemId": string
+  "quantity": number
+  "binId"?: string
+  "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+}
+
+export type WorkshopIssueListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "workOrderId"?: string
+  "warehouseId"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+}
+
+export type WorkshopIssueResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "workOrderId"?: string
+  "warehouseId": string
+  "organization"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "goods"?: Array<WorkshopIssueGoodsLineResponse>
+}
+
+export type WorkshopReturnCursorResponse = {
+  "items": Array<WorkshopIssueListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type WorkshopReturnGoodsFillRequest = {
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "workOrderId"?: string | null
+  "warehouseId"?: string | null
+}
+}
+
+export type WorkshopReturnResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "workOrderId"?: string
+  "warehouseId": string
+  "organization"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "goods"?: Array<WorkshopIssueGoodsLineResponse>
 }
 

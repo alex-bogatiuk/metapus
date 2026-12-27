@@ -8,10 +8,13 @@ import { usePermissions } from "@/hooks/use-permissions"
 import { apiFetch } from "@/lib/api"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
 import type { JsonObject } from "@/lib/json-value"
+import { optionState } from "@/lib/option-access"
 import { formatReportCell } from "@/lib/report-cell"
+import { useOptionAccess } from "@/stores/useOptionsStore"
 import type { DatasetQueryRequest, DatasetQueryResponse } from "@/types/generated/http-contracts"
 
 import { WorkOrderHistory } from "./order-state-history"
+import { WorkshopDocuments } from "./workshop-documents"
 
 const report = "trade-work-order-supply"
 /** A work order has fewer lines; past this the report shows them all. */
@@ -19,6 +22,7 @@ const limit = 200
 
 const quantities = [
   { key: "required", label: "Нужно" },
+  { key: "in_workshop", label: "В цехе" },
   { key: "not_ordered", label: "Не заказано" },
   { key: "reserved", label: "В резерве" },
   { key: "placed", label: "Едет" },
@@ -30,7 +34,9 @@ function text(row: JsonObject, key: string): string {
   return typeof value === "string" ? value : ""
 }
 
-function Supply({ id }: { id: string }) {
+function Supply({ id, workshop }: { id: string; workshop: boolean }) {
+  // The report has the column only while the workshop keeps its goods.
+  const columns = quantities.filter(column => workshop || column.key !== "in_workshop")
   const [data, setData] = useState<DatasetQueryResponse>()
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -43,7 +49,7 @@ function Supply({ id }: { id: string }) {
     try {
       const body: DatasetQueryRequest = {
         dataset: report,
-        select: ["line_code", "work_code", "item_id", "item_id.name", "customer_order_id", "customer_order_id.number", ...quantities.map(column => column.key)],
+        select: ["line_code", "work_code", "item_id", "item_id.name", "customer_order_id", "customer_order_id.number", ...columns.map(column => column.key)],
         filters: { work_order_id: [id] }, orderBy: "line_code", orderDir: "asc", limit,
       }
       const page = await apiFetch<DatasetQueryResponse>(`/reports/${report}`, { method: "POST", body: JSON.stringify(body) })
@@ -76,7 +82,7 @@ function Supply({ id }: { id: string }) {
             <TableRow>
               <TableHead>Номенклатура</TableHead>
               <TableHead className="text-right">Код работы</TableHead>
-              {quantities.map(column => <TableHead key={column.key} className="text-right">{column.label}</TableHead>)}
+              {columns.map(column => <TableHead key={column.key} className="text-right">{column.label}</TableHead>)}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -87,7 +93,7 @@ function Supply({ id }: { id: string }) {
                   {row.line_code == null && <span className="text-muted-foreground"> — сверх потребности</span>}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{row.work_code == null ? "—" : String(row.work_code)}</TableCell>
-                {quantities.map(column => (
+                {columns.map(column => (
                   <TableCell key={column.key} className="text-right tabular-nums">
                     {formatReportCell(row[column.key], { key: column.key, label: column.label, type: "quantity" })}
                   </TableCell>
@@ -113,12 +119,15 @@ function Supply({ id }: { id: string }) {
 }
 
 /** What a stored work order shows under its lines: how they are supplied, for
- * those who may read the report, and the history of its states. */
+ * those who may read the report, what the workshop was given, and the history
+ * of its states. */
 export function WorkOrderDetails({ id }: { id: string }) {
   const { has } = usePermissions()
+  const workshop = optionState("workshop_stock", useOptionAccess()) === "enabled"
   return (
     <div className="space-y-2">
-      {has(`report:${report}:read`) && <Supply key={id} id={id} />}
+      {has(`report:${report}:read`) && <Supply key={`${id}:${workshop}`} id={id} workshop={workshop} />}
+      {workshop && <WorkshopDocuments key={id} id={id} />}
       <WorkOrderHistory id={id} />
     </div>
   )

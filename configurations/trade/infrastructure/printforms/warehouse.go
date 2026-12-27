@@ -8,6 +8,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_transfer"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_write_off"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_return"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -31,6 +33,16 @@ var StockWriteOffForm = printing.PrintFormDef{
 // be written in by hand.
 var StockCountForm = printing.PrintFormDef{
 	Name: "standard", Label: "Инвентаризационная опись", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
+}
+
+// WorkshopIssueForm goes with the goods to the workshop.
+var WorkshopIssueForm = printing.PrintFormDef{
+	Name: "standard", Label: "Накладная на выдачу в цех", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
+}
+
+// WorkshopReturnForm goes with the goods back to the warehouse.
+var WorkshopReturnForm = printing.PrintFormDef{
+	Name: "standard", Label: "Накладная на возврат из цеха", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard,
 }
 
 // StockTransfer fills the transfer's form. It has no prices: what the goods
@@ -71,6 +83,47 @@ func StockWriteOff(ctx context.Context, doc *stock_write_off.StockWriteOff, poli
 		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
 		signatures: []string{"Материально ответственный", "Утвердил"},
 	})
+}
+
+// WorkshopIssue fills the issue's form.
+func WorkshopIssue(ctx context.Context, doc *workshop_issue.WorkshopIssue, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	places, quantity := make([]*id.ID, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
+	items := make([]id.ID, len(doc.Goods))
+	for i, l := range doc.Goods {
+		items[i], places[i], quantity[i] = l.ItemID, l.BinID, &l.Quantity
+	}
+	return fillSheet(ctx, policy, sheet{
+		title: WorkshopIssueForm.Label, number: doc.Number, date: doc.Date,
+		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID),
+		items:      items,
+		bins:       []sheetBins{{"Из ячейки", "bin_id", places}},
+		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
+		signatures: []string{"Отпустил", "Получил"},
+	})
+}
+
+// WorkshopReturn fills the return's form.
+func WorkshopReturn(ctx context.Context, doc *workshop_return.WorkshopReturn, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	places, quantity := make([]*id.ID, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
+	items := make([]id.ID, len(doc.Goods))
+	for i, l := range doc.Goods {
+		items[i], places[i], quantity[i] = l.ItemID, l.BinID, &l.Quantity
+	}
+	return fillSheet(ctx, policy, sheet{
+		title: WorkshopReturnForm.Label, number: doc.Number, date: doc.Date,
+		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID),
+		items:      items,
+		bins:       []sheetBins{{"В ячейку", "bin_id", places}},
+		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
+		signatures: []string{"Сдал", "Принял"},
+	})
+}
+
+func workshopHeader(organization, workOrder, warehouse *id.ID) [][]sheetReference {
+	return [][]sheetReference{
+		{{"Организация", "organization_id", "cat_organizations", organization}},
+		{{"Заказ-наряд", "work_order_id", "doc_work_orders", workOrder}, {"Склад", "warehouse_id", "cat_warehouses", warehouse}},
+	}
 }
 
 // StockCount fills the count sheet.

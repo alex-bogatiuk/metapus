@@ -63,7 +63,7 @@ func CheckOrder(ctx context.Context, reader Reader, order *customer_order.Custom
 	if err := checkOnly(ctx, reader, order); err != nil {
 		return err
 	}
-	if !need.Active {
+	if !need.Active() {
 		return checkNoMore(ctx, order)
 	}
 	if order.OrganizationID == nil || *order.OrganizationID != need.OrganizationID {
@@ -71,6 +71,14 @@ func CheckOrder(ctx context.Context, reader Reader, order *customer_order.Custom
 	}
 	if order.CustomerID != need.CustomerID {
 		return apperror.NewValidation("Покупатель должен быть таким же, как заказчик в заказ-наряде").WithDetail("field", "customerId")
+	}
+	stored, err := reader.OrderLines(ctx, order.ID)
+	if err != nil {
+		return err
+	}
+	fulfilled := make(map[int]types.Quantity, len(stored))
+	for _, line := range stored {
+		fulfilled[line.Code] = line.Fulfilled
 	}
 	for i, line := range order.Goods {
 		refuse := func(field, text string) error {
@@ -90,6 +98,9 @@ func CheckOrder(ctx context.Context, reader Reader, order *customer_order.Custom
 			return refuse("itemId", fmt.Sprintf("в строке наряда %d другая номенклатура", needed.Code))
 		case line.Quantity > needed.Quantity:
 			return refuse("quantity", fmt.Sprintf("количество больше, чем в строке наряда %d", needed.Code))
+		case line.Quantity-fulfilled[line.Code]+needed.Issued > needed.Quantity:
+			return refuse("quantity", fmt.Sprintf("для строки наряда %d часть товара уже выдали в цех, заказать можно не больше %s", needed.Code,
+				(needed.Quantity-needed.Issued+fulfilled[line.Code]).String()))
 		}
 	}
 	return nil
@@ -160,7 +171,7 @@ func pickLines(need *Need, order *customer_order.CustomerOrder) {
 				continue
 			}
 			fits = append(fits, needed.Code)
-			if needed.Quantity >= line.Quantity {
+			if needed.Quantity-needed.Issued >= line.Quantity {
 				whole = append(whole, needed.Code)
 			}
 		}

@@ -8,12 +8,14 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
@@ -22,6 +24,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_supply_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/workshop_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -71,7 +74,9 @@ func registerSupplierOrders(reg *registry.Registry) {
 
 // customerOrderLocks takes the rows of customer orders, and of the work order
 // an order supplies, before a posting takes its register balances
-// (posting.PostingResourceLocker). It writes nothing.
+// (posting.PostingResourceLocker). Under these locks a document of the workshop
+// gets its plan, and a work order that is being closed what it consumes. It
+// writes nothing.
 type customerOrderLocks struct{}
 
 func (customerOrderLocks) Name() string { return "customer order locks" }
@@ -90,6 +95,15 @@ func (customerOrderLocks) LockPostingResources(ctx context.Context, doc posting.
 		}
 		return work_order_repo.LockPayments(ctx, doc.GetID(), orders)
 	}
+	if d, ok := doc.(workshop.Document); ok {
+		return workshop.Prepare(ctx, workshop_repo.Reader{}, d)
+	}
+	if order, ok := doc.(*work_order.WorkOrder); ok {
+		if _, err := (work_supply_repo.Reader{}).LockWorkOrder(ctx, order.ID); err != nil {
+			return err
+		}
+		return workshop.Consume(ctx, workshop_repo.Reader{}, order)
+	}
 	if d, ok := doc.(demand.Supplier); ok {
 		return demand.Lock(ctx, demand_repo.Reader{}, d)
 	}
@@ -100,9 +114,13 @@ func (customerOrderLocks) LockPostingResources(ctx context.Context, doc posting.
 	return nil
 }
 
-// Reversals lock the original orders even if the payment allocation changed.
+// Reversals lock the original orders even if the payment allocation or the
+// work order of a document of the workshop changed.
 func (customerOrderLocks) LockReversalResources(ctx context.Context, document id.ID) error {
 	if err := work_order_repo.LockPayments(ctx, document, nil); err != nil {
+		return err
+	}
+	if err := (workshop_repo.Reader{}).LockFor(ctx, document, nil); err != nil {
 		return err
 	}
 	return demand_repo.Reader{}.Lock(ctx, []id.ID{document})

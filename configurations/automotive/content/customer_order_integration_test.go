@@ -18,6 +18,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
@@ -278,7 +279,7 @@ func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Contex
 				forms.Register(document.EntityDefinition().Key, form)
 			}
 		}
-		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "goods_receipt" {
+		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "goods_receipt" || key == workshop_issue.Definition.Key {
 			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
 				document.Build(v1.DocumentDeps{PrintRenderer: renderer, PrintRegistry: forms, PolicyEngine: policies, BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())

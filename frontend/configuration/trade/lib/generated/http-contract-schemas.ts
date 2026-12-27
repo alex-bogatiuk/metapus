@@ -785,6 +785,30 @@ export const CreateWorkOrderStateRequestSchema: z.ZodType<Wire.CreateWorkOrderSt
   "status": z.string(),
 }))
 
+export const CreateWorkshopIssueRequestSchema: z.ZodType<Wire.CreateWorkshopIssueRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "workOrderId": z.string(),
+  "warehouseId": z.string(),
+  "goods": z.array(WorkshopIssueGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateWorkshopReturnRequestSchema: z.ZodType<Wire.CreateWorkshopReturnRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "workOrderId": z.string(),
+  "warehouseId": z.string(),
+  "goods": z.array(WorkshopIssueGoodsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
 export const CrewCursorResponseSchema: z.ZodType<Wire.CrewCursorResponse> = z.lazy(() => z.object({
   "items": z.array(CrewListRowSchema),
   "nextCursor": z.string().optional(),
@@ -2255,6 +2279,30 @@ export const UpdateWorkOrderStateRequestSchema: z.ZodType<Wire.UpdateWorkOrderSt
   "version": z.number().int(),
 }))
 
+export const UpdateWorkshopIssueRequestSchema: z.ZodType<Wire.UpdateWorkshopIssueRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "workOrderId": z.string(),
+  "warehouseId": z.string(),
+  "goods": z.array(WorkshopIssueGoodsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateWorkshopReturnRequestSchema: z.ZodType<Wire.UpdateWorkshopReturnRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "workOrderId": z.string(),
+  "warehouseId": z.string(),
+  "goods": z.array(WorkshopIssueGoodsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
 export const VatRateCursorResponseSchema: z.ZodType<Wire.VatRateCursorResponse> = z.lazy(() => z.object({
   "items": z.array(VatRateListRowSchema),
   "nextCursor": z.string().optional(),
@@ -2408,6 +2456,7 @@ export const WorkOrderListRowSchema: z.ZodType<Wire.WorkOrderListRow> = z.lazy((
   "stateId": z.string().optional(),
   "costCurrencyId": z.string().optional(),
   "status": z.string().optional(),
+  "workshopStock": z.boolean().optional(),
   "startedAt": z.string().optional(),
   "completedAt": z.string().optional(),
   "closedAt": z.string().optional(),
@@ -2517,6 +2566,7 @@ export const WorkOrderResponseSchema: z.ZodType<Wire.WorkOrderResponse> = z.lazy
   "stateId": z.string().optional(),
   "costCurrencyId": z.string().optional(),
   "status": z.string(),
+  "workshopStock": z.boolean(),
   "startedAt": z.string().optional(),
   "completedAt": z.string().optional(),
   "closedAt": z.string().optional(),
@@ -2630,5 +2680,122 @@ export const WorkOrderWorksPickResponseSchema: z.ZodType<Wire.WorkOrderWorksPick
 export const WorkOrderWorksPickRowSchema: z.ZodType<Wire.WorkOrderWorksPickRow> = z.lazy(() => z.object({
   "free": z.number().finite().optional(),
   "price": minorUnitsSchema.optional(),
+}))
+
+export const WorkshopIssueCursorResponseSchema: z.ZodType<Wire.WorkshopIssueCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkshopIssueListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkshopIssueGoodsFillRequestSchema: z.ZodType<Wire.WorkshopIssueGoodsFillRequest> = z.lazy(() => z.strictObject({
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+}).optional(),
+}))
+
+export const WorkshopIssueGoodsLineRequestSchema: z.ZodType<Wire.WorkshopIssueGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "workOrderLine": z.number().int().nullable().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "binId": z.string().nullable().optional(),
+}))
+
+export const WorkshopIssueGoodsLineResponseSchema: z.ZodType<Wire.WorkshopIssueGoodsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "workOrderLine": z.number().int().optional(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "binId": z.string().optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkshopIssueListRowSchema: z.ZodType<Wire.WorkshopIssueListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "workOrderId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkshopIssueResponseSchema: z.ZodType<Wire.WorkshopIssueResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "workOrderId": z.string().optional(),
+  "warehouseId": z.string(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(WorkshopIssueGoodsLineResponseSchema).optional(),
+}))
+
+export const WorkshopReturnCursorResponseSchema: z.ZodType<Wire.WorkshopReturnCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkshopIssueListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkshopReturnGoodsFillRequestSchema: z.ZodType<Wire.WorkshopReturnGoodsFillRequest> = z.lazy(() => z.strictObject({
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+}).optional(),
+}))
+
+export const WorkshopReturnResponseSchema: z.ZodType<Wire.WorkshopReturnResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "workOrderId": z.string().optional(),
+  "warehouseId": z.string(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "goods": z.array(WorkshopIssueGoodsLineResponseSchema).optional(),
 }))
 

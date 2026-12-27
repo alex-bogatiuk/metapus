@@ -30,7 +30,7 @@
 |---|---|---|---|
 | `work_orders` | `trade` | Работы по нарядам, исполнители, закрытие | — |
 | `auto_service` | `automotive` | Приёмка, цеха, осмотр, ремонт, планирование постов | `work_orders` |
-| `workshop_stock` | `trade` | Выдача, возврат, количественный и стоимостный учёт НЗП | `work_orders` |
+| [`workshop_stock`](../trade/README.md#цеховой-учёт) | `trade` | Выдача, возврат и количество деталей в цехе. Стоимость НЗП — [в плане](../trade/roadmap.md#этап-3-детали-и-цех) | `work_orders` |
 | `tire_storage` | `automotive` | Приём и выдача шин на хранение | `auto_service` |
 | `container_opening` | `automotive` | Частичный расход маркированных масел | Данные маркировки базы |
 

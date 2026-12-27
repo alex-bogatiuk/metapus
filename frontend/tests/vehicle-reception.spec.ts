@@ -144,7 +144,7 @@ async function openVisit(page: Page, cashier = false) {
       id: ids.outflow, number: "ЗН-17", date: "2026-10-25T10:00:00Z", version, posted: true,
       postedVersion: version, deletionMark: false, repairRequest: null, customerId: ids.merchant, vehicleId: car.id, mileage: 29650,
       stateId, status: stateId === working ? "in_progress" : stateId === completed ? "completed" : "closed",
-      currencyId: ids.network, vatMode: "none", totalAmount: "1000", appliedAdvance: "0",
+      currencyId: ids.network, vatMode: "none", totalAmount: "1000", appliedAdvance: "0", workshopStock: false,
     })
   })
   await page.route("**/api/v1/processings/vehicle_handover/commands/**", route => {

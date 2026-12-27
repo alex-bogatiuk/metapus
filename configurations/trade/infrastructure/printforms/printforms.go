@@ -312,6 +312,8 @@ func readNames(ctx context.Context, reads *readaccess.Service, byTable map[strin
 		for _, row := range rows {
 			if name, ok := row.Fields["name"].(string); ok {
 				names[row.ID] = name
+			} else if number, ok := row.Fields["number"].(string); ok {
+				names[row.ID] = number
 			}
 		}
 	}

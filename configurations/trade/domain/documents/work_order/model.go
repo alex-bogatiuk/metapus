@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -37,11 +38,12 @@ var Definition = entity.Definition{
 }
 
 // UseQuotedTerms marks server-created lines whose hours and unit come from
-// an accepted estimate. HTTP input cannot set this flag.
+// an accepted estimate: all of a new order, those added to a stored one. HTTP input cannot set this flag.
 func (e *WorkOrder) UseQuotedTerms() { e.quoted = true }
 
 type WorkOrder struct {
-	quoted bool
+	quoted   bool
+	consumed []work_in_progress.Movement
 	entity.Document
 	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	PayerID        *id.ID `db:"payer_id" json:"payerId,omitempty" meta:"label:Плательщик,ref:counterparty"`
@@ -59,9 +61,13 @@ type WorkOrder struct {
 	ResponsibleID  *id.ID       `db:"responsible_id" json:"responsibleId,omitempty" meta:"label:Ответственный,ref:employee,copy:false"`
 	StateID        *id.ID       `db:"state_id" json:"stateId,omitempty" meta:"label:Состояние,ref:work_order_state,copy:false"`
 	Status         state.Status `db:"status" json:"status" meta:"label:Этап,readOnly:true,copy:false"`
-	StartedAt      *time.Time   `db:"started_at" json:"startedAt,omitempty" meta:"label:Начало работ,readOnly:true,copy:false"`
-	CompletedAt    *time.Time   `db:"completed_at" json:"completedAt,omitempty" meta:"label:Выполнение,readOnly:true,copy:false"`
-	ClosedAt       *time.Time   `db:"closed_at" json:"closedAt,omitempty" meta:"label:Закрытие,readOnly:true,copy:false"`
+	// WorkshopStock is set when the work begins with the option of the workshop: the
+	// goods and materials are issued to it before the work order is closed
+	// (package workshop). It stays until the work order is a draft again.
+	WorkshopStock bool       `db:"workshop_stock" json:"workshopStock" meta:"label:Цеховой учёт,readOnly:true,copy:false,option:workshop_stock"`
+	StartedAt     *time.Time `db:"started_at" json:"startedAt,omitempty" meta:"label:Начало работ,readOnly:true,copy:false"`
+	CompletedAt   *time.Time `db:"completed_at" json:"completedAt,omitempty" meta:"label:Выполнение,readOnly:true,copy:false"`
+	ClosedAt      *time.Time `db:"closed_at" json:"closedAt,omitempty" meta:"label:Закрытие,readOnly:true,copy:false"`
 	// SupplyOrderID is the customer order whose goods the closed work order
 	// has consumed: its lines say how much of them (OrderLine, Supplied, Reserve).
 	SupplyOrderID  *id.ID           `db:"supply_order_id" json:"supplyOrderId,omitempty" meta:"label:Обеспечен заказом,ref:customer_order,readOnly:true,copy:false"`

@@ -33,7 +33,7 @@ const orderMeta: EntityMetadataResponse = {
 }
 const job: WorkOrderResponse = {
   id: ids.token, number: "ЗН-7", date: "2026-12-20T10:00:00Z", posted: true, postedVersion: 1, deletionMark: false, version: 1,
-  customerId: ids.merchant, currencyId: ids.network, vatMode: "none", status: "in_progress", appliedAdvance: zero, totalAmount: zero,
+  customerId: ids.merchant, currencyId: ids.network, vatMode: "none", status: "in_progress", appliedAdvance: zero, totalAmount: zero, workshopStock: false,
 }
 const line = (code: number, quantity: number, reserve: number): NonNullable<CustomerOrderResponse["goods"]>[number] => ({
   lineId: code === 5 ? ids.address : ids.wallet, lineNo: code - 4, code: 0, itemId: ids.outflow, itemKind: "goods", unit: "шт", timeNorm: 0,

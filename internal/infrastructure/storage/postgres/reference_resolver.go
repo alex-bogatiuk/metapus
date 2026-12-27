@@ -13,7 +13,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 )
 
-// RefDisplay is a lightweight representation of a referenced catalog entity.
+// RefDisplay is a lightweight representation of a referenced catalog item or
+// document.
 // Sent alongside the raw ID so the frontend can display human-readable names.
 type RefDisplay struct {
 	TypeLabel     string `json:"typeLabel,omitempty"`
@@ -115,6 +116,10 @@ func referenceDisplays(table string, rows []readaccess.Projection) map[string]Re
 			if name == "" {
 				name, _ = row.Fields["email"].(string)
 			}
+		}
+		if name == "" {
+			// A document has no name of its own: lists show its number.
+			name, _ = row.Fields["number"].(string)
 		}
 		display := RefDisplay{ID: row.ID.String(), Name: name, Code: code}
 		if symbol, ok := row.Fields["symbol"].(string); ok && symbol != "" {

@@ -12,8 +12,8 @@ import (
 )
 
 // An order with a WorkOrderID supplies that work order (обеспечивающий заказ):
-// it reserves and buys what the repair needs as any order does, and closing
-// the work order consumes it (package work_supply). The customer owes for the
+// it reserves and buys what the repair needs as any order does, and the
+// work order consumes it, when it is closed or through the workshop (package work_supply). The customer owes for the
 // work order, so the order itself has no prices, takes no payments and is not
 // shipped by a goods issue.
 
@@ -60,7 +60,7 @@ func SaveSupply(ctx context.Context, statuses order_state.Statuses, codes line_c
 }
 
 // CheckNotSupplying refuses to ship an order that supplies a work order:
-// closing the work order takes its goods, and an issue would take them twice.
+// the work order takes its goods, and an issue would take them twice.
 func CheckNotSupplying(ctx context.Context, orders StoredOrders, order *id.ID) error {
 	if order == nil {
 		return nil
@@ -70,7 +70,7 @@ func CheckNotSupplying(ctx context.Context, orders StoredOrders, order *id.ID) e
 		return err
 	}
 	if stored[*order].Supplies {
-		return apperror.NewBusinessRule(CodeForWorkOrder, "Заказ обеспечивает заказ-наряд: его товары спишет закрытие наряда. Расходная накладная по нему не нужна").
+		return apperror.NewBusinessRule(CodeForWorkOrder, "Заказ обеспечивает заказ-наряд: его товары заберёт сам наряд. Расходная накладная по нему не нужна").
 			WithDetail("field", "customerOrderId")
 	}
 	return nil

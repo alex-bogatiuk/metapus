@@ -32,8 +32,9 @@ func (Reader) workOrder(ctx context.Context, workOrder id.ID, lock string) (*wor
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var need work_supply.Need
 	err := q.QueryRow(ctx, `
-		SELECT organization_id, customer_id, NOT deletion_mark AND status NOT IN ('closed', 'cancelled')
-		FROM doc_work_orders WHERE id = $1`+lock, workOrder).Scan(&need.OrganizationID, &need.CustomerID, &need.Active)
+		SELECT organization_id, customer_id, COALESCE(warehouse_id, '00000000-0000-0000-0000-000000000000'), status, deletion_mark, workshop_stock
+		FROM doc_work_orders WHERE id = $1`+lock, workOrder).
+		Scan(&need.OrganizationID, &need.CustomerID, &need.WarehouseID, &need.Status, &need.Marked, &need.Workshop)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -41,11 +42,18 @@ func (Reader) workOrder(ctx context.Context, workOrder id.ID, lock string) (*wor
 		return nil, fmt.Errorf("read work order: %w", err)
 	}
 	rows, err := q.Query(ctx, `
-		SELECT code, item_id, quantity FROM (
-			SELECT 1 AS part, line_no, code, item_id, quantity FROM doc_work_orders__goods WHERE document_id = $1
+		WITH issued AS (
+			SELECT line_code, sum(quantity) AS quantity FROM (
+				SELECT line_code, quantity FROM reg_work_in_progress_balances WHERE work_order_id = $1
+				UNION ALL
+				SELECT line_code, quantity FROM reg_work_in_progress_movements WHERE recorder_id = $1
+			) given GROUP BY line_code
+		)
+		SELECT need.code, need.item_id, need.quantity, need.bin_id, COALESCE(issued.quantity, 0)::bigint FROM (
+			SELECT 1 AS part, line_no, code, item_id, quantity, bin_id FROM doc_work_orders__goods WHERE document_id = $1
 			UNION ALL
-			SELECT 2, line_no, code, item_id, quantity FROM doc_work_orders__materials WHERE document_id = $1
-		) need ORDER BY part, line_no, code`, workOrder)
+			SELECT 2, line_no, code, item_id, quantity, bin_id FROM doc_work_orders__materials WHERE document_id = $1
+		) need LEFT JOIN issued ON issued.line_code = need.code::text ORDER BY need.part, need.line_no, need.code`, workOrder)
 	if err != nil {
 		return nil, fmt.Errorf("read what a work order needs: %w", err)
 	}
@@ -66,7 +74,7 @@ func (r Reader) LockOrder(ctx context.Context, workOrder id.ID) (*work_supply.Or
 	return r.order(ctx, workOrder, " FOR NO KEY UPDATE")
 }
 
-func (Reader) order(ctx context.Context, workOrder id.ID, lock string) (*work_supply.Order, error) {
+func (r Reader) order(ctx context.Context, workOrder id.ID, lock string) (*work_supply.Order, error) {
 	q := postgres.MustGetTxManager(ctx).GetQuerier(ctx)
 	var order work_supply.Order
 	err := q.QueryRow(ctx, `
@@ -79,15 +87,31 @@ func (Reader) order(ctx context.Context, workOrder id.ID, lock string) (*work_su
 	if err != nil {
 		return nil, fmt.Errorf("read the order that supplies a work order: %w", err)
 	}
-	rows, err := q.Query(ctx, `
-		SELECT line_id, code, work_order_line, item_id, quantity, reserve FROM doc_customer_orders__goods WHERE document_id = $1 ORDER BY code`, order.ID)
+	if order.Lines, err = r.OrderLines(ctx, order.ID); err != nil {
+		return nil, err
+	}
+	return &order, nil
+}
+
+// OrderLines implements work_supply.Reader. What other documents have written
+// off is what the lines are fulfilled by.
+func (Reader) OrderLines(ctx context.Context, order id.ID) ([]work_supply.OrderLine, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+		SELECT l.line_id, l.code, l.work_order_line, l.item_id, l.quantity, l.reserve, COALESCE(done.quantity, 0)::bigint
+		FROM doc_customer_orders__goods l
+		LEFT JOIN (
+			SELECT order_line, sum(CASE record_type WHEN 'expense' THEN quantity ELSE -quantity END) AS quantity
+			FROM reg_customer_orders_movements WHERE customer_order_id = $1 AND recorder_id <> $1 GROUP BY order_line
+		) done ON done.order_line = l.code::text
+		WHERE l.document_id = $1 AND l.work_order_line IS NOT NULL ORDER BY l.code`, order)
 	if err != nil {
 		return nil, fmt.Errorf("read the lines that supply a work order: %w", err)
 	}
-	if order.Lines, err = pgx.CollectRows(rows, pgx.RowToStructByPos[work_supply.OrderLine]); err != nil {
+	lines, err := pgx.CollectRows(rows, pgx.RowToStructByPos[work_supply.OrderLine])
+	if err != nil {
 		return nil, fmt.Errorf("read the lines that supply a work order: %w", err)
 	}
-	return &order, nil
+	return lines, nil
 }
 
 // Another implements work_supply.Reader.
