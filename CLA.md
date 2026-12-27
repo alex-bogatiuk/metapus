@@ -1,11 +1,12 @@
 # Metapus — Contributor License Agreement (CLA)
 
-> **Version 1.2 — Effective upon publication in this repository**
+> **Version 1.3 — Effective upon publication in this repository**
 >
 > This revision updates the licensing explanation in Section 2. The grants
 > in Sections 2 and 3 are unchanged. Prior acceptances of
-> [version 1.0](https://github.com/alex-bogatiuk/metapus/blob/101831a65547ac3f34b548ac1bd97fd100a6f012/CLA.md)
-> and [version 1.1](https://github.com/alex-bogatiuk/metapus/blob/1a17d5ddc884ae3a7ce9e6d03625434fb98c0603/CLA.md)
+> [version 1.0](https://github.com/alex-bogatiuk/metapus/blob/101831a65547ac3f34b548ac1bd97fd100a6f012/CLA.md),
+> [version 1.1](https://github.com/alex-bogatiuk/metapus/blob/1a17d5ddc884ae3a7ce9e6d03625434fb98c0603/CLA.md),
+> and [version 1.2](https://github.com/alex-bogatiuk/metapus/blob/db96e0c5034f5adbbddf279035db32357fcd10c8/CLA.md)
 > remain governed by the version accepted.
 
 Thank you for your interest in contributing to **Metapus** (the "Project"),
@@ -43,9 +44,8 @@ irrevocable copyright license** to:
   to) proprietary / commercial licenses.
 
 > **Why this matters:** The Maintainer can include Your Contributions in
-> the open-source distribution of Metapus under the
-> [GNU Affero General Public License, version 3 or later](LICENSE),
-> operate a hosted service, and
+> the source-available distribution of Metapus under the
+> [Elastic License 2.0 (ELv2)](LICENSE), operate a hosted service, and
 > offer separate commercial licenses. You retain ownership of Your Contributions.
 
 ## 3. Grant of Patent License
@@ -112,7 +112,7 @@ You indicate your acceptance of this CLA by:
 1. **Adding your name** to the table below in a Pull Request; **or**
 2. **Including the following statement** in your first Pull Request:
 
-   > I have read the Metapus CLA version 1.2 and I agree to its terms.
+   > I have read the Metapus CLA version 1.3 and I agree to its terms.
 
 ### Contributors
 
