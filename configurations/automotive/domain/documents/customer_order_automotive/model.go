@@ -1,70 +1,76 @@
-// Package customer_order_automotive holds the «Автобизнес» fields of the
-// base's customer order (configurations/trade/domain/documents/customer_order):
-// the car the parts are ordered for, by its VIN and mileage. The shop picks
-// parts by the VIN and finds the customer's orders by it.
-//
-// The VIN is stored as a string until the vehicle catalog is introduced.
+// Package customer_order_automotive adds the vehicle and its snapshot at the
+// time of a parts order. The buyer need not be the current vehicle owner.
 package customer_order_automotive
 
 import (
 	"context"
-	"strings"
-	"unicode"
 
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
 
-// CustomerOrderAutomotive is the add-on's extension of a customer order,
-// stored in doc_customer_orders__automotive one to one with
-// doc_customer_orders.
+// CustomerOrderAutomotive can also record a VIN before a vehicle is known.
 type CustomerOrderAutomotive struct {
-	// VIN is the car's identification number, normalized by NormalizeVIN;
-	// empty for an order of parts without a car.
-	VIN string `db:"vin" json:"vin" meta:"label:VIN"`
-	// Mileage is the car's odometer reading in kilometres when ordered.
-	Mileage int `db:"mileage" json:"mileage" meta:"label:Пробег (км)"`
+	VehicleID *id.ID `db:"vehicle_id" json:"vehicleId,omitempty" meta:"label:Автомобиль,ref:vehicle"`
+	VIN       string `db:"vin" json:"vin" meta:"label:VIN"`
+	Mileage   int    `db:"mileage" json:"mileage" meta:"label:Пробег (км)"`
 }
 
-// VINLength is the length of a VIN (ISO 3779).
-const VINLength = 17
-
-// Validate normalizes the VIN and checks it and the mileage: a VIN has 17
-// letters and digits without I, O and Q, and a mileage is not negative.
 func (e *CustomerOrderAutomotive) Validate(context.Context) error {
-	e.VIN = NormalizeVIN(e.VIN)
-	if e.VIN != "" && !IsVIN(e.VIN) {
-		return apperror.NewValidation("VIN — 17 латинских букв и цифр без I, O и Q").WithDetail("field", "vin")
+	if e.VehicleID != nil && id.IsNil(*e.VehicleID) {
+		e.VehicleID = nil
 	}
-	if e.Mileage < 0 {
-		return apperror.NewValidation("Пробег не может быть отрицательным").WithDetail("field", "mileage")
-	}
-	return nil
+	e.VIN = vehicle.NormalizeVIN(e.VIN)
+	return vehicle.ValidateSnapshot(e.VIN, e.Mileage)
 }
 
-// NormalizeVIN is a VIN as the shop stores and searches it: upper case,
-// without spaces and "-".
-func NormalizeVIN(vin string) string {
-	return strings.ToUpper(strings.Map(func(r rune) rune {
-		if r == '-' || unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, vin))
+// SnapshotReader reads the current car and the previous order snapshot in
+// the transaction of the order. Reposting must never refresh old mileage.
+type SnapshotReader interface {
+	Stored(ctx context.Context, order id.ID) (CustomerOrderAutomotive, error)
+	Current(ctx context.Context, car id.ID) (CustomerOrderAutomotive, error)
 }
 
-// IsVIN reports whether a normalized VIN is well formed: 17 Latin capital
-// letters and digits, without I, O and Q, which a VIN never holds.
-func IsVIN(vin string) bool {
-	if len(vin) != VINLength {
-		return false
-	}
-	for _, r := range vin {
-		switch {
-		case r >= '0' && r <= '9':
-		case r >= 'A' && r <= 'Z' && r != 'I' && r != 'O' && r != 'Q':
-		default:
-			return false
+func BeforeWrite(reader SnapshotReader) func(context.Context, *customer_order.CustomerOrder, *CustomerOrderAutomotive) error {
+	return func(ctx context.Context, order *customer_order.CustomerOrder, ext *CustomerOrderAutomotive) error {
+		if ext.VehicleID == nil {
+			return nil
 		}
+		stored, err := reader.Stored(ctx, order.ID)
+		if err != nil {
+			return err
+		}
+		if stored.VehicleID != nil && *stored.VehicleID == *ext.VehicleID {
+			if ext.VIN != stored.VIN {
+				return apperror.NewValidation("VIN связанного автомобиля зафиксирован в заказе").WithDetail("field", "vin")
+			}
+			return nil
+		}
+		car, err := reader.Current(ctx, *ext.VehicleID)
+		if err != nil {
+			return err
+		}
+		// The generic form retains the old values when the user selects a
+		// different car. Never carry the previous car's odometer into the order.
+		if stored.VehicleID != nil {
+			if ext.VIN == stored.VIN {
+				ext.VIN = ""
+			}
+			if ext.Mileage == stored.Mileage {
+				ext.Mileage = 0
+			}
+		}
+		if ext.VIN != "" && car.VIN != "" && ext.VIN != car.VIN {
+			return apperror.NewValidation("VIN не совпадает с выбранным автомобилем").WithDetail("field", "vin")
+		}
+		if ext.VIN == "" {
+			ext.VIN = car.VIN
+		}
+		if ext.Mileage == 0 {
+			ext.Mileage = car.Mileage
+		}
+		return nil
 	}
-	return true
 }

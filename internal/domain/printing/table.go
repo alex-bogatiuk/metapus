@@ -18,8 +18,14 @@ type PrintTable struct {
 	Rows []PrintTableRow
 	// Totals are label-value pairs shown below the table.
 	Totals []PrintTotalLine
+	// Figures are pictures the text refers to, such as a scheme; each takes
+	// the width of the page, above the signatures.
+	Figures []PrintPicture
 	// SignatureBlock describes the signature area with layout mode and entries.
 	SignatureBlock *PrintSignatureBlock
+	// Photos follow the signatures, two in a row, under PhotosTitle.
+	PhotosTitle string
+	Photos      []PrintPicture
 }
 
 // PrintColumn is a column of the line items table.

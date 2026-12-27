@@ -43,7 +43,8 @@ function inSentence(label: string): string {
 
 function valuesText({ hidden, old, new: now }: Change): string {
     if (hidden) return "значение изменено"
-    return `${old ? historyValueText(old) : ""} → ${now ? historyValueText(now) : ""}`
+    if (!old || !now) return [old, now].map((value) => (value ? historyValueText(value) : "")).join("")
+    return `${historyValueText(old)} → ${historyValueText(now)}`
 }
 
 const changeText = (change: Change): string => `${change.label}: ${valuesText(change)}`

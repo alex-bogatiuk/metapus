@@ -25,6 +25,10 @@ type (
 	Registry = v1.FactoryRegistry
 	// Presentation names an entity in the user interface.
 	Presentation = metadata.Presentation
+	// SearchFields defines the columns in global search.
+	SearchFields = platform.SearchFields
+	// ListSearchField is a text field or reference path for catalog search.
+	ListSearchField = domain.ListSearchField
 	// MovementSourceProvider declares which fields of a document disclose
 	// each column of its register movements (field policies).
 	MovementSourceProvider = platform.MovementSourceProvider
@@ -135,6 +139,15 @@ func Catalog[T core.DefinitionProvider, PT CatalogModel[T]](presentation Present
 // Add it with Registry.RegisterDocument.
 func Document[T core.DefinitionProvider, PT DocumentModel[T]](presentation Presentation) *AutoDocument[T, PT] {
 	return v1.Document[T, PT](presentation)
+}
+
+type DocumentOutput[T core.DefinitionProvider, PT DocumentModel[T]] = v1.DocumentOutput[T, PT]
+
+// DocumentOutputs lets an add-on contribute forms and read a base document
+// under the permission of a processing, preserving row and field policies.
+// Creating a draft also requires the document's create permission.
+func DocumentOutputs[T core.DefinitionProvider, PT DocumentModel[T]](reg *Registry, opt *Option) DocumentOutput[T, PT] {
+	return v1.DocumentOutputs[T, PT](reg, opt)
 }
 
 // Basis declares that a document of type T is filled from a document of

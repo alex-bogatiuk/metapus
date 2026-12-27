@@ -17,6 +17,7 @@ type Codes string
 const (
 	CustomerOrders Codes = "customer_order_line_codes"
 	SupplierOrders Codes = "supplier_order_line_codes"
+	WorkOrders     Codes = "work_order_line_codes"
 )
 
 // Next takes the next n codes in one query; codes taken by a save that rolls

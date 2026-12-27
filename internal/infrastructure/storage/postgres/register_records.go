@@ -89,8 +89,18 @@ func (r *RegisterRecords) prepare(ctx context.Context, key string, items []filte
 	specs := ExtractFilterFieldsOf(q.model)
 	allowed := map[string]filter.FieldSpec{}
 	columns := map[string]string{} // name of a filter → column
+	// ReadWith also covers the source fields repeated in a history. A hidden
+	// value must be absent both from the page and from its filter vocabulary.
+	owner, hasOwner := r.registry.ByKey(def.ReadWith)
 	for _, f := range def.Fields {
-		if !readaccess.FieldAllowed(ctx, definition, readaccess.Field{Name: f.Name, Column: f.DBColumn, WriteOnly: f.WriteOnly}) {
+		hiddenSource := false
+		if hasOwner {
+			if source, ok := metadata.NamedField(owner.Fields, f.DBColumn); ok {
+				hiddenSource = source.WriteOnly || options.Hidden(ctx, owner.Key, "", source.Name) ||
+					reads.RequireFields(ctx, owner.Key, source.PolicyKey) != nil
+			}
+		}
+		if hiddenSource || !readaccess.FieldAllowed(ctx, definition, readaccess.Field{Name: f.Name, Column: f.DBColumn, WriteOnly: f.WriteOnly}) {
 			if slices.ContainsFunc(q.key, func(c string) bool {
 				return c == f.DBColumn || strings.TrimSuffix(strings.TrimSuffix(c, "_type"), "_id") == f.DBColumn
 			}) {

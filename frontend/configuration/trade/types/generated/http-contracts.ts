@@ -540,6 +540,12 @@ export type CreateCashReceiptRequest = {
   "postImmediately"?: boolean
 }
 
+export type CreateCrewRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+}
+
 export type CreateCustomerOrderRequest = {
   "number"?: string
   "date": string
@@ -549,9 +555,10 @@ export type CreateCustomerOrderRequest = {
   "payerId"?: string | null
   "contractId"?: string | null
   "customerId": string
-  "warehouseId": string
+  "warehouseId"?: string | null
   "currencyId": string
   "priceTypeId"?: string | null
+  "workOrderId"?: string | null
   "vatMode"?: string
   "stateId"?: string | null
   "goods"?: Array<CustomerOrderGoodsLineRequest>
@@ -565,6 +572,14 @@ export type CreateCustomerOrderStateRequest = {
   "status": string
 }
 
+export type CreateEmployeeRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "crewId"?: string | null
+  "position"?: string
+}
+
 export type CreateGoodsIssueRequest = {
   "number"?: string
   "date": string
@@ -575,7 +590,7 @@ export type CreateGoodsIssueRequest = {
   "payerId"?: string | null
   "contractId"?: string | null
   "customerId": string
-  "warehouseId": string
+  "warehouseId"?: string | null
   "currencyId": string
   "vatMode"?: string
   "customerOrderId"?: string | null
@@ -612,9 +627,12 @@ export type CreateItemRequest = {
   "parentId"?: string | null
   "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
+  "kind"?: string
   "article"?: string
   "manufacturer"?: string
   "unit"?: string
+  "timeNorm"?: number | string
+  "hourly"?: boolean
   "vatRateId"?: string | null
 }
 
@@ -735,6 +753,63 @@ export type CreateWarehouseRequest = {
   "address"?: string
 }
 
+export type CreateWorkOrderRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId": string
+  "warehouseId"?: string | null
+  "currencyId": string
+  "priceTypeId"?: string | null
+  "vatMode"?: string
+  "responsibleId"?: string | null
+  "stateId"?: string | null
+  "works"?: Array<WorkOrderWorksLineRequest>
+  "goods"?: Array<WorkOrderGoodsLineRequest>
+  "materials"?: Array<WorkOrderMaterialsLineRequest>
+  "performers"?: Array<WorkOrderPerformersLineRequest>
+  "postImmediately"?: boolean
+}
+
+export type CreateWorkOrderStateRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "status": string
+}
+
+export type CrewCursorResponse = {
+  "items": Array<CrewListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type CrewListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+}
+
+export type CrewResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+}
+
 export type CustomerOrderCursorResponse = {
   "items": Array<CustomerOrderListRow>
   "nextCursor"?: string
@@ -745,26 +820,51 @@ export type CustomerOrderCursorResponse = {
   "totalCount": number | null
 }
 
+export type CustomerOrderGoodsFillRequest = {
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId"?: string | null
+  "warehouseId"?: string | null
+  "currencyId"?: string | null
+  "priceTypeId"?: string | null
+  "workOrderId"?: string | null
+  "vatMode"?: string | null
+  "stateId"?: string | null
+}
+}
+
 export type CustomerOrderGoodsLineRequest = {
   "lineId"?: string | null
   "itemId": string
+  "tariff"?: MinorUnits
   "quantity"?: number | string
   "reserve"?: number | string
   "price"?: MinorUnits
   "amount"?: MinorUnits
   "vatRateId"?: string | null
+  "workOrderLine"?: number | null
 }
 
 export type CustomerOrderGoodsLineResponse = {
   "lineId": string
   "lineNo": number
   "itemId": string
+  "tariff": MinorUnits
   "quantity": number
   "reserve": number
   "price": MinorUnits
   "amount": MinorUnits
   "vatRateId"?: string
+  "workOrderLine"?: number
   "code": number
+  "itemKind": string
+  "unit": string
+  "timeNorm": number
   "vatAmount": MinorUnits
   "total": MinorUnits
   "cancelled": number
@@ -786,6 +886,7 @@ export type CustomerOrderGoodsPickRequest = {
   "warehouseId"?: string | null
   "currencyId"?: string | null
   "priceTypeId"?: string | null
+  "workOrderId"?: string | null
   "vatMode"?: string | null
   "stateId"?: string | null
 }
@@ -793,14 +894,9 @@ export type CustomerOrderGoodsPickRequest = {
 }
 
 export type CustomerOrderGoodsPickResponse = {
-  "rows": Record<string, CustomerOrderGoodsPickRow>
+  "rows": Record<string, WorkOrderWorksPickRow>
   "hidden": Array<string>
   "notes": Array<string>
-}
-
-export type CustomerOrderGoodsPickRow = {
-  "free"?: number
-  "price"?: MinorUnits
 }
 
 export type CustomerOrderListRow = {
@@ -820,6 +916,7 @@ export type CustomerOrderListRow = {
   "warehouseId"?: string
   "currencyId"?: string
   "priceTypeId"?: string
+  "workOrderId"?: string
   "vatMode"?: string
   "stateId"?: string
   "status"?: string
@@ -831,6 +928,7 @@ export type CustomerOrderListRow = {
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "priceType"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
   "state"?: Platform.PostgresRefDisplay
 }
 
@@ -848,9 +946,10 @@ export type CustomerOrderResponse = {
   "payerId"?: string
   "contractId"?: string
   "customerId": string
-  "warehouseId": string
+  "warehouseId"?: string
   "currencyId": string
   "priceTypeId"?: string
+  "workOrderId"?: string
   "vatMode": string
   "stateId"?: string
   "status": string
@@ -862,6 +961,7 @@ export type CustomerOrderResponse = {
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
   "priceType"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
   "state"?: Platform.PostgresRefDisplay
   "goods"?: Array<CustomerOrderGoodsLineResponse>
 }
@@ -896,6 +996,40 @@ export type CustomerOrderStateResponse = {
   "status": string
 }
 
+export type EmployeeCursorResponse = {
+  "items": Array<EmployeeListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type EmployeeListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "crewId"?: string
+  "position"?: string
+  "crew"?: Platform.PostgresRefDisplay
+}
+
+export type EmployeeResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "crewId"?: string
+  "position": string
+  "crew"?: Platform.PostgresRefDisplay
+}
+
 export type GoodsIssueCursorResponse = {
   "items": Array<GoodsIssueListRow>
   "nextCursor"?: string
@@ -909,6 +1043,7 @@ export type GoodsIssueCursorResponse = {
 export type GoodsIssueGoodsLineRequest = {
   "lineId"?: string | null
   "itemId": string
+  "tariff"?: MinorUnits
   "quantity"?: number | string
   "reserve"?: number | string
   "binId"?: string | null
@@ -922,6 +1057,7 @@ export type GoodsIssueGoodsLineResponse = {
   "lineId": string
   "lineNo": number
   "itemId": string
+  "tariff": MinorUnits
   "quantity": number
   "reserve": number
   "binId"?: string
@@ -929,6 +1065,9 @@ export type GoodsIssueGoodsLineResponse = {
   "amount": MinorUnits
   "vatRateId"?: string
   "orderLine"?: number
+  "itemKind": string
+  "unit": string
+  "timeNorm": number
   "vatAmount": MinorUnits
   "total": MinorUnits
   "item"?: Platform.PostgresRefDisplay
@@ -997,7 +1136,7 @@ export type GoodsIssueResponse = {
   "payerId"?: string
   "contractId"?: string
   "customerId": string
-  "warehouseId": string
+  "warehouseId"?: string
   "currencyId": string
   "vatMode": string
   "customerOrderId"?: string
@@ -1174,9 +1313,12 @@ export type ItemListRow = {
   "parentId"?: string
   "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
+  "kind"?: string
   "article"?: string
   "manufacturer"?: string
   "unit"?: string
+  "timeNorm"?: number
+  "hourly"?: boolean
   "vatRateId"?: string
   "parent"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
@@ -1191,9 +1333,12 @@ export type ItemResponse = {
   "parentId"?: string
   "isFolder": boolean
   "attributes"?: Record<string, JsonValue>
+  "kind": string
   "article": string
   "manufacturer": string
   "unit": string
+  "timeNorm": number
+  "hourly": boolean
   "vatRateId"?: string
   "parent"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
@@ -1856,6 +2001,13 @@ export type UpdateCashReceiptRequest = {
   "version": number
 }
 
+export type UpdateCrewRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "version": number
+}
+
 export type UpdateCustomerOrderRequest = {
   "number"?: string
   "date": string
@@ -1865,9 +2017,10 @@ export type UpdateCustomerOrderRequest = {
   "payerId"?: string | null
   "contractId"?: string | null
   "customerId": string
-  "warehouseId": string
+  "warehouseId"?: string | null
   "currencyId": string
   "priceTypeId"?: string | null
+  "workOrderId"?: string | null
   "vatMode"?: string
   "stateId"?: string | null
   "goods"?: Array<CustomerOrderGoodsLineRequest>
@@ -1882,6 +2035,15 @@ export type UpdateCustomerOrderStateRequest = {
   "version": number
 }
 
+export type UpdateEmployeeRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "crewId"?: string | null
+  "position"?: string
+  "version": number
+}
+
 export type UpdateGoodsIssueRequest = {
   "number"?: string
   "date": string
@@ -1892,7 +2054,7 @@ export type UpdateGoodsIssueRequest = {
   "payerId"?: string | null
   "contractId"?: string | null
   "customerId": string
-  "warehouseId": string
+  "warehouseId"?: string | null
   "currencyId": string
   "vatMode"?: string
   "customerOrderId"?: string | null
@@ -1929,9 +2091,12 @@ export type UpdateItemRequest = {
   "parentId"?: string | null
   "isFolder"?: boolean
   "attributes"?: Record<string, JsonValue>
+  "kind"?: string
   "article"?: string
   "manufacturer"?: string
   "unit"?: string
+  "timeNorm"?: number | string
+  "hourly"?: boolean
   "vatRateId"?: string | null
   "version": number
 }
@@ -2057,6 +2222,36 @@ export type UpdateWarehouseRequest = {
   "version": number
 }
 
+export type UpdateWorkOrderRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId": string
+  "warehouseId"?: string | null
+  "currencyId": string
+  "priceTypeId"?: string | null
+  "vatMode"?: string
+  "responsibleId"?: string | null
+  "stateId"?: string | null
+  "works"?: Array<WorkOrderWorksLineRequest>
+  "goods"?: Array<WorkOrderGoodsLineRequest>
+  "materials"?: Array<WorkOrderMaterialsLineRequest>
+  "performers"?: Array<WorkOrderPerformersLineRequest>
+  "version": number
+}
+
+export type UpdateWorkOrderStateRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "status": string
+  "version": number
+}
+
 export type VatRateCursorResponse = {
   "items": Array<VatRateListRow>
   "nextCursor"?: string
@@ -2119,5 +2314,318 @@ export type WarehouseResponse = {
   "name": string
   "attributes"?: Record<string, JsonValue>
   "address": string
+}
+
+export type WorkOrderCursorResponse = {
+  "items": Array<WorkOrderListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type WorkOrderGoodsLineRequest = {
+  "lineId"?: string | null
+  "itemId": string
+  "quantity"?: number | string
+  "price"?: MinorUnits
+  "amount"?: MinorUnits
+  "vatRateId"?: string | null
+  "binId"?: string | null
+}
+
+export type WorkOrderGoodsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId": string
+  "quantity": number
+  "price": MinorUnits
+  "amount": MinorUnits
+  "vatRateId"?: string
+  "binId"?: string
+  "code": number
+  "unit": string
+  "vatAmount": MinorUnits
+  "total": MinorUnits
+  "orderLine"?: number
+  "supplied": number
+  "reserve": number
+  "item"?: Platform.PostgresRefDisplay
+  "vatRate"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+}
+
+export type WorkOrderGoodsPickRequest = {
+  "new"?: boolean
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId"?: string | null
+  "warehouseId"?: string | null
+  "currencyId"?: string | null
+  "priceTypeId"?: string | null
+  "vatMode"?: string | null
+  "responsibleId"?: string | null
+  "stateId"?: string | null
+}
+  "itemIds": Array<string>
+}
+
+export type WorkOrderGoodsPickResponse = {
+  "rows": Record<string, WorkOrderWorksPickRow>
+  "hidden": Array<string>
+  "notes": Array<string>
+}
+
+export type WorkOrderListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "payerId"?: string
+  "contractId"?: string
+  "customerId"?: string
+  "warehouseId"?: string
+  "currencyId"?: string
+  "priceTypeId"?: string
+  "vatMode"?: string
+  "responsibleId"?: string
+  "stateId"?: string
+  "costCurrencyId"?: string
+  "status"?: string
+  "startedAt"?: string
+  "completedAt"?: string
+  "closedAt"?: string
+  "supplyOrderId"?: string
+  "appliedAdvance"?: MinorUnits
+  "totalAmount"?: MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "payer"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "customer"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "priceType"?: Platform.PostgresRefDisplay
+  "responsible"?: Platform.PostgresRefDisplay
+  "state"?: Platform.PostgresRefDisplay
+  "costCurrency"?: Platform.PostgresRefDisplay
+  "supplyOrder"?: Platform.PostgresRefDisplay
+}
+
+export type WorkOrderMaterialsLineRequest = {
+  "lineId"?: string | null
+  "workCode"?: number
+  "itemId": string
+  "quantity"?: number | string
+  "binId"?: string | null
+}
+
+export type WorkOrderMaterialsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "workCode": number
+  "itemId": string
+  "quantity": number
+  "binId"?: string
+  "code": number
+  "orderLine"?: number
+  "supplied": number
+  "reserve": number
+  "item"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+}
+
+export type WorkOrderMaterialsPickRequest = {
+  "new"?: boolean
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId"?: string | null
+  "warehouseId"?: string | null
+  "currencyId"?: string | null
+  "priceTypeId"?: string | null
+  "vatMode"?: string | null
+  "responsibleId"?: string | null
+  "stateId"?: string | null
+}
+  "itemIds": Array<string>
+}
+
+export type WorkOrderMaterialsPickResponse = {
+  "rows": Record<string, WorkOrderWorksPickRow>
+  "hidden": Array<string>
+  "notes": Array<string>
+}
+
+export type WorkOrderPerformersLineRequest = {
+  "lineId"?: string | null
+  "workCode"?: number
+  "employeeId"?: string | null
+  "crewId"?: string | null
+  "share"?: number | string
+}
+
+export type WorkOrderPerformersLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "workCode": number
+  "employeeId"?: string
+  "crewId"?: string
+  "share": number
+  "employee"?: Platform.PostgresRefDisplay
+  "crew"?: Platform.PostgresRefDisplay
+}
+
+export type WorkOrderResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "payerId"?: string
+  "contractId"?: string
+  "customerId": string
+  "warehouseId"?: string
+  "currencyId": string
+  "priceTypeId"?: string
+  "vatMode": string
+  "responsibleId"?: string
+  "stateId"?: string
+  "costCurrencyId"?: string
+  "status": string
+  "startedAt"?: string
+  "completedAt"?: string
+  "closedAt"?: string
+  "supplyOrderId"?: string
+  "appliedAdvance": MinorUnits
+  "totalAmount": MinorUnits
+  "organization"?: Platform.PostgresRefDisplay
+  "payer"?: Platform.PostgresRefDisplay
+  "contract"?: Platform.PostgresRefDisplay
+  "customer"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "currency"?: Platform.PostgresRefDisplay
+  "priceType"?: Platform.PostgresRefDisplay
+  "responsible"?: Platform.PostgresRefDisplay
+  "state"?: Platform.PostgresRefDisplay
+  "costCurrency"?: Platform.PostgresRefDisplay
+  "supplyOrder"?: Platform.PostgresRefDisplay
+  "works"?: Array<WorkOrderWorksLineResponse>
+  "goods"?: Array<WorkOrderGoodsLineResponse>
+  "materials"?: Array<WorkOrderMaterialsLineResponse>
+  "performers"?: Array<WorkOrderPerformersLineResponse>
+}
+
+export type WorkOrderStateCursorResponse = {
+  "items": Array<WorkOrderStateListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type WorkOrderStateListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "status"?: string
+}
+
+export type WorkOrderStateResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "status": string
+}
+
+export type WorkOrderWorksLineRequest = {
+  "lineId"?: string | null
+  "workCode"?: number
+  "itemId": string
+  "quantity"?: number | string
+  "tariff"?: MinorUnits
+  "price"?: MinorUnits
+  "amount"?: MinorUnits
+  "vatRateId"?: string | null
+}
+
+export type WorkOrderWorksLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "workCode": number
+  "itemId": string
+  "quantity": number
+  "tariff": MinorUnits
+  "price": MinorUnits
+  "amount": MinorUnits
+  "vatRateId"?: string
+  "itemKind": string
+  "timeNorm": number
+  "coefficient": number
+  "unit": string
+  "vatAmount": MinorUnits
+  "total": MinorUnits
+  "item"?: Platform.PostgresRefDisplay
+  "vatRate"?: Platform.PostgresRefDisplay
+}
+
+export type WorkOrderWorksPickRequest = {
+  "new"?: boolean
+  "document"?: {
+  "number"?: string | null
+  "date"?: string | null
+  "description"?: string | null
+  "organizationId"?: string | null
+  "payerId"?: string | null
+  "contractId"?: string | null
+  "customerId"?: string | null
+  "warehouseId"?: string | null
+  "currencyId"?: string | null
+  "priceTypeId"?: string | null
+  "vatMode"?: string | null
+  "responsibleId"?: string | null
+  "stateId"?: string | null
+}
+  "itemIds": Array<string>
+}
+
+export type WorkOrderWorksPickResponse = {
+  "rows": Record<string, WorkOrderWorksPickRow>
+  "hidden": Array<string>
+  "notes": Array<string>
+}
+
+export type WorkOrderWorksPickRow = {
+  "free"?: number
+  "price"?: MinorUnits
 }
 

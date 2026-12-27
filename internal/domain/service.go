@@ -153,6 +153,23 @@ func (s *CatalogService[T]) AuthorizeRead(ctx context.Context, ent T) error {
 	return s.checkCELPolicy(ctx, "read", ent)
 }
 
+// AuthorizeUpdate reads an item for a change of what is kept with it, such as
+// its files, with the checks an update of the item makes.
+func (s *CatalogService[T]) AuthorizeUpdate(ctx context.Context, uid id.ID) (T, error) {
+	var zero T
+	if err := security.GetDataScope(ctx).CanMutate(); err != nil {
+		return zero, err
+	}
+	item, err := s.GetByID(ctx, uid)
+	if err != nil {
+		return zero, err
+	}
+	if err := s.checkCELPolicy(ctx, "update", item); err != nil {
+		return zero, err
+	}
+	return item, nil
+}
+
 // Create creates a new catalog entity.
 func (s *CatalogService[T]) Create(ctx context.Context, ent T) error {
 	normalizeCatalog(ent)

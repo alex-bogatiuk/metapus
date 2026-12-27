@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 )
@@ -36,3 +37,22 @@ func (StoredLines) LineIDs(ctx context.Context, issue id.ID) (map[id.ID]bool, er
 }
 
 var _ goods_issue.StoredLines = StoredLines{}
+
+// OrderTerms reads only the units and norms needed for a new shipment.
+func (StoredLines) OrderTerms(ctx context.Context, order id.ID) (map[int]pricing.SaleTerms, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT code,item_id,unit,time_norm FROM doc_customer_orders__goods WHERE document_id=$1`, order)
+	if err != nil {
+		return nil, fmt.Errorf("read customer order terms: %w", err)
+	}
+	defer rows.Close()
+	terms := make(map[int]pricing.SaleTerms)
+	for rows.Next() {
+		var code int
+		var line pricing.SaleTerms
+		if err := rows.Scan(&code, &line.ItemID, &line.Unit, &line.TimeNorm); err != nil {
+			return nil, fmt.Errorf("scan customer order terms: %w", err)
+		}
+		terms[code] = line
+	}
+	return terms, rows.Err()
+}

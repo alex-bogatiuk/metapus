@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -37,6 +38,8 @@ func registerBins(reg *registry.Registry) bins.Enabled {
 		GenitivePlural: "перемещений по ячейкам",
 		Description:    "Раскладка товара по ячейкам склада и перекладывание между ними. Пустая ячейка в строке означает товар вне ячеек.",
 	}).Option(StorageBins).Configure(func(s *domain.BaseDocumentService[*bin_transfer.BinTransfer]) {
+		configureStockItems(s, func(d *bin_transfer.BinTransfer) []bin_transfer.GoodsLine { return d.Goods },
+			func(l *bin_transfer.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		// A line of a transfer is nothing without its bins, so another warehouse
 		// never takes them away.

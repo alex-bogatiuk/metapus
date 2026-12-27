@@ -22,7 +22,7 @@ func ForCustomerOrder(reader demand.Reader, access demand.Access) func(context.C
 			// One text for every reason: the status may be hidden from the reader.
 			return apperror.NewValidation("Заказу покупателя всего хватает. Заказать товар поставщику можно, если заказ покупателя проведён, находится в работе и ждёт товар, который ещё не зарезервирован и не заказан")
 		}
-		order.WarehouseID, order.CurrencyID = source.WarehouseID, source.CurrencyID
+		order.WarehouseID, order.CurrencyID = source.Warehouse(), source.CurrencyID
 		order.OrganizationID = new(*source.OrganizationID)
 		order.fill(lines)
 		return nil

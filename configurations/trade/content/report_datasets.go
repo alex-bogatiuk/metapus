@@ -25,14 +25,17 @@ const (
 	BinStockReport            = "trade-bin-stock"
 	StockOperationsReport     = "trade-stock-operations"
 	SupplierOrdersReport      = "trade-supplier-orders"
+	WorkOrdersReport          = "trade-work-orders"
+	WorkOutputReport          = "trade-work-output"
 	CustomerDemandReport      = "trade-customer-demand"
+	WorkOrderSupplyReport     = "trade-work-order-supply"
 )
 
 // reportDatasets are the configuration's reports: stock balances and
 // turnovers by warehouse, item and order; debts and advances of customers and suppliers at a date; sales
 // of a period; what of each customer order line is shipped and awaited and of
 // each supplier order line has arrived and is on the way; what customer orders
-// lack; where the stock lies; transfers, write-offs and surpluses with their cost.
+// lack; how the goods of work orders are supplied; where the stock lies; transfers, write-offs and surpluses with their cost.
 func reportDatasets() []*schema.Dataset {
 	return []*schema.Dataset{
 		registerreport.Dataset(StockBalancesReport, "Остатки и обороты запасов", stock.Register, schema.ViewBalancesAndTurnovers),
@@ -41,7 +44,7 @@ func reportDatasets() []*schema.Dataset {
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
 		customerOrdersReport(),
 		supplierOrdersReport(),
-		customerDemandReport(),
+		customerDemandReport(), workOrdersReport(), workOutputReport(), workOrderSupplyReport(),
 		registerreport.Dataset(BinStockReport, "Запасы в ячейках", bin_stock.Register, schema.ViewBalances),
 		registerreport.Dataset(StockOperationsReport, "Складские операции", stock_operations.Register, schema.ViewTurnovers),
 	}

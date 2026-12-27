@@ -9,7 +9,8 @@ import (
 
 // Field binds a model field to its option. Name is the public JSON name,
 // Column the field policy key. Part is empty for headers and dimensions.
-// Without a Name the option is that of the whole Entity, a register.
+// Without a Name the option is that of the whole Entity, a register, or, with
+// a Part, of the command that fills the part.
 type Field struct {
 	Entity, Part, Name, Column, Option string
 }

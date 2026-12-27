@@ -35,7 +35,7 @@ test("the add-on's fields join the base's create and update requests", () => {
 
 test("the response carries the add-on's fields", () => {
   const read = findHTTPContract("api", "GET", "/catalog/items/0196")!
-  const item = { id: "0196", version: 1, deletionMark: false, code: "IT-1", name: "Фильтр", isFolder: false, attributes: {}, article: "W 712/75", manufacturer: "", unit: "шт" }
+  const item = { id: "0196", version: 1, deletionMark: false, code: "IT-1", name: "Фильтр", isFolder: false, attributes: {}, article: "W 712/75", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
   expect(() => read.response!.parse({ ...item, brandId, normalizedArticle: "W71275" })).not.toThrow()
   expect(() => read.response!.parse(item)).toThrow()
 })
@@ -80,18 +80,21 @@ test("document row contracts merge the base fields, writable extension fields an
   const path = "/document/customer-order"
   const contract = findHTTPContract("api", "POST", path)!
   expect(contract.requestParts?.goods).toEqual([
-    "lineId", "itemId", "quantity", "reserve", "price", "amount", "vatRateId", "requestedArticle", "fitmentChecked",
+    "lineId", "itemId", "tariff", "quantity", "reserve", "price", "amount", "vatRateId", "workOrderLine", "requestedArticle", "fitmentChecked",
   ])
   expect(formRequestParts("POST", path).goods).toEqual(contract.requestParts?.goods)
 
   const header = { date: "2026-11-28T10:00:00Z", customerId: "cu", warehouseId: "wh", currencyId: "rub", vin: "V" }
+  const work = { date: header.date, customerId: "cu", currencyId: "rub", vehicleId: brandId, goods: [{ itemId: "labor", quantity: 2, tariff: "12000" }] }
+  expect(() => validateHTTPBody(contract, JSON.stringify(work))).not.toThrow()
+  expect(projectFormRequest("POST", path, work)).toMatchObject(work)
   const line = { itemId: "it", quantity: 1, requestedArticle: "oc-90", fitmentChecked: true }
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [line] }))).not.toThrow()
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, extra: true }] }))).toThrow()
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, fitmentChecked: 1 }] }))).toThrow()
   expect(() => validateHTTPBody(contract, JSON.stringify({ ...header, goods: [{ ...line, itemId: 1 }] }))).toThrow()
 
-  const part = { ...line, lineId: "l", lineNo: 1, code: 1, reserve: 0, price: "0", amount: "0", vatAmount: "0", total: "0", cancelled: 0, released: 0 }
+  const part = { ...line, lineId: "l", lineNo: 1, code: 1, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: "0", reserve: 0, price: "0", amount: "0", vatAmount: "0", total: "0", cancelled: 0, released: 0 }
   const doc = { ...header, id: "id", version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "", status: "open", vatMode: "none", totalAmount: "0", mileage: 0 }
   for (const route of [
     findHTTPContract("api", "GET", path + "/id")!,

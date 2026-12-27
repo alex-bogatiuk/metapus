@@ -49,6 +49,11 @@ func NewCatalogRepoForDefinition[T any](def entity.Definition, selectCols []stri
 	return repo
 }
 
+// SetListSearch extends the generic name and code search for this catalog.
+func (r *BaseCatalogRepo[T]) SetListSearch(fields ...domain.ListSearchField) {
+	r.listSearch = slices.Clone(fields)
+}
+
 // BaseCatalogRepo provides common CRUD operations for catalog entities.
 // Embed this in specific catalog repositories.
 //
@@ -56,6 +61,7 @@ func NewCatalogRepoForDefinition[T any](def entity.Definition, selectCols []stri
 // - TxManager is obtained from context per-request
 // - No tenant filtering in queries (isolation is physical)
 type BaseCatalogRepo[T any] struct {
+	listSearch    []domain.ListSearchField
 	filterFields  map[string]filterPkg.FieldSpec
 	tableName     string
 	selectCols    []string

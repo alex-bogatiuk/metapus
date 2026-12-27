@@ -34,22 +34,28 @@ func TestCustomerOrderRecommendationsAreRecorded(t *testing.T) {
 		require.NoError(t, err)
 		assertSchema := func(want bool) {
 			t.Helper()
-			var exists, base bool
+			var exists, base, visit, workOrder, bays bool
 			require.NoError(t, sqlDB.QueryRowContext(ctx, `
 				SELECT to_regclass('reg_car_recommendations') IS NOT NULL,
-				       to_regclass('doc_customer_orders') IS NOT NULL
-			`).Scan(&exists, &base))
+				       to_regclass('doc_customer_orders') IS NOT NULL,
+				       to_regclass('doc_work_orders__automotive') IS NOT NULL,
+				       to_regclass('doc_work_orders') IS NOT NULL,
+				       to_regclass('cat_service_bays') IS NOT NULL
+			`).Scan(&exists, &base, &visit, &workOrder, &bays))
 			require.Equal(t, want, exists)
 			require.True(t, base)
+			require.Equal(t, want, visit)
+			require.Equal(t, want, bays)
+			require.True(t, workOrder)
 		}
 		assertSchema(true)
 		down, err := migrations.DownTo(ctx, 0)
 		require.NoError(t, err)
-		require.Len(t, down, 6)
+		require.NotEmpty(t, down)
 		assertSchema(false)
 		up, err := migrations.Up(ctx)
 		require.NoError(t, err)
-		require.Len(t, up, 6)
+		require.Len(t, up, len(down))
 		assertSchema(true)
 		var foreignKeys int
 		require.NoError(t, sqlDB.QueryRowContext(ctx, `

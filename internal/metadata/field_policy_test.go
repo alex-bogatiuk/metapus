@@ -23,12 +23,13 @@ func TestFieldPolicyVocabularyNamesColumns(t *testing.T) {
 	// An add-on field has no column of the entity's table: its own table's
 	// column names it.
 	def.Fields = append(def.Fields, FieldDef{Name: "warrantyMonths", Extension: &ExtensionColumn{Table: "ext_probe", Column: "warranty_months"}})
+	def.Attachments = true
 	reg.Register(def)
 
 	fields, parts, ok := reg.FieldPolicyVocabulary("policy_probe")
 	require.True(t, ok)
-	require.Equal(t, map[string]bool{"iso_code": true, "computed": true, "warranty_months": true, "lines": true}, fields,
-		"columns, the add-on column, the JSON name of a field without one, and the table parts")
+	require.Equal(t, map[string]bool{"iso_code": true, "computed": true, "warranty_months": true, "lines": true, "attachments": true}, fields,
+		"columns, the add-on column, the JSON name of a field without one, the table parts and the files")
 	require.Equal(t, map[string]map[string]bool{"lines": {"unit_price": true}}, parts)
 
 	registered, ok := reg.Get("policy_probe")

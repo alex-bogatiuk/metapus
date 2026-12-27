@@ -161,3 +161,12 @@ func TestBindDatasetRegisterSource(t *testing.T) {
 		require.Panics(t, func() { BindDataset(reg, registerreport.Dataset("debts", "Долги", debts, schema.ViewBalances)) })
 	})
 }
+
+func TestDocumentBalancesRequireCompleteAccess(t *testing.T) {
+	reg, _ := registerFixture(t)
+	ds := &schema.Dataset{Key: "journal", ExecutorKey: "journal", Sources: []schema.Source{{Key: "invoice", Entity: "invoice", Alias: "d"}, {Key: "debts", Entity: "debts", Alias: "debts", View: schema.ViewBalances}},
+		ImplicitAccess: []schema.FieldAccess{{Entity: "currency", Fields: []string{"iso_code", "decimal_places"}}, {Entity: "debts", Fields: []string{"currency_id", "counterparty_id", "basis", "amount"}}}}
+	validateRegisterSources(reg, ds)
+	ds.ImplicitAccess[1].Fields = ds.ImplicitAccess[1].Fields[:3]
+	require.Panics(t, func() { validateRegisterSources(reg, ds) })
+}

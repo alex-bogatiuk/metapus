@@ -51,7 +51,7 @@ type PrintFormRegistry struct {
 
 // PrintDataSource fills a form of one document for whoever asks, with the
 // same rights as printing it: read access, row and field policies.
-type PrintDataSource func(ctx context.Context, docID id.ID) (*PrintData, error)
+type PrintDataSource func(ctx context.Context, docID id.ID, form string) (*PrintData, error)
 
 // SetSource names how the forms of a document type get their data; the
 // administrator's preview of a template on a real document uses it.

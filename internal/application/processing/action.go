@@ -21,6 +21,27 @@ type prepared struct {
 	call  func(context.Context) (Result, error)
 }
 
+type currentAction struct{}
+type actionScope struct {
+	action  *Action
+	running bool
+}
+
+// MayWrite confines writing a document to a live, authorized command
+// transaction. Preview calls never acquire this capability.
+func MayWrite(ctx context.Context, key, permission string) bool {
+	scope, _ := ctx.Value(currentAction{}).(actionScope)
+	return scope.running && Executing(ctx, key) && allowed(ctx, permission)
+}
+
+// Executing identifies a synchronous command after its authorization. A
+// processing can read a document for a narrowly scoped output, such as a
+// shop task, without also granting access to the document routes.
+func Executing(ctx context.Context, key string) bool {
+	scope, ok := ctx.Value(currentAction{}).(actionScope)
+	return ok && scope.action.owner.Key == key && scope.action.Authorize(ctx) == nil
+}
+
 type Action struct {
 	Info    CommandInfo
 	owner   Summary
@@ -66,7 +87,7 @@ func (a *Action) Preview(ctx context.Context, raw json.RawMessage) (Result, erro
 	if err != nil {
 		return Result{}, err
 	}
-	return p.call(ctx)
+	return p.call(context.WithValue(ctx, currentAction{}, actionScope{action: a}))
 }
 
 type Response struct {
@@ -102,7 +123,7 @@ func (a *Action) Invoke(ctx context.Context, raw json.RawMessage, key string, co
 	execution, err := commands.Execute(ctx, command.Metadata{
 		ScopeType: "user", ScopeID: appctx.GetUserID(ctx), Operation: a.Code(), IdempotencyKey: key, RequestFingerprint: fingerprint,
 	}, func(tx context.Context) (command.Result, error) {
-		result, err := p.call(tx)
+		result, err := p.call(context.WithValue(tx, currentAction{}, actionScope{action: a, running: true}))
 		if err != nil {
 			return command.Result{}, err
 		}

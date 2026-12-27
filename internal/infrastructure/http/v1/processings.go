@@ -308,6 +308,7 @@ func putChunk(c *gin.Context, uid id.ID, put func(ctx context.Context, uid id.ID
 	if err != nil {
 		return apperror.NewBusinessRule(apperror.CodeValidation, "Некорректный номер части")
 	}
+	allowSlowTransfer(c)
 	var request dto.PutFileChunkRequest
 	if err := bindStrict(c, &request); err != nil {
 		return err

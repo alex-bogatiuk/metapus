@@ -276,6 +276,25 @@ func (s *BaseDocumentService[T]) GetByIDForUpdate(ctx context.Context, docID id.
 	return doc, nil
 }
 
+// AuthorizeUpdate reads a document for a change of what is kept with it, such
+// as its files, with the rights an update of the document needs. Whether the
+// document is posted or its period is closed does not matter: neither its
+// fields nor its movements change.
+func (s *BaseDocumentService[T]) AuthorizeUpdate(ctx context.Context, docID id.ID) (T, error) {
+	var zero T
+	if err := security.GetDataScope(ctx).CanMutate(); err != nil {
+		return zero, err
+	}
+	doc, err := s.GetByID(ctx, docID)
+	if err != nil {
+		return zero, err
+	}
+	if err := s.checkCELPolicy(ctx, "update", doc); err != nil {
+		return zero, err
+	}
+	return doc, nil
+}
+
 // Update updates a document and replaces its table parts (must be unposted).
 func (s *BaseDocumentService[T]) Update(ctx context.Context, doc T) error {
 	started := time.Now()
@@ -417,6 +436,11 @@ func (s *BaseDocumentService[T]) SetDeletionMark(ctx context.Context, docID id.I
 			if err := s.hooks.Run(ctx, phase, doc); err != nil {
 				return err
 			}
+			if unposting {
+				if err := s.hooks.Run(ctx, TransactionUnpost, doc); err != nil {
+					return err
+				}
+			}
 			return s.record(ctx, doc, write)
 		}
 		if unposting {
@@ -454,6 +478,9 @@ func (s *BaseDocumentService[T]) Post(ctx context.Context, docID id.ID) error {
 		if err := s.Repo.Update(ctx, doc); err != nil {
 			return err
 		}
+		if err := s.hooks.Run(ctx, TransactionPost, doc); err != nil {
+			return err
+		}
 		return s.record(ctx, doc, write)
 	}
 	return s.post(ctx, doc, false, updateDoc)
@@ -478,6 +505,9 @@ func (s *BaseDocumentService[T]) Unpost(ctx context.Context, docID id.ID) error 
 
 	updateDoc := func(ctx context.Context) error {
 		if err := s.Repo.Update(ctx, doc); err != nil {
+			return err
+		}
+		if err := s.hooks.Run(ctx, TransactionUnpost, doc); err != nil {
 			return err
 		}
 		return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentUnpost, started: started})
@@ -529,6 +559,9 @@ func (s *BaseDocumentService[T]) CreateAndPost(ctx context.Context, doc T) error
 				return err
 			}
 			if err := s.hooks.Run(ctx, TransactionCreate, doc); err != nil {
+				return err
+			}
+			if err := s.hooks.Run(ctx, TransactionPost, doc); err != nil {
 				return err
 			}
 			return s.record(ctx, doc, documentWrite{kind: eventlog.EventDocumentCreate, started: started, posting: eventlog.PostingPosted})
@@ -598,6 +631,9 @@ func (s *BaseDocumentService[T]) UpdateAndRepost(ctx context.Context, doc T) err
 				return err
 			}
 			if err := s.hooks.Run(ctx, TransactionUpdate, doc); err != nil {
+				return err
+			}
+			if err := s.hooks.Run(ctx, TransactionPost, doc); err != nil {
 				return err
 			}
 			return s.recordUpdate(ctx, oldDoc, doc, started, postingOf(oldDoc.IsPosted()))

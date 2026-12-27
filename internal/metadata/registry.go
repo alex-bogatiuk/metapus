@@ -209,6 +209,9 @@ type EntityDef struct {
 	// History tells that the object's changes are recorded and served at
 	// GET /:id/history.
 	History bool `json:"history,omitzero"`
+	// Attachments tells that files are kept with the object, at GET
+	// /:id/files. Field policies check them as the field AttachmentsField.
+	Attachments bool `json:"attachments,omitzero"`
 	// ListViews are the ready views of the document's list
 	// (AutoDocument.ListViews). GET /me/list-views/:entityType gives them.
 	ListViews []ListViewDef `json:"-"`
@@ -592,8 +595,12 @@ func bindPolicyKeys(fields []FieldDef) []FieldDef {
 	return bound
 }
 
+// AttachmentsField is the name field policies give the files of an object.
+const AttachmentsField = "attachments"
+
 // FieldPolicyVocabulary returns what a field policy of the entity with
-// exactly this key may name: header fields (by PolicyKey) and table-part
+// exactly this key may name: header fields (by PolicyKey), the files of the
+// object (AttachmentsField) and table-part
 // names, which gate whole parts in the header list, and the columns of each
 // table part. ok is false for an unknown key: a policy is looked up by the
 // exact key, so another spelling of the entity would never apply.
@@ -607,6 +614,9 @@ func (r *Registry) FieldPolicyVocabulary(key string) (fields map[string]bool, pa
 		fields[f.PolicyKey] = true
 	}
 	parts = make(map[string]map[string]bool, len(def.TableParts))
+	if def.Attachments {
+		fields[AttachmentsField] = true
+	}
 	for _, tp := range def.TableParts {
 		fields[tp.Name] = true
 		columns := make(map[string]bool, len(tp.Columns))
@@ -829,6 +839,9 @@ func (r *Registry) project(d EntityDef) EntityDef {
 	d.TableParts = slices.Clone(d.TableParts)
 	for i, part := range d.TableParts {
 		d.TableParts[i].Columns = keep(part.Name, part.Columns)
+		if part.FillLabel != "" && r.hidden(d.Key, part.Name, "") {
+			d.TableParts[i].FillLabel = ""
+		}
 	}
 	return d
 }

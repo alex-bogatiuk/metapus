@@ -30,7 +30,7 @@ func ForCustomerOrder(reader demand.Reader, access demand.Access) func(context.C
 			// One text for every reason: the status may be hidden from the reader.
 			return apperror.NewValidation("Под заказ покупателя нечего закупать. Накладную можно создать, если заказ проведён, находится в работе и ждёт товар, который ещё не зарезервирован и не заказан поставщику")
 		}
-		receipt.WarehouseID, receipt.CurrencyID, receipt.OrganizationID = order.WarehouseID, order.CurrencyID, new(*order.OrganizationID)
+		receipt.WarehouseID, receipt.CurrencyID, receipt.OrganizationID = order.Warehouse(), order.CurrencyID, new(*order.OrganizationID)
 		for i, line := range lines {
 			receipt.Goods = append(receipt.Goods, GoodsLine{
 				LineID: id.New(), LineNo: i + 1, ItemID: line.Item, Quantity: line.Quantity, CustomerOrderID: &order.ID,

@@ -163,7 +163,7 @@ func (s *Service) Preview(ctx context.Context, entityKey, formName, body string,
 		if !ok {
 			return nil, apperror.NewNotFound("print data", entityKey)
 		}
-		if data, err = source(ctx, *documentID); err != nil {
+		if data, err = source(ctx, *documentID, def.Name); err != nil {
 			return nil, err
 		}
 	}

@@ -30,18 +30,23 @@ type Reader struct{}
 
 // _documents reads the parties the way EffectivePayerID chooses them.
 var _documents = map[string]string{
+	settlements.WorkOrder: `SELECT id, organization_id, COALESCE(payer_id, customer_id), contract_id, currency_id, number, date, NULL::date, status,
+ total_amount, posted AND status IN ('in_progress','completed') AND NOT deletion_mark FROM doc_work_orders WHERE id = ANY($1)`,
 	settlements.GoodsIssue: `SELECT id, organization_id, COALESCE(payer_id, customer_id), contract_id, currency_id, number, date, due_date, ''
 		FROM doc_goods_issues WHERE id = ANY($1)`,
 	settlements.GoodsReceipt: `SELECT id, organization_id, supplier_id, contract_id, currency_id, number, date, due_date, ''
 		FROM doc_goods_receipts WHERE id = ANY($1)`,
-	settlements.CustomerOrder: `SELECT id, organization_id, COALESCE(payer_id, customer_id), contract_id, currency_id, number, date, NULL::date, status
-		FROM doc_customer_orders WHERE id = ANY($1)`,
+	settlements.CustomerOrder: `SELECT id, organization_id, COALESCE(payer_id, customer_id), contract_id, currency_id, number, date, NULL::date, status,
+		work_order_id IS NOT NULL FROM doc_customer_orders WHERE id = ANY($1)`,
 	settlements.SupplierOrder: `SELECT id, organization_id, supplier_id, contract_id, currency_id, number, date, NULL::date, status
 		FROM doc_supplier_orders WHERE id = ANY($1)`,
 }
 
 // closed tells by the status whether an order awaits nothing more; an invoice has none.
 func closed(document, status string) bool {
+	if document == settlements.WorkOrder {
+		return status == "closed"
+	}
 	if document == settlements.SupplierOrder {
 		return supplier_order.Status(status).Closed()
 	}
@@ -68,7 +73,14 @@ func (Reader) Documents(ctx context.Context, refs []entity.TypedRef) (map[entity
 		var status string
 		for rows.Next() {
 			var d open_items.Document
-			if err := rows.Scan(&key, &d.OrganizationID, &d.CounterpartyID, &d.ContractID, &d.CurrencyID, &d.Number, &d.Date, &d.Due, &status); err != nil {
+			values := []any{&key, &d.OrganizationID, &d.CounterpartyID, &d.ContractID, &d.CurrencyID, &d.Number, &d.Date, &d.Due, &status}
+			switch name {
+			case settlements.WorkOrder:
+				values = append(values, &d.WorkTotal, &d.AcceptsAdvance)
+			case settlements.CustomerOrder:
+				values = append(values, &d.Supplies)
+			}
+			if err := rows.Scan(values...); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("read documents settled: %w", err)
 			}

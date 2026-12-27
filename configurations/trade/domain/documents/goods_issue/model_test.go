@@ -70,7 +70,7 @@ func TestRegisterMovementsForSettlements(t *testing.T) {
 	organization, counterparty, contract, currency := id.New(), id.New(), id.New(), id.New()
 	doc := &GoodsIssue{
 		Document: entity.NewDocument(), OrganizationID: &organization, CustomerID: id.New(), PayerID: &counterparty, ContractID: &contract,
-		CurrencyID: currency, WarehouseID: id.New(),
+		CurrencyID: currency, WarehouseID: new(id.New()),
 		Goods:      []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 123, Total: 123}, {ItemID: id.New(), Quantity: 1000, Amount: 456, Total: 456}},
 		Prepayment: []PrepaymentLine{{CustomerOrderID: new(id.New()), Amount: 100}, {Amount: 50}},
 	}
@@ -140,7 +140,7 @@ func TestRegisterMovementsRequiresOrganization(t *testing.T) {
 func TestRegisterMovementsKeepVATApart(t *testing.T) {
 	bindSettlementDocuments()
 	doc := &GoodsIssue{
-		Document: entity.NewDocument(), OrganizationID: new(id.New()), CustomerID: id.New(), CurrencyID: id.New(), WarehouseID: id.New(),
+		Document: entity.NewDocument(), OrganizationID: new(id.New()), CustomerID: id.New(), CurrencyID: id.New(), WarehouseID: new(id.New()),
 		Goods: []GoodsLine{{ItemID: id.New(), Quantity: 1000, Amount: 1220, VATAmount: 220, Total: 1220}},
 	}
 	movements := &posting.MovementSet{}

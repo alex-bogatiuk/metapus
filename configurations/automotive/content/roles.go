@@ -3,11 +3,24 @@ package content
 import (
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/department"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand_synonym"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/repair_kind"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/repair_reason"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/service_bay"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle_equipment"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle_make"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle_model"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle_trim"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/work_class"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/work_package"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/workshop"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/price_list_load"
 	core "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/price_list"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/supplier_offers"
+	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -15,12 +28,47 @@ import (
 // RolePurchaser works with suppliers' price lists and brands.
 const RolePurchaser = "purchaser"
 
+// RoleMechanic opens workshop assignments without access to the financial document.
+const RoleMechanic = "mechanic"
+
 func registerRoles(reg *registry.Registry) {
 	read := []string{
 		part_brand.Definition.Permission() + ":read", part_brand_synonym.Definition.Permission() + ":read",
 		price_list_load.Definition.Permission() + ":read",
 	}
-	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: read})
+	var catalogRead, catalogWrite []string
+	for _, perm := range []string{
+		work_class.Definition.Permission(), work_package.Definition.Permission(),
+		department.Definition.Permission(), workshop.Definition.Permission(), service_bay.Definition.Permission(), repair_kind.Definition.Permission(), repair_reason.Definition.Permission(), vehicle_equipment.Definition.Permission(),
+		vehicle.Definition.Permission(), vehicle_make.Definition.Permission(),
+		vehicle_model.Definition.Permission(), vehicle_trim.Definition.Permission(),
+	} {
+		catalogRead = append(catalogRead, perm+":read")
+		catalogWrite = append(catalogWrite, perm+":create", perm+":update")
+	}
+	registry.DeclareRole(reg, registry.Role{
+		Code: registry.RoleManager,
+		Grants: slices.Concat(read, catalogRead, catalogWrite, []string{
+			"document:repair_request:read", "document:repair_request:create", "document:repair_request:update", "document:repair_request:post", "document:repair_request:unpost", "document:repair_request:delete",
+			"document:vehicle_inspection:read", "document:vehicle_inspection:create", "document:vehicle_inspection:update", "document:vehicle_inspection:post", "document:vehicle_inspection:unpost", "document:vehicle_inspection:delete",
+			"processing:estimate_pick:run", "processing:estimate_versions:run", "processing:inspection_revisions:run",
+			"register:work_norms:read", "register:work_norms:update", "register:work_tariffs:read", "register:work_tariffs:update",
+			"register:maintenance_components:read", "register:maintenance_components:update",
+			"processing:repair_reception:run", "processing:repair_reception:accept",
+			"processing:vehicle_handover:run", "processing:vehicle_handover:deliver", "processing:work_sheet:run",
+		}),
+	})
+	registry.DeclareRole(reg, registry.Role{Code: trade.RoleCashier, Grants: []string{"processing:vehicle_handover:run"}})
+	registry.DeclareRole(reg, registry.Role{
+		Code: RoleMechanic, Name: "Механик", Description: "Рабочий лист по номеру заказ-наряда",
+		Grants: []string{
+			"processing:work_sheet:run", "catalog:item:read", "catalog:employee:read", "catalog:crew:read",
+			"catalog:vehicle:read", "catalog:service_bay:read", "catalog:workshop:read", "catalog:repair_kind:read",
+		},
+	})
+	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(catalogRead, []string{
+		"document:repair_request:read", "document:vehicle_inspection:read", "processing:estimate_versions:run", "processing:inspection_revisions:run",
+	})})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleUser, Grants: []string{part_brand.Definition.Permission() + ":read"}})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RolePurchaser, Name: "Закупщик", Description: "Прайсы поставщиков и бренды запчастей",

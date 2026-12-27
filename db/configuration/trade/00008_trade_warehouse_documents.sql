@@ -172,15 +172,17 @@ CREATE TABLE reg_stock_operations_movements (
  record_type      TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
  created_at       TIMESTAMPTZ NOT NULL,
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
- kind TEXT NOT NULL CHECK (kind IN ('transfer', 'write_off', 'surplus')),
+ kind TEXT NOT NULL CHECK (kind IN ('transfer', 'write_off', 'surplus', 'consumption')),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  to_warehouse_id UUID NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ work_order_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+ work_code TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  quantity BIGINT NOT NULL CHECK (quantity >= 0),
  cost BIGINT NOT NULL CHECK (cost >= 0)
 );
-COMMENT ON TABLE reg_stock_operations_movements IS 'Складские операции — обороты перемещений, списаний и оприходований; себестоимость первых двух пишет закрытие месяца';
+COMMENT ON TABLE reg_stock_operations_movements IS 'Складские операции — обороты перемещений, списаний, оприходований и расхода материалов на работы';
 CREATE INDEX idx_reg_stock_operations_movements_recorder ON reg_stock_operations_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_stock_operations_movements_dimensions ON reg_stock_operations_movements (organization_id, kind, warehouse_id, to_warehouse_id, item_id, currency_id, period);
 CREATE INDEX idx_reg_stock_operations_movements_period ON reg_stock_operations_movements (period, line_id);

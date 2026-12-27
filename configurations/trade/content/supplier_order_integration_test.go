@@ -93,7 +93,7 @@ func (f *purchasing) arrived(t *testing.T, lines ...binLine) fields {
 // editable is the body that writes a stored document back; change edits it.
 func editable(stored fields, change func(body fields, lines []fields)) fields {
 	body := fields{}
-	for _, key := range []string{"number", "date", "organizationId", "supplierId", "customerId", "warehouseId", "currencyId", "contractId", "vatMode", "stateId", "status", "expectedDate", "basis"} {
+	for _, key := range []string{"number", "date", "organizationId", "supplierId", "customerId", "warehouseId", "currencyId", "contractId", "vatMode", "stateId", "status", "expectedDate", "basis", "workOrderId"} {
 		if value, ok := stored[key]; ok {
 			body[key] = value
 		}
@@ -104,7 +104,7 @@ func editable(stored fields, change func(body fields, lines []fields)) fields {
 	var lines []fields
 	for _, line := range goodsOf(stored) {
 		in := fields{}
-		for _, key := range []string{"lineId", "itemId", "quantity", "reserve", "price", "amount", "vatRateId", "customerOrderId", "refused", "supplierOrderId", "supplierOrderLine", "binId"} {
+		for _, key := range []string{"lineId", "itemId", "quantity", "reserve", "price", "amount", "vatRateId", "customerOrderId", "refused", "supplierOrderId", "supplierOrderLine", "binId", "workOrderLine"} {
 			if value, ok := line[key]; ok {
 				in[key] = value
 			}

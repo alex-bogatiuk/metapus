@@ -23,8 +23,8 @@ test("a copy drops the values of its source with their names and starts them wit
   const source = {
     stateId: "s-1", state: { id: "s-1", name: "Выполнен" }, stateIdDisplay: { name: "Выполнен" }, priority: 1,
     customerId: "c-1", customer: { id: "c-1", name: "Ромашка" },
-    goods: [{ itemId: "i-1", orderId: "o-1", order: { id: "o-1", name: "ЗК-1" }, orderLine: 7 }],
-    notes: [{ text: "Позвонить" }],
+    goods: [{ lineId: "line-1", lineNo: 1, itemId: "i-1", orderId: "o-1", order: { id: "o-1", name: "ЗК-1" }, orderLine: 7 }],
+    notes: [{ lineId: "line-2", lineNo: 1, text: "Позвонить" }],
   }
   const before = structuredClone(source)
   expect(copyOf(source)).toEqual({

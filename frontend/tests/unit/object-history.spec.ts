@@ -28,3 +28,9 @@ test("amounts that follow from the others are told only alone", () => {
   expect(historyPhrases(record([], { totals: [change("Сумма документа", "1", "2")] }))).toEqual(["Сумма документа: 1 → 2"])
   expect(historyPhrases(record([]))).toEqual([])
 })
+
+test("a file that came or went is told without an arrow", () => {
+  const file = (side: Partial<ObjectHistoryChange>): ObjectHistoryChange => ({ label: "Удалён файл", hidden: false, derived: false, ...side })
+  expect(historyPhrases(record([], { fields: [file({ old: text("Акт.pdf") })] }))).toEqual(["Удалён файл: Акт.pdf"])
+  expect(historyPhrases(record([], { fields: [file({ new: text("Акт.pdf") })] }))).toEqual(["Удалён файл: Акт.pdf"])
+})

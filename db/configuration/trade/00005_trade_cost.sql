@@ -42,18 +42,22 @@ CREATE TABLE reg_sales_movements (
  record_type      TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
  created_at       TIMESTAMPTZ NOT NULL,
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
- warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+ warehouse_id UUID NOT NULL, -- zero UUID for non-stock revenue
  item_id UUID NOT NULL REFERENCES cat_items(id),
  customer_id UUID NOT NULL REFERENCES cat_counterparties(id),
+ work_order_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+ work_code TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  quantity BIGINT NOT NULL CHECK (quantity >= 0),
  revenue BIGINT NOT NULL CHECK (revenue >= 0),
  vat_amount BIGINT NOT NULL CHECK (vat_amount >= 0),
  cost BIGINT NOT NULL CHECK (cost >= 0)
 );
-COMMENT ON TABLE reg_sales_movements IS 'Продажи — количество, выручка без НДС и НДС расходных накладных, себестоимость закрытия месяца';
+COMMENT ON TABLE reg_sales_movements IS 'Продажи — количество, выручка без НДС и НДС расходных накладных и заказ-нарядов, себестоимость закрытия месяца';
 CREATE INDEX idx_reg_sales_movements_recorder ON reg_sales_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_sales_movements_dimensions ON reg_sales_movements (organization_id, warehouse_id, item_id, customer_id, currency_id, period);
+CREATE INDEX idx_reg_sales_movements_order ON reg_sales_movements(work_order_id, work_code, period)
+ WHERE work_order_id <> '00000000-0000-0000-0000-000000000000';
 CREATE INDEX idx_reg_sales_movements_period ON reg_sales_movements (period, line_id);
 CREATE TRIGGER trg_reg_sales_immutable BEFORE UPDATE ON reg_sales_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();

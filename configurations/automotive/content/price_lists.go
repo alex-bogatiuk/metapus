@@ -78,5 +78,4 @@ func registerPriceLists(reg *registry.Registry) {
 			{Key: core.Load, Label: "Загрузить", Validate: price_list.Validate, Background: services.Load, QueueKey: queue},
 		},
 	})
-	registerRoles(reg)
 }

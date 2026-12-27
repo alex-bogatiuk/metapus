@@ -173,13 +173,13 @@ func TestObjectHistory(t *testing.T) {
 		{"Помечен на удаление"},
 		{
 			"Изменён", "Комментарий: срочно → не заполнено", "Валюта: Рубль → Иена",
-			"Товары removed №2 Колодки Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
+			"Товары и услуги removed №2 Колодки Вид Товар, Ед. комплект, Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
 			"= Сумма документа: 290e-2 → 240e-0",
 		},
 		{
 			"Изменён", "Комментарий: не заполнено → срочно",
-			"Товары changed №1 Масло 5W-30 Количество: 1 → 2", "Товары changed №1 Масло 5W-30 Сумма: 120e-2 → 240e-2 (пересчёт)", "Товары changed №1 Масло 5W-30 Всего: 120e-2 → 240e-2 (пересчёт)",
-			"Товары added №2 Колодки Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
+			"Товары и услуги changed №1 Масло 5W-30 Количество: 1 → 2", "Товары и услуги changed №1 Масло 5W-30 Сумма: 120e-2 → 240e-2 (пересчёт)", "Товары и услуги changed №1 Масло 5W-30 Всего: 120e-2 → 240e-2 (пересчёт)",
+			"Товары и услуги added №2 Колодки Вид Товар, Ед. комплект, Количество 1, Цена 50e-2, Сумма 50e-2, Всего 50e-2",
 			"= Сумма документа: 120e-2 → 290e-2",
 		},
 		{"Создан"},
@@ -187,7 +187,7 @@ func TestObjectHistory(t *testing.T) {
 	require.Equal(t, want, o.items(t, page))
 
 	// Each record opens the lines as it left them, in the currency of the time.
-	oil, pads := " Номенклатура Масло 5W-30 Количество ", " Номенклатура Колодки Количество "
+	oil, pads := " Номенклатура Масло 5W-30 Вид Товар Ед. шт. Количество ", " Номенклатура Колодки Вид Товар Ед. комплект Количество "
 	yens := "same №1" + oil + "2 Цена 120e-0 Сумма 240e-0 Всего 240e-0"
 	require.Equal(t, []string{yens, "= Сумма документа 240e-0"}, o.version(t, f.ctx, page, 0))
 	require.Equal(t, []string{yens, "removed №2" + pads + "1 Цена 50e-2 Сумма 50e-2 Всего 50e-2", "= Сумма документа 290e-2→240e-0"}, o.version(t, f.ctx, page, 2))
@@ -241,18 +241,19 @@ func TestObjectHistoryOfAReplacedItemAndPosting(t *testing.T) {
 		{"Проведение отменено"},
 		{"Перепроведён"},
 		{
-			"Изменён, перепроведён", "Товары changed №1 Колодки вместо Масло 5W-30",
-			"Товары changed №1 Колодки Цена: 130e-2 → 50e-2", "Товары changed №1 Колодки Сумма: 130e-2 → 50e-2 (пересчёт)", "Товары changed №1 Колодки Всего: 130e-2 → 50e-2 (пересчёт)",
+			"Изменён, перепроведён", "Товары и услуги changed №1 Колодки вместо Масло 5W-30",
+			"Товары и услуги changed №1 Колодки Ед.: шт. → комплект",
+			"Товары и услуги changed №1 Колодки Цена: 130e-2 → 50e-2", "Товары и услуги changed №1 Колодки Сумма: 130e-2 → 50e-2 (пересчёт)", "Товары и услуги changed №1 Колодки Всего: 130e-2 → 50e-2 (пересчёт)",
 			"= Сумма документа: 130e-2 → 50e-2",
 		},
 		{
 			"Изменён и проведён",
-			"Товары changed №1 Масло 5W-30 Цена: 120e-2 → 130e-2", "Товары changed №1 Масло 5W-30 Сумма: 120e-2 → 130e-2 (пересчёт)", "Товары changed №1 Масло 5W-30 Всего: 120e-2 → 130e-2 (пересчёт)",
+			"Товары и услуги changed №1 Масло 5W-30 Цена: 120e-2 → 130e-2", "Товары и услуги changed №1 Масло 5W-30 Сумма: 120e-2 → 130e-2 (пересчёт)", "Товары и услуги changed №1 Масло 5W-30 Всего: 120e-2 → 130e-2 (пересчёт)",
 			"= Сумма документа: 120e-2 → 130e-2",
 		},
 		{"Создан"},
 	}, o.items(t, page))
-	require.Equal(t, []string{"changed №1 Номенклатура Масло 5W-30→Колодки Количество 1 Цена 130e-2→50e-2 Сумма 130e-2→50e-2 Всего 130e-2→50e-2", "= Сумма документа 130e-2→50e-2"}, o.version(t, f.ctx, page, 3))
+	require.Equal(t, []string{"changed №1 Номенклатура Масло 5W-30→Колодки Вид Товар Ед. шт.→комплект Количество 1 Цена 130e-2→50e-2 Сумма 130e-2→50e-2 Всего 130e-2→50e-2", "= Сумма документа 130e-2→50e-2"}, o.version(t, f.ctx, page, 3))
 }
 
 func TestObjectHistoryOfACatalog(t *testing.T) {
@@ -292,7 +293,7 @@ func TestObjectHistoryAccess(t *testing.T) {
 			TableParts:    map[string][]string{"goods": {"*", "-price", "-amount", "-total"}},
 		})
 		// The record that changed only the comment is not there at all.
-		require.Equal(t, [][]string{{"Изменён", "Товары added №2 Колодки Количество 1"}, {"Создан"}}, o.items(t, page))
+		require.Equal(t, [][]string{{"Изменён", "Товары и услуги added №2 Колодки Вид Товар, Ед. комплект, Количество 1"}, {"Создан"}}, o.items(t, page))
 		for _, closed := range []string{"секрет", "Комментарий", "Цена", "Сумма", "Всего", ":130"} { // with the colon: an ID may hold the digits
 			require.NotContains(t, text, closed)
 		}
@@ -300,7 +301,7 @@ func TestObjectHistoryAccess(t *testing.T) {
 			AllowedFields: []string{"*", "-description", "-total_amount"},
 			TableParts:    map[string][]string{"goods": {"*", "-price", "-amount", "-total"}},
 		}})
-		require.Equal(t, []string{"same №1 Номенклатура Масло 5W-30 Количество 1", "added №2 Номенклатура Колодки Количество 1"}, o.version(t, hidden, page, 0))
+		require.Equal(t, []string{"same №1 Номенклатура Масло 5W-30 Вид Товар Ед. шт. Количество 1", "added №2 Номенклатура Колодки Вид Товар Ед. комплект Количество 1"}, o.version(t, hidden, page, 0))
 		// A record left out of the history has no version either.
 		all := callDocument(t, o.router, f.ctx, http.MethodGet, o.object+"/history", nil, 200)["items"].([]any)
 		closedRecord := o.object + "/history/" + all[1].(map[string]any)["id"].(string)
@@ -345,9 +346,9 @@ func TestObjectHistoryAccess(t *testing.T) {
 		clerk := f.db.Context(appctx.UserContext{UserID: id.New().String(), Permissions: []string{"document:customer_order:read", "catalog:currency:read"}})
 		page := callDocument(t, o.router, clerk, http.MethodGet, o.object+"/history", nil, 200)
 		text := fmt.Sprint(o.items(t, page))
-		require.Contains(t, text, "Товары added №2 Недоступно Количество 1")
+		require.Contains(t, text, "Товары и услуги added №2 Недоступно Вид Товар, Ед. комплект, Количество 1")
 		require.NotContains(t, fmt.Sprint(page), "Колодки")
 		require.NotContains(t, fmt.Sprint(page), f.pads.String())
-		require.Contains(t, o.version(t, clerk, page, 1)[1], "added №2 Номенклатура Недоступно Количество 1")
+		require.Contains(t, o.version(t, clerk, page, 1)[1], "added №2 Номенклатура Недоступно Вид Товар Ед. комплект Количество 1")
 	})
 }

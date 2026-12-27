@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
@@ -19,6 +20,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/supplier_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_order_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_supply_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -47,6 +50,8 @@ func registerSupplierOrders(reg *registry.Registry) {
 		ListViews(supplierOrderListViews()...).
 		Print(printforms.SupplierOrder, printforms.SupplierOrderForm).
 		Configure(func(s *domain.BaseDocumentService[*supplier_order.SupplierOrder]) {
+			configureStockItems(s, func(d *supplier_order.SupplierOrder) []supplier_order.GoodsLine { return d.Goods },
+				func(l *supplier_order.GoodsLine) id.ID { return l.ItemID })
 			configureSettlementHooks(s, settlement_parties_repo.Reader{})
 			s.GetHooks().OnBeforeUpdate(func(ctx context.Context, order *supplier_order.SupplierOrder) error {
 				stored, err := s.Repo.GetByID(ctx, order.ID)
@@ -64,8 +69,9 @@ func registerSupplierOrders(reg *registry.Registry) {
 	reg.RegisterBasis(registry.Basis("Приходная накладная", goods_receipt.FromSupplierOrder(receiptSources)))
 }
 
-// customerOrderLocks takes the rows of customer orders before a posting takes
-// its register balances (posting.PostingResourceLocker). It writes nothing.
+// customerOrderLocks takes the rows of customer orders, and of the work order
+// an order supplies, before a posting takes its register balances
+// (posting.PostingResourceLocker). It writes nothing.
 type customerOrderLocks struct{}
 
 func (customerOrderLocks) Name() string { return "customer order locks" }
@@ -75,15 +81,30 @@ func (customerOrderLocks) RecordFromSet(context.Context, *posting.MovementSet) e
 func (customerOrderLocks) ReverseMovements(context.Context, id.ID, int) error { return nil }
 
 func (customerOrderLocks) LockPostingResources(ctx context.Context, doc posting.Postable) error {
+	if p, ok := doc.(payments.Document); ok {
+		var orders []id.ID
+		for _, line := range p.Payment().Allocation {
+			if line.SettlementDocument.Type == settlements.WorkOrder {
+				orders = append(orders, line.SettlementDocument.ID)
+			}
+		}
+		return work_order_repo.LockPayments(ctx, doc.GetID(), orders)
+	}
 	if d, ok := doc.(demand.Supplier); ok {
 		return demand.Lock(ctx, demand_repo.Reader{}, d)
+	}
+	if order, ok := doc.(*customer_order.CustomerOrder); ok && order.WorkOrderID != nil {
+		_, err := work_supply_repo.Reader{}.LockWorkOrder(ctx, *order.WorkOrderID)
+		return err
 	}
 	return nil
 }
 
-// LockReversalResources is for a customer order being unposted, which writes
-// its row last. Another document has no such row, and none is locked.
+// Reversals lock the original orders even if the payment allocation changed.
 func (customerOrderLocks) LockReversalResources(ctx context.Context, document id.ID) error {
+	if err := work_order_repo.LockPayments(ctx, document, nil); err != nil {
+		return err
+	}
 	return demand_repo.Reader{}.Lock(ctx, []id.ID{document})
 }
 

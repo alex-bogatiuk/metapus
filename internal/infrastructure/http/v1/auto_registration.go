@@ -56,6 +56,7 @@ type AutoCatalog[T entity.DefinitionProvider, PT catalogModel[T]] struct {
 	service      func(CatalogDeps) *domain.CatalogService[PT]
 	references   []string
 	search       *platform.SearchFields
+	listSearch   []domain.ListSearchField
 	responseName string
 	massEdit     []string // json names of the fields open for bulk change
 }
@@ -109,6 +110,13 @@ func (r *AutoCatalog[T, PT]) Search(fields platform.SearchFields) *AutoCatalog[T
 	return r
 }
 
+// ListSearch extends the generic catalog repository's name and code search
+// for both lists and selection dialogs. Inaccessible paths never match.
+func (r *AutoCatalog[T, PT]) ListSearch(fields ...domain.ListSearchField) *AutoCatalog[T, PT] {
+	r.listSearch = append(r.listSearch, fields...)
+	return r
+}
+
 func (r *AutoCatalog[T, PT]) EntityPresentation() metadata.Presentation { return r.presentation }
 func (r *AutoCatalog[T, PT]) ReferenceTypes() []string {
 	if len(r.references) > 0 {
@@ -127,6 +135,7 @@ func (r *AutoCatalog[T, PT]) HTTPContracts() spec.Bundle {
 	bundle.AddRoute(r.EntityDefinition(), "POST", "/import", "ImportCatalogRequest", "ImportCatalogResponse")
 	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history", "", "ObjectHistoryResponse")
 	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history/:recordId", "", "ObjectVersionResponse")
+	attachmentContracts(&bundle, r.EntityDefinition())
 	return bundle
 }
 
@@ -140,6 +149,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		service.SetPolicyEngine(deps.PolicyEngine)
 	} else {
 		repo := catalog_repo.NewCatalogRepoForDefinition(def, postgres.ExtractDBColumns[T](), func() PT { return new(T) })
+		repo.SetListSearch(r.listSearch...)
 		service = domain.NewCatalogService(domain.CatalogServiceConfig[PT]{Definition: &def, Repo: repo, Numerator: deps.Numerator, PolicyEngine: deps.PolicyEngine})
 	}
 	gate := r.optionGate(r.presentation.Singular)
@@ -149,6 +159,9 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 	}
 	r.installExtensions(service)
 	service.RecordEvents(deps.EventWriter, changeDiff[T](def, metadata.TypeCatalog, r))
+	service.Hooks().On(domain.TransactionDelete, func(ctx context.Context, item PT) error {
+		return postgres.NewAttachmentRepo().DeleteOf(ctx, def.Key, item.GetID())
+	})
 	tables := r.referenceTables(shape)
 	resolveRefs, mapWithRefs := autoReferenceMappers[PT](shape, tables, r.registry)
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
@@ -189,6 +202,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 	return importCatalogHandler[PT, AutoCreate[T], AutoUpdate[T]]{
 		CatalogHandler: handler, preview: im.preview, run: im.run, editor: editor,
 		objectHistory: newObjectHistory(r, metadata.TypeCatalog, r.registry, service.GetByID),
+		objectFiles:   newObjectFiles(def, deps.EventWriter, service.GetByID, service.AuthorizeUpdate, nil),
 	}
 }
 
@@ -207,11 +221,14 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	presentation metadata.Presentation
 	configure    []func(*domain.BaseDocumentService[PT])
 	reader       atomic.Pointer[basisReader]
+	writer       atomic.Pointer[documentWriter[PT]]
+	protect      protectFiles[PT]
 	print        autoPrint[PT]
 	picks        []autoPick[PT]
 	fills        []autoFill[PT]
 	listViews    []metadata.ListViewDef
 	readOnly     bool
+	fixed        bool
 }
 
 // Document declares a document from its model T, which embeds entity.Document
@@ -246,11 +263,21 @@ func (r *AutoDocument[T, PT]) ReadOnly() *AutoDocument[T, PT] {
 	return r
 }
 
+// FixedWhenPosted closes a posted document to changes: its posting is a
+// signature, so it is cancelled before the document is written again.
+func (r *AutoDocument[T, PT]) FixedWhenPosted() *AutoDocument[T, PT] {
+	r.fixed = true
+	return r
+}
+
 func (r *AutoDocument[T, PT]) EntityPresentation() metadata.Presentation { return r.presentation }
 func (r *AutoDocument[T, PT]) DocumentCapabilities() metadata.DocumentCapabilities {
 	caps := autoDocumentCapabilities
 	if r.readOnly {
 		caps = metadata.DocumentCapabilities{List: true, Read: true, ExportList: true}
+	}
+	if r.fixed {
+		caps.Repost = false
 	}
 	caps.PrintForms = len(r.print.forms) > 0
 	return caps
@@ -269,6 +296,9 @@ func (r *AutoDocument[T, PT]) HTTPContracts() spec.Bundle {
 	r.fillContracts(&bundle, shape)
 	bundle.AddRoute(def, "GET", "/:id/history", "", "ObjectHistoryResponse")
 	bundle.AddRoute(def, "GET", "/:id/history/:recordId", "", "ObjectVersionResponse")
+	if r.keepsFiles() {
+		attachmentContracts(&bundle, def)
+	}
 	if def.Statuses.Declared() {
 		bundle.AddRoute(def, "GET", "/:id/status-history", "", "DocumentStatusHistoryResponse")
 	}
@@ -343,6 +373,7 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 	resolveRefs, mapWithRefs = maskedExtensionMappers(def.Key, specs, shape, tables, resolveRefs, mapWithRefs)
 	resolveListRefs, mapListRow := autoListRowMappers[PT](def.Key, specs, shape, tables, r.registry)
 	r.storeBasisReader(service.GetByID, specs)
+	r.writer.Store(&documentWriter[PT]{decorated})
 	handler := handlers.NewBaseDocumentHandler(deps.BaseHandler, handlers.BaseDocumentHandlerConfig[PT, AutoCreate[T], AutoUpdate[T]]{
 		Service:          decorated,
 		EntityName:       def.Key,
@@ -381,6 +412,9 @@ func (r *AutoDocument[T, PT]) Build(deps DocumentDeps) DocumentRouteHandler {
 		fills:               r.fillRoutes(handler, shape, gate),
 		related:             handlers.NewRelatedDocumentsHandler(deps.RelatedDocFinder, def.Name),
 		objectHistory:       newObjectHistory(r, metadata.TypeDocument, r.registry, service.GetByID),
+	}
+	if r.keepsFiles() {
+		wrapped.objectFiles = newObjectFiles(def, deps.EventWriter, service.GetByID, service.AuthorizeUpdate, r.protect)
 	}
 	if def.Statuses.Declared() {
 		wrapped.statusHistory = statusHistoryHandler(def, service.GetByID)

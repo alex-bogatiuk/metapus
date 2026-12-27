@@ -64,6 +64,21 @@ func RequirePermissionOrSystemAdmin(permission string) gin.HandlerFunc {
 	}
 }
 
+// HasPermission tells whether the authenticated user holds permission. A
+// refusal is not recorded: it only decides what the response offers.
+func HasPermission(c *gin.Context, permission string) bool {
+	user := appctx.GetUser(c.Request.Context())
+	if user == nil {
+		return false
+	}
+	if user.IsAdmin { // admins have all permissions
+		return true
+	}
+	// O(1) lookup via permissions_set built by Auth middleware
+	_, ok := getPermissionsSet(c)[permission]
+	return ok
+}
+
 // CheckPermission verifies that the authenticated user holds permission (or is
 // an admin). When denied, it records the security event, attaches the 403/401
 // error to c, aborts the chain, and returns false.
@@ -75,13 +90,7 @@ func CheckPermission(c *gin.Context, permission string) bool {
 		return false
 	}
 
-	// Admins have all permissions
-	if user.IsAdmin {
-		return true
-	}
-
-	// O(1) lookup via permissions_set built by Auth middleware
-	if _, ok := getPermissionsSet(c)[permission]; !ok {
+	if !HasPermission(c, permission) {
 		emitPermissionDenied(c, user, permission)
 		_ = c.Error(
 			apperror.NewForbidden("insufficient permissions").

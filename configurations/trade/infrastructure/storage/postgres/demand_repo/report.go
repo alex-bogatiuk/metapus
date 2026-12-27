@@ -37,6 +37,8 @@ func (Report) BuildQuery(ctx context.Context, _ map[string]any, access readpolic
 	if err != nil {
 		return squirrel.SelectBuilder{}, err
 	}
+	// Work and services await fulfilment but never generate purchase demand.
+	awaited = awaited.Where("item_id IN (SELECT id FROM cat_items WHERE kind = 'goods')")
 	reserved, err := balances(stock.Register.Key(), "0", "quantity", "0")
 	if err != nil {
 		return squirrel.SelectBuilder{}, err

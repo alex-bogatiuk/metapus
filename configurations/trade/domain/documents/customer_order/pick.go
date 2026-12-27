@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -44,6 +45,7 @@ type PickAccess interface {
 // it after the order is declared.
 type PickSources struct {
 	Access      PickAccess
+	Items       item.Reader
 	Settlements settlement_parties.Reader
 	Contracts   contract_trade.Reader
 	PriceTypes  price_type.Reader
@@ -81,18 +83,30 @@ func PickItems(from PickSources) func(ctx context.Context, order *CustomerOrder,
 			}
 			order.OrganizationID = organization
 		}
-		free, err := pickStock(ctx, from.Access, order, items, &answer)
+		classes, err := from.Items.Items(ctx, items)
+		if err != nil {
+			return answer, err
+		}
+		goods := make([]id.ID, 0, len(items))
+		for _, key := range items {
+			if pricing.Stocked(classes[key].Kind) {
+				goods = append(goods, key)
+			}
+		}
+		free, err := pickStock(ctx, from.Access, order, goods, &answer)
 		if err != nil {
 			return answer, err
 		}
 		var prices map[id.ID]types.MinorUnits
 		switch {
+		case order.WorkOrderID != nil:
+			answer.Notes = append(answer.Notes, "Цен нет: покупатель платит по заказ-наряду")
 		case !from.Access.MayReadPrices(ctx):
 			answer.Hidden = append(answer.Hidden, "price")
 		case id.IsNil(order.CurrencyID):
 			answer.Notes = append(answer.Notes, "Выберите валюту, чтобы увидеть цены")
 		default:
-			if prices, err = pickPrices(ctx, from, order, isNew, items); err != nil {
+			if prices, err = pickPrices(ctx, from, order, isNew, items, classes); err != nil {
 				if err := note(err); err != nil {
 					return answer, err
 				}
@@ -102,7 +116,7 @@ func PickItems(from PickSources) func(ctx context.Context, order *CustomerOrder,
 		}
 		for _, item := range items {
 			var row PickRow
-			if free != nil {
+			if free != nil && pricing.Stocked(classes[item].Kind) {
 				row.Free = new(free[item])
 			}
 			if price, ok := prices[item]; ok {
@@ -124,16 +138,17 @@ func pickStock(ctx context.Context, access PickAccess, order *CustomerOrder, ite
 		answer.Hidden = append(answer.Hidden, "free")
 		return nil, nil
 	}
-	if id.IsNil(order.WarehouseID) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if id.IsNil(order.Warehouse()) {
 		answer.Notes = append(answer.Notes, "Выберите склад, чтобы увидеть свободный остаток")
 		return nil, nil
 	}
 	free := make(map[id.ID]types.Quantity, len(items))
-	if len(items) == 0 {
-		return free, nil
-	}
+
 	balances, err := stock.Register.Balances(ctx, accumulation.Filter{
-		"organization_id": *order.OrganizationID, "warehouse_id": order.WarehouseID, "customer_order_id": stock.Free(), "item_id": items,
+		"organization_id": *order.OrganizationID, "warehouse_id": order.Warehouse(), "customer_order_id": stock.Free(), "item_id": items,
 	})
 	if err != nil {
 		return nil, err
@@ -147,7 +162,7 @@ func pickStock(ctx context.Context, access PickAccess, order *CustomerOrder, ite
 // pickPrices prices one piece of each item as saving the order would
 // (BeforeSave): by its price type, the contract's or the main one, in the
 // order's VAT mode. It leaves the price type it took on the order.
-func pickPrices(ctx context.Context, from PickSources, order *CustomerOrder, isNew bool, items []id.ID) (map[id.ID]types.MinorUnits, error) {
+func pickPrices(ctx context.Context, from PickSources, order *CustomerOrder, isNew bool, items []id.ID, classes map[id.ID]item.Classification) (map[id.ID]types.MinorUnits, error) {
 	if err := ApplyContractPriceType(ctx, from.Contracts, order, isNew); err != nil {
 		return nil, err
 	}
@@ -159,6 +174,9 @@ func pickPrices(ctx context.Context, from PickSources, order *CustomerOrder, isN
 	order.Goods = make([]GoodsLine, len(items))
 	for i, item := range items {
 		order.Goods[i] = GoodsLine{LineID: id.New(), LineNo: i + 1, ItemID: item, Quantity: types.Quantity(types.QuantityScale)}
+		if c := classes[item]; c.Hourly {
+			order.Goods[i].TimeNorm = c.TimeNorm
+		}
 	}
 	terms := order.VATTerms()
 	terms.PricesWithoutVAT = priceType.WithoutVAT

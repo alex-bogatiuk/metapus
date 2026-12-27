@@ -3,6 +3,7 @@
 package content_test
 
 import (
+	"context"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
@@ -16,8 +17,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/handlers"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
@@ -26,6 +29,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing/render"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
 )
 
@@ -221,6 +226,11 @@ func TestCustomerOrderGoodsAutomotive(t *testing.T) {
 // does.
 func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
+	return serveTradeDocumentsAs(t, db, db.AdminContext())
+}
+
+func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Context) func(method, path, body string) (int, map[string]any) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	stack, err := sdktest.Assemble(content.Automotive())
 	require.NoError(t, err)
@@ -237,18 +247,40 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	policies, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(policies.Stop)
-	ctx := sdktest.WithReadService(db.AdminContext(), sdktest.NewAuthorizedReadService(metaReg, policies))
+	ctx := sdktest.WithReadService(user, sdktest.NewAuthorizedReadService(metaReg, policies))
 	router := gin.New()
+	permissions := make(map[string]struct{})
+	for _, permission := range appctx.GetUser(user).Permissions {
+		permissions[permission] = struct{}{}
+	}
 	router.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(ctx)
-		c.Set("permissions_set", map[string]struct{}{})
+		bound, err := reg.FieldOptions().Bind(ctx)
+		require.NoError(t, err)
+		c.Request = c.Request.WithContext(bound)
+		c.Set("permissions_set", permissions)
 		c.Next()
 	})
 	router.Use(sdktest.ErrorHandler())
+	for _, route := range sdktest.NewRouter(reg).Routes() {
+		if path := strings.TrimPrefix(route.Path, "/api/v1"); strings.HasPrefix(path, "/options") || strings.HasSuffix(path, "/records/changes") {
+			router.Handle(route.Method, path, route.HandlerFunc)
+		}
+	}
+	sdktest.RegisterProcessingRoutes(router.Group(""), reg, nil, nil)
+	forms := printing.NewPrintFormRegistry()
+	renderer, err := render.NewRenderer()
+	require.NoError(t, err)
 	for _, document := range reg.Documents() {
-		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key {
+		if provider, ok := document.(interface {
+			PrintForms() []printing.PrintFormDef
+		}); ok {
+			for _, form := range provider.PrintForms() {
+				forms.Register(document.EntityDefinition().Key, form)
+			}
+		}
+		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "goods_receipt" {
 			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
-				document.Build(v1.DocumentDeps{BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
+				document.Build(v1.DocumentDeps{PrintRenderer: renderer, PrintRegistry: forms, PolicyEngine: policies, BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}
@@ -256,11 +288,14 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 		t.Helper()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Idempotency-Key", id.New().String())
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		var out map[string]any
 		if rec.Body.Len() > 0 {
-			_ = json.Unmarshal(rec.Body.Bytes(), &out)
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				out = map[string]any{"raw": rec.Body.String()}
+			}
 		}
 		return rec.Code, out
 	}

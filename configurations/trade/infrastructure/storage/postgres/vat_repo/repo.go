@@ -19,7 +19,7 @@ import (
 )
 
 // Reader implements vat.Reader.
-type Reader struct{}
+type Reader struct{ ReadOnly bool }
 
 // Payer reads the organization's «Плательщик НДС»; false for an unknown
 // organization, which the settlement checks refuse.
@@ -53,9 +53,12 @@ func (Reader) ItemRates(ctx context.Context, items []id.ID) (map[id.ID]id.ID, er
 
 // Percents holds the rates FOR SHARE: a rate a document is being written
 // with cannot change its percent meanwhile.
-func (Reader) Percents(ctx context.Context, rates []id.ID) (map[id.ID]types.Quantity, error) {
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx,
-		`SELECT id, percent FROM cat_vat_rates WHERE id = ANY($1) ORDER BY id FOR SHARE`, rates)
+func (r Reader) Percents(ctx context.Context, rates []id.ID) (map[id.ID]types.Quantity, error) {
+	query := `SELECT id, percent FROM cat_vat_rates WHERE id = ANY($1) ORDER BY id`
+	if !r.ReadOnly {
+		query += " FOR SHARE"
+	}
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, query, rates)
 	if err != nil {
 		return nil, fmt.Errorf("read VAT rates: %w", err)
 	}
@@ -122,6 +125,8 @@ func (Writer) Referenced(ctx context.Context, rate id.ID) (bool, error) {
 	var used bool
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM doc_customer_orders__goods WHERE vat_rate_id = $1)
+		    OR EXISTS (SELECT 1 FROM doc_work_orders__works WHERE vat_rate_id = $1)
+		    OR EXISTS (SELECT 1 FROM doc_work_orders__goods WHERE vat_rate_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_goods_issues__goods WHERE vat_rate_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_goods_receipts__goods WHERE vat_rate_id = $1)`, rate).Scan(&used)
 	if err != nil {

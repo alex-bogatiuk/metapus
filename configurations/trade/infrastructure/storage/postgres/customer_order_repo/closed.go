@@ -15,9 +15,10 @@ import (
 // Orders reads in the transaction of the context.
 type Orders struct{}
 
-// Stored reads the organization and whether the status is closed.
+// Stored reads the organization, whether the status is closed and whether the
+// order supplies a work order.
 func (Orders) Stored(ctx context.Context, orders []id.ID) (map[id.ID]customer_order.StoredOrder, error) {
-	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT id, organization_id, status FROM doc_customer_orders WHERE id = ANY($1)`, orders)
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `SELECT id, organization_id, status, work_order_id IS NOT NULL FROM doc_customer_orders WHERE id = ANY($1)`, orders)
 	if err != nil {
 		return nil, fmt.Errorf("read stored customer orders: %w", err)
 	}
@@ -26,10 +27,11 @@ func (Orders) Stored(ctx context.Context, orders []id.ID) (map[id.ID]customer_or
 	for rows.Next() {
 		var order, organization id.ID
 		var status order_state.Status
-		if err := rows.Scan(&order, &organization, &status); err != nil {
+		var supplies bool
+		if err := rows.Scan(&order, &organization, &status, &supplies); err != nil {
 			return nil, fmt.Errorf("read stored customer orders: %w", err)
 		}
-		stored[order] = customer_order.StoredOrder{OrganizationID: organization, Closed: status.Closed()}
+		stored[order] = customer_order.StoredOrder{OrganizationID: organization, Closed: status.Closed(), Supplies: supplies}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read stored customer orders: %w", err)

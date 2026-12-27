@@ -2,10 +2,15 @@ package printing
 
 import (
 	"fmt"
-	printmodel "github.com/alex-bogatiuk/metapus/internal/domain/printing"
 	"io"
+	"os"
+	"path/filepath"
+
+	printmodel "github.com/alex-bogatiuk/metapus/internal/domain/printing"
 
 	"github.com/gomutex/godocx"
+	"github.com/gomutex/godocx/common/units"
+	"github.com/gomutex/godocx/docx"
 	"github.com/gomutex/godocx/wml/stypes"
 )
 
@@ -88,6 +93,10 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 		}
 	}
 
+	if err := addPictures(doc, t.Figures, 6.5, 4.5); err != nil {
+		return err
+	}
+
 	doc.AddEmptyParagraph()
 	doc.AddEmptyParagraph()
 
@@ -134,9 +143,56 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 		}
 	}
 
+	// ── Photos ────────────────────────────────────────────────────────────
+	if len(t.Photos) > 0 {
+		doc.AddEmptyParagraph()
+		doc.AddEmptyParagraph().AddText(t.PhotosTitle).Bold(true)
+		if err := addPictures(doc, t.Photos, 5, 3.5); err != nil {
+			return err
+		}
+	}
+
 	// ── Footer ────────────────────────────────────────────────────────────
 	footerPara := doc.AddParagraph("Сформировано автоматически системой Metapus")
 	footerPara.Justification(stypes.JustificationCenter)
 
 	return doc.Write(w)
+}
+
+// addPictures puts pictures one under another, each with its caption, inside
+// a box of width × height inches. The library takes a picture from a file.
+func addPictures(doc *docx.RootDoc, pictures []printmodel.PrintPicture, width, height float64) error {
+	if len(pictures) == 0 {
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "metapus-docx-")
+	if err != nil {
+		return fmt.Errorf("prepare docx pictures: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for i, picture := range pictures {
+		if picture.Width <= 0 || picture.Height <= 0 {
+			return fmt.Errorf("docx picture %q has no size", picture.Caption)
+		}
+		extension := ".jpg"
+		if picture.MediaType == "image/png" {
+			extension = ".png"
+		}
+		path := filepath.Join(dir, fmt.Sprint(i)+extension)
+		if err := os.WriteFile(path, picture.Data, 0o600); err != nil {
+			return fmt.Errorf("prepare docx picture: %w", err)
+		}
+		scale := min(width/float64(picture.Width), height/float64(picture.Height))
+		added, err := doc.AddPicture(path, units.Inch(float64(picture.Width)*scale), units.Inch(float64(picture.Height)*scale))
+		if err != nil {
+			return fmt.Errorf("add docx picture: %w", err)
+		}
+		added.Para.Justification(stypes.JustificationCenter)
+		if picture.Caption != "" {
+			caption := doc.AddEmptyParagraph()
+			caption.Justification(stypes.JustificationCenter)
+			caption.AddText(picture.Caption).Color("444444").Size(9)
+		}
+	}
+	return nil
 }

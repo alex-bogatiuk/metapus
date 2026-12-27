@@ -1,6 +1,6 @@
 # Система печатных форм (Printing System)
 
-> **TL;DR:** Code is Metadata. Печатные формы объявляет регистрация документа, а рендерятся они `.gohtml`-шаблонами платформы. Декларативный документ получает печать вызовом `AutoDocument.Print(build, forms...)`, документ со своим handler — capability `printForms`, `v1.PrintFormsProvider` и методы `Print`/`ListPrintForms`. Печать есть у `crypto_invoice`, у расходной накладной и заказа покупателя «Торговли». Администратор тенанта может заменить страницу формы [своим шаблоном](#7-свой-шаблон-тенанта).
+> **TL;DR:** Code is Metadata. Печатные формы объявляет регистрация документа, а рендерятся они `.gohtml`-шаблонами платформы. Декларативный документ получает печать вызовом `AutoDocument.Print(build, forms...)`, документ со своим handler — capability `printForms`, `v1.PrintFormsProvider` и методы `Print`/`ListPrintForms`. Печать есть у `crypto_invoice`, у заказ-наряда, расходной накладной и других документов «Торговли». Администратор тенанта может заменить страницу формы [своим шаблоном](#7-свой-шаблон-тенанта).
 
 > **Тип:** Concept
 > **Аудитория:** Developer
@@ -22,9 +22,15 @@
 
 `PrintTable.Columns` — список `printing.PrintColumn`: заголовок `Label` и признак `Number`. Количество, цену и сумму отмечайте `Number: true`: они прижаты вправо и не переносятся. Остальное — текст, он остаётся слева. HTML, PDF и DOCX выравнивают одинаково. Под линией подписи `HorizontalSignatures` печатает «подпись / ФИО».
 
+### Рисунки и фотографии
+
+`PrintTable.Figures` — рисунки по ширине страницы перед подписями, например схема. `PrintTable.Photos` — фотографии по две в ряд после подписей, под заголовком `PhotosTitle`. HTML, PDF и DOCX показывают их одинаково.
+
+Приложенную фотографию готовит `render.Photo` из `pkg/sdk/printing/render`: поворачивает по EXIF, уменьшает и сжимает до заданного объёма. Исходный файл не меняется. Картинки встраиваются в страницу, поэтому объём всех картинок формы держите в пределах `render.MaxPagePictures`: страница целиком должна уместиться в 4 МиБ, которые принимает сервис PDF. Файл, который не удалось прочитать как картинку, возвращает `ErrPicture`. Назовите его в форме, а не пропускайте молча.
+
 ## 2. Подключение к документу
 
-Декларативный документ (`registry.Document`) подключает печать одной строкой: `.Print(builder, form...)`. Первая форма — форма по умолчанию; `registry.PrintDataBuilder[PT]` заполняет любую из них. Так подключены формы «Торговли» (`configurations/trade/infrastructure/printforms`). Документ со своим handler подключает печать по таблице.
+Декларативный документ (`registry.Document`) подключает печать одной строкой: `.Print(builder, form...)`. Первую форму платформа выбирает по умолчанию. Повторный вызов добавляет формы со своим заполнением. Например, у [заказ-наряда](../../configurations/trade/content/work_orders.go) акт проверяет завершение работ при печати и при предварительном просмотре шаблона на документе. Так подключены формы «Торговли» (`configurations/trade/infrastructure/printforms`). Документ со своим handler подключает печать по таблице.
 
 | Шаг | Где |
 |---|---|
@@ -35,6 +41,12 @@
 | Шаблон | `printing.TableTemplate` подходит большинству документов; свой шаблон нужен только для другой вёрстки |
 
 Оба маршрута требуют `<permission>:read`. Если флаг объявлен без методов handler, тест `configurations/crypto/content/http_contract_entities_test.go` найдёт расхождение маршрутов и контрактов.
+
+### Формы надстройки
+
+Надстройка получает `registry.DocumentOutputs[T](reg, option)` для декларативного документа базы. Каждый вызов `Print(builder, form)` добавляет форму с уникальным именем. Основная форма базы сохраняется. При отключении опции форма пропадает из меню, прямой вызов возвращает 404. При подготовке данных применяются права на поля базы и расширений.
+
+Для отдельного задания по номеру документа [автосервис](../../configurations/automotive/content/service_desk.go) вызывает `ReadForProcessing(ctx, key, id, lock)` внутри команды разрешённой обработки. Метод проверяет ключ обработки, опцию, доступ к записи и полям. Право на обработку может быть выдано отдельно от права открыть документ. Поэтому обработка явно отбирает разрешённые для её аудитории данные. Блокировку используют при записи результата внутри транзакции. Изменить документ базы из обработки можно через `UpdateForProcessing`: он блокирует документ и записывает его с хуками и правами формы, проведённый документ перепроводит.
 
 ## 3. Безопасность данных
 
@@ -119,6 +131,7 @@ internal/infrastructure/http/v1/auto_print.go — AutoDocument.Print
 configurations/trade/infrastructure/printforms/ — формы «Торговли»
 internal/infrastructure/printing/templates/ — base.gohtml (styles, table_form), table.gohtml (страница с таблицей)
 internal/infrastructure/printing/docx_renderer.go — DOCX
+internal/domain/printing/picture.go, internal/infrastructure/printing/picture.go — рисунки и фотографии
 internal/domain/printing/labels.go, internal/infrastructure/printing/labels.go — этикетки
 internal/infrastructure/http/v1/handlers/print.go — DocumentPrintHandler
 configurations/crypto/infrastructure/http/cryptohttp/cryptohandlers/crypto_invoice_print.go — данные формы инвойса

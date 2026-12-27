@@ -22,6 +22,8 @@ const CodeOtherOrganization = "CUSTOMER_ORDER_OTHER_ORGANIZATION"
 type StoredOrder struct {
 	OrganizationID id.ID
 	Closed         bool
+	// Supplies tells an order that supplies a work order.
+	Supplies bool
 }
 
 // StoredOrders reads orders as they are stored; the configuration's storage

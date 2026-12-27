@@ -23,6 +23,9 @@ import (
 func ControlCustomers(reader Reader) func(context.Context, posting.Postable, []customer_settlements.Movement) error {
 	return func(ctx context.Context, doc posting.Postable, balances []customer_settlements.Movement) error {
 		rows, _ := rowsOf(balances, nil, customerRow)
+		if err := checkWorkBalances(ctx, reader, doc, rows); err != nil {
+			return err
+		}
 		return checkSigns(ctx, reader, customer_settlements.Register.Present, doc, rows)
 	}
 }
@@ -118,6 +121,15 @@ func overdrawn(ctx context.Context, reader Reader, name present, doc posting.Pos
 
 func whatIsOverdrawn(position settlements.Position, named map[entity.TypedRef]domain.RefResolveResult) string {
 	document := named[position.Document].Presentation
+	if position.Document.Type == settlements.WorkOrder {
+		if document == "" {
+			document = "Заказ-наряд"
+		}
+		if position.Kind == settlements.Advance {
+			return document + " — зачтено и возвращено больше полученного аванса"
+		}
+		return document + " — оплата превысит остаток долга"
+	}
 	if position.Kind == settlements.Advance {
 		switch {
 		case position.Document.IsZero():

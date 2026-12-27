@@ -1,6 +1,7 @@
 // Package sales is the turnover register of sales (Продажи): quantities,
 // revenue, VAT and cost of goods sold, by organization, warehouse, item,
-// customer and currency. The goods issue writes the quantity, the revenue
+// customer, work order, work code and currency. Invoices and completed
+// sales on work orders write the quantity, the revenue
 // without VAT and the VAT in its currency; the month closing writes the cost of each month's sales in the
 // accounting currency, so the gross profit is the revenue less the cost.
 package sales
@@ -18,10 +19,12 @@ type Movement struct {
 	entity.MovementBase
 
 	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	WarehouseID    id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	WarehouseID    id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension,optional"`
 	ItemID         id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
 	CustomerID     id.ID            `db:"customer_id" json:"customerId" meta:"label:Покупатель,ref:counterparty" register:"dimension"`
 	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
+	WorkOrderID    id.ID            `db:"work_order_id" json:"workOrderId" meta:"label:Заказ-наряд,ref:work_order,option:work_orders" register:"dimension,optional"`
+	WorkCode       string           `db:"work_code" json:"workCode" meta:"label:Код работы,option:work_orders" register:"dimension,optional"`
 	Quantity       types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 	Revenue        types.MinorUnits `db:"revenue" json:"revenue" meta:"label:Выручка без НДС" register:"resource,currency=currency_id"`
 	VATAmount      types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:НДС" register:"resource,currency=currency_id"`

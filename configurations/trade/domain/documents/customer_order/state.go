@@ -44,19 +44,7 @@ func BeforeSave(statuses order_state.Statuses, priceTypes price_type.Reader, tax
 		if err := AssignCodes(ctx, codes, order); err != nil {
 			return err
 		}
-		if err := pricing.FillAmounts(order.PricedLines()); err != nil {
-			return err
-		}
-		terms := order.VATTerms()
-		terms.PricesWithoutVAT = priceType.WithoutVAT
-		rates, err := vat.Fill(ctx, taxes, terms)
-		if err != nil {
-			return err
-		}
-		if err := FillPrices(ctx, pricer, order, priceType, rates); err != nil {
-			return err
-		}
-		if err := vat.Calculate(order.VATTerms(), rates); err != nil {
+		if err := CalculateSale(ctx, order, priceType, taxes, pricer); err != nil {
 			return err
 		}
 		if err := ApplyState(ctx, statuses, order); err != nil {
@@ -153,7 +141,7 @@ func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerO
 	}
 
 	query := pricing.Query{
-		Date: order.Date, CurrencyID: order.CurrencyID, WarehouseID: order.WarehouseID, CustomerID: order.CustomerID,
+		Date: order.Date, CurrencyID: order.CurrencyID, WarehouseID: order.Warehouse(), CustomerID: order.CustomerID,
 		PriceTypeID: copyID(order.PriceTypeID), OrganizationID: copyID(order.OrganizationID),
 		PayerID: copyID(order.PayerID), ContractID: copyID(order.ContractID),
 		Lines: make([]pricing.Line, len(order.Goods)),
@@ -179,9 +167,9 @@ func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerO
 		return err
 	}
 	type pricedLine struct {
-		line   *GoodsLine
-		price  types.MinorUnits
-		amount types.MinorUnits
+		line          *GoodsLine
+		price, tariff types.MinorUnits
+		amount        types.MinorUnits
 	}
 	calculated := make([]pricedLine, 0, len(prices))
 	for lineID, result := range prices {
@@ -203,13 +191,22 @@ func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerO
 				return apperror.NewInternal(fmt.Errorf("line_prices: line %s: %w", lineID, err))
 			}
 		}
+		var tariff types.MinorUnits
+		if line.TimeNorm.IsPositive() {
+			tariff = price
+			price, err = pricing.LineAmount(tariff, line.TimeNorm)
+			if err != nil {
+				return apperror.NewValidation(fmt.Sprintf("Строка %d: цена работы превышает допустимое значение", line.LineNo))
+			}
+		}
 		amount, err := pricing.LineAmount(price, line.Quantity)
 		if err != nil {
 			return apperror.NewInternal(fmt.Errorf("line_prices: line %s: %w", lineID, err))
 		}
-		calculated = append(calculated, pricedLine{line: line, price: price, amount: amount})
+		calculated = append(calculated, pricedLine{line: line, price: price, tariff: tariff, amount: amount})
 	}
 	for _, result := range calculated {
+		result.line.Tariff = result.tariff
 		result.line.Price, result.line.Amount = result.price, result.amount
 	}
 	return nil
@@ -262,7 +259,7 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 	if err != nil {
 		return err
 	}
-	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
+	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.Warehouse(), "customer_order_id": order.ID})
 	if err != nil {
 		return err
 	}
@@ -334,4 +331,25 @@ func signed(kind entity.RecordType, q types.Quantity) types.Quantity {
 		return -q
 	}
 	return q
+}
+
+// CalculateSale applies the shared price, rounding and VAT rules to an
+// already classified sale, independently of fulfillment or reservation.
+func CalculateSale(ctx context.Context, order *CustomerOrder, priceType price_type.Info, taxes vat.Reader, pricer pricing.LinePricer) error {
+	if err := pricing.FillAmounts(order.PricedLines()); err != nil {
+		return err
+	}
+	terms := order.VATTerms()
+	terms.PricesWithoutVAT = priceType.WithoutVAT
+	rates, err := vat.Fill(ctx, taxes, terms)
+	if err != nil {
+		return err
+	}
+	if err := FillPrices(ctx, pricer, order, priceType, rates); err != nil {
+		return err
+	}
+	if err := vat.Calculate(order.VATTerms(), rates); err != nil {
+		return err
+	}
+	return nil
 }

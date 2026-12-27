@@ -25,6 +25,8 @@ const (
 	WriteOff Kind = "write_off"
 	// Surplus put goods found at WarehouseID on the books.
 	Surplus Kind = "surplus"
+	// Consumption is material included in the price of a work order operation.
+	Consumption Kind = "consumption"
 )
 
 // Movement is one line of a warehouse document, or the cost of a month's
@@ -38,6 +40,8 @@ type Movement struct {
 	ToWarehouseID  id.ID            `db:"to_warehouse_id" json:"toWarehouseId" meta:"label:Склад-получатель,ref:warehouse" register:"dimension,optional"`
 	ItemID         id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
 	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта учёта,ref:currency" register:"dimension"`
+	WorkOrderID    id.ID            `db:"work_order_id" json:"workOrderId" meta:"label:Заказ-наряд,ref:work_order,option:work_orders" register:"dimension,optional"`
+	WorkCode       string           `db:"work_code" json:"workCode" meta:"label:Код работы,option:work_orders" register:"dimension,optional"`
 	Quantity       types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 	Cost           types.MinorUnits `db:"cost" json:"cost" meta:"label:Себестоимость" register:"resource,currency=currency_id"`
 }

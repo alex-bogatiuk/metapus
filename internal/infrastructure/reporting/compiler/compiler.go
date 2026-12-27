@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -320,9 +321,11 @@ func (c *Compiler) buildQuery(ctx context.Context, ds *schema.Dataset, req Query
 			if qb, err = c.foldRegisterRows(ctx, ds, req, selectPaths, qb); err != nil {
 				return squirrel.SelectBuilder{}, err
 			}
-			if qb, err = c.applySimpleFilters(builder, qb, ds, req.Filters); err != nil {
-				return squirrel.SelectBuilder{}, err
-			}
+		}
+		// The executor reads the parameters its dataset declares; a dimension
+		// limits the rows it made.
+		if qb, err = c.applySimpleFilters(builder, qb, ds, undeclared(ds, req.Filters)); err != nil {
+			return squirrel.SelectBuilder{}, err
 		}
 	} else if _, _, register := access.RegisterView("base"); register {
 		// Register view — its SQL depends on the columns the report reads.
@@ -591,8 +594,17 @@ func (c *Compiler) applyAdvancedFilters(
 	return qb, nil
 }
 
-// applySimpleFilters adds WHERE clauses for simple (non-executor) datasets.
-// Only processes filters that match declared Fields with FilterOnly or dimension kind.
+// undeclared are the parameters that name a field of the dataset, not one of
+// its own parameters.
+func undeclared(ds *schema.Dataset, params map[string]any) map[string]any {
+	fields := maps.Clone(params)
+	for _, definition := range ds.Filters {
+		delete(fields, definition.Key)
+	}
+	return fields
+}
+
+// applySimpleFilters adds WHERE clauses for the parameters that name a field.
 func (c *Compiler) applySimpleFilters(builder pgfilter.Builder, qb squirrel.SelectBuilder, ds *schema.Dataset, filters map[string]any) (squirrel.SelectBuilder, error) {
 	for key, value := range filters {
 		field := ds.FindField(key)

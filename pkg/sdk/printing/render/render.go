@@ -30,6 +30,18 @@ func FormatMoney(v types.MinorUnits, dp int) string { return core.FormatMoney(v,
 // NewRenderer loads all embedded templates and returns a ready Renderer.
 func NewRenderer() (*core.Renderer, error) { return core.NewRenderer() }
 
+// MaxPagePictures bounds the bytes of all pictures of one form together.
+const MaxPagePictures = core.MaxPagePictures
+
+// ErrPicture marks a file that cannot be printed as a picture.
+var ErrPicture = core.ErrPicture
+
+// Photo prepares an attached photograph for a form: turned the way it was
+// taken, no larger than maxSide pixels and maxBytes.
+func Photo(content io.Reader, maxSide, maxBytes int) (printing.PrintPicture, error) {
+	return core.Photo(content, maxSide, maxBytes)
+}
+
 // Labels writes labels as one self-contained page for processing.Result.Page.
 func Labels(labels printing.Labels) (string, error) { return core.RenderLabels(labels) }
 

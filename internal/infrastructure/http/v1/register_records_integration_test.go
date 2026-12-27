@@ -40,8 +40,9 @@ type pairRate struct {
 
 type pairOwned struct {
 	information.RecordBase
-	DocID id.ID  `db:"doc_id" json:"docId" meta:"label:Документ,ref:pair_doc" register:"dimension"`
-	Note  string `db:"note" json:"note" meta:"label:Заметка" register:"resource"`
+	Number string `db:"number" json:"number" meta:"label:Номер" register:"resource"`
+	DocID  id.ID  `db:"doc_id" json:"docId" meta:"label:Документ,ref:pair_doc" register:"dimension"`
+	Note   string `db:"note" json:"note" meta:"label:Заметка" register:"resource"`
 }
 
 type registerPage struct {
@@ -248,11 +249,16 @@ func TestRegisterRecordsAccess(t *testing.T) {
 	seen.Number, unseen.Number = "P-SEEN", "P-UNSEEN"
 	require.NoError(t, f.svc.Create(f.ctx, seen))
 	require.NoError(t, f.svc.Create(f.ctx, unseen))
-	_, err := f.db.Pool.Exec(f.ctx, "INSERT INTO reg_pair_owned(doc_id,note) VALUES($1,'seen'),($2,'unseen')", seen.ID, unseen.ID)
+	_, err := f.db.Pool.Exec(f.ctx, "INSERT INTO reg_pair_owned(doc_id,note,number) VALUES($1,'seen','P-SEEN'),($2,'unseen','P-UNSEEN')", seen.ID, unseen.ID)
 	require.NoError(t, err)
 	deny := &security_profile.PolicyRule{ID: id.New(), EntityName: "pair_doc", Expression: "doc.number == 'P-UNSEEN'", Effect: "deny", Actions: []string{"read"}, Enabled: true}
 	owner := f.as(security.WithPolicyRules(system, []security.PolicyRule{deny}), "document:pair_doc:read")
 	require.Equal(t, []string{"seen"}, notes(f.page(t, owner, "pair_owned", "")))
+	require.Equal(t, "P-SEEN", f.page(t, owner, "pair_owned", "").Items[0]["number"])
+	restricted := security.WithFieldPolicies(owner, map[string]*security.FieldPolicy{"pair_doc:read": {AllowedFields: []string{"*", "-number"}}})
+	require.NotContains(t, f.page(t, restricted, "pair_owned", "").Items[0], "number")
+	status, _ = f.call(restricted, "GET", "/registers/pair_owned/records?"+filterQuery("number", "eq", "P-SEEN"), "")
+	require.Equal(t, 400, status)
 	_, body = f.call(owner, "GET", "/registers/pair_owned/records/count", "")
 	require.JSONEq(t, `{"totalCount":1}`, body)
 }

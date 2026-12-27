@@ -77,7 +77,11 @@ func (c *Compiler) validateParameters(ctx context.Context, ds *schema.Dataset, p
 			return apperror.NewValidation("unknown report parameter").WithDetail("field", key)
 		}
 		// Executors declare their parameter contract through Filters. Their only
-		// direct field parameters are lists of reference IDs (scope dimensions).
+		// direct field parameters are reference IDs (scope dimensions): a list
+		// or, from the address of a report's page, one.
+		if text, ok := value.(string); ok {
+			value = []string{text}
+		}
 		if ds.ExecutorKey != "" && (field.Type != schema.TypeRef || !validReferenceParameter(value)) {
 			return apperror.NewValidation("unsupported report parameter").WithDetail("field", key)
 		}

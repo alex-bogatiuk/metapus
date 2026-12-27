@@ -849,6 +849,9 @@ func (r *MarkedObjectsRepo) deleteLayer(ctx context.Context, cols schemaColumns,
 		if int(tag.RowsAffected()) != len(ids) {
 			return fmt.Errorf("delete %s: %d of %d rows: %w", name, tag.RowsAffected(), len(ids), errDeletionRaced)
 		}
+		if err := NewAttachmentRepo().DeleteOf(ctx, def.Key, ids...); err != nil {
+			return err
+		}
 		if err := r.recordDeletions(ctx, def, ids); err != nil {
 			return err
 		}

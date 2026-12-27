@@ -90,7 +90,15 @@ const (
 	SourceKindSystem = core.SourceKindSystem
 	// Mandatory hooks execute after the write and before the outer commit.
 	// Failures roll back the mutation. External work is enqueued to an outbox here.
-	TransactionCreate = core.TransactionCreate
+	TransactionCreate            = core.TransactionCreate
+	TransactionUpdate            = core.TransactionUpdate
+	TransactionSetDeletionMark   = core.TransactionSetDeletionMark
+	TransactionClearDeletionMark = core.TransactionClearDeletionMark
+	// TransactionPost and TransactionUnpost run in the transaction that posts
+	// a document or cancels its posting, once its movements and its row are
+	// written; the row is locked until the commit.
+	TransactionPost   = core.TransactionPost
+	TransactionUnpost = core.TransactionUnpost
 )
 
 // Chain composes multiple middlewares into a single middleware.

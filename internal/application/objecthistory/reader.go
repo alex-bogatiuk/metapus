@@ -49,6 +49,9 @@ func NewReader(journal eventlog.HistoryReader, def metadata.EntityDef, documentN
 	if at := slices.IndexFunc(def.Fields, holdsCurrency); at >= 0 {
 		r.currency = &def.Fields[at]
 	}
+	if def.Attachments {
+		r.entity.Fields = append(slices.Clone(def.Fields), metadata.FieldDef{Name: metadata.AttachmentsField, Label: "Файл", Type: metadata.TypeString})
+	}
 	return r
 }
 
@@ -144,6 +147,16 @@ func (p *presenter) record(record eventlog.HistoryRecord) (Record, bool) {
 	shown := Record{ID: record.ID, At: record.At, Author: record.Author, Title: title(record, changed), Parts: []Part{}}
 	allowed := func(column string) bool { return p.policy == nil || p.policy.IsFieldAllowed(column) }
 	fields := p.changes(p.entity.Fields, record.Changes.Fields, allowed, before, now)
+	if file, ok := record.Changes.Fields[metadata.AttachmentsField]; ok && len(fields) > 0 {
+		// A file came or went: nothing was in its place.
+		change := &fields[0].change
+		change.Label = shown.Title
+		if file.Old == nil {
+			change.Old = nil
+		} else {
+			change.New = nil
+		}
+	}
 	shown.Fields, shown.Totals = splitTotals(p.entity, fields)
 	for _, part := range p.partsOf(record.Changes) {
 		if view, visible := p.part(part, record.Changes.Parts[part.Name], before, now); visible {
@@ -183,6 +196,12 @@ func title(record eventlog.HistoryRecord, changed bool) string {
 		return "Проведение отменено"
 	case eventlog.EventCatalogClearDeletionMark, eventlog.EventDocumentClearDeletionMark:
 		return "Пометка удаления снята"
+	case eventlog.EventFileAdd:
+		return "Добавлен файл"
+	case eventlog.EventFileRemove:
+		return "Удалён файл"
+	case eventlog.EventFileRestore:
+		return "Восстановлен файл"
 	default:
 		return "Помечен на удаление"
 	}

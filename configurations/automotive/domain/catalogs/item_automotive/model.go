@@ -18,7 +18,8 @@ import (
 // ItemAutomotive is the add-on's extension of an item, stored in
 // cat_items__automotive one to one with cat_items.
 type ItemAutomotive struct {
-	BrandID *id.ID `db:"brand_id" json:"brandId,omitempty" meta:"label:Бренд,ref:part_brand"`
+	WorkClassID *id.ID `db:"work_class_id" json:"workClassId,omitempty" meta:"label:Класс работ,ref:work_class,option:auto_service"`
+	BrandID     *id.ID `db:"brand_id" json:"brandId,omitempty" meta:"label:Бренд,ref:part_brand"`
 	// NormalizedArticle is the item's article normalized by
 	// NormalizeArticle; the write hook keeps it, the list search uses it.
 	NormalizedArticle string `db:"normalized_article" json:"normalizedArticle" meta:"label:Нормализованный артикул,readOnly:true"`
@@ -45,6 +46,9 @@ func NormalizeArticle(article string) string {
 
 // BeforeWrite keeps the normalized article of the item before every write.
 func BeforeWrite(_ context.Context, it *item.Item, ext *ItemAutomotive) error {
+	if it.Kind != item.Work {
+		ext.WorkClassID = nil
+	}
 	ext.NormalizedArticle = NormalizeArticle(it.Article)
 	return nil
 }

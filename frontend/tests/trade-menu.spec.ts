@@ -30,14 +30,15 @@ const labels = processing("print_labels", "Печать ценников и эт
 const massEdit = processing("change_catalog", "Групповое изменение справочников", "Справочники")
 const read = (type: string, ...keys: string[]) => keys.map((key) => `${type}:${key}:read`)
 
-async function open(page: Page, permissions: string[] | null, processings: object[] = [], bins = false) {
+async function open(page: Page, permissions: string[] | null, processings: object[] = [], bins = false, workOrders = false) {
   const user = { ...erpUser, isAdmin: permissions === null }
   await installSession(page, user)
   await page.route("**/api/v1/**", (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/api/v1/auth/me/permissions") return json(route, { items: permissions ?? [] })
     if (path === "/api/v1/meta/entities") return json(route, entities)
-    if (path === "/api/v1/options") return json(route, [{ key: "storage_bins", label: "Складские ячейки", layer: "base", enabled: bins, enabledByDefault: false, dependsOn: [] }])
+    if (path === "/api/v1/options") return json(route, [{ key: "storage_bins", label: "Складские ячейки", layer: "base", enabled: bins, enabledByDefault: false, dependsOn: [] },
+      { key: "work_orders", label: "Заказ-наряды", layer: "base", enabled: workOrders, enabledByDefault: false, dependsOn: [] }])
     if (path === "/api/v1/processings") return json(route, processings)
     if (/^\/api\/v1\/meta\/.+\/filters$/.test(path) || path.startsWith("/api/v1/me/list-views/")) return json(route, [])
     return json(route, commonAPIResponse(path, user) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
@@ -71,6 +72,14 @@ test("the menu follows the areas of work", async ({ page }) => {
   await expect(tools.filter({ hasText: "Все обработки" })).toBeVisible()
   await expect(tools.filter({ hasText: massEdit.label })).toBeVisible()
   await expect(tools.filter({ hasText: labels.label })).toHaveCount(0)
+})
+
+test("work order reports follow permissions and the work orders option", async ({ page }) => {
+  await open(page, ["report:trade-work-orders:read"], [], false, true)
+  await section(page, "Продажи").click()
+  const sales = pages(page, "Продажи")
+  await expect(sales.filter({ hasText: "Реестр заказ-нарядов" })).toHaveAttribute("href", "/reports/trade-work-orders")
+  await expect(sales.filter({ hasText: "Выработка исполнителей" })).toHaveCount(0)
 })
 
 test("the storage bins come with their option", async ({ page }) => {

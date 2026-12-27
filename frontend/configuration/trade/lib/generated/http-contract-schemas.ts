@@ -543,6 +543,12 @@ export const CreateCashReceiptRequestSchema: z.ZodType<Wire.CreateCashReceiptReq
   "postImmediately": z.boolean().optional(),
 }))
 
+export const CreateCrewRequestSchema: z.ZodType<Wire.CreateCrewRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
 export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrderRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -552,9 +558,10 @@ export const CreateCustomerOrderRequestSchema: z.ZodType<Wire.CreateCustomerOrde
   "payerId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "customerId": z.string(),
-  "warehouseId": z.string(),
+  "warehouseId": z.string().nullable().optional(),
   "currencyId": z.string(),
   "priceTypeId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
   "vatMode": z.string().optional(),
   "stateId": z.string().nullable().optional(),
   "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
@@ -568,6 +575,14 @@ export const CreateCustomerOrderStateRequestSchema: z.ZodType<Wire.CreateCustome
   "status": z.string(),
 }))
 
+export const CreateEmployeeRequestSchema: z.ZodType<Wire.CreateEmployeeRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "crewId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "position": z.string().optional(),
+}))
+
 export const CreateGoodsIssueRequestSchema: z.ZodType<Wire.CreateGoodsIssueRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -578,7 +593,7 @@ export const CreateGoodsIssueRequestSchema: z.ZodType<Wire.CreateGoodsIssueReque
   "payerId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "customerId": z.string(),
-  "warehouseId": z.string(),
+  "warehouseId": z.string().nullable().optional(),
   "currencyId": z.string(),
   "vatMode": z.string().optional(),
   "customerOrderId": z.string().nullable().optional(),
@@ -615,9 +630,12 @@ export const CreateItemRequestSchema: z.ZodType<Wire.CreateItemRequest> = z.lazy
   "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "kind": z.string().optional(),
   "article": z.string().optional(),
   "manufacturer": z.string().optional(),
   "unit": z.string().optional(),
+  "timeNorm": quantityInputSchema.optional(),
+  "hourly": z.boolean().optional(),
   "vatRateId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
 }))
 
@@ -738,6 +756,63 @@ export const CreateWarehouseRequestSchema: z.ZodType<Wire.CreateWarehouseRequest
   "address": z.string().optional(),
 }))
 
+export const CreateWorkOrderRequestSchema: z.ZodType<Wire.CreateWorkOrderRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().optional(),
+  "responsibleId": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+  "works": z.array(WorkOrderWorksLineRequestSchema).optional(),
+  "goods": z.array(WorkOrderGoodsLineRequestSchema).optional(),
+  "materials": z.array(WorkOrderMaterialsLineRequestSchema).optional(),
+  "performers": z.array(WorkOrderPerformersLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateWorkOrderStateRequestSchema: z.ZodType<Wire.CreateWorkOrderStateRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "status": z.string(),
+}))
+
+export const CrewCursorResponseSchema: z.ZodType<Wire.CrewCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(CrewListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const CrewListRowSchema: z.ZodType<Wire.CrewListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const CrewResponseSchema: z.ZodType<Wire.CrewResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
 export const CustomerOrderCursorResponseSchema: z.ZodType<Wire.CustomerOrderCursorResponse> = z.lazy(() => z.object({
   "items": z.array(CustomerOrderListRowSchema),
   "nextCursor": z.string().optional(),
@@ -748,26 +823,51 @@ export const CustomerOrderCursorResponseSchema: z.ZodType<Wire.CustomerOrderCurs
   "totalCount": z.number().int().nullable(),
 }))
 
+export const CustomerOrderGoodsFillRequestSchema: z.ZodType<Wire.CustomerOrderGoodsFillRequest> = z.lazy(() => z.strictObject({
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().nullable().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
+  "vatMode": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+}).optional(),
+}))
+
 export const CustomerOrderGoodsLineRequestSchema: z.ZodType<Wire.CustomerOrderGoodsLineRequest> = z.lazy(() => z.strictObject({
   "lineId": z.string().nullable().optional(),
   "itemId": z.string(),
+  "tariff": minorUnitsSchema.optional(),
   "quantity": quantityInputSchema.optional(),
   "reserve": quantityInputSchema.optional(),
   "price": minorUnitsSchema.optional(),
   "amount": minorUnitsSchema.optional(),
   "vatRateId": z.string().nullable().optional(),
+  "workOrderLine": z.number().int().nullable().optional(),
 }))
 
 export const CustomerOrderGoodsLineResponseSchema: z.ZodType<Wire.CustomerOrderGoodsLineResponse> = z.lazy(() => z.object({
   "lineId": z.string(),
   "lineNo": z.number().int(),
   "itemId": z.string(),
+  "tariff": minorUnitsSchema,
   "quantity": z.number().finite(),
   "reserve": z.number().finite(),
   "price": minorUnitsSchema,
   "amount": minorUnitsSchema,
   "vatRateId": z.string().optional(),
+  "workOrderLine": z.number().int().optional(),
   "code": z.number().int(),
+  "itemKind": z.string(),
+  "unit": z.string(),
+  "timeNorm": z.number().finite(),
   "vatAmount": minorUnitsSchema,
   "total": minorUnitsSchema,
   "cancelled": z.number().finite(),
@@ -789,6 +889,7 @@ export const CustomerOrderGoodsPickRequestSchema: z.ZodType<Wire.CustomerOrderGo
   "warehouseId": z.string().nullable().optional(),
   "currencyId": z.string().nullable().optional(),
   "priceTypeId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
   "vatMode": z.string().nullable().optional(),
   "stateId": z.string().nullable().optional(),
 }).optional(),
@@ -796,14 +897,9 @@ export const CustomerOrderGoodsPickRequestSchema: z.ZodType<Wire.CustomerOrderGo
 }))
 
 export const CustomerOrderGoodsPickResponseSchema: z.ZodType<Wire.CustomerOrderGoodsPickResponse> = z.lazy(() => z.object({
-  "rows": z.record(z.string(), CustomerOrderGoodsPickRowSchema),
+  "rows": z.record(z.string(), WorkOrderWorksPickRowSchema),
   "hidden": z.array(z.string()),
   "notes": z.array(z.string()),
-}))
-
-export const CustomerOrderGoodsPickRowSchema: z.ZodType<Wire.CustomerOrderGoodsPickRow> = z.lazy(() => z.object({
-  "free": z.number().finite().optional(),
-  "price": minorUnitsSchema.optional(),
 }))
 
 export const CustomerOrderListRowSchema: z.ZodType<Wire.CustomerOrderListRow> = z.lazy(() => z.object({
@@ -823,6 +919,7 @@ export const CustomerOrderListRowSchema: z.ZodType<Wire.CustomerOrderListRow> = 
   "warehouseId": z.string().optional(),
   "currencyId": z.string().optional(),
   "priceTypeId": z.string().optional(),
+  "workOrderId": z.string().optional(),
   "vatMode": z.string().optional(),
   "stateId": z.string().optional(),
   "status": z.string().optional(),
@@ -834,6 +931,7 @@ export const CustomerOrderListRowSchema: z.ZodType<Wire.CustomerOrderListRow> = 
   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
   "state": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
@@ -851,9 +949,10 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse> 
   "payerId": z.string().optional(),
   "contractId": z.string().optional(),
   "customerId": z.string(),
-  "warehouseId": z.string(),
+  "warehouseId": z.string().optional(),
   "currencyId": z.string(),
   "priceTypeId": z.string().optional(),
+  "workOrderId": z.string().optional(),
   "vatMode": z.string(),
   "stateId": z.string().optional(),
   "status": z.string(),
@@ -865,6 +964,7 @@ export const CustomerOrderResponseSchema: z.ZodType<Wire.CustomerOrderResponse> 
   "warehouse": Platform.PostgresRefDisplaySchema.optional(),
   "currency": Platform.PostgresRefDisplaySchema.optional(),
   "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
   "state": Platform.PostgresRefDisplaySchema.optional(),
   "goods": z.array(CustomerOrderGoodsLineResponseSchema).optional(),
 }))
@@ -899,6 +999,40 @@ export const CustomerOrderStateResponseSchema: z.ZodType<Wire.CustomerOrderState
   "status": z.string(),
 }))
 
+export const EmployeeCursorResponseSchema: z.ZodType<Wire.EmployeeCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(EmployeeListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const EmployeeListRowSchema: z.ZodType<Wire.EmployeeListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "crewId": z.string().optional(),
+  "position": z.string().optional(),
+  "crew": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const EmployeeResponseSchema: z.ZodType<Wire.EmployeeResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "crewId": z.string().optional(),
+  "position": z.string(),
+  "crew": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
 export const GoodsIssueCursorResponseSchema: z.ZodType<Wire.GoodsIssueCursorResponse> = z.lazy(() => z.object({
   "items": z.array(GoodsIssueListRowSchema),
   "nextCursor": z.string().optional(),
@@ -912,6 +1046,7 @@ export const GoodsIssueCursorResponseSchema: z.ZodType<Wire.GoodsIssueCursorResp
 export const GoodsIssueGoodsLineRequestSchema: z.ZodType<Wire.GoodsIssueGoodsLineRequest> = z.lazy(() => z.strictObject({
   "lineId": z.string().nullable().optional(),
   "itemId": z.string(),
+  "tariff": minorUnitsSchema.optional(),
   "quantity": quantityInputSchema.optional(),
   "reserve": quantityInputSchema.optional(),
   "binId": z.string().nullable().optional(),
@@ -925,6 +1060,7 @@ export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLi
   "lineId": z.string(),
   "lineNo": z.number().int(),
   "itemId": z.string(),
+  "tariff": minorUnitsSchema,
   "quantity": z.number().finite(),
   "reserve": z.number().finite(),
   "binId": z.string().optional(),
@@ -932,6 +1068,9 @@ export const GoodsIssueGoodsLineResponseSchema: z.ZodType<Wire.GoodsIssueGoodsLi
   "amount": minorUnitsSchema,
   "vatRateId": z.string().optional(),
   "orderLine": z.number().int().optional(),
+  "itemKind": z.string(),
+  "unit": z.string(),
+  "timeNorm": z.number().finite(),
   "vatAmount": minorUnitsSchema,
   "total": minorUnitsSchema,
   "item": Platform.PostgresRefDisplaySchema.optional(),
@@ -1000,7 +1139,7 @@ export const GoodsIssueResponseSchema: z.ZodType<Wire.GoodsIssueResponse> = z.la
   "payerId": z.string().optional(),
   "contractId": z.string().optional(),
   "customerId": z.string(),
-  "warehouseId": z.string(),
+  "warehouseId": z.string().optional(),
   "currencyId": z.string(),
   "vatMode": z.string(),
   "customerOrderId": z.string().optional(),
@@ -1177,9 +1316,12 @@ export const ItemListRowSchema: z.ZodType<Wire.ItemListRow> = z.lazy(() => z.obj
   "parentId": z.string().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "kind": z.string().optional(),
   "article": z.string().optional(),
   "manufacturer": z.string().optional(),
   "unit": z.string().optional(),
+  "timeNorm": z.number().finite().optional(),
+  "hourly": z.boolean().optional(),
   "vatRateId": z.string().optional(),
   "parent": Platform.PostgresRefDisplaySchema.optional(),
   "vatRate": Platform.PostgresRefDisplaySchema.optional(),
@@ -1194,9 +1336,12 @@ export const ItemResponseSchema: z.ZodType<Wire.ItemResponse> = z.lazy(() => z.o
   "parentId": z.string().optional(),
   "isFolder": z.boolean(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "kind": z.string(),
   "article": z.string(),
   "manufacturer": z.string(),
   "unit": z.string(),
+  "timeNorm": z.number().finite(),
+  "hourly": z.boolean(),
   "vatRateId": z.string().optional(),
   "parent": Platform.PostgresRefDisplaySchema.optional(),
   "vatRate": Platform.PostgresRefDisplaySchema.optional(),
@@ -1859,6 +2004,13 @@ export const UpdateCashReceiptRequestSchema: z.ZodType<Wire.UpdateCashReceiptReq
   "version": z.number().int(),
 }))
 
+export const UpdateCrewRequestSchema: z.ZodType<Wire.UpdateCrewRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
 export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrderRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -1868,9 +2020,10 @@ export const UpdateCustomerOrderRequestSchema: z.ZodType<Wire.UpdateCustomerOrde
   "payerId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "customerId": z.string(),
-  "warehouseId": z.string(),
+  "warehouseId": z.string().nullable().optional(),
   "currencyId": z.string(),
   "priceTypeId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
   "vatMode": z.string().optional(),
   "stateId": z.string().nullable().optional(),
   "goods": z.array(CustomerOrderGoodsLineRequestSchema).optional(),
@@ -1885,6 +2038,15 @@ export const UpdateCustomerOrderStateRequestSchema: z.ZodType<Wire.UpdateCustome
   "version": z.number().int(),
 }))
 
+export const UpdateEmployeeRequestSchema: z.ZodType<Wire.UpdateEmployeeRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "crewId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "position": z.string().optional(),
+  "version": z.number().int(),
+}))
+
 export const UpdateGoodsIssueRequestSchema: z.ZodType<Wire.UpdateGoodsIssueRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -1895,7 +2057,7 @@ export const UpdateGoodsIssueRequestSchema: z.ZodType<Wire.UpdateGoodsIssueReque
   "payerId": z.string().nullable().optional(),
   "contractId": z.string().nullable().optional(),
   "customerId": z.string(),
-  "warehouseId": z.string(),
+  "warehouseId": z.string().nullable().optional(),
   "currencyId": z.string(),
   "vatMode": z.string().optional(),
   "customerOrderId": z.string().nullable().optional(),
@@ -1932,9 +2094,12 @@ export const UpdateItemRequestSchema: z.ZodType<Wire.UpdateItemRequest> = z.lazy
   "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "isFolder": z.boolean().optional(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "kind": z.string().optional(),
   "article": z.string().optional(),
   "manufacturer": z.string().optional(),
   "unit": z.string().optional(),
+  "timeNorm": quantityInputSchema.optional(),
+  "hourly": z.boolean().optional(),
   "vatRateId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "version": z.number().int(),
 }))
@@ -2060,6 +2225,36 @@ export const UpdateWarehouseRequestSchema: z.ZodType<Wire.UpdateWarehouseRequest
   "version": z.number().int(),
 }))
 
+export const UpdateWorkOrderRequestSchema: z.ZodType<Wire.UpdateWorkOrderRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().optional(),
+  "responsibleId": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+  "works": z.array(WorkOrderWorksLineRequestSchema).optional(),
+  "goods": z.array(WorkOrderGoodsLineRequestSchema).optional(),
+  "materials": z.array(WorkOrderMaterialsLineRequestSchema).optional(),
+  "performers": z.array(WorkOrderPerformersLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateWorkOrderStateRequestSchema: z.ZodType<Wire.UpdateWorkOrderStateRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "status": z.string(),
+  "version": z.number().int(),
+}))
+
 export const VatRateCursorResponseSchema: z.ZodType<Wire.VatRateCursorResponse> = z.lazy(() => z.object({
   "items": z.array(VatRateListRowSchema),
   "nextCursor": z.string().optional(),
@@ -2122,5 +2317,318 @@ export const WarehouseResponseSchema: z.ZodType<Wire.WarehouseResponse> = z.lazy
   "name": z.string(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "address": z.string(),
+}))
+
+export const WorkOrderCursorResponseSchema: z.ZodType<Wire.WorkOrderCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkOrderListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkOrderGoodsLineRequestSchema: z.ZodType<Wire.WorkOrderGoodsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "price": minorUnitsSchema.optional(),
+  "amount": minorUnitsSchema.optional(),
+  "vatRateId": z.string().nullable().optional(),
+  "binId": z.string().nullable().optional(),
+}))
+
+export const WorkOrderGoodsLineResponseSchema: z.ZodType<Wire.WorkOrderGoodsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "price": minorUnitsSchema,
+  "amount": minorUnitsSchema,
+  "vatRateId": z.string().optional(),
+  "binId": z.string().optional(),
+  "code": z.number().int(),
+  "unit": z.string(),
+  "vatAmount": minorUnitsSchema,
+  "total": minorUnitsSchema,
+  "orderLine": z.number().int().optional(),
+  "supplied": z.number().finite(),
+  "reserve": z.number().finite(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "vatRate": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkOrderGoodsPickRequestSchema: z.ZodType<Wire.WorkOrderGoodsPickRequest> = z.lazy(() => z.strictObject({
+  "new": z.boolean().optional(),
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().nullable().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().nullable().optional(),
+  "responsibleId": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+}).optional(),
+  "itemIds": z.array(z.string()),
+}))
+
+export const WorkOrderGoodsPickResponseSchema: z.ZodType<Wire.WorkOrderGoodsPickResponse> = z.lazy(() => z.object({
+  "rows": z.record(z.string(), WorkOrderWorksPickRowSchema),
+  "hidden": z.array(z.string()),
+  "notes": z.array(z.string()),
+}))
+
+export const WorkOrderListRowSchema: z.ZodType<Wire.WorkOrderListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "payerId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "customerId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "priceTypeId": z.string().optional(),
+  "vatMode": z.string().optional(),
+  "responsibleId": z.string().optional(),
+  "stateId": z.string().optional(),
+  "costCurrencyId": z.string().optional(),
+  "status": z.string().optional(),
+  "startedAt": z.string().optional(),
+  "completedAt": z.string().optional(),
+  "closedAt": z.string().optional(),
+  "supplyOrderId": z.string().optional(),
+  "appliedAdvance": minorUnitsSchema.optional(),
+  "totalAmount": minorUnitsSchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "payer": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "responsible": Platform.PostgresRefDisplaySchema.optional(),
+  "state": Platform.PostgresRefDisplaySchema.optional(),
+  "costCurrency": Platform.PostgresRefDisplaySchema.optional(),
+  "supplyOrder": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkOrderMaterialsLineRequestSchema: z.ZodType<Wire.WorkOrderMaterialsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "workCode": z.number().int().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "binId": z.string().nullable().optional(),
+}))
+
+export const WorkOrderMaterialsLineResponseSchema: z.ZodType<Wire.WorkOrderMaterialsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "workCode": z.number().int(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "binId": z.string().optional(),
+  "code": z.number().int(),
+  "orderLine": z.number().int().optional(),
+  "supplied": z.number().finite(),
+  "reserve": z.number().finite(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkOrderMaterialsPickRequestSchema: z.ZodType<Wire.WorkOrderMaterialsPickRequest> = z.lazy(() => z.strictObject({
+  "new": z.boolean().optional(),
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().nullable().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().nullable().optional(),
+  "responsibleId": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+}).optional(),
+  "itemIds": z.array(z.string()),
+}))
+
+export const WorkOrderMaterialsPickResponseSchema: z.ZodType<Wire.WorkOrderMaterialsPickResponse> = z.lazy(() => z.object({
+  "rows": z.record(z.string(), WorkOrderWorksPickRowSchema),
+  "hidden": z.array(z.string()),
+  "notes": z.array(z.string()),
+}))
+
+export const WorkOrderPerformersLineRequestSchema: z.ZodType<Wire.WorkOrderPerformersLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "workCode": z.number().int().optional(),
+  "employeeId": z.string().nullable().optional(),
+  "crewId": z.string().nullable().optional(),
+  "share": quantityInputSchema.optional(),
+}))
+
+export const WorkOrderPerformersLineResponseSchema: z.ZodType<Wire.WorkOrderPerformersLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "workCode": z.number().int(),
+  "employeeId": z.string().optional(),
+  "crewId": z.string().optional(),
+  "share": z.number().finite(),
+  "employee": Platform.PostgresRefDisplaySchema.optional(),
+  "crew": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkOrderResponseSchema: z.ZodType<Wire.WorkOrderResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "payerId": z.string().optional(),
+  "contractId": z.string().optional(),
+  "customerId": z.string(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string(),
+  "priceTypeId": z.string().optional(),
+  "vatMode": z.string(),
+  "responsibleId": z.string().optional(),
+  "stateId": z.string().optional(),
+  "costCurrencyId": z.string().optional(),
+  "status": z.string(),
+  "startedAt": z.string().optional(),
+  "completedAt": z.string().optional(),
+  "closedAt": z.string().optional(),
+  "supplyOrderId": z.string().optional(),
+  "appliedAdvance": minorUnitsSchema,
+  "totalAmount": minorUnitsSchema,
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "payer": Platform.PostgresRefDisplaySchema.optional(),
+  "contract": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "responsible": Platform.PostgresRefDisplaySchema.optional(),
+  "state": Platform.PostgresRefDisplaySchema.optional(),
+  "costCurrency": Platform.PostgresRefDisplaySchema.optional(),
+  "supplyOrder": Platform.PostgresRefDisplaySchema.optional(),
+  "works": z.array(WorkOrderWorksLineResponseSchema).optional(),
+  "goods": z.array(WorkOrderGoodsLineResponseSchema).optional(),
+  "materials": z.array(WorkOrderMaterialsLineResponseSchema).optional(),
+  "performers": z.array(WorkOrderPerformersLineResponseSchema).optional(),
+}))
+
+export const WorkOrderStateCursorResponseSchema: z.ZodType<Wire.WorkOrderStateCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkOrderStateListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkOrderStateListRowSchema: z.ZodType<Wire.WorkOrderStateListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "status": z.string().optional(),
+}))
+
+export const WorkOrderStateResponseSchema: z.ZodType<Wire.WorkOrderStateResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "status": z.string(),
+}))
+
+export const WorkOrderWorksLineRequestSchema: z.ZodType<Wire.WorkOrderWorksLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "workCode": z.number().int().optional(),
+  "itemId": z.string(),
+  "quantity": quantityInputSchema.optional(),
+  "tariff": minorUnitsSchema.optional(),
+  "price": minorUnitsSchema.optional(),
+  "amount": minorUnitsSchema.optional(),
+  "vatRateId": z.string().nullable().optional(),
+}))
+
+export const WorkOrderWorksLineResponseSchema: z.ZodType<Wire.WorkOrderWorksLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "workCode": z.number().int(),
+  "itemId": z.string(),
+  "quantity": z.number().finite(),
+  "tariff": minorUnitsSchema,
+  "price": minorUnitsSchema,
+  "amount": minorUnitsSchema,
+  "vatRateId": z.string().optional(),
+  "itemKind": z.string(),
+  "timeNorm": z.number().finite(),
+  "coefficient": z.number().finite(),
+  "unit": z.string(),
+  "vatAmount": minorUnitsSchema,
+  "total": minorUnitsSchema,
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "vatRate": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkOrderWorksPickRequestSchema: z.ZodType<Wire.WorkOrderWorksPickRequest> = z.lazy(() => z.strictObject({
+  "new": z.boolean().optional(),
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "payerId": z.string().nullable().optional(),
+  "contractId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().nullable().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().nullable().optional(),
+  "responsibleId": z.string().nullable().optional(),
+  "stateId": z.string().nullable().optional(),
+}).optional(),
+  "itemIds": z.array(z.string()),
+}))
+
+export const WorkOrderWorksPickResponseSchema: z.ZodType<Wire.WorkOrderWorksPickResponse> = z.lazy(() => z.object({
+  "rows": z.record(z.string(), WorkOrderWorksPickRowSchema),
+  "hidden": z.array(z.string()),
+  "notes": z.array(z.string()),
+}))
+
+export const WorkOrderWorksPickRowSchema: z.ZodType<Wire.WorkOrderWorksPickRow> = z.lazy(() => z.object({
+  "free": z.number().finite().optional(),
+  "price": minorUnitsSchema.optional(),
 }))
 

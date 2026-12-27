@@ -33,11 +33,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/item_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
@@ -45,6 +47,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_order_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_supply_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -73,6 +77,7 @@ func register(reg *registry.Registry) {
 		{Value: string(stock_operations.Transfer), Label: "Перемещение"},
 		{Value: string(stock_operations.WriteOff), Label: "Списание"},
 		{Value: string(stock_operations.Surplus), Label: "Оприходование"},
+		{Value: string(stock_operations.Consumption), Label: "Материалы работ"},
 	})
 	metadata.RegisterEnum[vat.Mode]([]metadata.EnumValue{
 		{Value: string(vat.Included), Label: "В сумме"},
@@ -92,11 +97,18 @@ func register(reg *registry.Registry) {
 		s.Hooks().OnBeforeCreate(hook)
 		s.Hooks().OnBeforeUpdate(hook)
 	}))
+	metadata.RegisterEnum[item.Kind]([]metadata.EnumValue{
+		{Value: string(item.Goods), Label: "Товар"},
+		{Value: string(item.Service), Label: "Услуга"},
+		{Value: string(item.Work), Label: "Работа"},
+	})
 	reg.RegisterCatalog(registry.Catalog[item.Item](registry.Presentation{
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
 		GenitivePlural: "номенклатуры",
-		Description:    "Товары и услуги, которые вы покупаете и продаёте. Их выбирают в заказах и накладных.",
-	}).MassEdit("parentId", "manufacturer", "vatRateId"))
+		Description:    "Товары, услуги и работы. На складе учитываются только товары.",
+	}).MassEdit("parentId", "manufacturer", "vatRateId").Configure(func(s *domain.CatalogService[*item.Item]) {
+		s.Hooks().OnBeforeUpdate(item.BeforeUpdate(item_repo.Writer{}))
+	}))
 	reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 		Singular: "Склад", Plural: "Склады", NewLabel: "Новый склад", Genitive: "склад",
 		GenitivePlural: "складов",
@@ -143,17 +155,39 @@ func register(reg *registry.Registry) {
 		reg.RegisterDataset(ds)
 	}
 	reg.RegisterDatasetExecutor(CustomerDemandReport, demand_repo.Report{})
+	reg.RegisterDatasetExecutor(WorkOrdersReport, work_order_repo.Journal{})
+	reg.RegisterDatasetExecutor(WorkOutputReport, work_order_repo.Output{})
+	reg.RegisterDatasetExecutor(WorkOrderSupplyReport, work_supply_repo.Report{})
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
+	registerWorkOrders(reg, priceTypes, prices.Get, binsEnabled)
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 		GenitivePlural: "заказов покупателей",
-		Description:    "Что заказал покупатель и сколько товара для него зарезервировано.",
-	}).PickColumns("goods", item.Definition.Key, orderPickColumns(priceTypes, prices.Get)).ListViews(orderListViews()...).Print(printforms.CustomerOrder, printforms.CustomerOrderForm).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
+		Description:    "Товары, работы и услуги для покупателя. Товары можно зарезервировать на складе.",
+	}).PickColumns("goods", item.Definition.Key, orderPickColumns(priceTypes, prices.Get)).
+		FillPart("goods", "Заполнить по заказ-наряду", work_supply.FillOrder(work_supply_repo.Reader{}, workSupplyAccess{}), WorkOrders).
+		ListViews(orderListViews()...).Print(printforms.CustomerOrder, printforms.CustomerOrderForm).Configure(func(s *domain.BaseDocumentService[*customer_order.CustomerOrder]) {
 		// Settlement validation locks the contract before ApplyContractPriceType
 		// reads its extension. BeforeSave then checks the price type and fills lines.
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
+		s.GetHooks().On(domain.TransactionClearDeletionMark, func(ctx context.Context, doc *customer_order.CustomerOrder) error {
+			return work_supply.CheckRestored(ctx, work_supply_repo.Reader{}, doc)
+		})
 		hook := customer_order.BeforeSave(order_state_repo.New(), priceTypes, vat_repo.Reader{}, prices.Get(), line_code_repo.CustomerOrders)
 		configurePriceTypeHooks(s, func(ctx context.Context, doc, stored *customer_order.CustomerOrder) error {
+			// The work order's row comes before the order's own (work_supply).
+			if err := work_supply.PrepareOrder(ctx, work_supply_repo.Reader{}, workSupplyAccess{}, doc, stored); err != nil {
+				return err
+			}
+			if err := pricing.PrepareSale(ctx, item_repo.Reader{}, doc.SaleLines(), stored.SaleLines(), nil); err != nil {
+				return err
+			}
+			if doc.WorkOrderID != nil {
+				if err := customer_order.SaveSupply(ctx, order_state_repo.New(), line_code_repo.CustomerOrders, doc); err != nil {
+					return err
+				}
+				return work_supply.CheckOrder(ctx, work_supply_repo.Reader{}, doc)
+			}
 			if err := customer_order.ApplyContractPriceType(ctx, contract_trade_repo.Reader{}, doc, stored == nil); err != nil {
 				return err
 			}
@@ -171,6 +205,8 @@ func register(reg *registry.Registry) {
 		GenitivePlural: "приходных накладных",
 		Description:    "Поступления товаров от поставщиков. Проведённая накладная увеличивает остатки на складе.",
 	}).FillPart("goods", "Заполнить по заказам поставщику", goods_receipt.FillSupplierOrders(receiptSources)).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
+		configureStockItems(s, func(d *goods_receipt.GoodsReceipt) []goods_receipt.GoodsLine { return d.Goods },
+			func(l *goods_receipt.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
 		configureReceiptVAT(s)
@@ -183,14 +219,19 @@ func register(reg *registry.Registry) {
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
 		GenitivePlural: "расходных накладных",
-		Description:    "Продажи покупателям. Проведённая накладная списывает товар со склада.",
+		Description:    "Продажа товаров, услуг и работ. Со склада списываются только товары.",
 	}).Print(printforms.GoodsIssue, printforms.GoodsIssueForm).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
-		configureAmounts(s)
-		configureVAT(s)
+		check := func(ctx context.Context, issue *goods_issue.GoodsIssue) error {
+			return customer_order.CheckNotSupplying(ctx, customer_order_repo.Orders{}, issue.CustomerOrderID)
+		}
+		s.GetHooks().OnBeforeCreate(check)
+		s.GetHooks().OnBeforeUpdate(check)
 		pick := goods_issue.PickOrderLines(orderLineReaders{}, goods_issue_repo.StoredLines{})
 		s.GetHooks().OnBeforeCreate(pick)
 		s.GetHooks().OnBeforeUpdate(pick)
+		configurePriceTypeHooks(s, prepareIssue(priceTypes, prices.Get()))
+		configureVAT(s)
 		configureInvoice(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_goods_issues__goods", "bin_id"), binsEnabled)
 	})})
@@ -218,7 +259,7 @@ func register(reg *registry.Registry) {
 	}))
 	registerWarehouseDocuments(reg, binsEnabled)
 	registerSupplierOrders(reg)
-	reg.RegisterBasis(registry.Basis("Расходная накладная", goods_issue.FromCustomerOrder(orderLineReaders{})))
+	reg.RegisterBasis(registry.Basis("Расходная накладная", notSupplying(goods_issue.FromCustomerOrder(orderLineReaders{}))))
 	reg.RegisterBasis(registry.Basis("Заказ поставщику", supplier_order.ForCustomerOrder(demand_repo.Reader{}, demandAccess{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder(demand_repo.Reader{}, demandAccess{})))
 	reg.RegisterBasis(registry.Basis("Приходный кассовый ордер", open_items.ForIssue[cash_receipt.CashReceipt](settlementReaders{})))
@@ -227,8 +268,8 @@ func register(reg *registry.Registry) {
 	reg.RegisterBasis(registry.Basis("Списание со счёта", open_items.ForReceipt[bank_payment.BankPayment](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Предоплата из кассы", open_items.ForSupplierOrder[cash_payment.CashPayment](settlementReaders{}, supplierOrderAccess{})))
 	reg.RegisterBasis(registry.Basis("Предоплата со счёта", open_items.ForSupplierOrder[bank_payment.BankPayment](settlementReaders{}, supplierOrderAccess{})))
-	reg.RegisterBasis(registry.Basis("Предоплата в кассу", open_items.ForOrder[cash_receipt.CashReceipt](settlementReaders{})))
-	reg.RegisterBasis(registry.Basis("Предоплата на счёт", open_items.ForOrder[bank_receipt.BankReceipt](settlementReaders{})))
+	reg.RegisterBasis(registry.Basis("Предоплата в кассу", notPaid(open_items.ForOrder[cash_receipt.CashReceipt](settlementReaders{}))))
+	reg.RegisterBasis(registry.Basis("Предоплата на счёт", notPaid(open_items.ForOrder[bank_receipt.BankReceipt](settlementReaders{}))))
 	reg.RegisterBasis(registry.Basis("Возврат аванса из кассы", open_items.RefundOrder[cash_payment.CashPayment](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Возврат аванса со счёта", open_items.RefundOrder[bank_payment.BankPayment](settlementReaders{})))
 	registerRoles(reg)
@@ -292,7 +333,7 @@ func configurePriceTypeHooks[T any, PT registry.DocumentModel[T]](s *domain.Base
 		return hook(ctx, doc, nil)
 	})
 	s.GetHooks().OnBeforeUpdate(func(ctx context.Context, doc PT) error {
-		stored, err := s.Repo.GetByID(ctx, doc.GetID())
+		stored, err := s.GetByID(ctx, doc.GetID())
 		if err != nil {
 			return err
 		}
@@ -342,7 +383,7 @@ type goodsIssueRegistration struct {
 func (goodsIssueRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
-		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"}, "bin_id": {"goods.bin_id"},
+		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"}, "work_order_id": {}, "work_code": {}, "bin_id": {"goods.bin_id"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"}, "customer_id": {"customer_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount", "goods.total", "total_amount", "prepayment.amount"},
 		"kind": {"prepayment.amount"}, "settlement_document": {"prepayment.customer_order_id"},

@@ -113,7 +113,7 @@ func (f *stockFixture) receipt(lines ...goods_receipt.GoodsLine) *goods_receipt.
 }
 
 func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsIssue {
-	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency}
+	doc := &goods_issue.GoodsIssue{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: new(f.warehouse), CurrencyID: f.currency}
 	doc.Date = time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	for i, line := range lines {
 		line.LineID, line.LineNo = id.New(), i+1
@@ -126,7 +126,7 @@ func (f *stockFixture) issue(lines ...goods_issue.GoodsLine) *goods_issue.GoodsI
 // hook, so the status is set as ApplyState would set it for «В работе».
 func (f *stockFixture) order(lines ...customer_order.GoodsLine) *customer_order.CustomerOrder {
 	working := order_state.Working
-	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: f.warehouse, CurrencyID: f.currency,
+	doc := &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: new(f.organization), CustomerID: f.supplier, WarehouseID: new(f.warehouse), CurrencyID: f.currency,
 		StateID: &working, Status: order_state.InProgress, VATMode: vat.None}
 	doc.Date = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	for i, line := range lines {

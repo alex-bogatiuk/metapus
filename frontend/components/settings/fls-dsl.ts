@@ -24,6 +24,14 @@ export interface EntityMeta {
   type: string
   fields: FieldMeta[]
   tableParts?: TablePartMeta[]
+  /** Files are kept with the object. */
+  attachments?: boolean
+}
+
+/** The files of an object are checked like one more of its fields (metadata.AttachmentsField). */
+export function withAttachments(meta: EntityMeta): EntityMeta {
+  if (!meta.attachments) return meta
+  return { ...meta, fields: [...meta.fields, { name: "attachments", label: "Файлы", type: "string" }] }
 }
 
 /**

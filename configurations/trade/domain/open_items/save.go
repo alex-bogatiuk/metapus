@@ -5,6 +5,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -57,6 +58,9 @@ func SpreadPayment(ctx context.Context, reader Reader, d, stored Payment) error 
 		}
 	}
 	side, settles := h.Side()
+	if h.Basis.Type == settlements.WorkOrder && (!settles || side != settlements.Customers) {
+		return apperror.NewValidation("Выберите оплату покупателя или возврат покупателю")
+	}
 	if !settles {
 		// The stored lines are those of the operation it had before. Lines the
 		// user has entered stay, for Header.Validate to refuse them.
@@ -83,10 +87,12 @@ func SpreadPayment(ctx context.Context, reader Reader, d, stored Payment) error 
 	switch {
 	case mode == settlements.Manual:
 		d.SetAllocation(mode, h.Allocation)
-		return checkLines(ctx, reader, key, h.Allocation, "allocation")
+		return checkLines(ctx, reader, key, h.Allocation, "allocation", h.Basis, h.Refund())
 	case !spread:
 		d.SetAllocation(mode, before)
-		return nil
+		return checkLines(ctx, reader, key, before, "allocation", h.Basis, h.Refund())
+	case h.Basis.Type == settlements.WorkOrder:
+		return allocateWorkOrder(ctx, reader, d, key)
 	}
 
 	left, err := balancesWithout(ctx, key, d.GetID())
@@ -107,6 +113,8 @@ func SpreadPayment(ctx context.Context, reader Reader, d, stored Payment) error 
 		}
 		if document, ok := documents[basis]; !ok || !side.Keeps(basis.Type) || !document.settles(key) {
 			basis = entity.TypedRef{}
+		} else if document.Supplies {
+			return customer_order.RefusePayment()
 		}
 	}
 	if h.Refund() {
@@ -194,7 +202,7 @@ func spreadInvoice(ctx context.Context, reader Reader, d, stored Invoice, key se
 	switch {
 	case mode == settlements.Manual:
 		d.SetPrepayment(mode, terms.Prepayment)
-		return checkLines(ctx, reader, key, terms.Prepayment, "prepayment")
+		return checkLines(ctx, reader, key, terms.Prepayment, "prepayment", entity.TypedRef{}, false)
 	case !spread:
 		d.SetPrepayment(mode, before)
 		return nil
@@ -227,11 +235,11 @@ func Check(ctx context.Context, reader Reader, d posting.Postable) error {
 	case Payment:
 		h := doc.Payment()
 		if side, ok := h.Side(); ok {
-			return checkLines(ctx, reader, keyOf(side, h.Parties()), h.Allocation, "allocation")
+			return checkLines(ctx, reader, keyOf(side, h.Parties()), h.Allocation, "allocation", h.Basis, h.Refund())
 		}
 	case Invoice:
 		terms := doc.SettlementTerms()
-		return checkLines(ctx, reader, keyOf(terms.Side, doc.SettlementParties()), terms.Prepayment, "prepayment")
+		return checkLines(ctx, reader, keyOf(terms.Side, doc.SettlementParties()), terms.Prepayment, "prepayment", entity.TypedRef{}, false)
 	}
 	return nil
 }

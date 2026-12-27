@@ -1,4 +1,4 @@
-// Package item is the catalog of items (Номенклатура): goods and services
+// Package item is the catalog of items (Номенклатура): goods, services and work
 // by their article and manufacturer.
 package item
 
@@ -6,8 +6,10 @@ import (
 	"context"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 // Definition is shared by persistence, service, registration and wire contracts.
@@ -23,11 +25,16 @@ var Definition = entity.Definition{
 // categories (filters, brakes, suspension, ...).
 type Item struct {
 	entity.Catalog
+	Kind Kind `db:"kind" json:"kind" meta:"label:Вид номенклатуры,default:goods"`
 	// Article is the manufacturer's part number (OEM article).
 	Article      string `db:"article" json:"article" meta:"label:Артикул"`
 	Manufacturer string `db:"manufacturer" json:"manufacturer" meta:"label:Производитель"`
-	// Unit is the unit the stock is kept in (шт., л, комплект).
+	// Unit is the unit sold (шт., л, комплект, услуга, операция).
 	Unit string `db:"unit" json:"unit" meta:"label:Единица измерения"`
+	// TimeNorm is the standard hours of one work operation. Hourly means
+	// that a price of the item is quoted per standard hour.
+	TimeNorm types.Quantity `db:"time_norm" json:"timeNorm" meta:"label:Норма времени (ч)"`
+	Hourly   bool           `db:"hourly" json:"hourly" meta:"label:Цена за нормо-час"`
 	// VATRateID is the item's own rate; without one its lines take the main
 	// rate (vat_rate).
 	VATRateID *id.ID `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
@@ -39,5 +46,26 @@ func (e *Item) Validate(ctx context.Context) error {
 	e.Article = strings.TrimSpace(e.Article)
 	e.Manufacturer = strings.TrimSpace(e.Manufacturer)
 	e.Unit = strings.TrimSpace(e.Unit)
-	return e.Catalog.Validate(ctx)
+	if err := e.Catalog.Validate(ctx); err != nil {
+		return err
+	}
+	if e.Kind == "" {
+		e.Kind = Goods
+	}
+	switch e.Kind {
+	case Goods, Service:
+		if e.TimeNorm != 0 || e.Hourly {
+			return apperror.NewValidation("Норма времени и тариф за нормо-час доступны только для работы").WithDetail("field", "kind")
+		}
+	case Work:
+		if e.TimeNorm.IsNegative() {
+			return apperror.NewValidation("Норма времени не может быть отрицательной").WithDetail("field", "timeNorm")
+		}
+		if e.Hourly && !e.TimeNorm.IsPositive() {
+			return apperror.NewValidation("Укажите норму времени для расчёта по тарифу").WithDetail("field", "timeNorm")
+		}
+	default:
+		return apperror.NewValidation("Выберите товар, услугу или работу").WithDetail("field", "kind")
+	}
+	return nil
 }

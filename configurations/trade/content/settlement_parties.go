@@ -5,17 +5,21 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/payments_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_supply_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -101,6 +105,16 @@ func (settlementPosting) InstallPosting(engine *posting.Engine) []entity.Movemen
 		}
 		if d, ok := doc.(demand.Supplier); ok {
 			if err := demand.Check(ctx, demand_repo.Reader{}, customer_order_repo.Orders{}, demandAccess{}, d); err != nil {
+				return err
+			}
+		}
+		if order, ok := doc.(*customer_order.CustomerOrder); ok {
+			if err := work_supply.CheckOrder(ctx, work_supply_repo.Reader{}, order); err != nil {
+				return err
+			}
+		}
+		if issue, ok := doc.(*goods_issue.GoodsIssue); ok {
+			if err := customer_order.CheckNotSupplying(ctx, customer_order_repo.Orders{}, issue.CustomerOrderID); err != nil {
 				return err
 			}
 		}

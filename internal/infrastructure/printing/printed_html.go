@@ -25,6 +25,7 @@ var printedTags = map[string]bool{
 	"ul": true, "ol": true, "li": true, "dl": true, "dt": true, "dd": true,
 	"section": true, "header": true, "footer": true, "article": true, "main": true,
 	"blockquote": true, "pre": true, "code": true, "style": true, "img": true,
+	"figure": true, "figcaption": true,
 }
 
 // printedAttrs are the attributes any printed element may carry; none holds

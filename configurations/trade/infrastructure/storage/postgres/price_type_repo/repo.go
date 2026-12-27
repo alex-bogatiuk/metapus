@@ -17,7 +17,15 @@ import (
 )
 
 // Reader implements price_type.Reader: reads hold the row FOR SHARE.
-type Reader struct{}
+type Reader struct{ ReadOnly bool }
+
+// A preview runs in a read-only transaction. Document writes lock their terms.
+func (r Reader) lockClause() string {
+	if r.ReadOnly {
+		return ""
+	}
+	return " FOR SHARE"
+}
 
 // Writer implements price_type.Writer for the catalog's write hook.
 type Writer struct{}
@@ -32,10 +40,10 @@ func (Writer) LockWrites(ctx context.Context) error {
 	return catalog_repo.LockCatalog(ctx, price_type.Definition)
 }
 
-func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, error) {
+func (r Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, error) {
 	var info price_type.Info
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
-		SELECT id, name, currency_id, deletion_mark, without_vat FROM cat_price_types WHERE id = $1 FOR SHARE`, priceTypeID).
+		SELECT id, name, currency_id, deletion_mark, without_vat FROM cat_price_types WHERE id = $1`+r.lockClause(), priceTypeID).
 		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark, &info.WithoutVAT)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return info, apperror.NewBusinessRule(price_type.CodeUnknown, "Вид цен не найден")
@@ -46,11 +54,11 @@ func (Reader) Get(ctx context.Context, priceTypeID id.ID) (price_type.Info, erro
 	return info, nil
 }
 
-func (Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool, error) {
+func (r Reader) Main(ctx context.Context, currencyID id.ID) (price_type.Info, bool, error) {
 	var info price_type.Info
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
 		SELECT id, name, currency_id, deletion_mark, without_vat FROM cat_price_types
-		WHERE currency_id = $1 AND is_main AND NOT deletion_mark FOR SHARE`, currencyID).
+		WHERE currency_id = $1 AND is_main AND NOT deletion_mark`+r.lockClause(), currencyID).
 		Scan(&info.ID, &info.Name, &info.CurrencyID, &info.DeletionMark, &info.WithoutVAT)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return info, false, nil

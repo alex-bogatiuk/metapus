@@ -33,6 +33,7 @@
 | [systems/dashboard-widgets.md](systems/dashboard-widgets.md) | Дашборды, виджеты, layout пользователя | dashboard, widgets, UI, preferences |
 | [systems/document-sequences.md](systems/document-sequences.md) | Последовательности документов, перепроведение закрытий, закрытие месяца и себестоимость по средней | sequence, period closing, month closing, cost, average cost, последовательность, закрытие месяца, себестоимость |
 | [systems/document-statuses.md](systems/document-statuses.md) | Статусная модель документа: статусы, переходы, права на переход, история статусов | status, state machine, transitions, workflow, статусы, переходы, история статусов |
+| [systems/attachments.md](systems/attachments.md) | Файлы справочников и документов: права, срок хранения, удаление, маршруты и панель «Файлы» | attachments, files, вложения, файлы, фотографии, сканы, sys_attachments, uploads |
 | [systems/change-history.md](systems/change-history.md) | История изменений справочников и документов: что видно, права, окно «История» | history, audit, changes, versioning, история изменений, версионирование, кто изменил |
 | [systems/domain-layer.md](systems/domain-layer.md) | Бизнес-логика, сервисы, хуки | domain, services, hooks, logic, repository |
 | [equipment/architecture.md](equipment/architecture.md) | Проект подсистемы подключаемого оборудования и Metapus Agent, [план реализации](equipment/tasks.md) | оборудование, рабочие места, ККТ, агент, принтер, equipment, device, agent |
@@ -48,6 +49,9 @@
 | [systems/numerator.md](systems/numerator.md) | Автонумерация, генерация кодов и номеров | numerator, codes, auto-increment, numbering |
 | [systems/operational-modes.md](systems/operational-modes.md) | SaaS, Self-Hosted, Dedicated режимы | saas, dedicated, self-hosted, modes, deployment |
 | [systems/posting-engine.md](systems/posting-engine.md) | Движок проведения, Visitor pattern, **Debit-First Posting** | posting, engine, visitor, stock, balances, movements, debit-first, withdrawal |
+| [trade/roadmap.md](trade/roadmap.md) | Единый план разработки торговли и автосервиса, зависимости задач и приёмка | trade, automotive, план, этапы, СТО, roadmap |
+| [trade/architecture.md](trade/architecture.md) | Целевая модель заказ-наряда, обеспечения и НЗП. [Состав базы](trade/README.md) | trade, work_order, цех, себестоимость |
+| [automotive/architecture.md](automotive/architecture.md) | Автомагазин и СТО, границы надстройки, опции, приёмка и ремонт. [Состав надстройки](automotive/README.md) | automotive, автомобиль, VIN, ремонт, осмотр, запись |
 | [automotive/price-lists.md](automotive/price-lists.md) | Загрузка прайсов поставщиков: бренды и синонимы, предложения, проверка цен, файл в обработке | прайс, price list, supplier offers, part brand, бренд, синоним, предложения поставщиков |
 | [systems/printing-system.md](systems/printing-system.md) | Печатные формы, шаблоны HTML/PDF | printing, templates, pdf, gohtml, export |
 | [systems/realtime-notifications.md](systems/realtime-notifications.md) | Push-уведомления, WebSockets | realtime, websockets, notifications, sse, push |

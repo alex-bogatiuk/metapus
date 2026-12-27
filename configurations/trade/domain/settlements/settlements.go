@@ -38,6 +38,7 @@ const (
 // The documents settlements are kept by, by the entity names of their
 // definitions: the documents import this package.
 const (
+	WorkOrder     = "WorkOrder"
 	GoodsIssue    = "GoodsIssue"
 	GoodsReceipt  = "GoodsReceipt"
 	CustomerOrder = "CustomerOrder"
@@ -81,7 +82,7 @@ func (s Side) Order() string {
 // Keeps reports whether settlements of the side are kept by documents of the
 // type: a customer may be a supplier too, and their documents are not mixed.
 func (s Side) Keeps(documentType string) bool {
-	return documentType == s.invoice() || documentType == s.Order()
+	return s == Customers && documentType == WorkOrder || documentType == s.invoice() || documentType == s.Order()
 }
 
 func isOrder(documentType string) bool {
@@ -121,7 +122,7 @@ type Line struct {
 	LineID             id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo             int              `db:"line_no" json:"lineNo" meta:"label:№"`
 	Kind               Kind             `db:"kind" json:"kind" meta:"label:Тип расчётов"`
-	SettlementDocument entity.TypedRef  `db:"settlement_document" json:"settlementDocument" meta:"label:Документ расчётов,refs:goods_issue|goods_receipt|customer_order|supplier_order"`
+	SettlementDocument entity.TypedRef  `db:"settlement_document" json:"settlementDocument" meta:"label:Документ расчётов,refs:goods_issue|goods_receipt|customer_order|supplier_order|work_order"`
 	Amount             types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма"`
 }
 
@@ -158,14 +159,17 @@ func Sum(lines []Line, field string) (types.MinorUnits, error) {
 
 // ValidatePayment checks the lines of a payment of amount without reading
 // storage: what they may settle and that they add up to the payment. A
-// refund returns an advance, or lends: a debt it leaves is for no invoice.
+// refund returns an advance or creates debt. Only a closed work order
+// can have its own debt restored by a refund.
 func ValidatePayment(side Side, refund bool, amount types.MinorUnits, lines []Line) error {
 	const field = "allocation"
 	for i, line := range lines {
 		switch document := line.SettlementDocument.Type; {
 		case line.Kind != Debt && line.Kind != Advance:
 			return lineError(i, field, "kind", "выберите тип расчётов")
-		case document == "":
+		case document == "" || document == WorkOrder && side == Customers:
+			// Work orders accept both a deposit and a receivable. The transaction
+			// checks which kind applies to the current stage.
 		case line.Kind == Debt && refund:
 			return lineError(i, field, "settlementDocument", "возврат не погашает долг по накладной, оставьте документ пустым")
 		case line.Kind == Debt && document != side.invoice():

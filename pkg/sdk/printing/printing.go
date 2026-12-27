@@ -30,6 +30,10 @@ type (
 	PrintTableRow = core.PrintTableRow
 	// PrintTotalLine is a label-value pair in the totals section.
 	PrintTotalLine = core.PrintTotalLine
+	// PrintPicture is a picture of a form: PrintTable.Figures above the
+	// signatures or PrintTable.Photos after them. render.Photo makes one of an
+	// attached photograph.
+	PrintPicture = core.PrintPicture
 	// Labels is a set of labels or price tags of one format; render.Labels
 	// makes a page of it.
 	Labels = core.Labels

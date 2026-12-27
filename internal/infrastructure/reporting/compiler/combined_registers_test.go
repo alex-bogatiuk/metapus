@@ -116,6 +116,96 @@ func TestBindCombinedRegisters(t *testing.T) {
 	}
 }
 
+// Documents read next to the balances of registers show nothing until the
+// reader may see all of every balance.
+func TestBindDocumentsWithBalances(t *testing.T) {
+	reg, _ := combinedFixture()
+	for _, key := range []string{"job", "order"} {
+		reg.Register(metadata.EntityDef{Name: key, Key: key, TableName: "doc_" + key, Type: metadata.TypeDocument, Fields: []metadata.FieldDef{{Name: "number", DBColumn: "number", Type: metadata.TypeString}}})
+	}
+	valid := func() *schema.Dataset {
+		balance := func(key string) schema.Source {
+			return schema.Source{Key: key, Entity: key, Alias: key, View: schema.ViewBalances}
+		}
+		return &schema.Dataset{
+			Key: "supply", ExecutorKey: "supply", Name: "Обеспечение", Permission: "report:supply:read",
+			Sources: []schema.Source{{Key: "job", Entity: "job", Alias: "j"}, {Key: "order", Entity: "order", Alias: "o"}, balance("wanted"), balance("held")},
+			ImplicitAccess: []schema.FieldAccess{
+				{Entity: "wanted", Fields: []string{"lot", "region", "quantity"}}, {Entity: "held", Fields: []string{"lot", "region", "shelf", "quantity"}},
+			},
+			Fields: []schema.Field{{Name: "number", Label: "Номер", Kind: schema.FieldDimension, Type: schema.TypeString, Access: []schema.FieldAccess{{Entity: "job", Fields: []string{"number"}}}}},
+		}
+	}
+	require.NotPanics(t, func() { BindDataset(reg, valid()) })
+	for name, mutate := range map[string]func(*schema.Dataset){
+		"a catalog":         func(ds *schema.Dataset) { ds.Sources[1].Entity = "region" },
+		"a document twice":  func(ds *schema.Dataset) { ds.Sources[1].Entity = "job" },
+		"a register twice":  func(ds *schema.Dataset) { ds.Sources[3] = ds.Sources[2] },
+		"another view":      func(ds *schema.Dataset) { ds.Sources[3].View = schema.ViewTurnovers },
+		"another key":       func(ds *schema.Dataset) { ds.Sources[3].Key = "base" },
+		"a hidden shelf":    func(ds *schema.Dataset) { ds.ImplicitAccess[1].Fields = []string{"lot", "region", "quantity"} },
+		"a hidden quantity": func(ds *schema.Dataset) { ds.ImplicitAccess[0].Fields = []string{"lot", "region"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := valid()
+			mutate(ds)
+			require.Panics(t, func() { BindDataset(reg, ds) })
+		})
+	}
+}
+
+type jobDoc struct {
+	entity.Document
+}
+
+type journalExecutor struct{}
+
+func (journalExecutor) BuildQuery(_ context.Context, params map[string]any, access readpolicy.ReadConstraints) (squirrel.SelectBuilder, error) {
+	jobs, err := access.Source("job")
+	if err != nil {
+		return squirrel.SelectBuilder{}, err
+	}
+	jobs = jobs.Columns("j.id AS job_id")
+	if number, ok := params["number"].(string); ok {
+		jobs = jobs.Where(squirrel.Eq{"j.number": number})
+	}
+	return squirrel.Select().FromSelect(jobs, "base"), nil
+}
+
+// An executor reads the parameters it declares; a reference that names a
+// field limits its rows, or the report would show all of them.
+func TestExecutorRowsAreLimitedByReferences(t *testing.T) {
+	reg := metadata.NewRegistry()
+	reg.Register(metadata.EntityDef{Name: "job", Key: "job", TableName: "doc_job", ReadPermission: "document:job:read", ReadModel: jobDoc{}, Type: metadata.TypeDocument, Fields: []metadata.FieldDef{{Name: "number", DBColumn: "number", Type: metadata.TypeString}}})
+	own := []schema.FieldAccess{{Entity: "job", Fields: []string{"id", "number"}}}
+	ds := &schema.Dataset{
+		Key: "jobs", ExecutorKey: "jobs", Name: "Наряды", Permission: "report:jobs:read",
+		Sources: []schema.Source{{Key: "job", Entity: "job", Alias: "j"}},
+		Fields:  []schema.Field{{Name: "job_id", Label: "Наряд", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "job", Access: own}},
+		Filters: []schema.FilterDef{{Key: "number", Type: schema.FilterString, Access: own}},
+	}
+	c := NewCompiler(reg, []*schema.Dataset{ds}, postgres.NewAuthorizedReadService(reg, nil), map[string]readpolicy.DatasetExecutor{"jobs": journalExecutor{}})
+	reader := appctx.WithUser(context.Background(), &appctx.UserContext{UserID: id.New().String(), Permissions: []string{"report:jobs:read", "document:job:read"}})
+	build := func(params map[string]any) (string, error) {
+		q, err := c.BuildQuery(reader, QueryRequest{Dataset: "jobs", Select: []string{"job_id"}, Filters: params})
+		if err != nil {
+			return "", err
+		}
+		sql, _, err := q.ToSql()
+		return sql, err
+	}
+	one := id.New().String()
+	for name, give := range map[string]any{"a list": []any{one}, "one, as in the address of the page": one} {
+		sql, err := build(map[string]any{"job_id": give, "number": "7"})
+		require.NoError(t, err, name)
+		require.Contains(t, sql, "base.job_id", name)
+		require.Contains(t, sql, "WHERE base.job_id", name)
+		require.NotContains(t, sql, "base.number", name)
+	}
+	_, err := build(map[string]any{"job_id": "seven"})
+	require.Equal(t, 400, apperror.GetHTTPStatus(err))
+}
+
 // What a profile limits in one register limits the others, or the report is
 // refused: it never adds up a part of a register.
 func TestCombinedRegistersShareTheirLimits(t *testing.T) {

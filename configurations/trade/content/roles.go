@@ -11,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bin_transfer"
@@ -26,6 +27,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_transfer"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_write_off"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
@@ -79,7 +81,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition), allow(_read, stock_count.Definition), allow(_read, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport),
 		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
@@ -89,7 +91,7 @@ func registerRoles(reg *registry.Registry) {
 		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register,
 			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport),
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, перемещение и пересчёт товаров, остатки и ячейки складов",
@@ -106,9 +108,9 @@ func registerRoles(reg *registry.Registry) {
 		Grants: slices.Concat(
 			parties, allow(_read, cash_desk.Definition), allow(_process, cash...),
 			// What the cash is for: the cashier enters it on the basis of these.
-			allow(_read, customer_order.Definition, supplier_order.Definition), allow(_read, invoices...),
+			allow(_read, customer_order.Definition, supplier_order.Definition, work_order.Definition, work_order_state.Definition), allow(_read, invoices...),
 			readRegisters(customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register),
-			readReports(CustomerSettlementsReport, SupplierSettlementsReport),
+			readReports(CustomerSettlementsReport, SupplierSettlementsReport, WorkOrdersReport),
 		),
 	})
 }

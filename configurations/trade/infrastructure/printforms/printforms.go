@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -53,13 +55,16 @@ func GoodsIssue(ctx context.Context, doc *goods_issue.GoodsIssue, policy *securi
 	return fill(ctx, policy, header{
 		title: GoodsIssueForm.Label, number: doc.Number, date: doc.Date,
 		organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID,
-		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
+		contract: doc.ContractID, warehouse: doc.WarehouseID, currency: doc.CurrencyID,
 		mode: doc.VATMode, total: doc.TotalAmount, signatures: []string{"Отпустил", "Получил"},
 	}, lines)
 }
 
 // CustomerOrder fills the customer order's form.
 func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	if doc.WorkOrderID != nil {
+		return nil, apperror.NewValidation("Заказ обеспечивает заказ-наряд и цен не содержит. Для покупателя распечатайте заказ-наряд")
+	}
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
 		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
@@ -67,7 +72,7 @@ func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, polic
 	return fill(ctx, policy, header{
 		title: CustomerOrderForm.Label, number: doc.Number, date: doc.Date,
 		organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID,
-		contract: doc.ContractID, warehouse: &doc.WarehouseID, currency: doc.CurrencyID,
+		contract: doc.ContractID, warehouse: doc.WarehouseID, currency: doc.CurrencyID,
 		mode: doc.VATMode, total: doc.TotalAmount, signatures: []string{"Менеджер", "Покупатель"},
 	}, lines)
 }
@@ -87,7 +92,33 @@ func SupplierOrder(ctx context.Context, doc *supplier_order.SupplierOrder, polic
 	}, lines)
 }
 
+var WorkOrderForm = printing.PrintFormDef{Name: "standard", Label: "Заказ-наряд", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard}
+var WorkActForm = printing.PrintFormDef{Name: "act", Label: "Акт выполненных работ", Template: printing.TableTemplate, PaperSize: "A4", Category: printing.CategoryStandard}
+
+func WorkOrder(ctx context.Context, doc *work_order.WorkOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	return workForm(ctx, doc, policy, WorkOrderForm.Label, []string{"Исполнитель", "Заказчик"})
+}
+
+func WorkAct(ctx context.Context, doc *work_order.WorkOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
+	if !doc.IsPosted() || doc.Status != state.Completed && doc.Status != state.Closed {
+		return nil, apperror.NewValidation("Проведите заказ-наряд и завершите работы для печати акта")
+	}
+	return workForm(ctx, doc, policy, WorkActForm.Label, []string{"Работы сдал", "Работы принял"})
+}
+
+func workForm(ctx context.Context, doc *work_order.WorkOrder, policy *security.FieldPolicy, title string, signatures []string) (*printing.PrintData, error) {
+	lines := make([]line, 0, len(doc.Works)+len(doc.Goods))
+	for _, l := range doc.Works {
+		lines = append(lines, line{prefix: "Работа · ", item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total})
+	}
+	for _, l := range doc.Goods {
+		lines = append(lines, line{prefix: "Товар · ", item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total})
+	}
+	return fill(ctx, policy, header{workOrder: true, title: title, number: doc.Number, date: doc.Date, organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID, contract: doc.ContractID, warehouse: doc.WarehouseID, currency: doc.CurrencyID, mode: doc.VATMode, total: doc.TotalAmount, signatures: signatures}, lines)
+}
+
 type header struct {
+	workOrder                               bool
 	title, number                           string
 	date                                    time.Time
 	organization, customer, payer, contract *id.ID
@@ -101,6 +132,7 @@ type header struct {
 }
 
 type line struct {
+	prefix        string
 	item          id.ID
 	quantity      types.Quantity
 	price, amount types.MinorUnits
@@ -114,7 +146,9 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		return nil, apperror.NewForbidden("Печать недоступна: не удалось проверить права на чтение справочников")
 	}
 	visible := func(column string) bool { return policy == nil || policy.IsFieldAllowed(column) }
-	lineVisible := func(column string) bool { return policy == nil || policy.IsTablePartFieldAllowed("goods", column) }
+	lineVisible := func(column string) bool {
+		return policy == nil || policy.IsTablePartFieldAllowed("goods", column) && (!h.workOrder || policy.IsTablePartFieldAllowed("works", column))
+	}
 
 	names, err := referenceNames(ctx, reads, visible, h, lines, lineVisible)
 	if err != nil {
@@ -190,7 +224,7 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		item := hidden
 		if lineVisible("item_id") {
 			if name, ok := names[l.item]; ok {
-				item = text(true, name)
+				item = l.prefix + text(true, name)
 			}
 		}
 		quantity := hidden

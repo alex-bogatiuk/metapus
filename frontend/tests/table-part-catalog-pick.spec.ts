@@ -9,17 +9,17 @@ import { commonAPIResponse, erpUser, ids, installSession, json, press } from "./
 // change at once. Two lines of one item, with their own prices and order
 // lines, stay two lines (review #16).
 const admin = { ...erpUser, isAdmin: true }
-const oil = { id: ids.token, code: "M-1", name: "Масло 5W-30", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт" }
-const bolt = { id: ids.wallet, code: "B-1", name: "Болт", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт" }
-const nut = { id: ids.network, code: "N-1", name: "Гайка", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт" }
+const oil = { id: ids.token, code: "M-1", name: "Масло 5W-30", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
+const bolt = { id: ids.wallet, code: "B-1", name: "Болт", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
+const nut = { id: ids.network, code: "N-1", name: "Гайка", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
 const money = (value: string) => minorUnitsSchema.parse(value)
 const issue: GoodsIssueResponse = {
   id: ids.outflow, number: "РН-007", date: "2026-12-20T10:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 3,
   customerId: ids.merchant, warehouseId: ids.address, currencyId: ids.adjustment, vatMode: "none", allocationMode: "auto", totalAmount: money("20500"), basis: null,
   goods: [
-    { lineId: "l1", lineNo: 1, itemId: oil.id, quantity: 2, reserve: 0, price: money("10000"), amount: money("20000"), vatAmount: money("0"), total: money("20000"), item: { id: oil.id, name: oil.name } },
-    { lineId: "l2", lineNo: 2, itemId: bolt.id, quantity: 1, reserve: 0, price: money("500"), amount: money("500"), vatAmount: money("0"), total: money("500"), item: { id: bolt.id, name: bolt.name } },
-    { lineId: "l3", lineNo: 3, itemId: oil.id, quantity: 3, reserve: 0, price: money("9000"), amount: money("27000"), vatAmount: money("0"), total: money("27000"), orderLine: 7, item: { id: oil.id, name: oil.name } },
+    { lineId: "l1", lineNo: 1, itemId: oil.id, quantity: 2, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 0, price: money("10000"), amount: money("20000"), vatAmount: money("0"), total: money("20000"), item: { id: oil.id, name: oil.name } },
+    { lineId: "l2", lineNo: 2, itemId: bolt.id, quantity: 1, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 0, price: money("500"), amount: money("500"), vatAmount: money("0"), total: money("500"), item: { id: bolt.id, name: bolt.name } },
+    { lineId: "l3", lineNo: 3, itemId: oil.id, quantity: 3, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 0, price: money("9000"), amount: money("27000"), vatAmount: money("0"), total: money("27000"), orderLine: 7, item: { id: oil.id, name: oil.name } },
   ],
 }
 const capabilities: MetadataDocumentCapabilities = {

@@ -40,6 +40,11 @@ type DocumentPrintHandlerConfig[T any] struct {
 	// field as hidden instead of as a real zero. Referenced entities must be read
 	// through an authorized reader, never directly.
 	BuildPrintData func(ctx context.Context, doc T, policy *security.FieldPolicy) (*printing.PrintData, error)
+	MaskExtensions func(context.Context, T)
+	FormOptions    map[string]string
+	EnabledOptions func(context.Context) (map[string]bool, error)
+	// FormBuilders overrides the common builder for individual forms.
+	FormBuilders map[string]func(context.Context, T, *security.FieldPolicy) (*printing.PrintData, error)
 }
 
 // DocumentPrintHandler provides the print HTTP handlers for a single document type.
@@ -66,13 +71,33 @@ func NewDocumentPrintHandler[T any](
 
 // printData reads the document as its reader may and fills the form: RLS in
 // GetByID, FLS by the read projection, as GET /:id.
-func (h *DocumentPrintHandler[T]) printData(ctx context.Context, docID id.ID) (*printing.PrintData, error) {
+func (h *DocumentPrintHandler[T]) printData(ctx context.Context, docID id.ID, form string) (*printing.PrintData, error) {
+	if option := h.cfg.FormOptions[form]; option != "" {
+		enabled, err := h.cfg.EnabledOptions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !enabled[option] {
+			return nil, apperror.NewNotFound("print form", form)
+		}
+	}
 	doc, err := h.cfg.Service.GetByID(ctx, docID)
 	if err != nil {
 		return nil, err
 	}
 	readPolicy := security.GetFieldPolicy(ctx, h.cfg.EntityName, "read")
-	return h.cfg.BuildPrintData(ctx, security.ProjectForRead(doc, readPolicy), readPolicy)
+	build := h.cfg.FormBuilders[form]
+	if build == nil {
+		build = h.cfg.BuildPrintData
+	}
+	if build == nil {
+		return nil, apperror.NewNotFound("print data", form)
+	}
+	projected := security.ProjectForRead(doc, readPolicy)
+	if h.cfg.MaskExtensions != nil {
+		h.cfg.MaskExtensions(ctx, projected)
+	}
+	return build(ctx, projected, readPolicy)
 }
 
 // Print handles GET /document/{type}/:id/print?format=<name>&output=html|pdf|docx
@@ -107,7 +132,7 @@ func (h *DocumentPrintHandler[T]) Print(c *gin.Context) {
 		return
 	}
 
-	printData, err := h.printData(ctx, docID)
+	printData, err := h.printData(ctx, docID, formDef.Name)
 	if err != nil {
 		h.Error(c, err)
 		return
@@ -177,6 +202,20 @@ func renderError(err error) error {
 // Returns []PrintFormSummary with available print forms for the document type.
 func (h *DocumentPrintHandler[T]) ListPrintForms(c *gin.Context) {
 	forms := h.cfg.Registry.ListForms(h.cfg.DocType)
+	if len(h.cfg.FormOptions) > 0 {
+		enabled, err := h.cfg.EnabledOptions(c.Request.Context())
+		if err != nil {
+			h.Error(c, err)
+			return
+		}
+		visible := forms[:0]
+		for _, form := range forms {
+			if opt := h.cfg.FormOptions[form.Name]; opt == "" || enabled[opt] {
+				visible = append(visible, form)
+			}
+		}
+		forms = visible
+	}
 	c.JSON(http.StatusOK, forms)
 }
 

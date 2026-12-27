@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
 import type { FieldPolicyItem } from "@/types/security"
-import { buildDsl, type EntityMeta, headerDsl, isChecked, isCheckedTp, isEnvelope, policyKey } from "@/components/settings/fls-dsl"
+import { buildDsl, type EntityMeta, headerDsl, isChecked, isCheckedTp, isEnvelope, policyKey, withAttachments } from "@/components/settings/fls-dsl"
 
 // ── Props ────────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ export function FlsFieldMatrix({
     if (!entityName) return
     let cancelled = false
     api.meta.getEntity(entityName)
-      .then((data) => { if (!cancelled) setMeta(data as EntityMeta) })
+      .then((data) => { if (!cancelled) setMeta(withAttachments(data as EntityMeta)) })
       .catch(() => { if (!cancelled) setMeta(null) })
       .finally(() => { if (!cancelled) setLoadState("done") })
     return () => { cancelled = true }

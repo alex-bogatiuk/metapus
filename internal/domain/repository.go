@@ -13,6 +13,16 @@ import (
 
 // --- Filter & Pagination ---
 
+// ListSearchField matches the list query against a text field of the
+// catalog or one of its references. Path names metadata fields, never SQL.
+type ListSearchField struct {
+	Path string
+	// Normalize transforms the query for a field stored in canonical form.
+	Normalize func(string) string
+	// DigitsOnly ignores punctuation in stored numbers and in the query.
+	DigitsOnly bool
+}
+
 // ListFilter contains common filtering options for list operations.
 // Uses cursor-based (keyset) pagination — no Offset.
 type ListFilter struct {
@@ -125,6 +135,10 @@ const (
 	TransactionDelete            HookEvent = "transaction_delete"
 	TransactionSetDeletionMark   HookEvent = "transaction_set_deletion_mark"
 	TransactionClearDeletionMark HookEvent = "transaction_clear_deletion_mark"
+	// A document's posting and its cancellation, after its movements and its
+	// row are written: the row stays locked until the commit.
+	TransactionPost   HookEvent = "transaction_post"
+	TransactionUnpost HookEvent = "transaction_unpost"
 )
 
 // Hook is a function that runs at specific lifecycle points.

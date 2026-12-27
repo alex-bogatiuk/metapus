@@ -3,7 +3,7 @@
  * the sidebar and the command palette, and the route icons, labels and
  * entity keys the tabs need before metadata loads.
  */
-import { Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ClipboardPen, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Warehouse, Wrench } from "lucide-react"
+import { UserRound, UsersRound, Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ClipboardPen, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Warehouse, Wrench } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -25,6 +25,7 @@ export const tradeNavigation: NavigationContribution = {
         {
           label: "Документы",
           items: [
+            { entityKey: "work_order", fallback: "Заказ-наряды", create: true, option: "work_orders" },
             { entityKey: "customer_order", fallback: "Заказы покупателей", create: true },
             { entityKey: "goods_issue", fallback: "Расходные накладные", create: true },
           ],
@@ -40,6 +41,9 @@ export const tradeNavigation: NavigationContribution = {
           label: "Отчёты",
           items: [
             { entityKey: "report-trade-sales", fallback: "Продажи", url: "/reports/trade-sales", permission: "report:trade-sales:read" },
+            { entityKey: "report-trade-work-orders", fallback: "Реестр заказ-нарядов", url: "/reports/trade-work-orders", permission: "report:trade-work-orders:read", option: "work_orders" },
+            { entityKey: "report-trade-work-output", fallback: "Выработка исполнителей", url: "/reports/trade-work-output", permission: "report:trade-work-output:read", option: "work_orders" },
+            { entityKey: "report-trade-work-order-supply", fallback: "Обеспечение заказ-нарядов", url: "/reports/trade-work-order-supply", permission: "report:trade-work-order-supply:read", option: "work_orders" },
             { entityKey: "report-trade-customer-orders", fallback: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", permission: "report:trade-customer-orders:read" },
             { entityKey: "report-trade-customer-demand", fallback: "Обеспечение заказов покупателей", url: "/reports/trade-customer-demand", permission: "report:trade-customer-demand:read" },
           ],
@@ -50,6 +54,9 @@ export const tradeNavigation: NavigationContribution = {
             { entityKey: "counterparty", fallback: "Контрагенты" },
             { entityKey: "contract", fallback: "Договоры" },
             { entityKey: "item", fallback: "Номенклатура" },
+            { entityKey: "employee", fallback: "Сотрудники", option: "work_orders" },
+            { entityKey: "crew", fallback: "Бригады", option: "work_orders" },
+            { entityKey: "work_order_state", fallback: "Состояния заказ-нарядов", option: "work_orders" },
             { entityKey: "customer_order_state", fallback: "Состояния заказов покупателей" },
           ],
         },
@@ -81,6 +88,7 @@ export const tradeNavigation: NavigationContribution = {
           label: "Отчёты",
           items: [
             { entityKey: "report-trade-customer-demand", fallback: "Обеспечение заказов покупателей", url: "/reports/trade-customer-demand", permission: "report:trade-customer-demand:read" },
+            { entityKey: "report-trade-work-order-supply", fallback: "Обеспечение заказ-нарядов", url: "/reports/trade-work-order-supply", permission: "report:trade-work-order-supply:read", option: "work_orders" },
             { entityKey: "report-trade-supplier-orders", fallback: "Исполнение заказов поставщикам", url: "/reports/trade-supplier-orders", permission: "report:trade-supplier-orders:read" },
             { entityKey: "report-trade-stock-balances", fallback: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", permission: "report:trade-stock-balances:read" },
             { entityKey: "report-trade-bin-stock", fallback: "Запасы в ячейках", url: "/reports/trade-bin-stock", permission: "report:trade-bin-stock:read", option: "storage_bins" },
@@ -186,6 +194,8 @@ export const tradeNavigation: NavigationContribution = {
     { id: "nav:supplier-orders", label: "Заказы поставщикам", url: "/documents/supplier-orders", keywords: "заказ поставщику закупка потребность под заказ supplier order purchase", section: "navigate" },
     { id: "create:supplier-order", label: "Создать заказ поставщику", url: "/documents/supplier-orders/new", icon: Plus, keywords: "создать заказ поставщику закупка потребность", section: "create" },
     { id: "nav:goods-receipts", label: "Приходные накладные", url: "/documents/goods-receipts", keywords: "приходная накладная поступление поставщик goods receipt", section: "navigate" },
+    { id: "nav:work-orders", label: "Заказ-наряды", url: "/documents/work-orders", keywords: "работы услуги заказ наряд", section: "navigate", option: "work_orders" },
+    { id: "create:work-order", label: "Создать заказ-наряд", url: "/documents/work-orders/new", icon: Plus, keywords: "работы услуги заказ наряд", section: "create", option: "work_orders" },
     { id: "nav:customer-orders", label: "Заказы покупателей", url: "/documents/customer-orders", keywords: "заказ покупателя резерв под заказ клиент customer order", section: "navigate" },
     { id: "create:customer-order", label: "Создать заказ покупателя", url: "/documents/customer-orders/new", icon: Plus, keywords: "создать заказ покупателя резерв", section: "create" },
     { id: "nav:price-settings", label: "Установки цен номенклатуры", url: "/documents/price-settings", keywords: "установка цен прайс цены продажи price", section: "navigate" },
@@ -206,6 +216,9 @@ export const tradeNavigation: NavigationContribution = {
     { id: "report:trade-bin-stock", label: "Запасы в ячейках", url: "/reports/trade-bin-stock", keywords: "запасы ячейки остатки полки где лежит bin stock", section: "report", permission: "report:trade-bin-stock:read", option: "storage_bins" },
     { id: "report:trade-stock-operations", label: "Складские операции", url: "/reports/trade-stock-operations", keywords: "складские операции перемещения списания оприходования себестоимость потери stock operations", section: "report", permission: "report:trade-stock-operations:read" },
     { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
+    { id: "report:trade-work-orders", label: "Реестр заказ-нарядов", url: "/reports/trade-work-orders", keywords: "наряды оплата аванс долг", section: "report", permission: "report:trade-work-orders:read", option: "work_orders" },
+    { id: "report:trade-work-output", label: "Выработка исполнителей", url: "/reports/trade-work-output", keywords: "работы нормо-часы выработка исполнители", section: "report", permission: "report:trade-work-output:read", option: "work_orders" },
+    { id: "report:trade-work-order-supply", label: "Обеспечение заказ-нарядов", url: "/reports/trade-work-order-supply", keywords: "обеспечение наряды ремонт запчасти детали материалы не хватает резерв едет work order supply", section: "report", permission: "report:trade-work-order-supply:read", option: "work_orders" },
     { id: "report:trade-customer-settlements", label: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", keywords: "расчёты покупатели долг задолженность дебиторка settlements", section: "report", permission: "report:trade-customer-settlements:read" },
     { id: "report:trade-supplier-settlements", label: "Расчёты с поставщиками", url: "/reports/trade-supplier-settlements", keywords: "расчёты поставщики долг задолженность кредиторка settlements", section: "report", permission: "report:trade-supplier-settlements:read" },
     { id: "report:trade-customer-orders", label: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", keywords: "исполнение заказы покупателей отгрузка осталось отгрузить строки customer orders fulfilment", section: "report", permission: "report:trade-customer-orders:read" },
@@ -216,9 +229,9 @@ export const tradeNavigation: NavigationContribution = {
 }
 
 export function registerTradeNavigation(): void {
-  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, customer_order: ClipboardList, supplier_order: ClipboardPen, customer_order_state: ListChecks, price_type: Tag, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer }, pages: { "/processings/print_labels": Printer } })
+  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, employee: UserRound, crew: UsersRound, work_order: ClipboardPen, work_order_state: ListChecks, customer_order: ClipboardList, supplier_order: ClipboardPen, customer_order_state: ListChecks, price_type: Tag, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer }, pages: { "/processings/print_labels": Printer } })
 
-  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", "customer-orders": "customer_order", "supplier-orders": "supplier_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
+  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", employees: "employee", crews: "crew", "work-order-states": "work_order_state", "work-orders": "work_order", "customer-orders": "customer_order", "supplier-orders": "supplier_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
 
   registerRouteLabels({
     entities: {
@@ -254,6 +267,11 @@ export function registerTradeNavigation(): void {
       "stock-write-off": "Списания товаров",
       "stock-surpluses": "Оприходования товаров",
       "stock-surplus": "Оприходования товаров",
+      employees: "Сотрудники",
+      crews: "Бригады",
+      "work-order-states": "Состояния заказ-нарядов",
+      "work-orders": "Заказ-наряды",
+      "work-order": "Заказ-наряды",
       "customer-orders": "Заказы покупателей",
       "customer-order": "Заказы покупателей",
       "supplier-orders": "Заказы поставщикам",

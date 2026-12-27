@@ -592,6 +592,7 @@ func (w *MultiTenantWorker) cleanupPlatform(ctx context.Context, pool *pgxpool.P
 	recorder.Record(ctx, "cleanup.notifications", "cleanup", func(ctx context.Context) (int, error) {
 		return w.cleanupNotifications(ctx, pool, tenantID)
 	})
+	recorder.Record(ctx, "cleanup.attachments", "cleanup", postgres.NewAttachmentRepo().PurgeRemoved)
 	// Messages whose retry policy gave up leave the live outbox.
 	recorder.RecordIfWork(ctx, "outbox.dead_letter", "outbox", func(ctx context.Context) (int, error) {
 		n, err := recoveryRelay.MoveToDLQ(ctx)

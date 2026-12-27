@@ -15,6 +15,13 @@ const (
 	EventDocumentClearDeletionMark EventType = "document.clear_deletion_mark"
 )
 
+// Data events — the files kept with a catalog item or a document
+const (
+	EventFileAdd     EventType = "file.add"
+	EventFileRemove  EventType = "file.remove"
+	EventFileRestore EventType = "file.restore"
+)
+
 // Posting is the effect a write of a document had on its posting; empty when
 // there was none or the event type says it.
 type Posting string
@@ -95,6 +102,27 @@ func CatalogEvent(kind EventType, catalog string, item id.ID, version int, chang
 		Message: fmt.Sprintf("%s: %s", catalog, kind),
 		Details: ObjectDetails(kind, version, changes), Changes: changes.Payload(),
 	}
+}
+
+// FileEvent describes a change of the files of an object. The name of the file
+// is a value like any other: only the history of the object shows it, under
+// the field that field policies check the files by.
+func FileEvent(kind EventType, entityType string, object id.ID, number, field, name string) (Event, error) {
+	value, err := json.Marshal(name)
+	if err != nil {
+		return Event{}, fmt.Errorf("name of a file: %w", err)
+	}
+	change := FieldChange{New: value}
+	if kind == EventFileRemove {
+		change = FieldChange{Old: value}
+	}
+	changes := ObjectChanges{Fields: map[string]FieldChange{field: change}}
+	return Event{
+		Category: CategoryData, Severity: SeverityInfo, EventType: kind,
+		EntityType: entityType, EntityID: &object, EntityNumber: number,
+		Message: fmt.Sprintf("%s: %s", entityType, kind),
+		Details: map[string]any{"operation": string(kind), "fields": changes.Names()}, Changes: changes.Payload(),
+	}, nil
 }
 
 // ObjectDetails are the Details of an event about a write of an object.

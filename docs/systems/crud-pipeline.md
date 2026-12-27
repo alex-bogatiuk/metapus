@@ -115,6 +115,8 @@
 
 Граница действует для Create, Update, Delete, CreateAndPost, UpdateAndRepost и пометки удаления. Проведение/отмена проведения используют lifecycle Posting Engine; пометка имеет `TransactionSetDeletionMark`/`TransactionClearDeletionMark`.
 
+При проведении и его отмене в той же транзакции работают `TransactionPost` и `TransactionUnpost`. Документ к этому моменту сохранён и заблокирован, его состояние окончательное. `TransactionPost` выполняется и при проведении вместе с записью. Так [акт осмотра](../../configurations/automotive/content/inspections.go) сохраняет подписанную редакцию.
+
 Последним в той же транзакции сервис пишет событие и [изменённые значения](infrastructure-layer.md#история-изменений-объекта) в журнал.
 
 ## 6. Системные документы только для чтения

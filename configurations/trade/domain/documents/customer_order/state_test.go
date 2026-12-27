@@ -48,7 +48,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 			order := &customer_order.CustomerOrder{
 				Document: entity.NewDocument(), PriceTypeID: tt.priceTypeID, PayerID: tt.payerID,
 				OrganizationID: new(id.New()), ContractID: new(id.New()),
-				WarehouseID: id.New(), CurrencyID: id.New(), CustomerID: id.New(),
+				WarehouseID: new(id.New()), CurrencyID: id.New(), CustomerID: id.New(),
 				Goods: []customer_order.GoodsLine{
 					{LineID: first, ItemID: item, Quantity: types.Quantity(types.QuantityScale / 2)},
 					{ItemID: item, Quantity: types.Quantity(2 * types.QuantityScale)},
@@ -69,7 +69,7 @@ func TestFillPricesAsksThePricer(t *testing.T) {
 				require.Equal(t, second, order.Goods[1].LineID)
 				require.Equal(t, pricing.Query{
 					Date: date, PriceTypeID: tt.priceTypeID, CurrencyID: order.CurrencyID,
-					OrganizationID: order.OrganizationID, WarehouseID: order.WarehouseID,
+					OrganizationID: order.OrganizationID, WarehouseID: order.Warehouse(),
 					CustomerID: order.CustomerID, PayerID: tt.payerID, ContractID: order.ContractID,
 					Lines: []pricing.Line{
 						{LineID: first, ItemID: item, Quantity: types.Quantity(types.QuantityScale / 2)},

@@ -324,6 +324,9 @@ func (r *Renderer) ValidateCustom(body string) error {
 // Sample is SamplePrintData for the template service.
 func (r *Renderer) Sample(label string) *printmodel.PrintData { return SamplePrintData(label) }
 
+// samplePicture is a grey dot: enough for a template to show a photograph.
+var samplePicture = []byte("\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00\x3a\x7e\x9b\x55\x00\x00\x00\x0a\x49\x44\x41\x54\x78\x9c\x63\x98\x09\x00\x00\x9b\x00\x9a\xad\x2e\x48\xb4\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82")
+
 // SamplePrintData is a filled form for checking and previewing a template
 // without a document.
 func SamplePrintData(label string) *printmodel.PrintData {
@@ -345,6 +348,8 @@ func SamplePrintData(label string) *printmodel.PrintData {
 			},
 			Totals:         []printmodel.PrintTotalLine{{Label: "Итого", Value: "2 000,00 RUB", Grand: true}},
 			SignatureBlock: printmodel.HorizontalSignatures("Отпустил", "Получил"),
+			PhotosTitle:    "Фотографии",
+			Photos:         []printmodel.PrintPicture{{Caption: "Фото 1", MediaType: "image/png", Width: 1, Height: 1, Data: samplePicture}},
 		},
 	}
 }

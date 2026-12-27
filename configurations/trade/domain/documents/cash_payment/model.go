@@ -24,7 +24,7 @@ type CashPayment struct {
 	entity.Document
 	// Basis is the invoice or order the payment is for. A copy settles
 	// something else, so it takes neither the basis nor the allocation.
-	Basis          entity.TypedRef           `db:"basis" json:"basis" meta:"label:Основание,refs:goods_receipt|supplier_order|customer_order,copy:false"`
+	Basis          entity.TypedRef           `db:"basis" json:"basis" meta:"label:Основание,refs:goods_receipt|supplier_order|customer_order|work_order,copy:false"`
 	Operation      payments.PaymentOperation `db:"operation" json:"operation" meta:"label:Вид операции" binding:"required"`
 	OrganizationID *id.ID                    `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	CashDeskID     id.ID                     `db:"cash_desk_id" json:"cashDeskId" meta:"label:Касса,ref:cash_desk" binding:"required"`

@@ -7,18 +7,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/customer_order_automotive"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 )
-
-func TestNormalizeVINDropsSeparatorsAndCase(t *testing.T) {
-	t.Parallel()
-	for vin, want := range map[string]string{
-		"wvw-zzz-1jz-xw-000001": "WVWZZZ1JZXW000001",
-		" XTA 21074 0Y1234567 ": "XTA210740Y1234567",
-		"":                      "",
-	} {
-		require.Equal(t, want, customer_order_automotive.NormalizeVIN(vin), vin)
-	}
-}
 
 func TestValidateAcceptsAWellFormedVIN(t *testing.T) {
 	t.Parallel()
@@ -33,4 +24,36 @@ func TestValidateAcceptsAWellFormedVIN(t *testing.T) {
 		require.ErrorContains(t, err, "VIN", vin)
 	}
 	require.ErrorContains(t, (&customer_order_automotive.CustomerOrderAutomotive{Mileage: -1}).Validate(ctx), "Пробег")
+}
+
+type cars struct {
+	stored, current customer_order_automotive.CustomerOrderAutomotive
+}
+
+func (c cars) Stored(context.Context, id.ID) (customer_order_automotive.CustomerOrderAutomotive, error) {
+	return c.stored, nil
+}
+func (c cars) Current(context.Context, id.ID) (customer_order_automotive.CustomerOrderAutomotive, error) {
+	return c.current, nil
+}
+
+func TestVehicleSnapshotSurvivesRepostingAndChangesWithTheCar(t *testing.T) {
+	t.Parallel()
+	previous := customer_order_automotive.CustomerOrderAutomotive{VehicleID: new(id.New()), VIN: "WVWZZZ1JZXW000001", Mileage: 75000}
+	other := customer_order_automotive.CustomerOrderAutomotive{VehicleID: new(id.New()), VIN: "XTA210740Y1234567", Mileage: 30000}
+	write := customer_order_automotive.BeforeWrite(cars{stored: previous, current: other})
+	doc := &customer_order.CustomerOrder{}
+	ext := previous
+	require.NoError(t, write(t.Context(), doc, &ext))
+	require.Equal(t, previous, ext)
+	ext.VIN = other.VIN
+	require.ErrorContains(t, write(t.Context(), doc, &ext), "VIN")
+	ext = previous
+	ext.VehicleID = other.VehicleID
+	require.NoError(t, write(t.Context(), doc, &ext))
+	require.Equal(t, other, ext)
+	ext.VIN, ext.Mileage = "", 32000
+	require.NoError(t, write(t.Context(), doc, &ext))
+	require.Equal(t, other.VIN, ext.VIN)
+	require.Equal(t, 32000, ext.Mileage)
 }

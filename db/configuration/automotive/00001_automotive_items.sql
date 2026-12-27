@@ -51,7 +51,25 @@ CREATE UNIQUE INDEX ux_cat_part_brand_synonyms_spelling ON cat_part_brand_synony
 CREATE INDEX idx_cat_part_brand_synonyms_keyset ON cat_part_brand_synonyms (name,id);
 CREATE TRIGGER trg_cat_part_brand_synonyms_updated_at BEFORE UPDATE ON cat_part_brand_synonyms FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+CREATE TABLE cat_work_classes (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID,
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_work_classes IS 'Классы работ';
+CREATE UNIQUE INDEX idx_cat_work_classes_code ON cat_work_classes(code) WHERE NOT deletion_mark;
+CREATE INDEX idx_cat_work_classes_keyset ON cat_work_classes(name,id);
+CREATE TRIGGER trg_cat_work_classes_updated_at BEFORE UPDATE ON cat_work_classes FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
 CREATE TABLE cat_items__automotive (
+ work_class_id UUID REFERENCES cat_work_classes(id),
  id UUID PRIMARY KEY REFERENCES cat_items(id) ON DELETE CASCADE,
  brand_id UUID REFERENCES cat_part_brands(id),
  normalized_article TEXT NOT NULL DEFAULT ''
@@ -73,6 +91,7 @@ SELECT id, upper(regexp_replace(article, '[-/.[:space:]]', '', 'g')) FROM cat_it
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 DROP TABLE cat_items__automotive;
+DROP TABLE cat_work_classes;
 DROP TABLE cat_part_brand_synonyms;
 DROP TABLE cat_part_brands;
 -- +goose StatementEnd

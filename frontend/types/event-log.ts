@@ -59,6 +59,10 @@ export const EVENT_TYPES: { value: string; label: string; category: EventCategor
   { value: "catalog.delete", label: "Удаление элемента", category: "data" },
   { value: "catalog.set_deletion_mark", label: "Пометка элемента на удаление", category: "data" },
   { value: "catalog.clear_deletion_mark", label: "Снятие пометки удаления", category: "data" },
+  // Data events — files kept with an object
+  { value: "file.add", label: "Добавление файла", category: "data" },
+  { value: "file.remove", label: "Удаление файла", category: "data" },
+  { value: "file.restore", label: "Восстановление файла", category: "data" },
   // Data events — information registers changed by hand
   { value: "register.create", label: "Добавление записи регистра", category: "data" },
   { value: "register.update", label: "Изменение записи регистра", category: "data" },

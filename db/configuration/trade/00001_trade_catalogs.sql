@@ -55,6 +55,11 @@ CREATE TABLE cat_items (
  name TEXT NOT NULL,
  parent_id UUID REFERENCES cat_items(id),
  is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ kind TEXT NOT NULL DEFAULT 'goods' CHECK (kind IN ('goods', 'service', 'work')),
+ time_norm BIGINT NOT NULL DEFAULT 0 CHECK (time_norm >= 0),
+ hourly BOOLEAN NOT NULL DEFAULT FALSE,
+ CHECK (kind = 'work' OR time_norm = 0),
+ CHECK (NOT hourly OR time_norm > 0),
  article TEXT NOT NULL DEFAULT '',
  manufacturer TEXT NOT NULL DEFAULT '',
  unit TEXT NOT NULL DEFAULT '',
@@ -65,7 +70,7 @@ CREATE TABLE cat_items (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-COMMENT ON TABLE cat_items IS 'Номенклатура: запчасти, жидкости и аксессуары по артикулу производителя';
+COMMENT ON TABLE cat_items IS 'Номенклатура: товары, услуги и работы. Норма времени в 1/10000 часа';
 CREATE UNIQUE INDEX idx_cat_items_code ON cat_items (code)
  WHERE NOT deletion_mark AND code != '';
 CREATE INDEX idx_cat_items_keyset ON cat_items (name,id);

@@ -6,6 +6,7 @@ import (
 	"github.com/Masterminds/squirrel"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/catalogs/counterparty"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
@@ -23,6 +24,7 @@ func NewCounterpartyRepo() *CounterpartyRepo {
 			func() *counterparty.Counterparty { return &counterparty.Counterparty{} }),
 	}
 	repo.SetEntityName(counterparty.Definition.Key)
+	repo.SetListSearch(domain.ListSearchField{Path: "phone", DigitsOnly: true})
 	return repo
 }
 

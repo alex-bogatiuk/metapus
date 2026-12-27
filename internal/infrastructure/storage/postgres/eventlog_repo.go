@@ -461,6 +461,7 @@ var objectHistoryTypes = []eventlog.EventType{
 	eventlog.EventDocumentCreate, eventlog.EventDocumentUpdate, eventlog.EventDocumentDelete,
 	eventlog.EventDocumentPost, eventlog.EventDocumentUnpost,
 	eventlog.EventDocumentSetDeletionMark, eventlog.EventDocumentClearDeletionMark,
+	eventlog.EventFileAdd, eventlog.EventFileRemove, eventlog.EventFileRestore,
 }
 
 var objectHistoryOrder = keyset.SortSpec{Field: "created_at", Direction: "DESC", FieldType: "timestamptz"}

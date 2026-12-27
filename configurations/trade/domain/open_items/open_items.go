@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -30,6 +31,12 @@ type Document struct {
 	Due                                        types.Date
 	// Closed tells an order that awaits nothing more.
 	Closed bool
+	// Supplies tells a customer order that supplies a work order: the customer
+	// owes for the work order, never for it.
+	Supplies bool
+	// Work orders carry both deposits and invoiced debt on the same reference.
+	WorkTotal      types.MinorUnits
+	AcceptsAdvance bool
 }
 
 // Reader reads what the registers do not hold, in the transaction of the
@@ -183,9 +190,12 @@ func (d Document) settles(key settlements.Key) bool {
 }
 
 // checkLines refuses a line of a document whose settlements are not the key's.
-func checkLines(ctx context.Context, reader Reader, key settlements.Key, lines []settlements.Line, part string) error {
+func checkLines(ctx context.Context, reader Reader, key settlements.Key, lines []settlements.Line, part string, basis entity.TypedRef, refund bool) error {
 	var refs []entity.TypedRef
 	for _, line := range lines {
+		if basis.Type == settlements.WorkOrder && line.SettlementDocument != basis || line.SettlementDocument.Type == settlements.WorkOrder && part != "allocation" {
+			return apperror.NewValidation("Распределите оплату по указанному заказ-наряду")
+		}
 		if !line.SettlementDocument.IsZero() {
 			refs = append(refs, line.SettlementDocument)
 		}
@@ -201,10 +211,19 @@ func checkLines(ctx context.Context, reader Reader, key settlements.Key, lines [
 		if line.SettlementDocument.IsZero() {
 			continue
 		}
-		if document, ok := documents[line.SettlementDocument]; !ok || !document.settles(key) {
+		document, ok := documents[line.SettlementDocument]
+		if !ok || !document.settles(key) {
 			return apperror.NewBusinessRule(settlements.CodeDocumentMismatch,
 				fmt.Sprintf("Строка %d: у документа расчётов другая организация, контрагент, договор или валюта", i+1)).
 				WithDetail("field", fmt.Sprintf("%s[%d]", part, i))
+		}
+		if document.Supplies {
+			return customer_order.RefusePayment()
+		}
+		if line.SettlementDocument.Type == settlements.WorkOrder {
+			if err := document.checkWorkLine(line.Kind, refund); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

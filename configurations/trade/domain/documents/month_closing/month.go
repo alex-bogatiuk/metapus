@@ -34,15 +34,34 @@ func (b *batch) add(quantity types.Quantity, cost types.MinorUnits) {
 	b.quantity, b.cost = b.quantity+quantity, b.cost+cost
 }
 
+// A work code is only unique within one order. A commercial sale of goods
+// has no code, but may still belong to a work order.
+type workLine struct {
+	order id.ID
+	code  string
+}
+
+type sale struct {
+	workLine
+	customer, item id.ID
+}
+
 // stock is what the month does to an item at a warehouse.
 type stock struct {
 	opening, bought, found batch
 	// received and sent are the transfers from and to other warehouses.
 	received, sent batch
 	writtenOff     types.Quantity
-	// sold is the quantity sold to each customer, in the order first sold.
-	sold      map[id.ID]types.Quantity
-	customers []id.ID
+	// A sale takes either the goods sold or the materials of a work.
+	sold         map[sale]types.Quantity
+	destinations []sale
+}
+
+func (s *stock) deliver(to sale, quantity types.Quantity) {
+	if _, ok := s.sold[to]; !ok {
+		s.destinations = append(s.destinations, to)
+	}
+	s.sold[to] += quantity
 }
 
 // gone is what left the warehouses: sold and written off.
@@ -69,7 +88,7 @@ func (m *month) stock(warehouse, item id.ID) *stock {
 	key := stockKey{warehouse, item}
 	s, ok := m.stocks[key]
 	if !ok {
-		s = &stock{sold: map[id.ID]types.Quantity{}}
+		s = &stock{sold: map[sale]types.Quantity{}}
 		m.stocks[key] = s
 		m.order = append(m.order, key)
 	}
@@ -104,26 +123,28 @@ func (m *month) read(ctx context.Context, from, to time.Time, own accumulation.F
 	if err != nil {
 		return err
 	}
+	works := make(map[workLine]sale)
 	for _, s := range sold {
 		if !s.Quantity.IsPositive() {
-			continue
+			continue // cost-only rows from the previous closing
 		}
-		c := m.stock(s.WarehouseID, s.ItemID)
-		if _, ok := c.sold[s.CustomerID]; !ok {
-			c.customers = append(c.customers, s.CustomerID)
+		to := sale{workLine{s.WorkOrderID, s.WorkCode}, s.CustomerID, s.ItemID}
+		if !id.IsNil(s.WarehouseID) {
+			m.stock(s.WarehouseID, s.ItemID).deliver(to, s.Quantity)
+		} else if s.WorkCode != "" {
+			works[to.workLine] = to
 		}
-		c.sold[s.CustomerID] += s.Quantity
 	}
 	operations, err := stock_operations.Register.Turnovers(ctx, from, to, own)
 	if err != nil {
 		return err
 	}
-	return m.readOperations(operations)
+	return m.readOperations(operations, works)
 }
 
 // readOperations sorts out the warehouse documents of the month. The rows may
 // also hold the cost an earlier posting of the closing wrote: it is not read.
-func (m *month) readOperations(operations []stock_operations.Movement) error {
+func (m *month) readOperations(operations []stock_operations.Movement, works map[workLine]sale) error {
 	type route struct{ from, to, item id.ID }
 	sent := map[route]types.Quantity{}
 	var routes []route
@@ -137,6 +158,15 @@ func (m *month) readOperations(operations []stock_operations.Movement) error {
 				return apperror.NewBusinessRule(CodeOtherCurrency, "В месяце есть оприходования в другой валюте: себестоимость считается в одной валюте учёта")
 			}
 			m.stock(o.WarehouseID, o.ItemID).found.add(o.Quantity, o.Cost)
+		case stock_operations.Consumption:
+			if o.CurrencyID != m.closing.CurrencyID {
+				return apperror.NewBusinessRule(CodeOtherCurrency, "У материалов заказ-наряда другая валюта учёта")
+			}
+			to, ok := works[workLine{o.WorkOrderID, o.WorkCode}]
+			if !ok {
+				return apperror.NewValidation("Проверьте движения заказ-наряда. Для расхода материала нет реализации работы в этом месяце")
+			}
+			m.stock(o.WarehouseID, o.ItemID).deliver(to, o.Quantity)
 		case stock_operations.WriteOff:
 			m.stock(o.WarehouseID, o.ItemID).writtenOff += o.Quantity
 		case stock_operations.Transfer:
@@ -231,16 +261,27 @@ func (m *month) write(ctx context.Context, out *accumulation.Movements) error {
 			gone.add(-quantity, -part)
 			return part, err
 		}
-		for _, customer := range s.customers {
-			cost, err := share(s.sold[customer])
+		for _, to := range s.destinations {
+			cost, err := share(s.sold[to])
 			if err != nil {
 				return fmt.Errorf("cost of a customer's sales: %w", err)
 			}
-			if cost != 0 {
-				sales.Register.Turnover(out, sales.Movement{
-					MovementBase: base, OrganizationID: organization, WarehouseID: key.warehouse, ItemID: key.item, CustomerID: customer, CurrencyID: currency, Cost: cost,
-				})
+			if cost == 0 {
+				continue
 			}
+			warehouseID := key.warehouse
+			if to.code != "" {
+				// The warehouse operation names the material. The cost in sales
+				// follows the work, which itself has no stock or warehouse.
+				m.writeOperation(out, stock_operations.Movement{
+					Kind: stock_operations.Consumption, WarehouseID: key.warehouse, ItemID: key.item, WorkOrderID: to.order, WorkCode: to.code, Cost: cost,
+				})
+				warehouseID = id.Nil()
+			}
+			sales.Register.Turnover(out, sales.Movement{
+				MovementBase: base, OrganizationID: organization, WarehouseID: warehouseID, ItemID: to.item, CustomerID: to.customer, CurrencyID: currency,
+				WorkOrderID: to.order, WorkCode: to.code, Cost: cost,
+			})
 		}
 		if s.writtenOff.IsZero() {
 			continue

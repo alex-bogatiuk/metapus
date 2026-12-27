@@ -16,8 +16,9 @@ import (
 // Not parallel: composing binds the registers the configuration shares.
 func TestDocumentsAreCopiedWithoutWhatBelongsToTheirSource(t *testing.T) {
 	want := map[string][]string{
-		"customer_order":  {"stateId", "status", "goods.code", "goods.cancelled", "goods.released"},
-		"goods_issue":     {"customerOrderId", "dueDate", "allocationMode", "goods.reserve", "goods.orderLine", "prepayment"},
+		"work_order":      {"costCurrencyId", "responsibleId", "stateId", "status", "startedAt", "completedAt", "closedAt", "supplyOrderId", "appliedAdvance", "works.itemKind", "works.timeNorm", "works.coefficient", "works.unit", "goods.code", "goods.unit", "goods.orderLine", "goods.supplied", "goods.reserve", "materials.code", "materials.orderLine", "materials.supplied", "materials.reserve", "performers"},
+		"customer_order":  {"workOrderId", "stateId", "status", "goods.code", "goods.itemKind", "goods.unit", "goods.timeNorm", "goods.cancelled", "goods.released", "goods.workOrderLine"},
+		"goods_issue":     {"customerOrderId", "dueDate", "allocationMode", "goods.itemKind", "goods.unit", "goods.timeNorm", "goods.reserve", "goods.orderLine", "prepayment"},
 		"goods_receipt":   {"dueDate", "allocationMode", "goods.customerOrderId", "goods.supplierOrderId", "goods.supplierOrderLine", "goods.placedOrderId", "prepayment"},
 		"supplier_order":  {"basis", "expectedDate", "status", "goods.code", "goods.customerOrderId", "goods.refused", "goods.cancelled"},
 		"stock_count":     {"byBins", "goods.book", "goods.actual", "goods.difference"},

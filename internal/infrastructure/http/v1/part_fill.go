@@ -3,13 +3,16 @@ package v1
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -20,6 +23,7 @@ import (
 type autoFill[PT any] struct {
 	part, label string
 	fill        func(context.Context, PT) error
+	option      *options.Option
 }
 
 // FillPart gives the form a command above the table part named part (its JSON
@@ -31,7 +35,10 @@ type autoFill[PT any] struct {
 //
 // The user needs the right to create or update the document. What else they
 // may see is up to fill: it leaves out or refuses what they may not read.
-func (r *AutoDocument[T, PT]) FillPart(part, label string, fill func(context.Context, PT) error) *AutoDocument[T, PT] {
+//
+// With an option the command belongs to it: while the option is off the form
+// does not offer the command and the server refuses it.
+func (r *AutoDocument[T, PT]) FillPart(part, label string, fill func(context.Context, PT) error, option ...*options.Option) *AutoDocument[T, PT] {
 	if !slices.ContainsFunc(r.EntityDefinition().Parts, func(p entity.Part) bool { return p.Field == part }) {
 		panic(fmt.Sprintf("document %s: fill of an unknown table part %q", r.EntityDefinition().Key, part))
 	}
@@ -41,13 +48,21 @@ func (r *AutoDocument[T, PT]) FillPart(part, label string, fill func(context.Con
 	if label == "" || fill == nil {
 		panic(fmt.Sprintf("document %s: the fill of table part %q needs a label and a function", r.EntityDefinition().Key, part))
 	}
-	r.fills = append(r.fills, autoFill[PT]{part: part, label: label, fill: fill})
+	if len(option) > 1 || len(option) == 1 && option[0] == nil {
+		panic(fmt.Sprintf("document %s: the fill of table part %q belongs to one option", r.EntityDefinition().Key, part))
+	}
+	command := autoFill[PT]{part: part, label: label, fill: fill}
+	if len(option) == 1 {
+		command.option = option[0]
+	}
+	r.fills = append(r.fills, command)
 	return r
 }
 
 // partFillProvider is a document registration with part fills.
 type partFillProvider interface {
 	partFillLabels() map[string]string
+	partFillOptions() map[string]string
 }
 
 func (r *AutoDocument[T, PT]) partFillLabels() map[string]string {
@@ -56,6 +71,32 @@ func (r *AutoDocument[T, PT]) partFillLabels() map[string]string {
 		labels[f.part] = f.label
 	}
 	return labels
+}
+
+// partFillOptions are the option keys of the parts whose fill belongs to one.
+func (r *AutoDocument[T, PT]) partFillOptions() map[string]string {
+	keys := map[string]string{}
+	for _, f := range r.fills {
+		if f.option != nil {
+			keys[f.part] = f.option.Key()
+		}
+	}
+	return keys
+}
+
+// bindPartFillOptions hides the fill commands of disabled options: a binding
+// with a part and no name is the part's command.
+func (r *FactoryRegistry) bindPartFillOptions(bindings []options.Field, key string, factory ReadMetadataRegistration) []options.Field {
+	provider, ok := factory.(partFillProvider)
+	if !ok {
+		return bindings
+	}
+	keys := provider.partFillOptions()
+	for _, part := range slices.Sorted(maps.Keys(keys)) {
+		r.checkFieldOption(r.documentOwners[key].Kind, key, part, keys[part])
+		bindings = append(bindings, options.Field{Entity: key, Part: part, Option: keys[part]})
+	}
+	return bindings
 }
 
 func bindPartFills(def *metadata.EntityDef, factory ReadMetadataRegistration) {
@@ -114,6 +155,11 @@ func (r *AutoDocument[T, PT]) fillRoutes(h *handlers.BaseDocumentHandler[PT, Aut
 			}
 			if err := gate.check(ctx); err != nil {
 				h.Error(c, err)
+				return
+			}
+			if f.option != nil && options.Hidden(ctx, r.EntityDefinition().Key, f.part, "") {
+				h.Error(c, apperror.NewBusinessRule(apperror.CodeOptionDisabled,
+					fmt.Sprintf("Команда «%s» недоступна: опция «%s» выключена. Включите её в настройках.", f.label, f.option.Label())).WithDetail("option", f.option.Key()))
 				return
 			}
 			draft := headerDraft[T, PT](body.Elem().FieldByName("Document"))

@@ -34,11 +34,18 @@ export function ownerHint(owner: FieldOwner | undefined): string | undefined {
 /** The values that belonged to the owner that has just changed, emptied: header fields and whole table parts. */
 export function withoutOwned(ownerField: string, fields: readonly MetadataField[], parts: readonly { name: string; columns: readonly MetadataField[] }[], values: JsonObject): Record<string, JsonValue> {
   const emptied: Record<string, JsonValue> = {}
-  for (const field of fields) {
-    if (field.ownerField === ownerField && values[field.name]) emptied[field.name] = null
+  // A dependent field can own other selections. Follow the whole chain
+  // even when a middle field is empty or the header is in a different order.
+  const owners = new Set([ownerField])
+  for (const owner of owners) {
+    for (const field of fields) {
+      if (field.ownerField !== owner || owners.has(field.name)) continue
+      owners.add(field.name)
+      if (values[field.name]) emptied[field.name] = null
+    }
   }
   for (const part of parts) {
-    const owned = part.columns.filter((column) => column.ownerField === ownerField)
+    const owned = part.columns.filter((column) => column.ownerField && owners.has(column.ownerField))
     const rows = values[part.name]
     if (!owned.length || !Array.isArray(rows)) continue
     let changed = false

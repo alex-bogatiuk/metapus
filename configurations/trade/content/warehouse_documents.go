@@ -38,6 +38,8 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		GenitivePlural: "перемещений товаров",
 		Description:    "Товары, которые увезли с одного склада на другой. Перемещается только свободный остаток: резервы под заказы остаются на складе заказа.",
 	}).Print(printforms.StockTransfer, printforms.StockTransferForm).Configure(func(s *domain.BaseDocumentService[*stock_transfer.StockTransfer]) {
+		configureStockItems(s, func(d *stock_transfer.StockTransfer) []stock_transfer.GoodsLine { return d.Goods },
+			func(l *stock_transfer.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_transfers__goods", "from_bin_id", "to_bin_id"), binsEnabled)
@@ -47,6 +49,8 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		GenitivePlural: "списаний товаров",
 		Description:    "Бой, порча, недостача и расход на свои нужды. Проведённое списание уменьшает свободный остаток склада.",
 	}).Print(printforms.StockWriteOff, printforms.StockWriteOffForm).Configure(func(s *domain.BaseDocumentService[*stock_write_off.StockWriteOff]) {
+		configureStockItems(s, func(d *stock_write_off.StockWriteOff) []stock_write_off.GoodsLine { return d.Goods },
+			func(l *stock_write_off.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_write_offs__goods", "bin_id"), binsEnabled)
@@ -56,6 +60,8 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		GenitivePlural: "оприходований товаров",
 		Description:    "Товары, которые нашли на складе сверх учёта. Их цена войдёт в себестоимость: пустую цену подставит программа.",
 	}).Configure(func(s *domain.BaseDocumentService[*stock_surplus.StockSurplus]) {
+		configureStockItems(s, func(d *stock_surplus.StockSurplus) []stock_surplus.GoodsLine { return d.Goods },
+			func(l *stock_surplus.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)
 		s.GetHooks().OnBeforeCreate(stock_surplus.Complete)
@@ -69,6 +75,8 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		Description:    "Сверка учётных остатков склада с фактическими. Остатки она не меняет: на её основании вводят списание недостачи и оприходование излишков.",
 	}).FillPart("goods", "Заполнить по остаткам", stock_count.Fill(access, settlement_parties_repo.Reader{}, binsEnabled)).
 		Print(printforms.StockCount, printforms.StockCountForm).Configure(func(s *domain.BaseDocumentService[*stock_count.StockCount]) {
+		configureStockItems(s, func(d *stock_count.StockCount) []stock_count.GoodsLine { return d.Goods },
+			func(l *stock_count.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_counts__goods", "bin_id"), binsEnabled)
 		hook := stock_count.BeforeSave(binsEnabled)
@@ -161,7 +169,7 @@ func (stockTransferRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"from_warehouse_id", "to_warehouse_id"}, "to_warehouse_id": {"to_warehouse_id"},
 		"item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.from_bin_id", "goods.to_bin_id"},
-		"currency_id": {"currency_id"}, "customer_order_id": {}, "kind": {}, "cost": {},
+		"currency_id": {"currency_id"}, "customer_order_id": {}, "work_order_id": {}, "work_code": {}, "kind": {}, "cost": {},
 	}
 }
 
@@ -173,7 +181,7 @@ func (stockWriteOffRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"warehouse_id"}, "to_warehouse_id": {},
 		"item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
-		"currency_id": {"currency_id"}, "customer_order_id": {}, "kind": {}, "cost": {},
+		"currency_id": {"currency_id"}, "customer_order_id": {}, "work_order_id": {}, "work_code": {}, "kind": {}, "cost": {},
 	}
 }
 
@@ -185,7 +193,7 @@ func (stockSurplusRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"warehouse_id"}, "to_warehouse_id": {},
 		"item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
-		"currency_id": {"currency_id"}, "customer_order_id": {}, "kind": {}, "cost": {"goods.amount", "goods.price", "total_amount"},
+		"currency_id": {"currency_id"}, "customer_order_id": {}, "work_order_id": {}, "work_code": {}, "kind": {}, "cost": {"goods.amount", "goods.price", "total_amount"},
 	}
 }
 

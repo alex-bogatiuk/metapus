@@ -7,8 +7,8 @@ import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers
 // «Каталог» of a customer order shows the free stock and the price beside each
 // item, asked by the order's header as the form holds it.
 const admin = { ...erpUser, isAdmin: true }
-const oil = { id: ids.token, code: "M-1", name: "Масло 5W-30", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт" }
-const bolt = { id: ids.wallet, code: "B-1", name: "Болт", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт" }
+const oil = { id: ids.token, code: "M-1", name: "Масло 5W-30", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
+const bolt = { id: ids.wallet, code: "B-1", name: "Болт", isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
 const money = (value: string) => minorUnitsSchema.parse(value)
 const order: CustomerOrderResponse = {
   id: ids.outflow, number: "ЗП-001", date: "2026-12-20T10:00:00Z", description: "", posted: false, postedVersion: 0, deletionMark: false, version: 3,
@@ -221,7 +221,7 @@ test("another item in a line takes away the price and the VAT rate of the old on
   await open(page, () => full)
   const [goods] = orderMeta.tableParts!
   const line: NonNullable<CustomerOrderResponse["goods"]>[number] = {
-    lineId: ids.outflow, lineNo: 1, code: 1, itemId: oil.id, item: { id: oil.id, name: oil.name }, quantity: 2, reserve: 0,
+    lineId: ids.outflow, lineNo: 1, code: 1, itemId: oil.id, item: { id: oil.id, name: oil.name }, quantity: 2, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 0,
     price: money("50000"), amount: money("100000"), vatRateId: ids.merchant, vatRate: { id: ids.merchant, name: "22%" }, vatAmount: money("18033"), total: money("100000"), cancelled: 0, released: 0,
   }
   const writes: { goods: { itemId: string; quantity: number; price?: string; amount?: string; vatRateId?: string | null }[] }[] = []

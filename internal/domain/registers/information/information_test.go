@@ -225,3 +225,14 @@ func TestDatesAndOptionalFields(t *testing.T) {
 	_, err = information.NewSchema(def, reflect.TypeFor[note]())
 	require.ErrorContains(t, err, "field Note: option optional is not known", "a plain resource may always be empty")
 }
+
+func TestMicrosecondPeriodsRetainChangesWithinOneSecond(t *testing.T) {
+	t.Parallel()
+	schema, err := information.NewSchema(information.Definition{
+		Key: "prices", Label: "Цены", Table: "reg_prices", Periodicity: information.Microsecond, Mode: information.Independent,
+	}, reflect.TypeFor[price]())
+	require.NoError(t, err)
+	at := time.Date(2026, 11, 26, 23, 30, 0, 123456789, time.FixedZone("MSK", 3*3600))
+	require.Equal(t, at.UTC().Truncate(time.Microsecond), schema.PeriodOf(at, time.UTC))
+	require.NotEqual(t, schema.PeriodOf(at, time.UTC), schema.PeriodOf(at.Add(time.Microsecond), time.UTC))
+}

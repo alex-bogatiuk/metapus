@@ -44,6 +44,7 @@ export const KNOWN_JOB_NAMES: { value: string; label: string }[] = [
   { value: "cleanup.automation_history", label: "Очистка: история автоматизации" },
   { value: "cleanup.automation_files", label: "Очистка: файлы автоматизации" },
   { value: "cleanup.notifications", label: "Очистка: уведомления" },
+  { value: "cleanup.attachments", label: "Очистка: удалённые файлы" },
   { value: "cleanup.worker_jobs", label: "Очистка: логи задач" },
 ]
 

@@ -2,9 +2,16 @@
 // HTTP codecs only; JSONB and signed protocols are intentionally separate.
 import { z } from "zod"
 import { jsonValueSchema } from "@/lib/json-value"
+import { minorUnitsSchema } from "@/lib/money"
 import { quantityInputSchema } from "@/lib/quantity"
 import type * as Wire from "@/configuration/automotive/types/generated/http-contracts"
 import * as Platform from "@/lib/generated/http-contract-schemas"
+
+export const CreateDepartmentRequestSchema: z.ZodType<Wire.CreateDepartmentRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
 
 export const CreatePartBrandRequestSchema: z.ZodType<Wire.CreatePartBrandRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
@@ -22,7 +29,149 @@ export const CreatePartBrandSynonymRequestSchema: z.ZodType<Wire.CreatePartBrand
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
+export const CreateRepairKindRequestSchema: z.ZodType<Wire.CreateRepairKindRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "walkInCustomerId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+}))
+
+export const CreateRepairReasonRequestSchema: z.ZodType<Wire.CreateRepairReasonRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const CreateRepairRequestRequestSchema: z.ZodType<Wire.CreateRepairRequestRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "clientName": z.string(),
+  "phone": z.string(),
+  "model": z.string(),
+  "vehicleModelId": z.string().nullable().optional(),
+  "trimId": z.string().nullable().optional(),
+  "repairKindId": z.string().nullable().optional(),
+  "departmentId": z.string().nullable().optional(),
+  "workshopId": z.string().nullable().optional(),
+  "vin": z.string().optional(),
+  "advisorId": z.string().nullable().optional(),
+  "plannedAt": z.string().nullable().optional(),
+  "dueAt": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().optional(),
+  "reasons": z.array(RepairRequestReasonsLineRequestSchema).optional(),
+  "lines": z.array(RepairRequestLinesLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateServiceBayRequestSchema: z.ZodType<Wire.CreateServiceBayRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const CreateVehicleEquipmentRequestSchema: z.ZodType<Wire.CreateVehicleEquipmentRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const CreateVehicleInspectionRequestSchema: z.ZodType<Wire.CreateVehicleInspectionRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "vehicleId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "clientName": z.string().optional(),
+  "advisorId": z.string().nullable().optional(),
+  "mileage": z.number().int().optional(),
+  "fuelLevel": z.string().optional(),
+  "equipment": z.array(VehicleInspectionEquipmentLineRequestSchema).optional(),
+  "damages": z.array(VehicleInspectionDamagesLineRequestSchema).optional(),
+  "findings": z.array(VehicleInspectionFindingsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateVehicleMakeRequestSchema: z.ZodType<Wire.CreateVehicleMakeRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "country": z.string().optional(),
+}))
+
+export const CreateVehicleModelRequestSchema: z.ZodType<Wire.CreateVehicleModelRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "generation": z.string().optional(),
+}))
+
+export const CreateVehicleRequestSchema: z.ZodType<Wire.CreateVehicleRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "vin": z.string().optional(),
+  "plate": z.string().optional(),
+  "proprietorId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "mileage": z.number().int().optional(),
+  "makeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "modelId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "trimId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "year": z.number().int().optional(),
+  "color": z.string().optional(),
+  "bodyNumber": z.string().optional(),
+  "chassisNumber": z.string().optional(),
+  "engineNumber": z.string().optional(),
+}))
+
+export const CreateVehicleTrimRequestSchema: z.ZodType<Wire.CreateVehicleTrimRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "workClassId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "engine": z.string().optional(),
+  "power": z.number().int().optional(),
+  "transmission": z.string().optional(),
+  "drive": z.string().optional(),
+  "yearFrom": z.number().int().optional(),
+  "yearTo": z.number().int().optional(),
+}))
+
+export const CreateWorkClassRequestSchema: z.ZodType<Wire.CreateWorkClassRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const CreateWorkPackageRequestSchema: z.ZodType<Wire.CreateWorkPackageRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "reasonId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+}))
+
+export const CreateWorkshopRequestSchema: z.ZodType<Wire.CreateWorkshopRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
 export const CustomerOrderAutomotiveListRowSchema: z.ZodType<Wire.CustomerOrderAutomotiveListRow> = z.lazy(() => z.object({
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleId": z.string().optional(),
   "vin": z.string().optional(),
   "mileage": z.number().int().optional(),
 }))
@@ -46,11 +195,14 @@ export const CustomerOrderAutomotiveRecommendationsLineResponseSchema: z.ZodType
 }))
 
 export const CustomerOrderAutomotiveRequestSchema: z.ZodType<Wire.CustomerOrderAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "vehicleId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "vin": z.string().nullable().optional(),
   "mileage": z.number().int().nullable().optional(),
 }))
 
 export const CustomerOrderAutomotiveResponseSchema: z.ZodType<Wire.CustomerOrderAutomotiveResponse> = z.lazy(() => z.object({
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleId": z.string().optional(),
   "vin": z.string(),
   "mileage": z.number().int(),
 }))
@@ -65,17 +217,41 @@ export const CustomerOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.Cust
   "fitmentChecked": z.boolean(),
 }))
 
+export const DepartmentCursorResponseSchema: z.ZodType<Wire.DepartmentCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkClassListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const DepartmentResponseSchema: z.ZodType<Wire.DepartmentResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
 export const ItemAutomotiveListRowSchema: z.ZodType<Wire.ItemAutomotiveListRow> = z.lazy(() => z.object({
+  "workClass": Platform.PostgresRefDisplaySchema.optional(),
+  "workClassId": z.string().optional(),
   "brand": Platform.PostgresRefDisplaySchema.optional(),
   "brandId": z.string().optional(),
   "normalizedArticle": z.string().optional(),
 }))
 
 export const ItemAutomotiveRequestSchema: z.ZodType<Wire.ItemAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "workClassId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
   "brandId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
 }))
 
 export const ItemAutomotiveResponseSchema: z.ZodType<Wire.ItemAutomotiveResponse> = z.lazy(() => z.object({
+  "workClass": Platform.PostgresRefDisplaySchema.optional(),
+  "workClassId": z.string().optional(),
   "brand": Platform.PostgresRefDisplaySchema.optional(),
   "brandId": z.string().optional(),
   "normalizedArticle": z.string(),
@@ -215,6 +391,287 @@ export const PriceListLoadResponseSchema: z.ZodType<Wire.PriceListLoadResponse> 
   "currency": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
+export const RepairKindCursorResponseSchema: z.ZodType<Wire.RepairKindCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(RepairKindListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const RepairKindListRowSchema: z.ZodType<Wire.RepairKindListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "walkInCustomerId": z.string().optional(),
+  "walkInCustomer": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const RepairKindResponseSchema: z.ZodType<Wire.RepairKindResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "walkInCustomerId": z.string().optional(),
+  "walkInCustomer": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const RepairReasonCursorResponseSchema: z.ZodType<Wire.RepairReasonCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkClassListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const RepairReasonResponseSchema: z.ZodType<Wire.RepairReasonResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const RepairRequestCursorResponseSchema: z.ZodType<Wire.RepairRequestCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(RepairRequestListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const RepairRequestLinesLineRequestSchema: z.ZodType<Wire.RepairRequestLinesLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "reasonCode": z.number().int().optional(),
+  "itemId": z.string(),
+  "decision": z.string().optional(),
+  "quantity": quantityInputSchema.optional(),
+  "price": minorUnitsSchema.optional(),
+  "vatRateId": z.string().nullable().optional(),
+  "packageId": z.string().nullable().optional(),
+  "tariffChoice": z.string().optional(),
+  "coefficient": quantityInputSchema.optional(),
+}))
+
+export const RepairRequestLinesLineResponseSchema: z.ZodType<Wire.RepairRequestLinesLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "reasonCode": z.number().int(),
+  "itemId": z.string(),
+  "decision": z.string(),
+  "quantity": z.number().finite(),
+  "price": minorUnitsSchema,
+  "vatRateId": z.string().optional(),
+  "packageId": z.string().optional(),
+  "tariffChoice": z.string(),
+  "coefficient": z.number().finite(),
+  "unit": z.string(),
+  "amount": minorUnitsSchema,
+  "vatAmount": minorUnitsSchema,
+  "total": minorUnitsSchema,
+  "itemKind": z.string(),
+  "workClassId": z.string().optional(),
+  "normSource": z.string(),
+  "tariff": minorUnitsSchema,
+  "timeNorm": z.number().finite(),
+  "decidedAt": z.string().optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "vatRate": Platform.PostgresRefDisplaySchema.optional(),
+  "package": Platform.PostgresRefDisplaySchema.optional(),
+  "workClass": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const RepairRequestLinesPickRequestSchema: z.ZodType<Wire.RepairRequestLinesPickRequest> = z.lazy(() => z.strictObject({
+  "new": z.boolean().optional(),
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "clientName": z.string().nullable().optional(),
+  "phone": z.string().nullable().optional(),
+  "model": z.string().nullable().optional(),
+  "vehicleModelId": z.string().nullable().optional(),
+  "trimId": z.string().nullable().optional(),
+  "repairKindId": z.string().nullable().optional(),
+  "departmentId": z.string().nullable().optional(),
+  "workshopId": z.string().nullable().optional(),
+  "vin": z.string().nullable().optional(),
+  "advisorId": z.string().nullable().optional(),
+  "plannedAt": z.string().nullable().optional(),
+  "dueAt": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().nullable().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().nullable().optional(),
+}).optional(),
+  "itemIds": z.array(z.string()),
+}))
+
+export const RepairRequestLinesPickResponseSchema: z.ZodType<Wire.RepairRequestLinesPickResponse> = z.lazy(() => z.object({
+  "rows": z.record(z.string(), RepairRequestLinesPickRowSchema),
+  "hidden": z.array(z.string()),
+  "notes": z.array(z.string()),
+}))
+
+export const RepairRequestLinesPickRowSchema: z.ZodType<Wire.RepairRequestLinesPickRow> = z.lazy(() => z.object({
+  "free": z.number().finite().optional(),
+  "price": minorUnitsSchema.optional(),
+}))
+
+export const RepairRequestListRowSchema: z.ZodType<Wire.RepairRequestListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "clientName": z.string().optional(),
+  "phone": z.string().optional(),
+  "model": z.string().optional(),
+  "vehicleModelId": z.string().optional(),
+  "trimId": z.string().optional(),
+  "repairKindId": z.string().optional(),
+  "departmentId": z.string().optional(),
+  "workshopId": z.string().optional(),
+  "vin": z.string().optional(),
+  "advisorId": z.string().optional(),
+  "plannedAt": z.string().optional(),
+  "dueAt": z.string().optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string().optional(),
+  "priceTypeId": z.string().optional(),
+  "vatMode": z.string().optional(),
+  "estimateVersion": z.number().int().optional(),
+  "totalAmount": minorUnitsSchema.optional(),
+  "agreedAmount": minorUnitsSchema.optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleModel": Platform.PostgresRefDisplaySchema.optional(),
+  "trim": Platform.PostgresRefDisplaySchema.optional(),
+  "repairKind": Platform.PostgresRefDisplaySchema.optional(),
+  "department": Platform.PostgresRefDisplaySchema.optional(),
+  "workshop": Platform.PostgresRefDisplaySchema.optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const RepairRequestReasonsLineRequestSchema: z.ZodType<Wire.RepairRequestReasonsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "reasonCode": z.number().int().optional(),
+  "reasonId": z.string().nullable().optional(),
+  "complaint": z.string().optional(),
+  "source": z.string().optional(),
+  "findingId": z.string().nullable().optional(),
+}))
+
+export const RepairRequestReasonsLineResponseSchema: z.ZodType<Wire.RepairRequestReasonsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "reasonCode": z.number().int(),
+  "reasonId": z.string().optional(),
+  "complaint": z.string(),
+  "source": z.string(),
+  "findingId": z.string().optional(),
+  "reason": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const RepairRequestResponseSchema: z.ZodType<Wire.RepairRequestResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
+  "clientName": z.string(),
+  "phone": z.string(),
+  "model": z.string(),
+  "vehicleModelId": z.string().optional(),
+  "trimId": z.string().optional(),
+  "repairKindId": z.string().optional(),
+  "departmentId": z.string().optional(),
+  "workshopId": z.string().optional(),
+  "vin": z.string(),
+  "advisorId": z.string().optional(),
+  "plannedAt": z.string().optional(),
+  "dueAt": z.string().optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "currencyId": z.string(),
+  "priceTypeId": z.string().optional(),
+  "vatMode": z.string(),
+  "estimateVersion": z.number().int(),
+  "totalAmount": minorUnitsSchema,
+  "agreedAmount": minorUnitsSchema,
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleModel": Platform.PostgresRefDisplaySchema.optional(),
+  "trim": Platform.PostgresRefDisplaySchema.optional(),
+  "repairKind": Platform.PostgresRefDisplaySchema.optional(),
+  "department": Platform.PostgresRefDisplaySchema.optional(),
+  "workshop": Platform.PostgresRefDisplaySchema.optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "currency": Platform.PostgresRefDisplaySchema.optional(),
+  "priceType": Platform.PostgresRefDisplaySchema.optional(),
+  "reasons": z.array(RepairRequestReasonsLineResponseSchema).optional(),
+  "lines": z.array(RepairRequestLinesLineResponseSchema).optional(),
+}))
+
+export const ServiceBayCursorResponseSchema: z.ZodType<Wire.ServiceBayCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkshopListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const ServiceBayResponseSchema: z.ZodType<Wire.ServiceBayResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const TypedRefSchema: z.ZodType<Wire.TypedRef> = z.lazy(() => z.object({refType:z.string().min(1),refId:z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000")}))
+
+export const UpdateDepartmentRequestSchema: z.ZodType<Wire.UpdateDepartmentRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
 export const UpdatePartBrandRequestSchema: z.ZodType<Wire.UpdatePartBrandRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
@@ -231,5 +688,614 @@ export const UpdatePartBrandSynonymRequestSchema: z.ZodType<Wire.UpdatePartBrand
   "ownerId": z.string(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "version": z.number().int(),
+}))
+
+export const UpdateRepairKindRequestSchema: z.ZodType<Wire.UpdateRepairKindRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "walkInCustomerId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateRepairReasonRequestSchema: z.ZodType<Wire.UpdateRepairReasonRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateRepairRequestRequestSchema: z.ZodType<Wire.UpdateRepairRequestRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "clientName": z.string(),
+  "phone": z.string(),
+  "model": z.string(),
+  "vehicleModelId": z.string().nullable().optional(),
+  "trimId": z.string().nullable().optional(),
+  "repairKindId": z.string().nullable().optional(),
+  "departmentId": z.string().nullable().optional(),
+  "workshopId": z.string().nullable().optional(),
+  "vin": z.string().optional(),
+  "advisorId": z.string().nullable().optional(),
+  "plannedAt": z.string().nullable().optional(),
+  "dueAt": z.string().nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "warehouseId": z.string().nullable().optional(),
+  "currencyId": z.string().optional(),
+  "priceTypeId": z.string().nullable().optional(),
+  "vatMode": z.string().optional(),
+  "reasons": z.array(RepairRequestReasonsLineRequestSchema).optional(),
+  "lines": z.array(RepairRequestLinesLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateServiceBayRequestSchema: z.ZodType<Wire.UpdateServiceBayRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateVehicleEquipmentRequestSchema: z.ZodType<Wire.UpdateVehicleEquipmentRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateVehicleInspectionRequestSchema: z.ZodType<Wire.UpdateVehicleInspectionRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "vehicleId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "clientName": z.string().optional(),
+  "advisorId": z.string().nullable().optional(),
+  "mileage": z.number().int().optional(),
+  "fuelLevel": z.string().optional(),
+  "equipment": z.array(VehicleInspectionEquipmentLineRequestSchema).optional(),
+  "damages": z.array(VehicleInspectionDamagesLineRequestSchema).optional(),
+  "findings": z.array(VehicleInspectionFindingsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateVehicleMakeRequestSchema: z.ZodType<Wire.UpdateVehicleMakeRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "country": z.string().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateVehicleModelRequestSchema: z.ZodType<Wire.UpdateVehicleModelRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "generation": z.string().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateVehicleRequestSchema: z.ZodType<Wire.UpdateVehicleRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "vin": z.string().optional(),
+  "plate": z.string().optional(),
+  "proprietorId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "mileage": z.number().int().optional(),
+  "makeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "modelId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "trimId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "year": z.number().int().optional(),
+  "color": z.string().optional(),
+  "bodyNumber": z.string().optional(),
+  "chassisNumber": z.string().optional(),
+  "engineNumber": z.string().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateVehicleTrimRequestSchema: z.ZodType<Wire.UpdateVehicleTrimRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "workClassId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "engine": z.string().optional(),
+  "power": z.number().int().optional(),
+  "transmission": z.string().optional(),
+  "drive": z.string().optional(),
+  "yearFrom": z.number().int().optional(),
+  "yearTo": z.number().int().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateWorkClassRequestSchema: z.ZodType<Wire.UpdateWorkClassRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateWorkPackageRequestSchema: z.ZodType<Wire.UpdateWorkPackageRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "reasonId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateWorkshopRequestSchema: z.ZodType<Wire.UpdateWorkshopRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const VehicleCursorResponseSchema: z.ZodType<Wire.VehicleCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(VehicleListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const VehicleEquipmentCursorResponseSchema: z.ZodType<Wire.VehicleEquipmentCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkClassListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const VehicleEquipmentResponseSchema: z.ZodType<Wire.VehicleEquipmentResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const VehicleInspectionCursorResponseSchema: z.ZodType<Wire.VehicleInspectionCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(VehicleInspectionListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const VehicleInspectionDamagesLineRequestSchema: z.ZodType<Wire.VehicleInspectionDamagesLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "zone": z.string(),
+  "kind": z.string(),
+  "description": z.string().optional(),
+}))
+
+export const VehicleInspectionDamagesLineResponseSchema: z.ZodType<Wire.VehicleInspectionDamagesLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "zone": z.string(),
+  "kind": z.string(),
+  "description": z.string(),
+}))
+
+export const VehicleInspectionEquipmentFillRequestSchema: z.ZodType<Wire.VehicleInspectionEquipmentFillRequest> = z.lazy(() => z.strictObject({
+  "document": z.strictObject({
+  "number": z.string().nullable().optional(),
+  "date": z.string().nullable().optional(),
+  "description": z.string().nullable().optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().nullable().optional(),
+  "vehicleId": z.string().nullable().optional(),
+  "customerId": z.string().nullable().optional(),
+  "clientName": z.string().nullable().optional(),
+  "advisorId": z.string().nullable().optional(),
+  "mileage": z.number().int().nullable().optional(),
+  "fuelLevel": z.string().nullable().optional(),
+}).optional(),
+}))
+
+export const VehicleInspectionEquipmentLineRequestSchema: z.ZodType<Wire.VehicleInspectionEquipmentLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "equipmentId": z.string(),
+  "presence": z.string().optional(),
+  "comment": z.string().optional(),
+}))
+
+export const VehicleInspectionEquipmentLineResponseSchema: z.ZodType<Wire.VehicleInspectionEquipmentLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "equipmentId": z.string(),
+  "presence": z.string(),
+  "comment": z.string(),
+  "equipment": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleInspectionFindingsLineRequestSchema: z.ZodType<Wire.VehicleInspectionFindingsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "reasonId": z.string().nullable().optional(),
+  "description": z.string().optional(),
+}))
+
+export const VehicleInspectionFindingsLineResponseSchema: z.ZodType<Wire.VehicleInspectionFindingsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "reasonId": z.string().optional(),
+  "description": z.string(),
+  "reason": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleInspectionListRowSchema: z.ZodType<Wire.VehicleInspectionListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable().optional(),
+  "organizationId": z.string().optional(),
+  "vehicleId": z.string().optional(),
+  "customerId": z.string().optional(),
+  "clientName": z.string().optional(),
+  "advisorId": z.string().optional(),
+  "mileage": z.number().int().optional(),
+  "fuelLevel": z.string().optional(),
+  "revision": z.number().int().optional(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleInspectionResponseSchema: z.ZodType<Wire.VehicleInspectionResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "basis": TypedRefSchema.nullable(),
+  "organizationId": z.string().optional(),
+  "vehicleId": z.string().optional(),
+  "customerId": z.string().optional(),
+  "clientName": z.string(),
+  "advisorId": z.string().optional(),
+  "mileage": z.number().int(),
+  "fuelLevel": z.string(),
+  "revision": z.number().int(),
+  "basisDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "equipment": z.array(VehicleInspectionEquipmentLineResponseSchema).optional(),
+  "damages": z.array(VehicleInspectionDamagesLineResponseSchema).optional(),
+  "findings": z.array(VehicleInspectionFindingsLineResponseSchema).optional(),
+}))
+
+export const VehicleListRowSchema: z.ZodType<Wire.VehicleListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "vin": z.string().optional(),
+  "plate": z.string().optional(),
+  "proprietorId": z.string().optional(),
+  "mileage": z.number().int().optional(),
+  "makeId": z.string().optional(),
+  "modelId": z.string().optional(),
+  "trimId": z.string().optional(),
+  "year": z.number().int().optional(),
+  "color": z.string().optional(),
+  "bodyNumber": z.string().optional(),
+  "chassisNumber": z.string().optional(),
+  "engineNumber": z.string().optional(),
+  "proprietor": Platform.PostgresRefDisplaySchema.optional(),
+  "make": Platform.PostgresRefDisplaySchema.optional(),
+  "model": Platform.PostgresRefDisplaySchema.optional(),
+  "trim": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleMakeCursorResponseSchema: z.ZodType<Wire.VehicleMakeCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(VehicleMakeListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const VehicleMakeListRowSchema: z.ZodType<Wire.VehicleMakeListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "country": z.string().optional(),
+}))
+
+export const VehicleMakeResponseSchema: z.ZodType<Wire.VehicleMakeResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "country": z.string(),
+}))
+
+export const VehicleModelCursorResponseSchema: z.ZodType<Wire.VehicleModelCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(VehicleModelListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const VehicleModelListRowSchema: z.ZodType<Wire.VehicleModelListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "ownerId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "generation": z.string().optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleModelResponseSchema: z.ZodType<Wire.VehicleModelResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "generation": z.string(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleResponseSchema: z.ZodType<Wire.VehicleResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "vin": z.string(),
+  "plate": z.string(),
+  "proprietorId": z.string().optional(),
+  "mileage": z.number().int(),
+  "makeId": z.string().optional(),
+  "modelId": z.string().optional(),
+  "trimId": z.string().optional(),
+  "year": z.number().int(),
+  "color": z.string(),
+  "bodyNumber": z.string(),
+  "chassisNumber": z.string(),
+  "engineNumber": z.string(),
+  "proprietor": Platform.PostgresRefDisplaySchema.optional(),
+  "make": Platform.PostgresRefDisplaySchema.optional(),
+  "model": Platform.PostgresRefDisplaySchema.optional(),
+  "trim": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleTrimCursorResponseSchema: z.ZodType<Wire.VehicleTrimCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(VehicleTrimListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const VehicleTrimListRowSchema: z.ZodType<Wire.VehicleTrimListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "ownerId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "workClassId": z.string().optional(),
+  "engine": z.string().optional(),
+  "power": z.number().int().optional(),
+  "transmission": z.string().optional(),
+  "drive": z.string().optional(),
+  "yearFrom": z.number().int().optional(),
+  "yearTo": z.number().int().optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+  "workClass": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const VehicleTrimResponseSchema: z.ZodType<Wire.VehicleTrimResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "workClassId": z.string().optional(),
+  "engine": z.string(),
+  "power": z.number().int(),
+  "transmission": z.string(),
+  "drive": z.string(),
+  "yearFrom": z.number().int(),
+  "yearTo": z.number().int(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+  "workClass": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkClassCursorResponseSchema: z.ZodType<Wire.WorkClassCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkClassListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkClassListRowSchema: z.ZodType<Wire.WorkClassListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const WorkClassResponseSchema: z.ZodType<Wire.WorkClassResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+}))
+
+export const WorkOrderAutomotiveListRowSchema: z.ZodType<Wire.WorkOrderAutomotiveListRow> = z.lazy(() => z.object({
+  "repairRequestDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "repairRequest": TypedRefSchema.nullable().optional(),
+  "promisedAt": z.string().optional(),
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleId": z.string().optional(),
+  "mileage": z.number().int().optional(),
+  "repairKind": Platform.PostgresRefDisplaySchema.optional(),
+  "repairKindId": z.string().optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "advisorId": z.string().optional(),
+  "department": Platform.PostgresRefDisplaySchema.optional(),
+  "departmentId": z.string().optional(),
+  "workshop": Platform.PostgresRefDisplaySchema.optional(),
+  "workshopId": z.string().optional(),
+  "serviceBay": Platform.PostgresRefDisplaySchema.optional(),
+  "serviceBayId": z.string().optional(),
+}))
+
+export const WorkOrderAutomotiveRequestSchema: z.ZodType<Wire.WorkOrderAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "promisedAt": z.string().nullable().optional(),
+  "vehicleId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "mileage": z.number().int().nullable().optional(),
+  "repairKindId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "advisorId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "departmentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "workshopId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "serviceBayId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+}))
+
+export const WorkOrderAutomotiveResponseSchema: z.ZodType<Wire.WorkOrderAutomotiveResponse> = z.lazy(() => z.object({
+  "repairRequestDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "repairRequest": TypedRefSchema.nullable(),
+  "promisedAt": z.string().optional(),
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleId": z.string().optional(),
+  "mileage": z.number().int(),
+  "repairKind": Platform.PostgresRefDisplaySchema.optional(),
+  "repairKindId": z.string().optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "advisorId": z.string().optional(),
+  "department": Platform.PostgresRefDisplaySchema.optional(),
+  "departmentId": z.string().optional(),
+  "workshop": Platform.PostgresRefDisplaySchema.optional(),
+  "workshopId": z.string().optional(),
+  "serviceBay": Platform.PostgresRefDisplaySchema.optional(),
+  "serviceBayId": z.string().optional(),
+}))
+
+export const WorkPackageCursorResponseSchema: z.ZodType<Wire.WorkPackageCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkPackageListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkPackageListRowSchema: z.ZodType<Wire.WorkPackageListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "reasonId": z.string().optional(),
+  "reason": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkPackageResponseSchema: z.ZodType<Wire.WorkPackageResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "reasonId": z.string().optional(),
+  "reason": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkshopCursorResponseSchema: z.ZodType<Wire.WorkshopCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkshopListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkshopListRowSchema: z.ZodType<Wire.WorkshopListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "ownerId": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const WorkshopResponseSchema: z.ZodType<Wire.WorkshopResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "ownerId": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "owner": Platform.PostgresRefDisplaySchema.optional(),
 }))
 

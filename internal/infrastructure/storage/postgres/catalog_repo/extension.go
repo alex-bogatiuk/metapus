@@ -10,8 +10,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/extension_repo"
-	pgfilter "github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/filter"
 )
 
 // RegisterExtensionTable lets the list filters and the search of the catalog
@@ -20,10 +20,9 @@ func (r *BaseCatalogRepo[T]) RegisterExtensionTable(table *extension_repo.Table)
 	r.extensions.Add(r.tableName, r.filterFields, table)
 }
 
-// searchCondition is the list search: every token in the name or the code,
-// or the whole query in the search column of an extension.
+// searchCondition combines the catalog search with that of its extensions.
 func (r *BaseCatalogRepo[T]) searchCondition(ctx context.Context, query string) squirrel.Sqlizer {
-	return r.extensions.SearchCondition(ctx, query, pgfilter.BuildSearchConditions(query, []string{"name", "code"}))
+	return r.extensions.SearchCondition(ctx, query, postgres.CatalogSearchCondition(ctx, r.tableName, r.entityName, query, r.listSearch))
 }
 
 // extensionRegistrar is a catalog repository whose filters reach extension

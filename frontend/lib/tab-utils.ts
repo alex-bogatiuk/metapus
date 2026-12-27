@@ -178,8 +178,12 @@ export function resolveTitleFromUrl(pathname: string): string {
 /** The token of the reference field a new record is created for (lib/reference-create). */
 export const REFERENCE_REQUEST_PARAM = "for"
 
-/** A new catalog record of an owner or for a reference field has a tab of its own beside the plain new record. */
+/** Keep drafts started from different records apart, including the plain new record. */
 export function tabIdForLocation(pathname: string, search: Pick<URLSearchParams, "get">): string {
+  if (/^\/documents\/[^/]+\/new$/.test(pathname)) {
+    const draft = search.get("draft")
+    return draft ? `${pathname}?${new URLSearchParams({ draft })}` : pathname
+  }
   if (!/^\/catalogs\/[^/]+\/new$/.test(pathname)) return pathname
   const own = new URLSearchParams()
   for (const name of ["ownerId", REFERENCE_REQUEST_PARAM]) {

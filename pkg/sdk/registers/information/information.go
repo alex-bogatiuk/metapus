@@ -32,10 +32,12 @@ type (
 	// Definition names a register: key, label, table, periodicity, mode and
 	// whose permission reads it.
 	Definition = core.Definition
-	// Periodicity is NonPeriodic, Second or Day.
+	// Periodicity is NonPeriodic, Microsecond, Second or Day.
 	Periodicity = core.Periodicity
 	// Mode is Independent or Recorder.
 	Mode = core.Mode
+	// Record is the pointer to a record passed to Declared.Edit.
+	Record = core.Record
 	// RecordBase is embedded by every record: period and recorder.
 	RecordBase = core.RecordBase
 	// Schema describes a register's table and fields.
@@ -55,6 +57,8 @@ type (
 const (
 	// NonPeriodic registers keep one record per combination of dimensions.
 	NonPeriodic = core.NonPeriodic
+	// Microsecond registers keep changes at timestamp precision.
+	Microsecond = core.Microsecond
 	// Second registers keep a record per combination and second.
 	Second = core.Second
 	// Day registers keep a record per combination and day.

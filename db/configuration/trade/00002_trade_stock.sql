@@ -22,9 +22,10 @@ CREATE TABLE doc_customer_orders (
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
  payer_id      UUID REFERENCES cat_counterparties(id),
  contract_id   UUID REFERENCES cat_contracts(id),
- warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+ warehouse_id UUID REFERENCES cat_warehouses(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  price_type_id UUID REFERENCES cat_price_types(id),
+ work_order_id UUID, -- the work order the order supplies; its key is added with doc_work_orders
  vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
  state_id UUID REFERENCES cat_customer_order_states(id),
  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'completed', 'cancelled')),
@@ -46,6 +47,10 @@ CREATE INDEX idx_doc_customer_orders_organization ON doc_customer_orders (organi
 CREATE INDEX idx_doc_customer_orders_payer ON doc_customer_orders (payer_id) WHERE payer_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_contract ON doc_customer_orders (contract_id) WHERE contract_id IS NOT NULL;
 CREATE INDEX idx_doc_customer_orders_price_type ON doc_customer_orders (price_type_id) WHERE price_type_id IS NOT NULL;
+CREATE INDEX idx_doc_customer_orders_work_order ON doc_customer_orders (work_order_id) WHERE work_order_id IS NOT NULL;
+-- One order at a time holds a reserve for a work order.
+CREATE UNIQUE INDEX idx_doc_customer_orders_supply ON doc_customer_orders (work_order_id)
+ WHERE work_order_id IS NOT NULL AND posted AND NOT deletion_mark AND status = 'in_progress';
 CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_orders FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- Table part goods: reserve is how much of the quantity is reserved now;
@@ -53,6 +58,7 @@ CREATE TRIGGER trg_doc_customer_orders_updated_at BEFORE UPDATE ON doc_customer_
 -- reserve it gave back (the order fills them when it is closed).
 -- code names the line for its shipments: line_no changes when lines move.
 -- Codes come from one sequence, so a code names a line of one order only.
+-- work_order_line is the code of the work order's line this one supplies.
 CREATE SEQUENCE customer_order_line_codes;
 CREATE TABLE doc_customer_orders__goods (
  line_id UUID PRIMARY KEY,
@@ -60,6 +66,10 @@ CREATE TABLE doc_customer_orders__goods (
  line_no INT NOT NULL,
  code INT NOT NULL CHECK (code > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ item_kind TEXT NOT NULL DEFAULT 'goods' CHECK (item_kind IN ('goods', 'service', 'work')),
+ unit TEXT NOT NULL DEFAULT '',
+ time_norm BIGINT NOT NULL DEFAULT 0 CHECK (time_norm >= 0),
+ tariff BIGINT NOT NULL DEFAULT 0 CHECK (tariff >= 0),
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  reserve BIGINT NOT NULL DEFAULT 0 CHECK (reserve >= 0 AND reserve <= quantity),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
@@ -69,7 +79,9 @@ CREATE TABLE doc_customer_orders__goods (
  total BIGINT NOT NULL DEFAULT 0 CHECK (total >= vat_amount),
  cancelled BIGINT NOT NULL DEFAULT 0 CHECK (cancelled >= 0 AND cancelled <= quantity),
  released BIGINT NOT NULL DEFAULT 0 CHECK (released >= 0),
- UNIQUE (document_id, code)
+ work_order_line INT CHECK (work_order_line > 0),
+ UNIQUE (document_id, code),
+ UNIQUE (document_id, work_order_line)
 );
 CREATE INDEX idx_doc_customer_orders__goods_document ON doc_customer_orders__goods (document_id, line_no);
 

@@ -3,6 +3,7 @@
 package content_test
 
 import (
+	"context"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -105,12 +106,17 @@ func TestAnAutomotiveItemIsFoundByItsNormalizedArticle(t *testing.T) {
 // and add-on) on a router that reads as an administrator of db.
 func serveItems(t *testing.T, db *sdktest.Tenant) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
+	return serveCatalogsAs(t, db.AdminContext())
+}
+
+func serveCatalogsAs(t *testing.T, user context.Context) func(method, path, body string) (int, map[string]any) {
+	t.Helper()
 	reg := sdktest.Compose(content.Automotive())
 	engine, err := sdktest.NewPolicyEngine()
 	require.NoError(t, err)
 	t.Cleanup(engine.Stop)
 	reads := sdktest.NewAuthorizedReadService(sdktest.BuildReadRegistry(reg), engine)
-	ctx := sdktest.WithReadService(db.AdminContext(), reads)
+	ctx := sdktest.WithReadService(user, reads)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Request = c.Request.WithContext(ctx)

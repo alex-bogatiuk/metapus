@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 )
 
@@ -47,4 +48,44 @@ func TestTypedRefBasisRequiresDeclaredSource(t *testing.T) {
 	require.Panics(t, func() {
 		Basis("undeclared source", func(context.Context, *autoWaybill, *autoWaybill) error { return nil })
 	})
+}
+
+type linkedDoc struct {
+	entity.Document
+	ReceiptID *id.ID `db:"receipt_id" json:"receiptId" meta:"ref:auto_receipt"`
+}
+
+func (linkedDoc) EntityDefinition() entity.Definition {
+	return entity.Definition{Key: "linked_doc", Name: "LinkedDoc", Kind: entity.DocumentKind, Table: "doc_linked", Route: "linked-docs"}
+}
+func (*linkedDoc) GetDocumentType() string { return "LinkedDoc" }
+
+// A target without a Basis keeps the source in an ordinary reference, unless
+// the platform would have to guess which one.
+func TestBasisThroughAnOrdinaryReference(t *testing.T) {
+	rule := Basis("Связанный", func(context.Context, *autoReceipt, *linkedDoc) error { return nil })
+	var draft linkedDoc
+	source := id.New()
+	rule.keep(reflect.ValueOf(&draft).Elem(), source)
+	require.Equal(t, &source, draft.ReceiptID)
+
+	key := autoReceiptDefinition.Key
+	require.Equal(t, "ReceiptID", basisLink(reflect.TypeFor[linkedDoc](), key))
+	require.Empty(t, basisLink(reflect.TypeFor[linkedDoc](), "another"))
+	type two struct {
+		linkedDoc
+		First  *id.ID `db:"first_id" json:"firstId" meta:"ref:auto_receipt"`
+		Second *id.ID `db:"second_id" json:"secondId" meta:"ref:auto_receipt"`
+	}
+	require.Empty(t, basisLink(reflect.TypeFor[two](), key), "two candidates")
+	type calculated struct {
+		entity.Document
+		ReceiptID *id.ID `db:"receipt_id" json:"receiptId" meta:"ref:auto_receipt,readOnly:true"`
+	}
+	require.Empty(t, basisLink(reflect.TypeFor[calculated](), key), "the server's field")
+	type required struct {
+		entity.Document
+		ReceiptID id.ID `db:"receipt_id" json:"receiptId" meta:"ref:auto_receipt"`
+	}
+	require.Empty(t, basisLink(reflect.TypeFor[required](), key))
 }

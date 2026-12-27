@@ -7,7 +7,7 @@ import { withFieldDefaults } from "@/lib/field-defaults"
 import { isRow } from "@/lib/http-contracts"
 import type { JsonObject } from "@/lib/json-value"
 import type { EntityMetadata, MetadataField } from "@/lib/schemas/metadata"
-import { referenceDisplayKey } from "@/lib/table-part-rows"
+import { LINE_IDENTITY_COLUMNS, referenceDisplayKey } from "@/lib/table-part-rows"
 
 /** Drops the values of the fields, with the names the server resolved for them, and gives them their defaults. */
 function startAnew(values: JsonObject, fields: readonly MetadataField[]): JsonObject {
@@ -30,8 +30,14 @@ export function withoutSourceValues(values: JsonObject, meta: Pick<EntityMetadat
         }
         const columns = part.columns.filter((column) => column.noCopy)
         const rows = next[part.name]
-        if (columns.length === 0 || !Array.isArray(rows)) continue
-        next[part.name] = rows.map((row) => (isRow(row) ? startAnew(row, columns) : row))
+        if (!Array.isArray(rows)) continue
+        next[part.name] = rows.map(row => {
+            if (!isRow(row)) return row
+            const copied = startAnew(row, columns)
+            // A copied row belongs to another document. The server assigns a new ID and number.
+            for (const key of LINE_IDENTITY_COLUMNS) delete copied[key]
+            return copied
+        })
     }
     return next
 }

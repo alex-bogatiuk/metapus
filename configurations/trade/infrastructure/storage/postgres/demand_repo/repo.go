@@ -22,6 +22,7 @@ func (Reader) Supply(ctx context.Context, organization id.ID, orders ...id.ID) (
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
 		SELECT customer_order_id, item_id, sum(awaited)::bigint, sum(reserved)::bigint, sum(placed)::bigint FROM (
 			SELECT organization_id, customer_order_id, item_id, quantity AS awaited, 0 AS reserved, 0 AS placed FROM reg_customer_orders_balances
+            WHERE item_id IN (SELECT id FROM cat_items WHERE kind = 'goods')
 			UNION ALL
 			SELECT organization_id, customer_order_id, item_id, 0, quantity, 0 FROM reg_stock_balances
 			UNION ALL

@@ -32,6 +32,7 @@ func TestAllocate(t *testing.T) {
 	early, late, future := issue(), issue(), issue()
 	own, closed, other, older := order(), order(), order(), order()
 	bought := entity.NewTypedRef(SupplierOrder, id.New())
+	job := entity.NewTypedRef(WorkOrder, id.New())
 	debts := []Open{debt(future, 500, 20, 21), debt(late, 300, 5, 15), debt(early, 200, 7, 10), debt(none, 40, 0, 0), advance(own, 900, 1, false)}
 	advances := []Open{advance(other, 30, 9, false), advance(older, 20, 3, false), advance(closed, 50, 8, true), advance(none, 70, 0, false), advance(own, 100, 10, false), debt(late, 300, 5, 15)}
 	today := types.DateOf(day(10), time.UTC)
@@ -58,6 +59,9 @@ func TestAllocate(t *testing.T) {
 		{"the basis may be later", Payment(100, today, future, debts), []part{{Debt, future, 100}}},
 		{"a supplier's order takes it all", Payment(1000, today, bought, debts), []part{{Advance, bought, 1000}}},
 		{"an order takes it all", Payment(1000, today, own, debts), []part{{Advance, own, 1000}}},
+		{"a general receipt leaves work order debt alone", Payment(80, today, none, []Open{debt(job, 100, 1, 1)}), []part{{Advance, none, 80}}},
+		{"a general refund leaves a work order deposit alone", Refund(80, none, []Open{advance(job, 100, 1, false)}), []part{{Debt, none, 80}}},
+		{"a work order deposit cannot pay another sale", Prepayment(80, nil, []Open{advance(job, 100, 1, true)}), nil},
 		{"no debts", Payment(10, today, none, nil), []part{{Advance, none, 10}}},
 		{"a refund returns the free advance", Refund(100, none, advances), []part{{Advance, none, 70}, {Advance, closed, 30}}},
 		{"a refund for an order", Refund(120, own, advances), []part{{Advance, own, 100}, {Advance, none, 20}}},

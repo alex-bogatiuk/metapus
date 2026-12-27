@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test"
-import { headerDsl, isChecked, policyKey, type EntityMeta } from "../../components/settings/fls-dsl"
+import { headerDsl, isChecked, policyKey, withAttachments, type EntityMeta } from "../../components/settings/fls-dsl"
 
 // /meta of a document: fields carry their policy key, the editor writes it.
 const meta: EntityMeta = {
@@ -32,4 +32,10 @@ test("a whitelist keeps the envelope and the table parts", () => {
   expect(dsl).toEqual(["iso_code", "id", "version", "lines"])
   expect(isChecked(dsl, "iso_code")).toBe(true)
   expect(isChecked(dsl, "name")).toBe(false)
+})
+
+test("the files are closed like a field, where the object keeps them", () => {
+  const fields = withAttachments({ ...meta, attachments: true }).fields
+  expect(fields.map(policyKey)).toEqual([...meta.fields.map(policyKey), "attachments"])
+  expect(withAttachments(meta).fields).toEqual(meta.fields)
 })

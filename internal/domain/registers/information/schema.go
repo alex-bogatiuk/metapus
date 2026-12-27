@@ -44,6 +44,8 @@ type Periodicity string
 const (
 	// NonPeriodic registers keep one record per combination of dimensions.
 	NonPeriodic Periodicity = "none"
+	// Microsecond keeps changes at PostgreSQL timestamp precision.
+	Microsecond Periodicity = "microsecond"
 	// Second registers keep a record per combination and moment, to the
 	// second; the record valid at a moment is the latest one before it.
 	Second Periodicity = "second"
@@ -72,7 +74,7 @@ type Definition struct {
 	Label string
 	// Table is the register's table; it starts with "reg_".
 	Table string
-	// Periodicity is NonPeriodic, Second or Day.
+	// Periodicity is NonPeriodic, Microsecond, Second or Day.
 	Periodicity Periodicity
 	// Mode is Independent or Recorder.
 	Mode Mode
@@ -255,11 +257,13 @@ func (s *Schema) StoredPeriod(ctx context.Context, store interface {
 }
 
 // PeriodOf is t as the register keeps it: the start of its day in loc, the
-// tenant's time zone, for a Day register, to the second for a Second one.
+// tenant's time zone, for a Day register, otherwise to its time precision.
 func (s *Schema) PeriodOf(t time.Time, loc *time.Location) time.Time {
 	switch s.Periodicity {
 	case Day:
 		return types.DateOf(t, loc).Start(loc)
+	case Microsecond:
+		return t.UTC().Truncate(time.Microsecond)
 	case Second:
 		return t.UTC().Truncate(time.Second)
 	default:
@@ -279,8 +283,8 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	registers.CheckNames(def.Key, def.Label, def.Table, add)
-	if def.Periodicity != NonPeriodic && def.Periodicity != Second && def.Periodicity != Day {
-		add("periodicity %q is none of %q, %q, %q", def.Periodicity, NonPeriodic, Second, Day)
+	if def.Periodicity != NonPeriodic && def.Periodicity != Microsecond && def.Periodicity != Second && def.Periodicity != Day {
+		add("periodicity %q is none of %q, %q, %q, %q", def.Periodicity, NonPeriodic, Microsecond, Second, Day)
 	}
 	if def.Mode != Independent && def.Mode != Recorder {
 		add("mode %q is neither %q nor %q", def.Mode, Independent, Recorder)

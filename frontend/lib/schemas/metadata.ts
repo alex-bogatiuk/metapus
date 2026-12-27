@@ -36,6 +36,7 @@ export const entityMetadataSchema: z.ZodType<EntityMetadata> = Wire.EntityMetada
 }))
 
 export const filterFieldTypeSchema = z.enum(["string", "number", "money", "date", "boolean", "reference", "typed_ref", "enum"])
+export type MetadataTablePart = NonNullable<EntityMetadata["tableParts"]>[number]
 export type FilterFieldMetadata = Omit<Contract.FilterFieldMetadataResponse, "fieldType" | "refFields"> & {
   fieldType: z.infer<typeof filterFieldTypeSchema>
   refFields?: FilterFieldMetadata[]

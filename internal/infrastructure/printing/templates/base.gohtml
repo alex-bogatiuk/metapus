@@ -121,6 +121,15 @@
     text-align: center;
   }
 
+  /* ── Pictures ── */
+  .figure { margin-bottom: 5mm; text-align: center; }
+  .figure img { max-width: 100%; max-height: 110mm; }
+  .photos-title { font-weight: bold; margin: 10mm 0 4mm; page-break-after: avoid; }
+  .photos { font-size: 0; }
+  .photo { display: inline-block; width: 50%; padding: 0 2mm 4mm; vertical-align: top; page-break-inside: avoid; }
+  .photo img { display: block; max-width: 100%; max-height: 85mm; margin: 0 auto; }
+  figcaption { font-size: 8.5pt; color: #444; text-align: center; margin-top: 1mm; overflow-wrap: anywhere; }
+
   /* ── Footer ── */
   .doc-footer {
     margin-top: 10mm;
@@ -138,7 +147,7 @@
     @page { size: A4 portrait; margin: 15mm 12mm; }
     .lines-table { page-break-inside: auto; }
     .lines-table tr { page-break-inside: avoid; page-break-after: auto; }
-    .signatures { page-break-inside: avoid; }
+    .signatures, .figure { page-break-inside: avoid; }
   }
 </style>
 {{end}}
@@ -182,6 +191,9 @@
     </table>
   </div>
   {{end}}
+  {{range .Figures}}
+  <figure class="figure"><img src="{{.Src}}" alt="{{.Caption}}">{{if .Caption}}<figcaption>{{.Caption}}</figcaption>{{end}}</figure>
+  {{end}}
   {{with .SignatureBlock}}
   <div class="signatures">
     {{range .Entries}}
@@ -190,6 +202,14 @@
       <div class="sig-line"></div>
       <div class="sig-hint">{{.Hint}}</div>
     </div>
+    {{end}}
+  </div>
+  {{end}}
+  {{if .Photos}}
+  <div class="photos-title">{{.PhotosTitle}}</div>
+  <div class="photos">
+    {{range .Photos}}
+    <figure class="photo"><img src="{{.Src}}" alt="{{.Caption}}"><figcaption>{{.Caption}}</figcaption></figure>
     {{end}}
   </div>
   {{end}}

@@ -10,10 +10,10 @@
 // functional option instead of changing its add-on (docs/automotive).
 //
 // The add-on adds its fields to the base's objects (registry.Extend): the
-// brand and the normalized article of an item, the VIN and the mileage of a
+// brand and the normalized article of an item, the vehicle, VIN and mileage of a
 // customer order, in its own tables one to one with the base's
-// (db/configuration/automotive). Its own objects are the brands of parts with
-// their synonyms, the suppliers' offers and the loading of price lists.
+// (db/configuration/automotive). It owns vehicles and their history, makes, models,
+// trims, parts brands, their synonyms, supplier offers and price-list imports.
 package content
 
 import (
@@ -39,12 +39,12 @@ type automotive struct{}
 func (automotive) Name() string { return Name }
 
 // APIVersion declares the platform SDK version used by Automotive.
-func (automotive) APIVersion() string { return "20.0.0" }
+func (automotive) APIVersion() string { return "20.8.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 
-// BaseVersion: the add-on is built for «Торговля и сервис» 10.0.
-func (automotive) BaseVersion() string { return "10.0.0" }
+// BaseVersion: the add-on is built for «Торговля и сервис» 11.6.
+func (automotive) BaseVersion() string { return "11.6.0" }
 
 func (automotive) Register(reg *registry.Registry) { register(reg) }
 

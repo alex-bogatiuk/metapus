@@ -50,6 +50,7 @@ type CatalogImportHandler interface {
 type importCatalogHandler[PT entity.CatalogEntity, C, U any] struct {
 	*handlers.CatalogHandler[PT, C, U]
 	objectHistory
+	objectFiles
 	preview, run gin.HandlerFunc
 	editor       massEditor
 }

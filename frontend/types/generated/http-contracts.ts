@@ -36,6 +36,31 @@ export type AssignRoleRequest = {
   "roleCode": string
 }
 
+export type AttachFileRequest = {
+  "uploadId": string
+}
+
+export type AttachmentListResponse = {
+  "items": Array<AttachmentResponse>
+  "removed": Array<AttachmentResponse>
+  "canChange": boolean
+  "maxSize": number
+  "maxFiles": number
+}
+
+export type AttachmentResponse = {
+  "id": string
+  "name": string
+  "size": number
+  "createdAt": string
+  "author": string
+  "preview"?: string
+  "protected"?: string
+  "removedAt"?: string
+  "removedBy"?: string
+  "keptUntil"?: string
+}
+
 export type AuditEntryResponse = {
   "id": string
   "action": string
@@ -1019,6 +1044,7 @@ export type EntityMetadataResponse = {
   "statuses"?: MetadataStatusModelDef
   "restoresSequence"?: string
   "history"?: boolean
+  "attachments"?: boolean
   "code"?: MetadataCodeAssignment
   "hierarchy"?: MetadataHierarchyRule
   "previewFields"?: Array<MetadataPreviewFieldDef>

@@ -40,6 +40,31 @@ export const AssignRoleRequestSchema: z.ZodType<Wire.AssignRoleRequest> = z.lazy
   "roleCode": z.string(),
 }))
 
+export const AttachFileRequestSchema: z.ZodType<Wire.AttachFileRequest> = z.lazy(() => z.strictObject({
+  "uploadId": z.string(),
+}))
+
+export const AttachmentListResponseSchema: z.ZodType<Wire.AttachmentListResponse> = z.lazy(() => z.object({
+  "items": z.array(AttachmentResponseSchema),
+  "removed": z.array(AttachmentResponseSchema),
+  "canChange": z.boolean(),
+  "maxSize": z.number().int(),
+  "maxFiles": z.number().int(),
+}))
+
+export const AttachmentResponseSchema: z.ZodType<Wire.AttachmentResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "name": z.string(),
+  "size": z.number().int(),
+  "createdAt": z.string(),
+  "author": z.string(),
+  "preview": z.string().optional(),
+  "protected": z.string().optional(),
+  "removedAt": z.string().optional(),
+  "removedBy": z.string().optional(),
+  "keptUntil": z.string().optional(),
+}))
+
 export const AuditEntryResponseSchema: z.ZodType<Wire.AuditEntryResponse> = z.lazy(() => z.object({
   "id": z.string(),
   "action": z.string(),
@@ -1023,6 +1048,7 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
   "statuses": MetadataStatusModelDefSchema.optional(),
   "restoresSequence": z.string().optional(),
   "history": z.boolean().optional(),
+  "attachments": z.boolean().optional(),
   "code": MetadataCodeAssignmentSchema.optional(),
   "hierarchy": MetadataHierarchyRuleSchema.optional(),
   "previewFields": z.array(MetadataPreviewFieldDefSchema).optional(),

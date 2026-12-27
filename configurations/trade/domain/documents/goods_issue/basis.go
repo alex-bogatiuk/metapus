@@ -35,7 +35,7 @@ func fromCustomerOrder(ctx context.Context, readers LineReaders, order *customer
 	if err := mayReadLines(ctx, readers, order); err != nil {
 		return err
 	}
-	issue.CustomerID, issue.WarehouseID, issue.CurrencyID = order.CustomerID, order.WarehouseID, order.CurrencyID
+	issue.CustomerID, issue.WarehouseID, issue.CurrencyID = order.CustomerID, copyReference(order.WarehouseID), order.CurrencyID
 	issue.CustomerOrderID, issue.VATMode = &order.ID, order.VATMode
 	issue.OrganizationID = copyReference(order.OrganizationID)
 	issue.PayerID = copyReference(order.PayerID)
@@ -94,7 +94,7 @@ func unshipped(ctx context.Context, order *customer_order.CustomerOrder) ([]Good
 	for _, b := range awaited {
 		left[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
 	}
-	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.WarehouseID, "customer_order_id": order.ID})
+	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.Warehouse(), "customer_order_id": order.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +129,7 @@ func unshipped(ctx context.Context, order *customer_order.CustomerOrder) ([]Good
 		}
 		lines = append(lines, GoodsLine{
 			LineID: id.New(), LineNo: len(lines) + 1, ItemID: line.ItemID,
+			ItemKind: line.ItemKind, Unit: line.Unit, TimeNorm: line.TimeNorm, Tariff: line.Tariff,
 			Quantity: quantity, Reserve: fromReserve, Price: line.Price, Amount: amount,
 			VATRateID: copyReference(line.VATRateID), VATAmount: tax, Total: total,
 			OrderLine: new(line.Code),

@@ -31,26 +31,66 @@ type BasisRule interface {
 	Label() string
 	source() entity.Definition
 	target() entity.Definition
+	keep(draft reflect.Value, source id.ID)
 	fill(ctx context.Context, source, target any) error
 }
 
 type basisRule[S, T entity.DefinitionProvider, PS documentModel[S], PT documentModel[T]] struct {
 	label  string
+	link   string // the target's field that keeps the source
 	filler func(context.Context, PS, PT) error
 }
 
 // Basis declares that a document T is filled from a document S. fill copies
 // what the new document takes from the source; it may read registers (what
 // an order still awaits, say) but writes nothing. The platform has already
-// set the target's Basis (entity.TypedRef) and date, and the source is
+// set the target's link to the source and its date, and the source is
 // read as its GET reads it: with the user's record and field policies.
+//
+// The link is the target's Basis (entity.TypedRef) that lists the source in
+// refs. A target without a Basis that is entered only on S may keep it in an
+// ordinary reference instead, its only writable *id.ID with ref:<source key>;
+// unlike Basis, such a field can belong to a functional option.
 func Basis[S, T entity.DefinitionProvider, PS documentModel[S], PT documentModel[T]](label string, fill func(ctx context.Context, source PS, target PT) error) BasisRule {
 	rule := basisRule[S, T, PS, PT]{label: label, filler: fill}
-	f, ok := reflect.TypeFor[T]().FieldByName("Basis")
-	if !ok || f.Type != reflect.TypeFor[entity.TypedRef]() || f.Tag.Get("db") != "basis" || strings.Split(f.Tag.Get("json"), ",")[0] != "basis" || !slices.Contains(strings.Split(autoMetaValue(f, "refs"), "|"), rule.SourceKey()) || autoReadOnly(f) {
-		panic(fmt.Sprintf("basis %s → %s: declare a writable Basis entity.TypedRef with db and json name basis and the source key in refs", rule.SourceKey(), rule.TargetKey()))
+	rule.link = basisLink(reflect.TypeFor[T](), rule.SourceKey())
+	if rule.link == "" {
+		panic(fmt.Sprintf("basis %s → %s: declare a writable Basis entity.TypedRef with db and json name basis and the source key in refs, or, without a Basis, one writable *id.ID with ref:%[1]s", rule.SourceKey(), rule.TargetKey()))
 	}
 	return rule
+}
+
+// basisLink names the field of the target that keeps the source, "" when the
+// target declares none.
+func basisLink(target reflect.Type, source string) string {
+	if f, ok := target.FieldByName("Basis"); ok {
+		if f.Type == reflect.TypeFor[entity.TypedRef]() && f.Tag.Get("db") == "basis" && strings.Split(f.Tag.Get("json"), ",")[0] == "basis" &&
+			slices.Contains(strings.Split(autoMetaValue(f, "refs"), "|"), source) && !autoReadOnly(f) {
+			return f.Name
+		}
+		return ""
+	}
+	var link string
+	for f := range target.Fields() {
+		if f.Type != reflect.TypeFor[*id.ID]() || autoRefKey(f) != source || autoReadOnly(f) {
+			continue
+		}
+		if link != "" {
+			return "" // which of the two is not for the platform to guess
+		}
+		link = f.Name
+	}
+	return link
+}
+
+// keep links the draft to the document it is filled from.
+func (b basisRule[S, T, PS, PT]) keep(draft reflect.Value, source id.ID) {
+	link := draft.FieldByName(b.link)
+	if link.Type() == reflect.TypeFor[*id.ID]() {
+		link.Set(reflect.ValueOf(&source))
+		return
+	}
+	link.Set(reflect.ValueOf(entity.NewTypedRef(b.source().EntityName(), source)))
 }
 
 func (b basisRule[S, T, PS, PT]) SourceKey() string { return b.source().Key }
@@ -183,6 +223,7 @@ type DocumentBasisHandler interface {
 type autoDocumentHandler[PT, C, U any] struct {
 	*handlers.BaseDocumentHandler[PT, C, U]
 	objectHistory
+	objectFiles
 	routes        []BasisRoute
 	picks         []PickRoute
 	fills         []PartFillRoute
@@ -264,7 +305,7 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 				}
 				draft := PT(newAutoModel[T](reflect.Value{}, entity.DocumentKind))
 				v := reflect.ValueOf(draft).Elem()
-				v.FieldByName("Basis").Set(reflect.ValueOf(entity.NewTypedRef(source.EntityName(), sourceID)))
+				rule.keep(v, sourceID)
 				v.FieldByName("Date").Set(reflect.ValueOf(time.Now().UTC()))
 				if err := rule.fill(ctx, doc, draft); err != nil {
 					h.Error(c, err)

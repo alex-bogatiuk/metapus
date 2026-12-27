@@ -167,3 +167,66 @@ func TestCreateAndPostRefusesAStoredDocument(t *testing.T) {
 		require.Zero(t, repo.writes+repo.lineWrites)
 	}
 }
+
+// What a document records at posting and at its cancellation is written in the
+// same transaction as the document, and a failure takes both back.
+func TestPostingHooksShareTheTransaction(t *testing.T) {
+	for _, operation := range []string{"post", "post again", "createAndPost", "repost", "unpost", "mark a posted one", "mark a draft"} {
+		for _, fail := range []bool{false, true} {
+			t.Run(operation+map[bool]string{true: "/failure"}[fail], func(t *testing.T) {
+				manager := &outboxTestTx{}
+				doc := &lifecycleDocument{Document: entity.NewDocument(), Lines: []int{1}}
+				doc.Number = "L-1"
+				want := []HookEvent{TransactionPost}
+				switch operation {
+				case "post again":
+					doc.MarkPosted()
+				case "unpost", "mark a posted one":
+					doc.MarkPosted()
+					want = []HookEvent{TransactionUnpost}
+				case "mark a draft":
+					want = nil
+				}
+				repo := &lifecycleRepository{doc: doc, missing: operation == "createAndPost"}
+				svc, hooks := lifecycleService(true, repo, manager)
+				failure := errors.New("hook failed")
+				var got []HookEvent
+				for _, event := range []HookEvent{TransactionPost, TransactionUnpost} {
+					hooks.On(event, func(ctx context.Context, hooked *lifecycleDocument) error {
+						require.NotNil(t, ctx.Value(outboxTxKey{}))
+						require.Equal(t, 1, repo.writes)
+						require.Equal(t, event == TransactionPost, hooked.IsPosted())
+						require.Equal(t, []int{1}, hooked.Lines)
+						got = append(got, event)
+						if fail {
+							return failure
+						}
+						return nil
+					})
+				}
+				ctx := tenant.WithTxManager(security.WithSystemScope(t.Context()), manager)
+				var err error
+				switch operation {
+				case "post", "post again":
+					err = svc.Post(ctx, doc.ID)
+				case "createAndPost":
+					err = svc.CreateAndPost(ctx, doc)
+				case "repost":
+					err = svc.UpdateAndRepost(ctx, doc)
+				case "unpost":
+					err = svc.Unpost(ctx, doc.ID)
+				default:
+					err = svc.SetDeletionMark(ctx, doc.ID, true)
+				}
+				require.Equal(t, want, got)
+				if fail && want != nil {
+					require.ErrorIs(t, err, failure)
+					require.Zero(t, manager.committed)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, 1, manager.committed)
+				}
+			})
+		}
+	}
+}

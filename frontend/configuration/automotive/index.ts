@@ -3,9 +3,9 @@
  * configuration registers first (manifest "base"), this after it. The add-on's
  * fields of the base's catalogs and documents (an item's brand and normalized
  * article, a customer order's VIN and mileage) are shown by the base's generic
- * forms and lists from the metadata; its route table merges their request and
- * response contracts into the base's routes. Its own screens are the form and
- * the outcome of the loading of price lists.
+ * forms and lists from the metadata. Its route table merges their request and
+ * response contracts into the base's routes. It adds vehicle reception to
+ * work orders and provides the forms for loading price lists.
  */
 import { PriceListForm } from "@/configuration/automotive/components/price-list-form"
 import { PriceListOutcome } from "@/configuration/automotive/components/price-list-outcome"

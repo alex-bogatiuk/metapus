@@ -53,6 +53,8 @@ interface ReferenceFieldProps {
   onChange: (id: string, display: string) => void
   /** API endpoint path to search (e.g. "/catalog/counterparties") */
   apiEndpoint: string
+  /** Editable search text for the first lookup of an empty field. */
+  initialSearch?: string
   /** Optional list filters, applied only to search/list requests */
   filter?: AdvancedFilterItem[]
   /**
@@ -131,6 +133,7 @@ export function ReferenceField({
   displayName,
   onChange,
   apiEndpoint,
+  initialSearch,
   filter,
   excludeSubtreeOf,
   placeholder = "Выберите…",
@@ -146,7 +149,7 @@ export function ReferenceField({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [search, setSearch] = useState("")
+  const [search, setSearch] = useState(() => value ? "" : initialSearch ?? "")
   const [suggestions, setSuggestions] = useState<{ key: string; items: ReferenceOption[] }>()
   const [loading, setLoading] = useState(false)
   const requestFilter = useMemo(() => referenceRequestFilter(filter, excludeSubtreeOf), [filter, excludeSubtreeOf])

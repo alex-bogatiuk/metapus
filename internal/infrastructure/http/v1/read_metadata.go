@@ -48,6 +48,9 @@ func describeEntity(factory ReadMetadataRegistration, kind metadata.EntityType, 
 		appendExtensionMetadata(&def, factory)
 		markMassEdit(&def, factory)
 		_, def.History = factory.(keepsHistory)
+		if files, ok := factory.(keepsFiles); ok {
+			def.Attachments = files.keepsFiles()
+		}
 		if kind == metadata.TypeDocument {
 			describeDocument(&def, factory, identity, factories)
 		}
@@ -222,6 +225,7 @@ func (r *FactoryRegistry) ResolveMetadata() {
 	for _, f := range models {
 		d := describeEntity(f.ReadMetadataRegistration, f.kind, r)
 		fields = r.bindModelOptions(fields, d.Key, d)
+		fields = r.bindPartFillOptions(fields, d.Key, f.ReadMetadataRegistration)
 		r.checkOwnerFields(d)
 		for _, field := range d.Fields {
 			hasRefs = hasRefs || field.Type == metadata.TypeTypedRef

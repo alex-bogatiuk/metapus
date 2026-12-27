@@ -19,7 +19,7 @@ func Payment(amount types.MinorUnits, day types.Date, basis entity.TypedRef, ope
 	}
 	debts := ranked(open, func(p Open) (int, bool) {
 		switch {
-		case p.Kind != Debt:
+		case p.Kind != Debt || p.Document.Type == WorkOrder:
 			return 0, false
 		case !basis.IsZero() && p.Document == basis:
 			return 0, true
@@ -47,7 +47,7 @@ func Refund(amount types.MinorUnits, basis entity.TypedRef, open []Open) []Line 
 		case p.Closed:
 			rank = 2
 		}
-		return rank, p.Kind == Advance
+		return rank, p.Kind == Advance && p.Document.Type != WorkOrder
 	})
 	return spread(amount, advances, Position{Kind: Debt})
 }
@@ -68,7 +68,7 @@ func Prepayment(limit types.MinorUnits, orders map[entity.TypedRef]types.MinorUn
 		if p.Document.IsZero() {
 			return 1, p.Kind == Advance
 		}
-		return 2, p.Kind == Advance && p.Closed
+		return 2, p.Kind == Advance && p.Closed && p.Document.Type != WorkOrder
 	})
 	for i, p := range free {
 		free[i].Amount -= min(p.Amount, orders[p.Document])

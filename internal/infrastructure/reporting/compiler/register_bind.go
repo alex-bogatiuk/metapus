@@ -13,7 +13,7 @@ import (
 // is the view, every field is a column of the view whose policy names the
 // register (or the currency of its unit), and its parameters are the
 // view's period. A register is never a table source or a joined relation.
-// Only an executor reads several registers (validateCombinedRegisters).
+// Only executors combine authorized sources.
 func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 	if reg == nil {
 		return
@@ -62,6 +62,10 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 		}
 	}
 	if combined {
+		if slices.ContainsFunc(ds.Sources, func(s schema.Source) bool { return s.View == "" }) {
+			validateDocumentBalances(reg, ds, fail)
+			return
+		}
 		validateCombinedRegisters(reg, ds, fail)
 		return
 	}
@@ -142,6 +146,48 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 		if missing, ok := uncovered(param.Access, []schema.FieldAccess{own(schema.ColumnPeriod)}); ok {
 			fail("parameter %s must be read under %s.%s", param.Key, missing.Entity, missing.Fields[0])
 		}
+	}
+}
+
+// Documents may supplement their rows with the current balances of registers.
+// Since the executor can derive any field from those balances (even by
+// subtraction), require the whole input before the query, for every selection.
+func validateDocumentBalances(reg *metadata.Registry, ds *schema.Dataset, fail func(string, ...any)) {
+	if ds.Movements != nil {
+		fail("documents with current balances have no movements")
+	}
+	seen := map[string]bool{}
+	var need []schema.FieldAccess
+	for _, source := range ds.Sources {
+		def, ok := reg.Get(source.Entity)
+		if seen[source.Entity] {
+			fail("source %s is read twice", source.Entity)
+		}
+		seen[source.Entity] = true
+		if source.View == "" {
+			if !ok || def.Type != metadata.TypeDocument {
+				fail("source %s is no document", source.Entity)
+			}
+			continue
+		}
+		if source.View != schema.ViewBalances || source.Key != source.Entity || source.Alias != source.Entity || len(source.Relations) != 0 {
+			fail("source %s is not the current balances of a register under its key", source.Key)
+		}
+		var fields []string
+		for _, d := range def.Register.Dimensions {
+			fields = append(fields, d.Column)
+		}
+		for _, r := range def.Register.Resources {
+			fields = append(fields, r.Column)
+			if r.Type == metadata.RegisterAmount {
+				currency, _ := def.Register.Dimension(r.Currency)
+				need = append(need, schema.FieldAccess{Entity: currency.Ref, Fields: []string{"iso_code", "decimal_places"}})
+			}
+		}
+		need = append(need, schema.FieldAccess{Entity: source.Entity, Fields: fields})
+	}
+	if missing, ok := uncovered(ds.ImplicitAccess, need); ok {
+		fail("document balances require implicit read access to %s.%s", missing.Entity, missing.Fields[0])
 	}
 }
 

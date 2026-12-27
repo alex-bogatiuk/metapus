@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { minorUnitsSchema } from "@/lib/money"
-import type { CreateGoodsIssueRequest, GoodsIssueResponse } from "@/configuration/trade/types/generated/http-contracts"
+import type { CreateGoodsIssueRequest, GoodsIssueResponse, CreateWorkOrderRequest, WorkOrderResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
@@ -12,7 +12,7 @@ const issue: GoodsIssueResponse = {
   id: ids.token, number: "РН-020", date: "2026-09-20T12:00:00Z", posted: true, postedVersion: 1, deletionMark: false, version: 3,
   customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", dueDate: "2026-10-04", allocationMode: "auto", totalAmount: money("7975"),
   basis: { refType: "CustomerOrder", refId: ids.adjustment }, customerOrderId: ids.adjustment,
-  goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, reserve: 2, orderLine: 41, price: money("1100"), amount: money("7975"), vatAmount: money("0"), total: money("7975") }],
+  goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.outflow, quantity: 7.25, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 2, orderLine: 41, price: money("1100"), amount: money("7975"), vatAmount: money("0"), total: money("7975") }],
   prepayment: [{ lineId: ids.wallet, lineNo: 1, customerOrderId: ids.adjustment, amount: money("500") }],
 }
 const meta: EntityMetadataResponse = {
@@ -76,3 +76,71 @@ for (const how of ["F9", "the button"]) {
     for (const field of ["reserve", "orderLine"]) expect(goods?.[0]).not.toHaveProperty(field)
   })
 }
+
+const job: WorkOrderResponse = {
+  id: ids.token, number: "ЗН-020", date: issue.date, posted: true, postedVersion: 1, deletionMark: false, version: 3,
+  customerId: ids.merchant, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", totalAmount: money("1000"),
+  responsibleId: ids.address, stateId: ids.wallet, status: "closed", closedAt: issue.date, appliedAdvance: money("300"),
+  works: [{ lineId: ids.address, lineNo: 1, workCode: 23, itemId: ids.outflow, quantity: 1, itemKind: "work", unit: "шт", timeNorm: 0, coefficient: 0, tariff: money("0"), price: money("1000"), amount: money("1000"), vatAmount: money("0"), total: money("1000") }],
+  materials: [{ lineId: ids.network, lineNo: 1, itemId: ids.adjustment, workCode: 23, quantity: 2, code: 2, supplied: 0, reserve: 0 }],
+  performers: [{ lineId: ids.wallet, lineNo: 1, workCode: 23, employeeId: ids.address, share: 100 }],
+}
+const jobMeta: EntityMetadataResponse = {
+  key: "work_order", name: "WorkOrder", type: "document", routePrefix: "work-order",
+  presentation: { singular: "Заказ-наряд", plural: "Заказ-наряды" },
+  capabilities: meta.capabilities,
+  fields: [
+    { name: "number", type: "string", label: "Номер" }, { name: "date", type: "datetime", label: "Дата" },
+    { name: "stateId", type: "reference", referenceType: "work_order_state", label: "Состояние", noCopy: true },
+    { name: "responsibleId", type: "reference", referenceType: "employee", label: "Ответственный", noCopy: true },
+    { name: "appliedAdvance", type: "number", label: "Зачтено аванса", readOnly: true, noCopy: true },
+    { name: "closedAt", type: "datetime", label: "Закрытие", readOnly: true, noCopy: true },
+  ],
+  tableParts: [
+    ...["works", "materials"].map((name) => ({ name, label: name === "works" ? "Работы" : "Материалы", columns: [
+      { name: "workCode", type: "integer", label: "Код работы", noTotal: true },
+      { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура", required: true },
+      { name: "quantity", type: "number", valueScale: 10000, label: "Количество" },
+    ] })),
+    { name: "performers", label: "Исполнители", noCopy: true, columns: [{ name: "share", type: "number", label: "Доля" }] },
+  ],
+}
+
+test("a completed job shows its own history and copies only the estimate", async ({ page }) => {
+  const writes: CreateWorkOrderRequest[] = []
+  const filters: (string | null)[] = []
+  const api = "/api/v1/document/work-order"
+  await installSession(page, admin)
+  await page.route("**/api/v1/**", (call) => {
+    const request = call.request()
+    const { pathname, searchParams } = new URL(request.url())
+    if (pathname === "/api/v1/meta/entities") return json(call, [jobMeta])
+    if (pathname === "/api/v1/meta/WorkOrder" || pathname === "/api/v1/meta/work_order") return json(call, jobMeta)
+    if (pathname === api + "/" + job.id) return json(call, job)
+    if (pathname === "/api/v1/registers/work_order_history/records") {
+      filters.push(searchParams.get("filter"))
+      const record = { id: "key", period: issue.date, state: { name: "Заказ закрыт" }, author: { name: "Мастер Иванов" } }
+      return json(call, { items: [record], totalCount: null, hasMore: false, hasPrev: false })
+    }
+    if (pathname === api && request.method() === "POST") {
+      writes.push(request.postDataJSON())
+      return json(call, { ...job, id: ids.outflow, number: "ЗН-021", posted: false, status: "draft", version: 1, performers: [] }, 201)
+    }
+    return json(call, commonAPIResponse(pathname, admin) ?? [])
+  })
+  await page.goto("/documents/work-orders/" + job.id)
+  await page.getByText("История состояний", { exact: true }).click()
+  await expect(page.getByText("Мастер Иванов")).toBeVisible()
+  await expect(page.getByText("Заказ закрыт")).toBeVisible()
+  expect(JSON.parse(filters[0]!)).toMatchObject([{ field: "work_order_id", operator: "eq", value: job.id }])
+  await page.goto("/documents/work-orders/new?copyFrom=" + job.id)
+  await expect(page.getByRole("tab", { name: /Исполнители.*0/ })).toBeVisible()
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  const [copy] = writes
+  expect(copy.works).toMatchObject([{ workCode: 23, itemId: ids.outflow }])
+  expect(copy.materials).toMatchObject([{ workCode: 23, itemId: ids.adjustment }])
+  expect(copy.works?.[0]?.lineId).not.toBe(ids.address)
+  expect(copy.performers ?? []).toEqual([])
+  for (const field of ["responsibleId", "stateId", "status", "closedAt", "appliedAdvance"]) expect(copy).not.toHaveProperty(field)
+})

@@ -60,6 +60,7 @@
 | `00010_functional_options.sql` | Значения функциональных опций тенанта в `sys_functional_options` |
 | `00011_operations.sql` | Фоновые операции, их ошибки и временные файлы (`sys_operations`, `sys_temporary_files`) |
 | `00012_print_templates.sql` | `sys_print_templates`: собственные шаблоны печатных форм тенанта |
+| `00013_attachments.sql` | `sys_attachments`, `sys_attachment_chunks`: файлы справочников и документов |
 | `configuration/crypto/00001_crypto_core.sql` | Сети, токены, кошельки, инвойсы, платежи, payment links, watcher, наблюдения, funding, wallet pool, вебхуки мерчантов, финансовые регистры; права и FLS криптосущностей; провайдеры интеграций конфигурации |
 | `configuration/crypto/00002_crypto_outbound.sql` | Выводы, sweep, treasury, signing, approvals и signing jobs, native funding, аренда ресурсов, сверка и инциденты |
 | `configuration/crypto/00003_crypto_aml.sql` | AML |
