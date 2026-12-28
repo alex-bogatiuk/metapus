@@ -3,6 +3,7 @@ package entity
 import (
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 type Kind string
@@ -150,6 +151,11 @@ func (d Definition) Validate() error {
 	}
 	if d.Sequence.Declared() && d.Kind != DocumentKind {
 		return fmt.Errorf("entity %q: only documents are in sequences", d.Name)
+	}
+	for _, status := range d.Sequence.Statuses {
+		if len(d.Sequence.In) == 0 || !slices.ContainsFunc(d.Statuses.Values, func(v StatusValue) bool { return v.Value == status }) {
+			return fmt.Errorf("entity %q: a document is in its sequences with a status of its own, not %q", d.Name, status)
+		}
 	}
 	if err := d.Sequence.validate(d.Name); err != nil {
 		return err

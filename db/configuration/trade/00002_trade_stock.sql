@@ -114,6 +114,7 @@ CREATE TABLE doc_supplier_orders (
  contract_id   UUID REFERENCES cat_contracts(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  expected_date DATE,
+ price_currency_id UUID REFERENCES cat_currencies(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  vat_mode TEXT NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('included', 'on_top', 'none')),
  status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'completed', 'cancelled')),
@@ -148,7 +149,14 @@ CREATE TABLE doc_supplier_orders__goods (
  code INT NOT NULL CHECK (code > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
  quantity BIGINT NOT NULL CHECK (quantity > 0),
- price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
+ package_id UUID REFERENCES cat_item_packages(id),
+ packages BIGINT NOT NULL DEFAULT 0 CHECK (packages >= 0),
+ package_ratio BIGINT NOT NULL DEFAULT 0 CHECK (package_ratio >= 0),
+ CHECK ((package_id IS NULL) = (package_ratio = 0) AND (package_id IS NULL) = (packages = 0)),
+ price BIGINT CHECK (price > 0),
+ price_snapshot JSONB,
+ refresh_price BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT refresh_price),
+ price_origin TEXT NOT NULL DEFAULT '',
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
  vat_rate_id UUID REFERENCES cat_vat_rates(id),
  vat_amount BIGINT NOT NULL DEFAULT 0 CHECK (vat_amount >= 0),
@@ -159,6 +167,7 @@ CREATE TABLE doc_supplier_orders__goods (
  CHECK (refused + cancelled <= quantity),
  UNIQUE (document_id, code)
 );
+CREATE INDEX idx_doc_supplier_orders__goods_package ON doc_supplier_orders__goods (package_id) WHERE package_id IS NOT NULL;
 CREATE INDEX idx_doc_supplier_orders__goods_document ON doc_supplier_orders__goods (document_id, line_no);
 CREATE INDEX idx_doc_supplier_orders__goods_order ON doc_supplier_orders__goods (customer_order_id) WHERE customer_order_id IS NOT NULL;
 
@@ -209,6 +218,10 @@ CREATE TABLE doc_goods_receipts__goods (
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
  quantity BIGINT NOT NULL CHECK (quantity > 0),
+ package_id UUID REFERENCES cat_item_packages(id),
+ packages BIGINT NOT NULL DEFAULT 0 CHECK (packages >= 0),
+ package_ratio BIGINT NOT NULL DEFAULT 0 CHECK (package_ratio >= 0),
+ CHECK ((package_id IS NULL) = (package_ratio = 0) AND (package_id IS NULL) = (packages = 0)),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
  vat_rate_id UUID REFERENCES cat_vat_rates(id),
@@ -221,6 +234,7 @@ CREATE TABLE doc_goods_receipts__goods (
  bin_id UUID REFERENCES cat_storage_bins(id),
  CHECK (supplier_order_id IS NOT NULL OR supplier_order_line IS NULL AND placed_order_id IS NULL)
 );
+CREATE INDEX idx_doc_goods_receipts__goods_package ON doc_goods_receipts__goods (package_id) WHERE package_id IS NOT NULL;
 CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods (document_id, line_no);
 CREATE INDEX idx_doc_goods_receipts__goods_order ON doc_goods_receipts__goods (customer_order_id) WHERE customer_order_id IS NOT NULL;
 CREATE INDEX idx_doc_goods_receipts__goods_supplier_order ON doc_goods_receipts__goods (supplier_order_id) WHERE supplier_order_id IS NOT NULL;
@@ -261,6 +275,9 @@ COMMENT ON TABLE reg_stock_movements IS 'Запасы — движения св�
 CREATE INDEX idx_reg_stock_movements_recorder ON reg_stock_movements (recorder_id, recorder_version);
 CREATE INDEX idx_reg_stock_movements_dimensions ON reg_stock_movements (organization_id, warehouse_id, item_id, customer_order_id, period);
 CREATE INDEX idx_reg_stock_movements_period ON reg_stock_movements (period, line_id);
+-- What made the reserve of an order.
+CREATE INDEX idx_reg_stock_movements_order ON reg_stock_movements (customer_order_id, item_id)
+ WHERE customer_order_id <> '00000000-0000-0000-0000-000000000000';
 CREATE TRIGGER trg_reg_stock_immutable BEFORE UPDATE ON reg_stock_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 

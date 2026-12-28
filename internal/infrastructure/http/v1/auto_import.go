@@ -53,6 +53,7 @@ type importCatalogHandler[PT entity.CatalogEntity, C, U any] struct {
 	objectFiles
 	preview, run gin.HandlerFunc
 	editor       massEditor
+	scan         gin.HandlerFunc // nil without AutoCatalog.Scan
 }
 
 func (h importCatalogHandler[PT, C, U]) ImportPreview(c *gin.Context) { h.preview(c) }

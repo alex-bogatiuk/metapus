@@ -6,7 +6,8 @@ import type { AdvancedFilterItem } from "@/types/common"
 /**
  * References to a subordinate catalog whose owner another field of the header
  * holds (meta:"ref:storage_bin,ownedBy:warehouseId"), such as the bins of the
- * document's warehouse. The picker offers the records of that owner only.
+ * document's warehouse. The owner may also be a column of the same line: the
+ * packages of the line's item. The picker offers the records of that owner only.
  */
 
 /** The owner chosen in the header; an empty id while none is. */
@@ -20,6 +21,11 @@ export function fieldOwner(field: Pick<MetadataField, "ownerField">, header: rea
   if (!ownerField) return undefined
   const value = values[ownerField]
   return { id: typeof value === "string" ? value : "", label: header.find(({ name }) => name === ownerField)?.label ?? ownerField }
+}
+
+/** Whether a column's owner is in its own line rather than in the header. */
+export function ownedByLine(field: Pick<MetadataField, "ownerField">, columns: readonly { name: string }[]): boolean {
+  return !!field.ownerField && columns.some(({ name }) => name === field.ownerField)
 }
 
 export function ownerFilter(owner: FieldOwner | undefined): AdvancedFilterItem[] | undefined {
@@ -45,7 +51,7 @@ export function withoutOwned(ownerField: string, fields: readonly MetadataField[
     }
   }
   for (const part of parts) {
-    const owned = part.columns.filter((column) => column.ownerField && owners.has(column.ownerField))
+    const owned = part.columns.filter((column) => column.ownerField && owners.has(column.ownerField) && !ownedByLine(column, part.columns))
     const rows = values[part.name]
     if (!owned.length || !Array.isArray(rows)) continue
     let changed = false

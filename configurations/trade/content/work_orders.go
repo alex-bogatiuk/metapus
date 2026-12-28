@@ -122,6 +122,7 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, pricer
 	reg.RegisterBasis(registry.Basis("Возврат из кассы", open_items.ForWorkOrder[cash_payment.CashPayment](settlementReaders{}, true)))
 	reg.RegisterBasis(registry.Basis("Возврат со счёта", open_items.ForWorkOrder[bank_payment.BankPayment](settlementReaders{}, true)))
 	registerWorkshop(reg, inWorkshop, enabled)
+	registerSupplyStatus(reg, inWorkshop)
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(allow(_edit, employee.Definition, crew.Definition), allow(_read, state.Definition), allow(_full, work_order.Definition))})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: allow(_read, employee.Definition, crew.Definition, state.Definition, work_order.Definition)})
 }

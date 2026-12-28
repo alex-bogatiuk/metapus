@@ -33,7 +33,9 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 		Singular: "Причина обращения", Plural: "Причины обращения", NewLabel: "Новая причина обращения", Genitive: "причину обращения", GenitivePlural: "причин обращения", Description: "Типовые обращения клиентов в автосервис.",
 	}).Option(AutoService))
 	prices := price_type_repo.Reader{}
-	pricer := func() pricing.LinePricer { return pricing.RegisterPrices{} }
+	pricer := func() pricing.LinePricer {
+		return pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}}
+	}
 	sources := request.Sources{Items: item_repo.Reader{}, Prices: prices, Taxes: vat_repo.Reader{}, Pricer: pricer(), Rules: vehicle_repo.Reader{}}
 	hold := registry.HoldOption(reg, AutoService)
 	// growing refuses to change the estimate of a finished visit. While the work
@@ -111,7 +113,7 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 					}
 				}
 				r.Decide(old, time.Now())
-				return nil
+				return takeRecommendations(ctx, r, old, order)
 			}
 			s.GetHooks().OnBeforeCreate(func(ctx context.Context, r *request.RepairRequest) error { return prepare(ctx, r, nil) })
 			s.GetHooks().OnBeforeUpdate(func(ctx context.Context, r *request.RepairRequest) error {
@@ -131,8 +133,12 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 			s.GetHooks().On(domain.TransactionSetDeletionMark, unlinked)
 			s.GetHooks().On(domain.TransactionCreate, vehicle_repo.SaveEstimate)
 			s.GetHooks().On(domain.TransactionUpdate, vehicle_repo.SaveEstimate)
+			syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *request.RepairRequest) error) {
+				s.GetHooks().On(event, sync)
+			}, request.Definition.Name)
 		})
 	reg.RegisterDocument(docs)
+	registerRecommendations(reg, docs)
 	registerRepairReception(reg, docs, visit)
 	registerEstimateVersions(reg, docs)
 	registerRequestBasis(reg, visit)
@@ -172,6 +178,7 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 
 func checkRequestRefs(ctx context.Context, r *request.RepairRequest) error {
 	refs := references{}
+	refs.add("vehicle", r.VehicleID)
 	refs.add("vehicle_model", r.ModelID)
 	refs.add("vehicle_trim", r.TrimID)
 	refs.add("repair_kind", r.RepairKindID)
@@ -188,6 +195,7 @@ func checkRequestRefs(ctx context.Context, r *request.RepairRequest) error {
 		refs.add("work_package", l.PackageID)
 		refs.add("item", &l.ItemID)
 		refs.add("vat_rate", l.VATRateID)
+		refs.add("refusal_reason", l.RefusalReasonID)
 	}
 	if err := refs.check(ctx, "Проверьте доступность выбранных позиций и справочников заявки"); err != nil {
 		return err

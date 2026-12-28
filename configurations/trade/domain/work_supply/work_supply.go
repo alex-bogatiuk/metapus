@@ -57,6 +57,8 @@ type NeedLine struct {
 	// Issued is what the workshop was given for the line and has not returned,
 	// the consumption of a closed work order included.
 	Issued types.Quantity
+	// Work is the code of the work a material is included in, nil for goods.
+	Work *int
 }
 
 func (n Need) line(code int) (NeedLine, bool) {

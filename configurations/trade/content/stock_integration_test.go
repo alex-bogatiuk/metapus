@@ -28,6 +28,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/goods_issue_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/order_state_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlements_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
@@ -71,7 +72,7 @@ func newStockFixtureFor(t *testing.T, cfg configuration.Configuration) *stockFix
 	db := sdktest.NewTenant(t, cfg)
 	f := &stockFixture{
 		ctx: db.AdminContext(), db: db,
-		engine: posting.NewEngine(), reg: sdktest.Compose(cfg),
+		engine: posting.NewLockingEngine(postgres.NewDocLocker()), reg: sdktest.Compose(cfg),
 		supplier: id.New(), currency: id.New(), warehouse: id.New(), oil: id.New(), pads: id.New(), organization: id.New(),
 	}
 	f.movements = installTradePosting(t, f.ctx, f.reg, f.engine)
@@ -557,7 +558,7 @@ func TestOrderLinesTakeThePriceList(t *testing.T) {
 	retailSetting := f.priceSetting(retail, morning, 110000)
 	wholesaleSetting := f.priceSetting(wholesale, morning, 95000)
 	laterSetting := f.priceSetting(wholesale, morning.Add(2*time.Hour), 99000)
-	pricer := pricing.RegisterPrices{}
+	pricer := pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}}
 	wholesaleSetting.Prices = append(wholesaleSetting.Prices, price_setting.PriceLine{LineID: id.New(), LineNo: 2, ItemID: f.pads, Price: 410000})
 	for _, setting := range []*price_setting.PriceSetting{retailSetting, wholesaleSetting, laterSetting} {
 		require.NoError(t, f.post(setting))

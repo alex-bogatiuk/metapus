@@ -5,12 +5,10 @@ import (
 	"slices"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
@@ -58,10 +56,10 @@ func FillIssue(reader Reader, access Access) Filler {
 			return err
 		}
 		var lines []Filled
-		for _, needed := range need.Lines {
+		for i, needed := range need.Lines {
 			q := needed.Quantity - needed.Issued
 			if available != nil {
-				q = min(q, available(needed))
+				q = available[i]
 			}
 			if !q.IsPositive() {
 				continue
@@ -80,50 +78,22 @@ func FillIssue(reader Reader, access Access) Filler {
 	}
 }
 
-// availableStock tells how much of a line the warehouse can give, less what the
-// lines before it have taken; nil for a user who may not see the stock.
-func availableStock(ctx context.Context, reader Reader, access Access, need *work_supply.Need, workOrder, warehouse id.ID) (func(work_supply.NeedLine) types.Quantity, error) {
+// availableStock tells how much of each line the warehouse can give; nil for a
+// user who may not see the stock.
+func availableStock(ctx context.Context, reader Reader, access Access, need *work_supply.Need, workOrder, warehouse id.ID) ([]types.Quantity, error) {
 	if !access.MayReadStock(ctx, need.OrganizationID) {
 		return nil, nil
 	}
-	items := make([]id.ID, len(need.Lines))
-	for i, line := range need.Lines {
-		items[i] = line.ItemID
-	}
-	holders := []id.ID{stock.Free()}
-	awaited := map[int]types.Quantity{}
 	order, err := reader.Order(ctx, workOrder)
 	if err != nil {
 		return nil, err
 	}
-	if order != nil && order.Moves {
-		holders = append(holders, order.ID)
-		for _, line := range order.Lines {
-			awaited[line.WorkOrderLine] = line.Awaited()
-		}
-	}
-	balances, err := stock.Register.Balances(ctx, accumulation.Filter{
-		"organization_id": need.OrganizationID, "warehouse_id": warehouse, "item_id": items, "customer_order_id": holders,
-	})
+	has, err := work_supply.ReadHoldings(ctx, need, order)
 	if err != nil {
 		return nil, err
 	}
-	free, reserved := map[id.ID]types.Quantity{}, map[id.ID]types.Quantity{}
-	for _, b := range balances {
-		if b.CustomerOrderID == stock.Free() {
-			free[b.ItemID] += b.Quantity
-		} else {
-			reserved[b.ItemID] += b.Quantity
-		}
-	}
-	return func(line work_supply.NeedLine) types.Quantity {
-		left := line.Quantity - line.Issued
-		under := max(0, min(left, awaited[line.Code], reserved[line.ItemID]))
-		reserved[line.ItemID] -= under
-		beside := max(0, min(left-under, free[line.ItemID]))
-		free[line.ItemID] -= beside
-		return under + beside
-	}, nil
+	lines, _ := work_supply.Spread(need, order, has)
+	return work_supply.From(lines, has, warehouse), nil
 }
 
 // FillReturn offers all the workshop has from the warehouse.
@@ -172,9 +142,43 @@ func FillReturn(reader Reader, access Access) Filler {
 	}
 }
 
+// DraftCompleter completes the header of an issue or a return that is entered
+// on the basis of a work order; an add-on may wrap it (content.WorkshopDrafts).
+type DraftCompleter interface {
+	CompleteDraft(ctx context.Context, order *work_order.WorkOrder, doc Document) error
+}
+
+// Performer names the only employee who performs the work order as the one who
+// takes the goods or brings them back. Of several, or of a crew, the user
+// chooses.
+type Performer struct{}
+
+// CompleteDraft implements DraftCompleter.
+func (Performer) CompleteDraft(_ context.Context, order *work_order.WorkOrder, doc Document) error {
+	var only *id.ID
+	for _, p := range order.Performers {
+		if p.EmployeeID == nil || only != nil && *only != *p.EmployeeID {
+			return nil
+		}
+		only = p.EmployeeID
+	}
+	if person := doc.Person().Employee; *person == nil && only != nil {
+		*person = new(*only)
+	}
+	return nil
+}
+
 // FromWorkOrder fills a new document on the basis of a work order.
-func FromWorkOrder[PT interface{ Draft() Draft }](fill Filler) func(context.Context, *work_order.WorkOrder, PT) error {
-	return func(ctx context.Context, _ *work_order.WorkOrder, target PT) error { return fill(ctx, target.Draft()) }
+func FromWorkOrder[PT interface {
+	Document
+	Draft() Draft
+}](fill Filler, completer func() DraftCompleter) func(context.Context, *work_order.WorkOrder, PT) error {
+	return func(ctx context.Context, order *work_order.WorkOrder, target PT) error {
+		if err := fill(ctx, target.Draft()); err != nil {
+			return err
+		}
+		return completer().CompleteDraft(ctx, order, target)
+	}
 }
 
 // FillLines fills the lines of a document in its form.
@@ -200,7 +204,7 @@ func readNeed(ctx context.Context, reader Reader, access Access, draft Draft) (*
 	if need == nil {
 		return nil, unknownWorkOrder()
 	}
-	if err := notInWork(need); err != nil {
+	if err := NotInWork(need); err != nil {
 		return nil, err
 	}
 	*draft.Organization = &need.OrganizationID

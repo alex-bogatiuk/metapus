@@ -1,23 +1,29 @@
 package workshop
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 // Control is the control of the workshop's register (Register.Control). It
 // looks at what the posting, or its cancellation, leaves: a work order in work
 // has no more than its lines need, a completed one exactly that and any other
-// nothing. An old document that changes none of it is still posted again. The
+// nothing, and on no day more has left the workshop than came to it. An old document that changes none of it is still posted again. The
 // work order's row is locked by then.
 func Control(reader Reader, enabled Enabled) func(context.Context, posting.Postable, []work_in_progress.Movement) error {
 	return func(ctx context.Context, doc posting.Postable, balances []work_in_progress.Movement) error {
@@ -48,6 +54,9 @@ func Control(reader Reader, enabled Enabled) func(context.Context, posting.Posta
 		}
 		for _, order := range orders {
 			if err := checkLeft(ctx, reader, order); err != nil {
+				return err
+			}
+			if err := checkDays(ctx, order); err != nil {
 				return err
 			}
 		}
@@ -81,13 +90,13 @@ func checkLeft(ctx context.Context, reader Reader, workOrder id.ID) error {
 	switch {
 	case need.Marked || !need.Workshop:
 		if len(has) > 0 {
-			return notInWork(need)
+			return NotInWork(need)
 		}
 		return nil
 	case !need.Active() || need.Status == state.Completed:
 		for _, line := range need.Lines {
 			if given[line.Code] != line.Quantity {
-				return notInWork(need)
+				return NotInWork(need)
 			}
 		}
 		return nil
@@ -107,6 +116,57 @@ func checkLeft(ctx context.Context, reader Reader, workOrder id.ID) error {
 			return apperror.NewBusinessRule(CodeOverIssued, fmt.Sprintf(
 				"Строка наряда %d: в цехе станет %s, и ещё %s ждёт обеспечивающий заказ, а по наряду нужно %s. Сначала уменьшите заказ или верните детали",
 				line.Code, quantity(has), quantity(awaited[line.Code]), quantity(line.Quantity)))
+		}
+	}
+	return nil
+}
+
+// checkDays refuses a return dated before the day its goods were given, and an
+// issue moved past their return. The cost follows the dates: such a return would
+// bring to the warehouse goods that no month has given the workshop yet. Within a
+// day the order does not matter.
+func checkDays(ctx context.Context, workOrder id.ID) error {
+	moved, err := work_in_progress.Register.MovementsBetween(ctx, time.Time{}, time.Time{}, accumulation.Filter{"work_order_id": workOrder})
+	if err != nil {
+		return err
+	}
+	location, err := work_in_progress.Register.Location(ctx)
+	if err != nil {
+		return err
+	}
+	type goods struct {
+		line            string
+		item, warehouse id.ID
+	}
+	type turn struct{ given, taken types.Quantity }
+	has := map[goods]turn{}
+	for i, m := range moved {
+		key := goods{m.LineCode, m.ItemID, m.WarehouseID}
+		t := has[key]
+		if m.RecordType == entity.RecordTypeReceipt {
+			t.given += m.Quantity
+		} else {
+			t.taken += m.Quantity
+		}
+		has[key] = t
+		day := types.DateOf(m.Period, location)
+		if i+1 < len(moved) && types.DateOf(moved[i+1].Period, location) == day {
+			continue // the day is not over
+		}
+		for _, key := range slices.SortedFunc(maps.Keys(has), func(a, b goods) int {
+			return cmp.Or(cmp.Compare(a.line, b.line), cmp.Compare(a.warehouse.String(), b.warehouse.String()), cmp.Compare(a.item.String(), b.item.String()))
+		}) {
+			t := has[key]
+			if t.taken <= t.given {
+				continue
+			}
+			name, err := itemNames(ctx, []id.ID{key.item})
+			if err != nil {
+				return err
+			}
+			return apperror.NewBusinessRule(CodeBeforeIssue, fmt.Sprintf(
+				"Возврат датирован раньше выдачи. Строка наряда %s%s: к концу %s возвращено %s, а выдано с этого склада %s. Поставьте в возврате дату не раньше выдачи",
+				key.line, name(key.item), m.Period.In(location).Format("02.01.2006"), quantity(t.taken), quantity(t.given))).WithDetail("field", "date")
 		}
 	}
 	return nil

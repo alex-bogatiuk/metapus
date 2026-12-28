@@ -228,7 +228,7 @@ test("another item in a line takes away the price and the VAT rate of the old on
   await page.route(/\/api\/v1\/meta\/(customer_order|CustomerOrder)$/, (route) => json(route, { ...orderMeta,
     fields: [...orderMeta.fields!, { name: "customerId", type: "reference", referenceType: "counterparty", label: "Покупатель" }],
     tableParts: [{ ...goods, columns: [goods.columns[0], goods.columns[1],
-      { ...goods.columns[2], recalc: "amount/quantity", recalcOn: "amount", clearOn: ["itemId"] },
+      { ...goods.columns[2], recalc: "amount/quantity", recalcOn: ["amount"], clearOn: ["itemId"] },
       { name: "amount", type: "money", label: "Сумма", recalc: "quantity*price" },
       { name: "vatRateId", type: "reference", referenceType: "vat_rate", label: "Ставка НДС", clearOn: ["itemId"] }] }] }))
   await page.route(`**/api/v1/document/customer-order/${order.id}`, (route) => {

@@ -59,6 +59,7 @@ type AutoCatalog[T entity.DefinitionProvider, PT catalogModel[T]] struct {
 	listSearch   []domain.ListSearchField
 	responseName string
 	massEdit     []string // json names of the fields open for bulk change
+	scan         ScanFunc
 }
 
 // Catalog declares a catalog from its model T, which embeds entity.Catalog
@@ -136,6 +137,9 @@ func (r *AutoCatalog[T, PT]) HTTPContracts() spec.Bundle {
 	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history", "", "ObjectHistoryResponse")
 	bundle.AddRoute(r.EntityDefinition(), "GET", "/:id/history/:recordId", "", "ObjectVersionResponse")
 	attachmentContracts(&bundle, r.EntityDefinition())
+	if r.scan != nil {
+		bundle.AddRoute(r.EntityDefinition(), "GET", scanPath, "", "ScanResponse")
+	}
 	return bundle
 }
 
@@ -203,6 +207,7 @@ func (r *AutoCatalog[T, PT]) Build(deps CatalogDeps) CatalogRouteHandler {
 		CatalogHandler: handler, preview: im.preview, run: im.run, editor: editor,
 		objectHistory: newObjectHistory(r, metadata.TypeCatalog, r.registry, service.GetByID),
 		objectFiles:   newObjectFiles(def, deps.EventWriter, service.GetByID, service.AuthorizeUpdate, nil),
+		scan:          newScanHandler(def.Key, r.scan),
 	}
 }
 

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/repair_kind"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/workshop_place"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -48,32 +50,89 @@ func CheckWalkInCustomer(ctx context.Context, kind *repair_kind.RepairKind) erro
 }
 
 func (Reader) CheckReception(ctx context.Context, customer id.ID, visit *work_order_automotive.Reception) error {
-	var customerOK, carOK, kindOK, advisorOK, departmentOK, workshopOK, bayOK bool
+	var customerOK, carOK, kindOK, advisorOK bool
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
  SELECT EXISTS(SELECT 1 FROM cat_counterparties WHERE id=$1 AND NOT deletion_mark AND NOT is_folder),
  EXISTS(SELECT 1 FROM cat_vehicles WHERE id=$2 AND NOT deletion_mark),
  EXISTS(SELECT 1 FROM cat_repair_kinds WHERE id=$3 AND NOT deletion_mark),
- EXISTS(SELECT 1 FROM cat_employees WHERE id=$4 AND NOT deletion_mark),
- EXISTS(SELECT 1 FROM cat_departments WHERE id=$5 AND NOT deletion_mark),
- EXISTS(SELECT 1 FROM cat_workshops WHERE id=$6 AND owner_id=$5 AND NOT deletion_mark),
- EXISTS(SELECT 1 FROM cat_service_bays WHERE id=$7 AND owner_id=$6 AND NOT deletion_mark)`,
-		customer, visit.VehicleID, visit.RepairKindID, visit.AdvisorID, visit.DepartmentID, visit.WorkshopID, visit.ServiceBayID).Scan(&customerOK, &carOK, &kindOK, &advisorOK, &departmentOK, &workshopOK, &bayOK)
+ EXISTS(SELECT 1 FROM cat_employees WHERE id=$4 AND NOT deletion_mark)`,
+		customer, visit.VehicleID, visit.RepairKindID, visit.AdvisorID).Scan(&customerOK, &carOK, &kindOK, &advisorOK)
 	if err != nil {
 		return fmt.Errorf("check reception references: %w", err)
 	}
-	for _, ref := range []struct {
-		key, field, message string
-		value               *id.ID
-		valid               bool
-	}{
+	if err := checkChosen(ctx, []chosen{
 		{"counterparty", "customerId", "Выберите доступного клиента", &customer, customerOK},
 		{"vehicle", "vehicleId", "Выберите доступный автомобиль", visit.VehicleID, carOK},
 		{"repair_kind", "repairKindId", "Выберите доступный вид ремонта", visit.RepairKindID, kindOK},
 		{"employee", "advisorId", "Выберите доступного мастера-приёмщика", visit.AdvisorID, advisorOK},
-		{"department", "departmentId", "Выберите доступное подразделение", visit.DepartmentID, departmentOK},
-		{"workshop", "workshopId", "Выберите цех указанного подразделения", visit.WorkshopID, workshopOK},
-		{"service_bay", "serviceBayId", "Выберите пост указанного цеха", visit.ServiceBayID, bayOK},
-	} {
+	}); err != nil {
+		return err
+	}
+	return Reader{}.CheckPlace(ctx, visit.DepartmentID, visit.WorkshopID, visit.ServiceBayID)
+}
+
+// CheckPlace implements workshop_place.Reader; the visit of a work order is
+// served in a place of the same kind.
+func (Reader) CheckPlace(ctx context.Context, department, workshop, bay *id.ID) error {
+	var departmentOK, workshopOK, bayOK bool
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
+ SELECT EXISTS(SELECT 1 FROM cat_departments WHERE id=$1 AND NOT deletion_mark),
+ EXISTS(SELECT 1 FROM cat_workshops WHERE id=$2 AND owner_id=$1 AND NOT deletion_mark),
+ EXISTS(SELECT 1 FROM cat_service_bays WHERE id=$3 AND owner_id=$2 AND NOT deletion_mark)`,
+		department, workshop, bay).Scan(&departmentOK, &workshopOK, &bayOK)
+	if err != nil {
+		return fmt.Errorf("check the place of a visit: %w", err)
+	}
+	return checkChosen(ctx, []chosen{
+		{"department", "departmentId", "Выберите доступное подразделение", department, departmentOK},
+		{"workshop", "workshopId", "Выберите цех указанного подразделения", workshop, workshopOK},
+		{"service_bay", "serviceBayId", "Выберите пост указанного цеха", bay, bayOK},
+	})
+}
+
+// PlaceOf implements workshop_place.Reader.
+func (Reader) PlaceOf(ctx context.Context, workOrder id.ID) (workshop_place.Place, error) {
+	var place workshop_place.Place
+	if !readable(ctx, "work_order", workOrder, "department_id", "workshop_id", "service_bay_id") {
+		return place, nil
+	}
+	return storedPlace(ctx, "doc_work_orders__automotive", workOrder)
+}
+
+// StoredPlace implements workshop_place.Reader.
+func (Reader) StoredPlace(ctx context.Context, table string, document id.ID) (workshop_place.Place, bool, error) {
+	var exists bool
+	header, _, _ := strings.Cut(table, "__")
+	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM `+pgx.Identifier{header}.Sanitize()+` WHERE id=$1)`, document).Scan(&exists); err != nil || !exists {
+		return workshop_place.Place{}, false, err
+	}
+	place, err := storedPlace(ctx, table, document)
+	return place, true, err
+}
+
+func storedPlace(ctx context.Context, table string, document id.ID) (workshop_place.Place, error) {
+	var p workshop_place.Place
+	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		`SELECT department_id, workshop_id, service_bay_id FROM `+pgx.Identifier{table}.Sanitize()+` WHERE id=$1`, document).
+		Scan(&p.DepartmentID, &p.WorkshopID, &p.ServiceBayID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, nil
+	}
+	if err != nil {
+		return p, fmt.Errorf("read the place of a document: %w", err)
+	}
+	return p, nil
+}
+
+type chosen struct {
+	key, field, message string
+	value               *id.ID
+	valid               bool
+}
+
+func checkChosen(ctx context.Context, refs []chosen) error {
+	for _, ref := range refs {
 		if ref.value != nil && (!ref.valid || !readable(ctx, ref.key, *ref.value)) {
 			return apperror.NewValidation(ref.message).WithDetail("field", ref.field)
 		}

@@ -29,10 +29,11 @@ import { useOptionAccess } from "@/stores/useOptionsStore"
 
 import { Decisions, EstimateVersions } from "./estimate-decisions"
 import { EstimatePicker } from "./estimate-picker"
+import { RemovedFromEstimate, RequestRecommendations } from "./recommendations"
 
 const reception = "repair_reception"
 const trace = z.object({ source: z.number(), reason: z.number(), part: z.enum(["works", "goods"]), target: z.number() })
-const finding = z.object({ findingId: z.string().uuid(), reasonId: z.string().uuid().optional(), reason: z.string(), complaint: z.string(), act: z.string() })
+const finding = z.object({ recommendationId: z.string().uuid(), reasonId: z.string().uuid().optional(), reason: z.string(), complaint: z.string(), act: z.string() })
 const status = z.object({
   /** The order the work goes to; not linked until the first transfer into an order that came before the request. */
   orderId: z.string().uuid().optional(), number: z.string().optional(), linked: z.boolean(), open: z.boolean(),
@@ -42,8 +43,8 @@ const status = z.object({
 })
 type Status = z.infer<typeof status>
 const accepted = z.object({ orderId: z.string().uuid() })
-/** The link of a reason with the finding of an act: kept with the row, of no use to people. */
-const hiddenFields = ["reasons.findingId"]
+/** The links with recommendations are kept with the rows, of no use to people. */
+const hiddenFields = ["reasons.recommendationId", "lines.recommendationId"]
 const orderPath = (id?: string) => buildEntityUrlByRoute("work-order", "document", id)
 
 export default function RepairRequestForm({ entityName, id }: EntityFormProps) {
@@ -79,9 +80,11 @@ export default function RepairRequestForm({ entityName, id }: EntityFormProps) {
               : <Accept key={"accept-" + key} {...context} state={data} />)}
             {canPick && editable && context.appendRows && <EstimatePicker key={"pick-" + key} {...context} />}
             {editable && data && <Findings {...context} findings={data.findings} />}
+            <RequestRecommendations key={"advice-" + key} {...context} appendRows={editable ? context.appendRows : undefined} />
             {editable && <Decisions key={"answer-" + key} {...context} moved={data?.moved ?? []} />}
             {enabled && has("processing:estimate_versions:run") && Number(context.saved.estimateVersion) > 0 && <EstimateVersions {...context} />}
             {data && data.lines.length > 0 && <LineTrace lines={data.lines} />}
+            {editable && <RemovedFromEstimate {...context} moved={data?.moved ?? []} />}
           </div>
         )
       }}
@@ -103,16 +106,16 @@ function AfterSave({ version, refresh }: { version: JsonValue | undefined; refre
 /** Takes the works found by a signed inspection into the reasons of the request. */
 function Findings({ draft, appendRows, busy, findings }: DocumentActionsContext & { findings: Status["findings"] }) {
   const reasons = Array.isArray(draft.reasons) ? draft.reasons.filter(isRow) : []
-  const fresh = findings.filter(item => !reasons.some(reason => reason.findingId === item.findingId))
+  const fresh = findings.filter(item => !reasons.some(reason => reason.recommendationId === item.recommendationId))
   if (!appendRows || !fresh.length) return null
   const last = Math.max(0, ...reasons.map(reason => Number(reason.reasonCode) || 0))
   return (
     <Button type="button" size="sm" variant="outline" disabled={busy}
       title={fresh.map(item => [item.reason, item.complaint].filter(Boolean).join(" · ")).join("\n")}
-      onClick={() => appendRows("reasons", fresh.map((item, i) => ({
-        [ROW_KEY]: newRowKey(), reasonCode: last + i + 1, complaint: item.complaint, source: "inspection", findingId: item.findingId,
+      onClick={() => appendRows({ reasons: fresh.map((item, i) => ({
+        [ROW_KEY]: newRowKey(), reasonCode: last + i + 1, complaint: item.complaint, source: "inspection", recommendationId: item.recommendationId,
         ...(item.reasonId ? { reasonId: item.reasonId, reason: { id: item.reasonId, name: item.reason } } : {}),
-      })))}>Добавить выявленное при осмотре ({fresh.length})</Button>
+      })) })}>Добавить выявленное при осмотре ({fresh.length})</Button>
   )
 }
 

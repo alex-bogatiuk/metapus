@@ -112,6 +112,20 @@ func (s *AccumulationStore) SelectTurnovers(ctx context.Context, schema *accumul
 	return s.selectInto(ctx, schema.Table, s.grouped(schema, q), dst)
 }
 
+// SelectMovementsBetween reads the movements of [from, to); a zero bound is
+// open.
+func (s *AccumulationStore) SelectMovementsBetween(ctx context.Context, schema *accumulation.Schema, from, to time.Time, filter accumulation.Filter, dst any) error {
+	q := s.builder.Select(quoted(schema.MovementColumns())...).From(schema.MovementsTable()).
+		Where(dimensionFilter(filter)).OrderBy("period", "recorder_id", "created_at", "line_id")
+	if !from.IsZero() {
+		q = q.Where(squirrel.GtOrEq{"period": from})
+	}
+	if !to.IsZero() {
+		q = q.Where(squirrel.Lt{"period": to})
+	}
+	return s.selectInto(ctx, schema.Table, q, dst)
+}
+
 // SelectRecorderTotals sums the document's movements per combination.
 func (s *AccumulationStore) SelectRecorderTotals(ctx context.Context, schema *accumulation.Schema, recorderID id.ID, dst any) error {
 	q := s.sums(schema).Where(squirrel.Eq{"recorder_id": recorderID}).GroupBy(quoted(schema.DimensionColumns())...)

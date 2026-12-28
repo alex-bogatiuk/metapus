@@ -49,6 +49,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_supply_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/workshop_cost_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/catalogs/contract"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -79,6 +80,11 @@ func register(reg *registry.Registry) {
 		{Value: string(stock_operations.Surplus), Label: "Оприходование"},
 		{Value: string(stock_operations.Consumption), Label: "Материалы работ"},
 	})
+	metadata.RegisterEnum[inventory_cost.Operation]([]metadata.EnumValue{
+		{Value: string(inventory_cost.Issue), Label: "Выдано в цех"},
+		{Value: string(inventory_cost.Return), Label: "Возвращено из цеха"},
+		{Value: string(inventory_cost.Consumption), Label: "Израсходовано по наряду"},
+	})
 	metadata.RegisterEnum[vat.Mode]([]metadata.EnumValue{
 		{Value: string(vat.Included), Label: "В сумме"},
 		{Value: string(vat.OnTop), Label: "Сверху"},
@@ -106,9 +112,11 @@ func register(reg *registry.Registry) {
 		Singular: "Номенклатура", Plural: "Номенклатура", NewLabel: "Новая позиция", Genitive: "позицию номенклатуры",
 		GenitivePlural: "номенклатуры",
 		Description:    "Товары, услуги и работы. На складе учитываются только товары.",
-	}).MassEdit("parentId", "manufacturer", "vatRateId").Configure(func(s *domain.CatalogService[*item.Item]) {
+	}).MassEdit("parentId", "manufacturer", "vatRateId", "priceGroupId", "analogGroupId").
+		ListSearch(itemBarcodeSearch).Scan(scanItem).Configure(func(s *domain.CatalogService[*item.Item]) {
 		s.Hooks().OnBeforeUpdate(item.BeforeUpdate(item_repo.Writer{}))
 	}))
+	registerItemCodes(reg)
 	reg.RegisterCatalog(registry.Catalog[warehouse.Warehouse](registry.Presentation{
 		Singular: "Склад", Plural: "Склады", NewLabel: "Новый склад", Genitive: "склад",
 		GenitivePlural: "складов",
@@ -128,7 +136,7 @@ func register(reg *registry.Registry) {
 	reg.RegisterCatalog(registry.Catalog[price_type.PriceType](registry.Presentation{
 		Singular: "Вид цен", Plural: "Виды цен", NewLabel: "Новый вид цен", Genitive: "вид цен",
 		GenitivePlural: "видов цен",
-		Description:    "Розничные, оптовые и другие цены продажи. У каждого вида своя валюта.",
+		Description:    "Для расчётных цен выберите базовый вид, наценку и шаг округления в валюте вида цен.",
 	}).Configure(func(s *domain.CatalogService[*price_type.PriceType]) {
 		hook := price_type.BeforeSave(price_type_repo.Writer{})
 		s.Hooks().OnBeforeCreate(hook)
@@ -158,7 +166,9 @@ func register(reg *registry.Registry) {
 	reg.RegisterDatasetExecutor(WorkOrdersReport, work_order_repo.Journal{})
 	reg.RegisterDatasetExecutor(WorkOutputReport, work_order_repo.Output{})
 	reg.RegisterDatasetExecutor(WorkOrderSupplyReport, work_supply_repo.Report{})
-	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{})
+	reg.RegisterDatasetExecutor(WorkshopCostReport, workshop_cost_repo.Balances{})
+	reg.RegisterDatasetExecutor(WorkshopReconciliationReport, workshop_cost_repo.Reconciliation{})
+	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}})
 	registerWorkOrders(reg, priceTypes, prices.Get, binsEnabled)
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
@@ -207,6 +217,7 @@ func register(reg *registry.Registry) {
 	}).FillPart("goods", "Заполнить по заказам поставщику", goods_receipt.FillSupplierOrders(receiptSources)).Configure(func(s *domain.BaseDocumentService[*goods_receipt.GoodsReceipt]) {
 		configureStockItems(s, func(d *goods_receipt.GoodsReceipt) []goods_receipt.GoodsLine { return d.Goods },
 			func(l *goods_receipt.GoodsLine) id.ID { return l.ItemID })
+		configurePackages(s, "doc_goods_receipts__goods")
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAmounts(s)
 		configureReceiptVAT(s)
@@ -252,7 +263,7 @@ func register(reg *registry.Registry) {
 	reg.RegisterDocument(registry.Document[month_closing.MonthClosing](registry.Presentation{
 		Singular: "Закрытие месяца", Plural: "Закрытия месяца", NewLabel: "Новое закрытие месяца", Genitive: "закрытие месяца",
 		GenitivePlural: "закрытий месяца",
-		Description:    "Расчёт себестоимости продаж, перемещений и списаний за месяц по средней стоимости товаров.",
+		Description:    "Расчёт себестоимости продаж, перемещений, списаний и выданного в цех за месяц по средней стоимости товаров.",
 	}).Configure(func(s *domain.BaseDocumentService[*month_closing.MonthClosing]) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)

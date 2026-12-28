@@ -54,6 +54,8 @@ const (
 	// CodeLaterMonth refuses to close a work order in a month before the goods
 	// were given.
 	CodeLaterMonth = "WORKSHOP_LATER_MONTH"
+	// CodeBeforeIssue refuses a return dated before its goods were given.
+	CodeBeforeIssue = "WORKSHOP_RETURN_BEFORE_ISSUE"
 	// CodeDisabled refuses to leave goods in the workshop while the option is
 	// disabled, and CodeNotEmpty to disable it while there are some.
 	CodeDisabled = "WORKSHOP_STOCK_DISABLED"
@@ -67,6 +69,7 @@ const maxNamed = 5
 type Document interface {
 	posting.Postable
 	Operation() Operation
+	Person() Person
 	// Follow gives the document the plan its movements are made by.
 	Follow(plan *Plan)
 }
@@ -81,6 +84,13 @@ type Operation struct {
 	// Organization points at the document's field: it is the work order's.
 	Organization **id.ID
 	Lines        []Line
+}
+
+// Person is the employee who took the goods or brought them back. Employee
+// points at the document's field.
+type Person struct {
+	Employee     **id.ID
+	Field, Label string
 }
 
 // Line gives a line of the work order a quantity or takes it back. Code points
@@ -103,6 +113,8 @@ type Reader interface {
 	// Movers are the documents that moved goods of the lines for the work order:
 	// its issues, or its returns.
 	Movers(ctx context.Context, workOrder id.ID, returns bool, lines []string) ([]entity.TypedRef, error)
+	// EmployeeWorks tells an employee who is not marked for deletion.
+	EmployeeWorks(ctx context.Context, employee id.ID) (bool, error)
 	// LastMoved is the date of the last issue or return, zero without any.
 	LastMoved(ctx context.Context, workOrder id.ID) (time.Time, error)
 }
@@ -125,9 +137,9 @@ func byCode(lines []work_supply.NeedLine) map[int]work_supply.NeedLine {
 	return found
 }
 
-// notInWork tells why a work order gets nothing from the warehouse and gives
+// NotInWork tells why a work order gets nothing from the warehouse and gives
 // nothing back, nil when it does.
-func notInWork(need *work_supply.Need) error {
+func NotInWork(need *work_supply.Need) error {
 	var why string
 	switch {
 	case need.Marked:

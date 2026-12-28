@@ -195,9 +195,9 @@ func (e *GoodsReceipt) bring(ctx context.Context, from Sources, orders []*suppli
 			base := GoodsLine{ItemID: line.ItemID, SupplierOrderID: &order.ID, SupplierOrderLine: new(line.Code), PlacedOrderID: line.CustomerOrderID}
 			var amount types.MinorUnits
 			if priced {
-				base.Price, base.VATRateID = line.Price, line.VATRateID
+				base.Price, base.VATRateID = line.UnitPrice(), line.VATRateID
 				var err error
-				if amount, err = pricing.RestAmount(line.Price, line.Amount, line.Quantity, quantity); err != nil {
+				if amount, err = pricing.RestAmount(line.UnitPrice(), line.Amount, line.Quantity, quantity); err != nil {
 					return apperror.NewInternal(fmt.Errorf("amount left of supplier order line %d: %w", line.Code, err))
 				}
 			}
@@ -212,7 +212,7 @@ func (e *GoodsReceipt) bring(ctx context.Context, from Sources, orders []*suppli
 			var free types.MinorUnits
 			if reserved != quantity {
 				var err error
-				if free, err = pricing.RestAmount(line.Price, amount, quantity, quantity-reserved); err != nil {
+				if free, err = pricing.RestAmount(line.UnitPrice(), amount, quantity, quantity-reserved); err != nil {
 					return apperror.NewInternal(fmt.Errorf("amount of supplier order line %d that arrives free: %w", line.Code, err))
 				}
 			}

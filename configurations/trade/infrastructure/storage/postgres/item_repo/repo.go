@@ -75,6 +75,7 @@ func (Writer) Referenced(ctx context.Context, key id.ID) (bool, error) {
 		    OR EXISTS (SELECT 1 FROM doc_work_orders__works WHERE item_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_work_orders__goods WHERE item_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_work_orders__materials WHERE item_id = $1)
+		    OR EXISTS (SELECT 1 FROM reg_supplier_prices WHERE item_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_price_settings__prices WHERE item_id = $1)`, key).Scan(&used)
 	if err != nil {
 		return false, fmt.Errorf("check item references: %w", err)

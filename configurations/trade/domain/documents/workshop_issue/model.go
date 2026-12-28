@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -23,6 +24,8 @@ var Definition = entity.Definition{
 	// A document without a number gets the next one of its yearly series (ВЦ-2026-00001).
 	Number: entity.NumberRule{Prefix: "ВЦ"},
 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+	// What goes to the workshop and back takes its cost along.
+	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
 }
 
 // WorkshopIssue gives the workshop goods for the lines of a work order.
@@ -32,8 +35,11 @@ type WorkshopIssue struct {
 	// OrganizationID is the work order's.
 	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	// WorkOrderID stays the same once the document is stored.
-	WorkOrderID *id.ID      `db:"work_order_id" json:"workOrderId,omitempty" meta:"label:Заказ-наряд,ref:work_order" binding:"required"`
-	WarehouseID id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+	WorkOrderID *id.ID `db:"work_order_id" json:"workOrderId,omitempty" meta:"label:Заказ-наряд,ref:work_order" binding:"required"`
+	WarehouseID id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+	// RecipientID is the employee who took the goods: a performer of the work
+	// order as a rule, but anyone may fetch them.
+	RecipientID *id.ID      `db:"recipient_id" json:"recipientId,omitempty" meta:"label:Получил,ref:employee,copy:false"`
 	Goods       []GoodsLine `db:"-" json:"goods" meta:"label:Детали и материалы"`
 }
 
@@ -89,6 +95,11 @@ func (e *WorkshopIssue) Operation() workshop.Operation {
 		op.Lines[i] = workshop.Line{LineNo: l.LineNo, Code: &l.WorkOrderLine, ItemID: l.ItemID, Quantity: l.Quantity, BinID: l.BinID}
 	}
 	return op
+}
+
+// Person implements workshop.Document.
+func (e *WorkshopIssue) Person() workshop.Person {
+	return workshop.Person{Employee: &e.RecipientID, Field: "recipientId", Label: "Получил"}
 }
 
 // Follow implements workshop.Document.

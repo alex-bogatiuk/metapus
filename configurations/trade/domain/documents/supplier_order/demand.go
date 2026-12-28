@@ -11,7 +11,7 @@ import (
 )
 
 // ForCustomerOrder fills a supplier order with what the customer order lacks,
-// each line bought for it. The supplier and the prices are the user's to fill.
+// each line bought for it. The supplier is chosen before pricing on save.
 func ForCustomerOrder(reader demand.Reader, access demand.Access) func(context.Context, *customer_order.CustomerOrder, *SupplierOrder) error {
 	return func(ctx context.Context, source *customer_order.CustomerOrder, order *SupplierOrder) error {
 		lines, err := demand.OfOrder(ctx, reader, access, source)

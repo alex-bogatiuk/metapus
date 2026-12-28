@@ -233,21 +233,34 @@ export function applyFormulas(row: JsonObject, fields: readonly MetadataField[])
  * Refills the editable columns that follow another one (meta:"recalc:…") in
  * the lines the user has just changed, as 1C recalculates a line's amount by
  * its price and the price by the amount. A column refills when one the
- * formula reads (or only recalcOn) has changed and keeps the value the user
- * gave it in the same change, so nothing goes round. While another number of
+ * formula reads (or only recalcOn) has changed, by the user or by a refill,
+ * and keeps the value the user gave it in the same change. A column never
+ * refills from a value worked out from it, so nothing goes round. While another number of
  * the formula is empty there is nothing to work out, and the value stays: an
  * amount typed before the quantity is not lost.
  *
  * The columns whose value belonged to the changed ones (meta:"clearOn:…")
  * empty, and the server works them out when the document is saved. Those that
  * follow an emptied one refill: a new item takes away the price, and the
- * amount with it. Those that belong to a refilled one empty after it.
+ * amount with it. Those that belong to a refilled one empty after it. A
+ * reference that belongs to a column of the line (ownerField) empties with it.
+ *
+ * A column that shows a field of a reference (meta:"from:…") empties when the
+ * reference changes, and no formula that reads it runs until the form has
+ * filled it (hooks/useReferenceValues).
  */
 export function recalculateRows(before: readonly JsonObject[], after: JsonObject[], columns: readonly MetadataField[],
     keyOf: (row: JsonObject, index: number) => string, accepts: (column: MetadataField) => boolean): JsonObject[] {
     const following = columns.filter((column) => column.recalc && accepts(column))
-    const clearing = columns.filter((column) => column.clearOn?.length && accepts(column))
-    if (!following.length && !clearing.length) return after
+    const belongsTo = new Map<string, string[]>()
+    for (const column of columns) {
+        const owner = column.ownerField && columns.some(({ name }) => name === column.ownerField) ? [column.ownerField] : []
+        const names = [...column.clearOn ?? [], ...owner]
+        if (names.length) belongsTo.set(column.name, names)
+    }
+    const clearing = columns.filter((column) => belongsTo.has(column.name) && accepts(column))
+    const shown = columns.filter((column) => column.from)
+    if (!following.length && !clearing.length && !shown.length) return after
     const numeric = new Set(columns.filter((column) => ["money", "integer", "number", "decimal"].includes(column.type)).map((column) => column.name))
     const differs = (a: JsonObject, b: JsonObject, name: string) =>
         numeric.has(name) ? !operand(a[name]).equals(operand(b[name])) : (a[name] ?? null) !== (b[name] ?? null)
@@ -261,22 +274,37 @@ export function recalculateRows(before: readonly JsonObject[], after: JsonObject
         const clear = (line: JsonObject) => {
             const names = clearing
                 .filter((column) => !emptied.has(column.name) && (line[column.name] ?? null) !== null
-                    && !differs(old, row, column.name) && column.clearOn?.some((name) => differs(old, line, name)))
+                    && !differs(old, row, column.name) && belongsTo.get(column.name)?.some((name) => differs(old, line, name)))
                 .map((column) => column.name)
             names.forEach((name) => emptied.add(name))
             // A reference goes with the name the cell shows for it.
             return names.reduce((cells, name) => setCell([cells], 0, name, null, "")[0], line)
         }
-        const cleared = clear(row)
-        const changed = (name: string) => !operand(old[name]).equals(operand(cleared[name]))
-        let next = cleared
-        for (const column of following) {
-            const formula = parseFormula(column.recalc ?? "")
-            if (!formula || !operand(old[column.name]).equals(operand(row[column.name]))) continue
-            if (!(column.recalcOn ? changed(column.recalcOn) : formula.vars.some(changed))) continue
-            if (formula.vars.some((name) => !changed(name) && operand(cleared[name]).isZero())) continue
-            const result = formula.evaluate({ value: (name) => operand(cleared[name]), sum: () => new MoneyDecimal(0) })
-            next = { ...next, [column.name]: wireNumber(result, column, row[column.name]) }
+        let next = clear(row)
+        const unknown = new Set<string>()
+        for (const column of shown) {
+            const reference = column.from!.split(".")[0]
+            if (!differs(old, next, reference) || differs(old, row, column.name) || isBlank(next[column.name])) continue
+            next = { ...next, [column.name]: null }
+            unknown.add(column.name)
+        }
+        const changed = (name: string) => !operand(old[name]).equals(operand(next[name]))
+        // What each refilled column was worked out from, through the others.
+        const sources = new Map<string, Set<string>>()
+        for (let refilled = true; refilled;) {
+            refilled = false
+            for (const column of following) {
+                const formula = parseFormula(column.recalc ?? "")
+                if (!formula || sources.has(column.name) || !operand(old[column.name]).equals(operand(row[column.name]))) continue
+                if (formula.vars.some((name) => unknown.has(name))) continue
+                if (!(column.recalcOn ?? formula.vars).some((name) => changed(name) && !sources.get(name)?.has(column.name))) continue
+                if (formula.vars.some((name) => !changed(name) && operand(next[name]).isZero())) continue
+                const values = next
+                const result = formula.evaluate({ value: (name) => operand(values[name]), sum: () => new MoneyDecimal(0) })
+                next = { ...next, [column.name]: wireNumber(result, column, row[column.name]) }
+                sources.set(column.name, new Set(formula.vars.flatMap((name) => [name, ...sources.get(name) ?? []])))
+                refilled = true
+            }
         }
         return clear(next)
     })

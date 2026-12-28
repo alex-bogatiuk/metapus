@@ -82,7 +82,7 @@ func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, polic
 func SupplierOrder(ctx context.Context, doc *supplier_order.SupplierOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
-		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
+		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.UnitPrice(), unpriced: l.Price == nil, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
 	}
 	return fill(ctx, policy, header{
 		title: SupplierOrderForm.Label, number: doc.Number, date: doc.Date,
@@ -136,6 +136,7 @@ type line struct {
 	item          id.ID
 	quantity      types.Quantity
 	price, amount types.MinorUnits
+	unpriced      bool
 	rate          *id.ID
 	vat, total    types.MinorUnits
 }
@@ -231,7 +232,11 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		if lineVisible("quantity") {
 			quantity = formatQuantity(l.quantity)
 		}
-		values := []string{strconv.Itoa(i + 1), item, quantity, money(lineVisible("price"), l.price), money(lineVisible("amount"), l.amount)}
+		unitPrice := money(lineVisible("price"), l.price)
+		if l.unpriced && lineVisible("price") {
+			unitPrice = notSet
+		}
+		values := []string{strconv.Itoa(i + 1), item, quantity, unitPrice, money(lineVisible("amount"), l.amount)}
 		if taxed {
 			rate := hidden
 			switch {

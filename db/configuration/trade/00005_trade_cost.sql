@@ -2,7 +2,7 @@
 -- за месяц): the purchases register the goods receipt writes, the sales
 -- register the goods issue writes with its revenue and the month closing
 -- with the cost, the register of the stock's cost only the month closing
--- writes, and the month closing document. Goods receipts and issues are in
+-- writes, and the month closing document. The documents that move goods are in
 -- the cost sequence (sys_sequence_boundaries, key inventory_cost).
 
 -- +goose Up
@@ -74,12 +74,15 @@ CREATE TABLE reg_inventory_cost_movements (
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  item_id UUID NOT NULL REFERENCES cat_items(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+ work_order_id UUID NOT NULL, -- zero UUID and '' in the warehouse, a line of a work order in the workshop
+ line_code TEXT NOT NULL,
+ operation TEXT NOT NULL CHECK (operation IN ('', 'issue', 'return', 'consumption')),
  quantity BIGINT NOT NULL CHECK (quantity >= 0),
  amount BIGINT NOT NULL CHECK (amount >= 0)
 );
-COMMENT ON TABLE reg_inventory_cost_movements IS 'Себестоимость запасов — закупки месяца (приход) и продажи по средней (расход), пишет закрытие месяца';
+COMMENT ON TABLE reg_inventory_cost_movements IS 'Себестоимость запасов — закупки месяца (приход) и продажи по средней (расход), выдача в цех и расход из него, пишет закрытие месяца';
 CREATE INDEX idx_reg_inventory_cost_movements_recorder ON reg_inventory_cost_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_inventory_cost_movements_dimensions ON reg_inventory_cost_movements (organization_id, warehouse_id, item_id, currency_id, period);
+CREATE INDEX idx_reg_inventory_cost_movements_dimensions ON reg_inventory_cost_movements (organization_id, warehouse_id, item_id, currency_id, work_order_id, line_code, period);
 CREATE INDEX idx_reg_inventory_cost_movements_period ON reg_inventory_cost_movements (period, line_id);
 CREATE TRIGGER trg_reg_inventory_cost_immutable BEFORE UPDATE ON reg_inventory_cost_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
@@ -89,20 +92,22 @@ CREATE TABLE reg_inventory_cost_balances (
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  item_id      UUID NOT NULL REFERENCES cat_items(id),
  currency_id  UUID NOT NULL REFERENCES cat_currencies(id),
+ work_order_id UUID NOT NULL,
+ line_code    TEXT NOT NULL,
  quantity     BIGINT      NOT NULL DEFAULT 0,
  amount       BIGINT      NOT NULL DEFAULT 0,
  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, warehouse_id, item_id, currency_id)
+ PRIMARY KEY (organization_id, warehouse_id, item_id, currency_id, work_order_id, line_code)
 );
 COMMENT ON TABLE reg_inventory_cost_balances IS 'Себестоимость запасов — количество и стоимость остатка, ведётся триггерами движений';
 CREATE TRIGGER trg_reg_inventory_cost_balances_insert
     AFTER INSERT ON reg_inventory_cost_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_inventory_cost_balances', 'organization_id,warehouse_id,item_id,currency_id', 'quantity,amount');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_inventory_cost_balances', 'organization_id,warehouse_id,item_id,currency_id,work_order_id,line_code', 'quantity,amount');
 CREATE TRIGGER trg_reg_inventory_cost_balances_delete
     AFTER DELETE ON reg_inventory_cost_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_inventory_cost_balances', 'organization_id,warehouse_id,item_id,currency_id', 'quantity,amount');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_inventory_cost_balances', 'organization_id,warehouse_id,item_id,currency_id,work_order_id,line_code', 'quantity,amount');
 
 CREATE TABLE doc_month_closings (
  id UUID PRIMARY KEY,

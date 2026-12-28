@@ -36,7 +36,7 @@ func Save(ctx context.Context, reader Reader, access Access, doc, stored Documen
 		if !may {
 			return unknownWorkOrder()
 		}
-		if err := notInWork(need); err != nil {
+		if err := NotInWork(need); err != nil {
 			return err
 		}
 	}
@@ -46,7 +46,32 @@ func Save(ctx context.Context, reader Reader, access Access, doc, stored Documen
 	case *organization != need.OrganizationID:
 		return otherOrganization()
 	}
+	if err := checkPerson(ctx, reader, doc, stored); err != nil {
+		return err
+	}
 	return pickLines(need, op, may)
+}
+
+// checkPerson lets an old document keep an employee who has left since.
+func checkPerson(ctx context.Context, reader Reader, doc, stored Document) error {
+	person := doc.Person()
+	employee := *person.Employee
+	if employee == nil {
+		return nil
+	}
+	if stored != nil {
+		if before := *stored.Person().Employee; before != nil && *before == *employee {
+			return nil
+		}
+	}
+	works, err := reader.EmployeeWorks(ctx, *employee)
+	if err != nil {
+		return err
+	}
+	if !works {
+		return apperror.NewValidation("«"+person.Label+"»: выберите действующего сотрудника").WithDetail("field", person.Field)
+	}
+	return nil
 }
 
 // pickLines names the line of the work order for each line without one when the

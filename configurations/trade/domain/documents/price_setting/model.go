@@ -86,6 +86,9 @@ func BeforeSave(reader price_type.Reader) func(context.Context, *PriceSetting, i
 		if err != nil {
 			return err
 		}
+		if info.BasePriceTypeID != nil {
+			return apperror.NewValidation("Для расчётного вида установите цены его базового вида")
+		}
 		if info.DeletionMark && previousPriceType != doc.PriceTypeID {
 			return apperror.NewBusinessRule(price_type.CodeInvalid, "Выберите действующий вид цен")
 		}

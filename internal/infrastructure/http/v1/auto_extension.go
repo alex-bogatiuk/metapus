@@ -67,6 +67,7 @@ type extensionSpec struct {
 	line        autoPart
 	targetModel reflect.Type
 	massEdit    []string // json names of the fields open for bulk change
+	noCopy      bool     // an added part stays out of a copy of the document
 }
 
 // extensionField is one field of an extension.
@@ -434,6 +435,12 @@ type extensionHooks[PT any] interface {
 type Extension[T entity.DefinitionProvider, E any, PT extensibleModel[T]] struct {
 	spec    *extensionSpec
 	onWrite []func(context.Context, PT, *E) error
+	on      []transactionHook[PT]
+}
+
+type transactionHook[PT any] struct {
+	event domain.HookEvent
+	fn    func(context.Context, PT) error
 }
 
 // Extend declares the add-on owner's extension E of the catalog or the
@@ -456,6 +463,18 @@ func Extend[T entity.DefinitionProvider, E any, PT extensibleModel[T]](owner, gr
 // edit; posting or unposting a saved document does not change it.
 func (x *Extension[T, E, PT]) OnWrite(fn func(ctx context.Context, item PT, ext *E) error) *Extension[T, E, PT] {
 	x.onWrite = append(x.onWrite, fn)
+	return x
+}
+
+// On runs fn in the transaction of a Transaction* event of the item or the
+// document, after the base's own hooks: the row, its extensions and its parts
+// are written, and a document is locked until the commit. fn keeps the add-on's
+// own data in step with the object. The Before* events belong to OnWrite.
+func (x *Extension[T, E, PT]) On(event domain.HookEvent, fn func(ctx context.Context, item PT) error) *Extension[T, E, PT] {
+	if !strings.HasPrefix(string(event), "transaction_") {
+		panic(fmt.Sprintf("extension %v: %q is not a transaction event", x.spec.model, event))
+	}
+	x.on = append(x.on, transactionHook[PT]{event, fn})
 	return x
 }
 
@@ -512,6 +531,9 @@ func (x *Extension[T, E, PT]) installHooks(hooks *domain.HookRegistry[PT], table
 		}
 		return x.beforeWrite(ctx, entityName, item, reflect.ValueOf(stored).Elem())
 	})
+	for _, h := range x.on {
+		hooks.On(h.event, h.fn)
+	}
 }
 
 func (x *Extension[T, E, PT]) beforeWrite(ctx context.Context, entityName string, item PT, stored reflect.Value) error {

@@ -2,12 +2,15 @@ package content
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
 	request "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/repair_request"
 	inspection "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/vehicle_inspection"
 	service "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/recommendation_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -28,8 +31,8 @@ const (
 
 type requestDocuments = registry.AutoDocument[request.RepairRequest, *request.RepairRequest]
 
-// checkRequestBasis keeps a request with its work order and its findings with
-// the inspections of the same car.
+// checkRequestBasis keeps a request with the organization and the car of its
+// work order.
 func checkRequestBasis(ctx context.Context, r, old *request.RepairRequest, order *vehicle_repo.Order) error {
 	if order != nil && !order.Linked(r) {
 		if order.Request != nil {
@@ -39,45 +42,52 @@ func checkRequestBasis(ctx context.Context, r, old *request.RepairRequest, order
 			return apperror.NewValidation("Организация заявки отличается от организации заказ-наряда").WithDetail("field", "organizationId")
 		}
 	}
-	taken := map[id.ID]bool{}
-	if old != nil {
-		for _, v := range old.Reasons {
-			if v.FindingID != nil {
-				taken[*v.FindingID] = true
-			}
+	if order != nil && order.VehicleID != nil {
+		// The car of the order decides: it may have been corrected there.
+		if r.VehicleID != nil && *r.VehicleID != *order.VehicleID && (old == nil || old.VehicleID == nil || *old.VehicleID != *r.VehicleID) {
+			return apperror.NewValidation("Автомобиль заявки отличается от автомобиля заказ-наряда № "+order.Number).WithDetail("field", "vehicleId")
 		}
+		r.VehicleID = order.VehicleID
 	}
-	var added []id.ID
-	seen := map[id.ID]bool{}
-	for _, v := range r.Reasons {
-		if v.FindingID == nil {
-			continue
-		}
-		if seen[*v.FindingID] {
-			return apperror.NewValidation("Выявленная при осмотре работа добавлена дважды")
-		}
-		seen[*v.FindingID] = true
-		if !taken[*v.FindingID] {
-			added = append(added, *v.FindingID)
-		}
+	return nil
+}
+
+// takeRecommendations checks the recommendations added to a request and marks
+// where their reasons come from.
+func takeRecommendations(ctx context.Context, r, old *request.RepairRequest, order *vehicle_repo.Order) error {
+	links, err := r.Links()
+	if err != nil || len(links) == 0 {
+		return err
 	}
-	if len(added) == 0 {
-		return nil
-	}
-	findings, err := vehicle_repo.Findings(ctx, r, order)
+	car, err := requestCar(ctx, r, order)
 	if err != nil {
 		return err
 	}
-	signed := make(map[id.ID]bool, len(findings))
-	for _, f := range findings {
-		signed[f.ID] = true
-	}
-	for _, key := range added {
-		if !signed[key] {
-			return apperror.NewValidation("Выявленная работа должна быть в подписанном акте осмотра этого автомобиля")
+	var before map[id.ID]request.Link
+	moved := false
+	if old != nil {
+		if before, err = old.Links(); err != nil {
+			return err
 		}
+		was, err := requestCar(ctx, old, order)
+		if err != nil {
+			return err
+		}
+		moved = !was.Same(car)
 	}
-	return nil
+	var offers []recommendation_repo.Offer
+	for key, link := range links {
+		prev, kept := before[key]
+		if kept && !moved && prev.ItemID() == link.ItemID() {
+			continue
+		}
+		offer := recommendation_repo.Offer{Recommendation: key}
+		if item := link.ItemID(); !id.IsNil(item) {
+			offer.ItemID = &item
+		}
+		offers = append(offers, offer)
+	}
+	return recommendation_repo.CheckOffers(ctx, r.ID, car, offers)
 }
 
 // registerRequestBasis opens an estimate from what is already there: the order
@@ -105,7 +115,7 @@ func registerRequestBasis(reg *registry.Registry, visit func(*work_order.WorkOrd
 			if err != nil {
 				return err
 			}
-			r.Model, r.VIN, r.ModelID, r.TrimID = card.Name, card.VIN, card.ModelID, card.TrimID
+			r.VehicleID, r.Model, r.VIN, r.ModelID, r.TrimID = car, card.Name, card.VIN, card.ModelID, card.TrimID
 		}
 		if vehicle_repo.Readable(ctx, "counterparty", customer, "name", "phone") {
 			name, phone, err := vehicle_repo.Contact(ctx, *customer)
@@ -147,8 +157,12 @@ func registerRequestBasis(reg *registry.Registry, visit func(*work_order.WorkOrd
 		if err := fill(ctx, r, order, act.VehicleID, act.CustomerID); err != nil {
 			return err
 		}
-		for i, f := range act.Findings {
-			r.Reasons = append(r.Reasons, request.Reason{LineID: id.New(), LineNo: i + 1, ReasonCode: i + 1, ReasonID: f.ReasonID, Complaint: f.Description, Source: request.FromInspection, FindingID: new(f.LineID)})
+		findings, err := freeFindings(ctx, r, order)
+		if err != nil {
+			return err
+		}
+		for i, f := range findings {
+			r.Reasons = append(r.Reasons, request.Reason{LineID: id.New(), LineNo: i + 1, ReasonCode: i + 1, ReasonID: f.ReasonID, Complaint: f.Description, Source: request.FromInspection, RecommendationID: &f.recommendation})
 		}
 		return nil
 	}))
@@ -156,11 +170,11 @@ func registerRequestBasis(reg *registry.Registry, visit func(*work_order.WorkOrd
 
 // findingView is a reason the form can add to the request.
 type findingView struct {
-	FindingID id.ID  `json:"findingId"`
-	ReasonID  *id.ID `json:"reasonId,omitempty"`
-	Reason    string `json:"reason"`
-	Complaint string `json:"complaint"`
-	Act       string `json:"act"`
+	RecommendationID id.ID  `json:"recommendationId"`
+	ReasonID         *id.ID `json:"reasonId,omitempty"`
+	Reason           string `json:"reason"`
+	Complaint        string `json:"complaint"`
+	Act              string `json:"act"`
 }
 
 type receptionView struct {
@@ -213,6 +227,9 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		return act, nil
 	}
 	create := func(ctx context.Context, reads *readaccess.Service, p request.Reception, r *request.RepairRequest) (id.ID, error) {
+		if r.VehicleID != nil && *r.VehicleID != p.VehicleID {
+			return id.Nil(), apperror.NewConflict("Выбран не тот автомобиль, который указан в заявке")
+		}
 		o, origins, err := r.Draft(p)
 		if err != nil {
 			return id.Nil(), err
@@ -306,6 +323,10 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		if _, err := orders.ReadForProcessing(ctx, _reception, key, false); err != nil {
 			return processing.Result{}, err
 		}
+		// The car and the lines of the order are linked to the request only now.
+		if err := recommendation_repo.Sync(ctx, entity.NewTypedRef(work_order.Definition.Name, key)); err != nil {
+			return processing.Result{}, err
+		}
 		return processing.Output("Заказ-наряд по заявке", receptionView{OrderID: &key, Linked: true, Open: true})
 	}
 	status := func(ctx context.Context, p request.Reception) (processing.Result, error) {
@@ -358,21 +379,56 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 	})
 }
 
-// newFindings are the findings of the signed inspections the request has not
-// taken over yet.
-func newFindings(ctx context.Context, reads *readaccess.Service, r *request.RepairRequest, order *vehicle_repo.Order) ([]findingView, error) {
-	if reads.RequireFields(ctx, "repair_request", "reasons.finding_id") != nil {
-		return nil, nil
-	}
+type freeFinding struct {
+	vehicle_repo.Finding
+	recommendation id.ID
+}
+
+// freeFindings are the findings of the signed inspections of this visit that
+// neither the request nor another open one has taken over.
+func freeFindings(ctx context.Context, r *request.RepairRequest, order *vehicle_repo.Order) ([]freeFinding, error) {
 	findings, err := vehicle_repo.Findings(ctx, r, order)
+	if err != nil || len(findings) == 0 {
+		return nil, err
+	}
+	links, err := r.Links()
 	if err != nil {
 		return nil, err
 	}
-	taken := map[id.ID]bool{}
-	for _, v := range r.Reasons {
-		if v.FindingID != nil {
-			taken[*v.FindingID] = true
+	lines := make([]id.ID, len(findings))
+	for i, f := range findings {
+		lines[i] = f.ID
+	}
+	made, err := recommendation_repo.OfLines(ctx, lines)
+	if err != nil {
+		return nil, err
+	}
+	records, err := recommendation_repo.Records(ctx, slices.Collect(maps.Values(made)))
+	if err != nil {
+		return nil, err
+	}
+	var free []freeFinding
+	seen := map[id.ID]bool{}
+	for _, f := range findings {
+		key := made[f.ID]
+		record, ok := records[key]
+		if _, taken := links[key]; taken || !ok || !record.State.Offerable() || seen[key] {
+			continue
 		}
+		seen[key] = true
+		free = append(free, freeFinding{f, key})
+	}
+	return free, nil
+}
+
+// newFindings are the free findings the user may see.
+func newFindings(ctx context.Context, reads *readaccess.Service, r *request.RepairRequest, order *vehicle_repo.Order) ([]findingView, error) {
+	if reads.RequireFields(ctx, "repair_request", "reasons.recommendation_id") != nil {
+		return nil, nil
+	}
+	findings, err := freeFindings(ctx, r, order)
+	if err != nil {
+		return nil, err
 	}
 	var acts, reasons []id.ID
 	for _, f := range findings {
@@ -395,10 +451,10 @@ func newFindings(ctx context.Context, reads *readaccess.Service, r *request.Repa
 	}
 	var views []findingView
 	for _, f := range findings {
-		if taken[f.ID] || !readable[f.Act] {
+		if !readable[f.Act] {
 			continue
 		}
-		view := findingView{FindingID: f.ID, ReasonID: f.ReasonID, Complaint: f.Description, Act: f.ActNumber}
+		view := findingView{RecommendationID: f.recommendation, ReasonID: f.ReasonID, Complaint: f.Description, Act: f.ActNumber}
 		if f.ReasonID != nil {
 			view.Reason = names[*f.ReasonID]
 		}

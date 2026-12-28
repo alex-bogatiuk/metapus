@@ -29,7 +29,8 @@ type Item struct {
 	// Article is the manufacturer's part number (OEM article).
 	Article      string `db:"article" json:"article" meta:"label:Артикул"`
 	Manufacturer string `db:"manufacturer" json:"manufacturer" meta:"label:Производитель"`
-	// Unit is the unit sold (шт., л, комплект, услуга, операция).
+	// Unit is the unit sold (шт., л, комплект, услуга, операция). Stock, cost
+	// and prices are kept in it; packages (item_package) hold several of them.
 	Unit string `db:"unit" json:"unit" meta:"label:Единица измерения"`
 	// TimeNorm is the standard hours of one work operation. Hourly means
 	// that a price of the item is quoted per standard hour.
@@ -38,6 +39,10 @@ type Item struct {
 	// VATRateID is the item's own rate; without one its lines take the main
 	// rate (vat_rate).
 	VATRateID *id.ID `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate"`
+	// PriceGroupID is what the item is priced with (price_group).
+	PriceGroupID *id.ID `db:"price_group_id" json:"priceGroupId,omitempty" meta:"label:Ценовая группа,ref:price_group"`
+	// AnalogGroupID is the group of items that replace each other (analog_group).
+	AnalogGroupID *id.ID `db:"analog_group_id" json:"analogGroupId,omitempty" meta:"label:Группа аналогов,ref:analog_group"`
 }
 
 func (Item) EntityDefinition() entity.Definition { return Definition }

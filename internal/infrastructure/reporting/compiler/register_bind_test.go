@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -169,4 +170,19 @@ func TestDocumentBalancesRequireCompleteAccess(t *testing.T) {
 	validateRegisterSources(reg, ds)
 	ds.ImplicitAccess[1].Fields = ds.ImplicitAccess[1].Fields[:3]
 	require.Panics(t, func() { validateRegisterSources(reg, ds) })
+}
+
+// An executor that reads the movements of a register sees who recorded them,
+// when and of which kind: the dataset asks for that too.
+func TestDocumentMovementsRequireTheirHeader(t *testing.T) {
+	reg, _ := registerFixture(t)
+	complete := []string{"period", "recorder", "record_type", "currency_id", "counterparty_id", "basis", "amount"}
+	dataset := func(fields []string) *schema.Dataset {
+		return &schema.Dataset{Key: "journal", ExecutorKey: "journal", Sources: []schema.Source{{Key: "invoice", Entity: "invoice", Alias: "d"}, {Key: "debts", Entity: "debts", Alias: "debts", View: schema.ViewMovements}},
+			ImplicitAccess: []schema.FieldAccess{{Entity: "currency", Fields: []string{"iso_code", "decimal_places"}}, {Entity: "debts", Fields: fields}}}
+	}
+	validateRegisterSources(reg, dataset(complete))
+	for i, field := range complete {
+		require.Panics(t, func() { validateRegisterSources(reg, dataset(slices.Delete(slices.Clone(complete), i, i+1))) }, field)
+	}
 }

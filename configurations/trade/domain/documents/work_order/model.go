@@ -22,8 +22,10 @@ import (
 var Definition = entity.Definition{
 	Key: "work_order", Name: "WorkOrder", Route: "work-order", Table: "doc_work_orders",
 	Kind: entity.DocumentKind, RLSDimensions: map[string]string{"organization": "organization_id"},
-	Number:   entity.NumberRule{Prefix: "ЗН"},
-	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
+	Number: entity.NumberRule{Prefix: "ЗН"},
+	// Only a closed work order moves goods: one that is opened in a month and
+	// closed in the next leaves the closing of the first in force.
+	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy, Statuses: []string{string(state.Closed)}},
 	Parts:    []entity.Part{{Key: "works", Field: "works"}, {Key: "goods", Field: "goods"}, {Key: "materials", Field: "materials"}, {Key: "performers", Field: "performers"}},
 	Statuses: entity.StatusModel{
 		Column: "status", Initial: string(state.Draft), Values: state.Values,

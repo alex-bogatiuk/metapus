@@ -26,6 +26,12 @@ export type CreatePartBrandSynonymRequest = {
   "attributes"?: Record<string, JsonValue>
 }
 
+export type CreateRefusalReasonRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+}
+
 export type CreateRepairKindRequest = {
   "code"?: string
   "name": string
@@ -48,6 +54,7 @@ export type CreateRepairRequestRequest = {
   "clientName": string
   "phone": string
   "model": string
+  "vehicleId"?: string | null
   "vehicleModelId"?: string | null
   "trimId"?: string | null
   "repairKindId"?: string | null
@@ -388,6 +395,25 @@ export type PriceListLoadResponse = {
   "currency"?: Platform.PostgresRefDisplay
 }
 
+export type RefusalReasonCursorResponse = {
+  "items": Array<WorkClassListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type RefusalReasonResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+}
+
 export type RepairKindCursorResponse = {
   "items": Array<RepairKindListRow>
   "nextCursor"?: string
@@ -454,12 +480,14 @@ export type RepairRequestLinesLineRequest = {
   "reasonCode"?: number
   "itemId": string
   "decision"?: string
+  "refusalReasonId"?: string | null
   "quantity"?: number | string
   "price"?: MinorUnits
   "vatRateId"?: string | null
   "packageId"?: string | null
   "tariffChoice"?: string
   "coefficient"?: number | string
+  "recommendationId"?: string | null
 }
 
 export type RepairRequestLinesLineResponse = {
@@ -468,12 +496,14 @@ export type RepairRequestLinesLineResponse = {
   "reasonCode": number
   "itemId": string
   "decision": string
+  "refusalReasonId"?: string
   "quantity": number
   "price": MinorUnits
   "vatRateId"?: string
   "packageId"?: string
   "tariffChoice": string
   "coefficient": number
+  "recommendationId"?: string
   "unit": string
   "amount": MinorUnits
   "vatAmount": MinorUnits
@@ -485,6 +515,7 @@ export type RepairRequestLinesLineResponse = {
   "timeNorm": number
   "decidedAt"?: string
   "item"?: Platform.PostgresRefDisplay
+  "refusalReason"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
   "package"?: Platform.PostgresRefDisplay
   "workClass"?: Platform.PostgresRefDisplay
@@ -500,6 +531,7 @@ export type RepairRequestLinesPickRequest = {
   "clientName"?: string | null
   "phone"?: string | null
   "model"?: string | null
+  "vehicleId"?: string | null
   "vehicleModelId"?: string | null
   "trimId"?: string | null
   "repairKindId"?: string | null
@@ -543,6 +575,7 @@ export type RepairRequestListRow = {
   "clientName"?: string
   "phone"?: string
   "model"?: string
+  "vehicleId"?: string
   "vehicleModelId"?: string
   "trimId"?: string
   "repairKindId"?: string
@@ -561,6 +594,7 @@ export type RepairRequestListRow = {
   "totalAmount"?: MinorUnits
   "agreedAmount"?: MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
+  "vehicle"?: Platform.PostgresRefDisplay
   "vehicleModel"?: Platform.PostgresRefDisplay
   "trim"?: Platform.PostgresRefDisplay
   "repairKind"?: Platform.PostgresRefDisplay
@@ -579,7 +613,7 @@ export type RepairRequestReasonsLineRequest = {
   "reasonId"?: string | null
   "complaint"?: string
   "source"?: string
-  "findingId"?: string | null
+  "recommendationId"?: string | null
 }
 
 export type RepairRequestReasonsLineResponse = {
@@ -589,7 +623,7 @@ export type RepairRequestReasonsLineResponse = {
   "reasonId"?: string
   "complaint": string
   "source": string
-  "findingId"?: string
+  "recommendationId"?: string
   "reason"?: Platform.PostgresRefDisplay
 }
 
@@ -607,6 +641,7 @@ export type RepairRequestResponse = {
   "clientName": string
   "phone": string
   "model": string
+  "vehicleId"?: string
   "vehicleModelId"?: string
   "trimId"?: string
   "repairKindId"?: string
@@ -625,6 +660,7 @@ export type RepairRequestResponse = {
   "totalAmount": MinorUnits
   "agreedAmount": MinorUnits
   "basisDisplay"?: Platform.PostgresRefDisplay
+  "vehicle"?: Platform.PostgresRefDisplay
   "vehicleModel"?: Platform.PostgresRefDisplay
   "trim"?: Platform.PostgresRefDisplay
   "repairKind"?: Platform.PostgresRefDisplay
@@ -687,6 +723,13 @@ export type UpdatePartBrandSynonymRequest = {
   "version": number
 }
 
+export type UpdateRefusalReasonRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "version": number
+}
+
 export type UpdateRepairKindRequest = {
   "code"?: string
   "name": string
@@ -711,6 +754,7 @@ export type UpdateRepairRequestRequest = {
   "clientName": string
   "phone": string
   "model": string
+  "vehicleId"?: string | null
   "vehicleModelId"?: string | null
   "trimId"?: string | null
   "repairKindId"?: string | null
@@ -1202,6 +1246,24 @@ export type WorkOrderAutomotiveListRow = {
   "serviceBayId"?: string
 }
 
+export type WorkOrderAutomotiveRecommendationsLineRequest = {
+  "lineId"?: string | null
+  "itemId"?: string | null
+  "description"?: string
+  "quantity"?: number | string
+  "urgent"?: boolean
+}
+
+export type WorkOrderAutomotiveRecommendationsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "itemId"?: string
+  "description": string
+  "quantity": number
+  "urgent": boolean
+  "item"?: Platform.PostgresRefDisplay
+}
+
 export type WorkOrderAutomotiveRequest = {
   "promisedAt"?: string | null
   "vehicleId"?: string | null
@@ -1274,6 +1336,30 @@ export type WorkshopCursorResponse = {
   "totalCount": number | null
 }
 
+export type WorkshopIssueAutomotiveListRow = {
+  "department"?: Platform.PostgresRefDisplay
+  "departmentId"?: string
+  "workshop"?: Platform.PostgresRefDisplay
+  "workshopId"?: string
+  "serviceBay"?: Platform.PostgresRefDisplay
+  "serviceBayId"?: string
+}
+
+export type WorkshopIssueAutomotiveRequest = {
+  "departmentId"?: string | null
+  "workshopId"?: string | null
+  "serviceBayId"?: string | null
+}
+
+export type WorkshopIssueAutomotiveResponse = {
+  "department"?: Platform.PostgresRefDisplay
+  "departmentId"?: string
+  "workshop"?: Platform.PostgresRefDisplay
+  "workshopId"?: string
+  "serviceBay"?: Platform.PostgresRefDisplay
+  "serviceBayId"?: string
+}
+
 export type WorkshopListRow = {
   "id": string
   "version": number
@@ -1294,5 +1380,29 @@ export type WorkshopResponse = {
   "ownerId": string
   "attributes"?: Record<string, JsonValue>
   "owner"?: Platform.PostgresRefDisplay
+}
+
+export type WorkshopReturnAutomotiveListRow = {
+  "department"?: Platform.PostgresRefDisplay
+  "departmentId"?: string
+  "workshop"?: Platform.PostgresRefDisplay
+  "workshopId"?: string
+  "serviceBay"?: Platform.PostgresRefDisplay
+  "serviceBayId"?: string
+}
+
+export type WorkshopReturnAutomotiveRequest = {
+  "departmentId"?: string | null
+  "workshopId"?: string | null
+  "serviceBayId"?: string | null
+}
+
+export type WorkshopReturnAutomotiveResponse = {
+  "department"?: Platform.PostgresRefDisplay
+  "departmentId"?: string
+  "workshop"?: Platform.PostgresRefDisplay
+  "workshopId"?: string
+  "serviceBay"?: Platform.PostgresRefDisplay
+  "serviceBayId"?: string
 }
 

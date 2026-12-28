@@ -3,10 +3,15 @@ package content
 import (
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/analog_group"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/bank_account"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/cash_desk"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/employee"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_barcode"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_package"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_group"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
@@ -49,6 +54,7 @@ import (
 
 // The roles the configuration adds to the platform's.
 const (
+	RolePurchaser   = "purchaser"
 	RoleStorekeeper = "storekeeper"
 	RoleCashier     = "cashier"
 )
@@ -67,7 +73,10 @@ var (
 // cash, the accountant keeps the documents, the money and the cost. Reopening
 // a closed order stays with the administrator.
 func registerRoles(reg *registry.Registry) {
-	goods := []entity.Definition{item.Definition, warehouse.Definition, storage_bin.Definition, vat_rate.Definition, price_type.Definition, order_state.Definition}
+	goods := []entity.Definition{item.Definition, warehouse.Definition, storage_bin.Definition, vat_rate.Definition, price_type.Definition, order_state.Definition,
+		price_group.Definition, analog_group.Definition, item_package.Definition, item_barcode.Definition}
+	// What an item is counted and found by: whoever receives it enters its codes.
+	codes := []entity.Definition{item_package.Definition, item_barcode.Definition}
 	money := []entity.Definition{cash_desk.Definition, bank_account.Definition}
 	parties := []string{"catalog:organization:read", "catalog:counterparty:read", "catalog:contract:read", "catalog:currency:read"}
 	cash := []entity.Definition{cash_receipt.Definition, cash_payment.Definition}
@@ -79,34 +88,43 @@ func registerRoles(reg *registry.Registry) {
 	adjustments := []entity.Definition{stock_write_off.Definition, stock_surplus.Definition}
 
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleUser, Grants: allow(_read, goods...)})
+	registry.DeclareRole(reg, registry.Role{
+		Code: RolePurchaser, Name: "Закупщик", Description: "Закупочные цены и заказы поставщикам",
+		Grants: slices.Concat(parties, allow(_read, goods...), allow(_full, supplier_order.Definition), allow(_read, customer_order.Definition),
+			readRegisters(customer_orders.Register, supplier_orders.Register, stock.Register),
+			[]string{"register:supplier_prices:read", "register:supplier_prices:update"}),
+	})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(
-		allow(_read, goods...), allow(_edit, item.Definition), allow(_read, money...),
+		allow(_read, goods...), allow(_edit, item.Definition, price_group.Definition, analog_group.Definition), allow(_edit, codes...), allow(_read, money...),
 		allow(_full, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition), allow(_full, workshop...), allow(_read, stock_count.Definition), allow(_read, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register),
 		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport),
-		[]string{"processing:change_catalog:run", "processing:print_labels:run"},
+		[]string{"processing:change_catalog:run", "processing:print_labels:run", "processing:" + SupplyStatus + ":run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
+		[]string{"register:supplier_prices:read"},
 		allow(_read, goods...), allow(_edit, vat_rate.Definition), allow(_edit, money...),
 		allow(_read, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, workshop...), allow(_full, adjustments...),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register,
 			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register),
-		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport),
+		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport, WorkshopCostReport, WorkshopReconciliationReport),
+		[]string{"processing:" + SupplyStatus + ":run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, выдача в цех, перемещение и пересчёт товаров, остатки и ячейки складов",
 		Grants: slices.Concat(
 			allow(_read, goods...), parties, allow(_read, customer_order.Definition, supplier_order.Definition), allow(_process, invoices...),
-			allow(_edit, storage_bin.Definition), allow(_process, bin_transfer.Definition, stock_transfer.Definition, stock_count.Definition), allow(_edit, adjustments...),
-			// What the workshop is given is in the lines of the work order.
-			allow(_process, workshop...), allow(_read, work_order.Definition, work_order_state.Definition),
+			allow(_edit, storage_bin.Definition), allow(_edit, codes...), allow(_process, bin_transfer.Definition, stock_transfer.Definition, stock_count.Definition), allow(_edit, adjustments...),
+			// What the workshop is given is in the lines of the work order, and an
+			// employee takes it.
+			allow(_process, workshop...), allow(_read, work_order.Definition, work_order_state.Definition, employee.Definition),
 			readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, item_prices.Register, work_in_progress.Register),
 			readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, WorkInProgressReport),
-			[]string{"processing:print_labels:run"},
+			[]string{"processing:print_labels:run", "processing:" + SupplyStatus + ":run"},
 		),
 	})
 	registry.DeclareRole(reg, registry.Role{

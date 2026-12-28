@@ -30,7 +30,10 @@ func AwaitedTotal(ctx context.Context, order *SupplierOrder) (total types.MinorU
 			continue
 		}
 		awaits = true
-		amount, err := pricing.RestAmount(line.Price, line.Amount, line.Quantity, quantity)
+		if line.Price == nil {
+			return 0, true, apperror.NewValidation("В заказе поставщику нет цен на часть ожидаемых товаров. Заполните цены, чтобы рассчитать предоплату")
+		}
+		amount, err := pricing.RestAmount(line.UnitPrice(), line.Amount, line.Quantity, quantity)
 		if err != nil {
 			return 0, false, apperror.NewInternal(fmt.Errorf("amount awaited by supplier order line %d: %w", line.Code, err))
 		}

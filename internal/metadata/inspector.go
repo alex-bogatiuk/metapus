@@ -204,7 +204,8 @@ func inspectColumns(t reflect.Type, owner string) []FieldDef {
 			Calc:       metaValue(field, "calc"),
 			OwnerField: metaValue(field, "ownedBy"),
 			Recalc:     metaValue(field, "recalc"),
-			RecalcOn:   metaValue(field, "recalcOn"),
+			RecalcOn:   metaList(field, "recalcOn"),
+			From:       metaValue(field, "from"),
 			ClearOn:    metaList(field, "clearOn"),
 		}
 		mapFieldType(&fDef, field, owner)

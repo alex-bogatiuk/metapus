@@ -55,11 +55,26 @@ COMMENT ON TABLE reg_item_prices IS 'Цены номенклатуры по ви
 CREATE INDEX idx_reg_item_prices_recorder ON reg_item_prices (recorder_id);
 CREATE INDEX idx_reg_item_prices_price_type_item ON reg_item_prices (price_type_id, item_id, period DESC);
 CREATE INDEX idx_reg_item_prices_item ON reg_item_prices (item_id);
+
+CREATE TABLE reg_supplier_prices (
+ period TIMESTAMPTZ NOT NULL,
+ supplier_id UUID NOT NULL REFERENCES cat_counterparties(id),
+ item_id UUID NOT NULL REFERENCES cat_items(id),
+ unit TEXT NOT NULL CHECK (btrim(unit) <> ''),
+ currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+ valid_until DATE NOT NULL,
+ price BIGINT NOT NULL CHECK (price > 0),
+ without_vat BOOLEAN NOT NULL,
+ PRIMARY KEY (period, supplier_id, item_id, unit, currency_id)
+);
+CREATE INDEX idx_reg_supplier_prices_selection ON reg_supplier_prices(supplier_id, item_id, period DESC);
+COMMENT ON TABLE reg_supplier_prices IS 'Закупочные цены за единицу товара';
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
+DROP TABLE reg_supplier_prices;
 DROP TABLE reg_item_prices;
 DROP TABLE doc_price_settings__prices;
 DROP TABLE doc_price_settings;

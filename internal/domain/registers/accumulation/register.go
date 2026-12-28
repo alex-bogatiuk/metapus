@@ -29,6 +29,9 @@ type Store interface {
 	SelectBalances(ctx context.Context, schema *Schema, filter Filter, dst any) error
 	SelectBalancesAt(ctx context.Context, schema *Schema, at time.Time, filter Filter, dst any) error
 	SelectTurnovers(ctx context.Context, schema *Schema, from, to time.Time, filter Filter, dst any) error
+	// SelectMovementsBetween reads the movements of [from, to), a zero bound
+	// being open, by period.
+	SelectMovementsBetween(ctx context.Context, schema *Schema, from, to time.Time, filter Filter, dst any) error
 	// SelectRecorderTotals sums the document's movements per combination of
 	// dimensions, receipts less expenses.
 	SelectRecorderTotals(ctx context.Context, schema *Schema, recorderID id.ID, dst any) error
@@ -288,6 +291,19 @@ func (r *Register[M]) Turnovers(ctx context.Context, from, to time.Time, filter 
 	}
 	return r.query(ctx, filter, func(store Store, dst *[]M) error {
 		return store.SelectTurnovers(ctx, r.schema, from, to, filter, dst)
+	})
+}
+
+// MovementsBetween returns the movements of [from, to) with their recorders and
+// attributes, ordered by period and then by recorder, in the order each
+// document recorded its own. A zero bound is open. Prefer Turnovers and
+// BalancesAt when their sums are enough: this reads every row.
+func (r *Register[M]) MovementsBetween(ctx context.Context, from, to time.Time, filter Filter) ([]M, error) {
+	if !from.IsZero() && !to.IsZero() && !from.Before(to) {
+		return nil, apperror.NewValidation("the period start must precede its end")
+	}
+	return r.query(ctx, filter, func(store Store, dst *[]M) error {
+		return store.SelectMovementsBetween(ctx, r.schema, from, to, filter, dst)
 	})
 }
 

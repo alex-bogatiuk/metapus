@@ -17,6 +17,10 @@ import (
 // catalog or one of its references. Path names metadata fields, never SQL.
 type ListSearchField struct {
 	Path string
+	// Owned is the key of a subordinate catalog of this one whose field Path
+	// is: the owner matches when one of its records has exactly the query's
+	// value, as a barcode does.
+	Owned string
 	// Normalize transforms the query for a field stored in canonical form.
 	Normalize func(string) string
 	// DigitsOnly ignores punctuation in stored numbers and in the query.

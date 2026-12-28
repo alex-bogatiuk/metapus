@@ -102,9 +102,10 @@ import { formRequestFieldNames, formRequestParts, projectFormRequest, requireHTT
 import { displayValue, isWideField, isWritableField, planFormLayout } from "@/lib/form-layout"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
-import { fieldOwner, ownerFilter, ownerHint, withoutOwned, type FieldOwner } from "@/lib/owner-field"
+import { basisChoiceQuery } from "@/lib/basis-choice"
+import { fieldOwner, ownedByLine, ownerFilter, ownerHint, withoutOwned, type FieldOwner } from "@/lib/owner-field"
 import { TablePartEditor } from "@/components/shared/table-part-editor"
-import { LineInputError, checkRequiredCells, isEditableColumn } from "@/lib/table-part-rows"
+import { LineInputError, checkRequiredCells, isEditableColumn, rowKey } from "@/lib/table-part-rows"
 import { applyFormulas, formulaLabel, hasFormulas } from "@/lib/formula"
 import { pickDocument } from "@/hooks/usePickColumns"
 import { withoutSourceValues } from "@/lib/record-copy"
@@ -150,7 +151,8 @@ export interface DocumentActionsContext {
     busy: boolean
     dirty: boolean
     currency: DocumentCurrency | null
-    appendRows?: (part: string, rows: JsonObject[]) => void
+    /** Adds rows to the parts of the draft in one step and shows the last of these parts. */
+    appendRows?: (rows: Record<string, JsonObject[]>) => void
     /** Changes the rows of a part in the draft; absent when the form is read-only. */
     updateRows?: (part: string, change: (row: JsonObject) => JsonObject) => void
     postWith?: (changes: JsonObject) => void
@@ -542,6 +544,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const basisType = searchParams?.get("basisType")
     const basisId = searchParams?.get("basisId")
     const hasBasis = !!basisType && !!basisId
+    const basisChoice = basisChoiceQuery(searchParams)
     const { closeOne, closeAndShowInList, closeAndReturn } = useCloseTab()
     const isNew = !id || id === "new"
     // This record is created for a reference field of another form, open in its tab.
@@ -639,7 +642,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     // A copy reads the source; a document on a basis asks the
                     // server for the draft it fills from the source.
                     const sourceEntity = basisType && basisId
-                        ? await apiFetch<JsonObject>(`${basePath}/based-on/${encodeURIComponent(basisType)}/${encodeURIComponent(basisId)}`)
+                        ? await apiFetch<JsonObject>(`${basePath}/based-on/${encodeURIComponent(basisType)}/${encodeURIComponent(basisId)}${basisChoice}`)
                         : await apiFetch<JsonObject>(`${basePath}/${copyFromId}`)
                     if (cancelled) return
                     const parsed = parseEntityValues(metaData, sourceEntity)
@@ -704,7 +707,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
         load()
         return () => { cancelled = true }
-    }, [entityName, metadataRevision, id, isNew, isDocument, copyFromId, ownerFromURL, askedName, basisType, basisId, hasBasis, basePath, hasCachedContent, hasCachedFormData, initialValues, setMeta, startRead, finishRead])
+    }, [entityName, metadataRevision, id, isNew, isDocument, copyFromId, ownerFromURL, askedName, basisType, basisId, hasBasis, basisChoice, basePath, hasCachedContent, hasCachedFormData, initialValues, setMeta, startRead, finishRead])
 
     // Update tab title when entity data loads (e.g. "CP-001 (Крипто-платежи)")
     // entityName may be PascalCase (from registry) or snake_case (from metadata key) —
@@ -771,7 +774,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         part, columns: part.columns.filter(col => editableMoney(col) && isEditableColumn(col, tablePartFields[part.name] ?? null, formReadOnly)),
         rows: z.array(jsonObjectSchema).parse(formData[part.name] ?? []),
     })), [meta, formData, formReadOnly, tablePartFields])
-    const needsScale = isDocument && currencyField && (headerMoney.length > 0 || lineMoney.some(({ columns }) => columns.length > 0))
+    const needsScale = currencyField && (headerMoney.length > 0 || lineMoney.some(({ columns }) => columns.length > 0))
     const awaitingScale = !!needsScale && scale === undefined
     const hasMoney = (row: JsonObject, fields: MetadataField[]) =>
         fields.some(field => row[field.name] != null && row[field.name] !== "")
@@ -797,7 +800,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
     }, [isDocument, currencyField, meta, generation, currentDraft])
     const handleFieldChange = useCallback((name: string, value: JsonValue) => {
-        if (isDocument && name === currencyField?.name && formData[name] !== value) {
+        if (name === currencyField?.name && formData[name] !== value) {
             if (currencyLocked) return
             // A second selection changes the target only. The draft still uses the original unit.
             setPreviousScale(hasAmounts ? previousScale ?? scale ?? null : null)
@@ -816,13 +819,17 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         for (const field of fields) {
             if (field.calc && computed[field.name] !== next.draft[field.name]) editDraft(field.name, computed[field.name])
         }
-    }, [editDraft, meta, isDocument, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale, followAccountCurrency])
+    }, [editDraft, meta, currencyField, formData, currencyLocked, hasAmounts, previousScale, scale, setPreviousScale, followAccountCurrency])
 
     // «Создать» in a picker of this form, and the record coming back to its field.
     const createReference = useCallback((target: ReferenceTarget, endpoint: string, name: string) => {
         const columns = target.part ? meta?.tableParts?.find((part) => part.name === target.part?.name)?.columns : meta?.fields
         const field = columns?.find((item) => item.name === target.field)
-        const ownerId = field && fieldOwner(field, meta?.fields ?? [], currentDraft().draft)?.id
+        const { draft } = currentDraft()
+        const rows = target.part ? draft[target.part.name] : undefined
+        const line = field && columns && ownedByLine(field, columns) && Array.isArray(rows)
+            ? (rows as JsonObject[]).find((row, index) => rowKey(row, index) === target.part?.line) : undefined
+        const ownerId = field && (line ? fieldOwner(field, columns ?? [], line) : fieldOwner(field, meta?.fields ?? [], draft))?.id
         const url = requestReference(tabId, { target, endpoint, name, ...(ownerId ? { ownerId } : {}) })
         if (url) router.push(url)
     }, [tabId, router, meta, currentDraft])
@@ -887,7 +894,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         }
     }, [previousScale, scale, setPreviousScale, meta, formState.serverSnapshot, formReadOnly, formData, headerMoney, lineMoney, handleFieldChange])
 
-    const moneyError = currency && isDocument ? `Введите сумму в ${currency.code}` : null
+    const moneyError = currency && currencyField ? `Введите сумму в ${currency.code}` : null
     const invalidHeader = headerMoney.filter(field => formData[field.name] === "").map(field => field.name)
     const invalidLine = React.useMemo(() => {
         for (const { part, columns, rows } of lineMoney) {
@@ -1265,7 +1272,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         const writeOnlyModified = Object.prototype.hasOwnProperty.call(formData, field.name)
         const writeOnlyConfigured = formData[`${field.name}Configured`] === true
         const locked = (awaitingScale && field.type === "money")
-            || (isDocument && field.name === currencyField?.name && currencyLocked)
+            || (field.name === currencyField?.name && currencyLocked)
         const fieldReadOnly = formReadOnly || forceReadOnly
         const wide = isWideField(field)
         const fieldError = fieldErrors[field.name]
@@ -1348,19 +1355,23 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         return z.array(jsonObjectSchema).parse(filled[part] ?? [])
     }
 
-    /** Changes a part from outside its grid; a draft that moved on since the render stays as it is. */
-    const changePart = (part: string, change: (rows: JsonObject[]) => JsonObject[]) => {
+    /** Changes parts from outside their grids; a draft that moved on since the render stays as it is. */
+    const changeParts = (parts: string[], change: (rows: JsonObject[], part: string) => JsonObject[]) => {
         const snapshot = currentDraft()
         if (snapshot.conflict || saving || refreshing || snapshot.revision !== formState.revision ||
-            !tablePartFields[part] || !tableParts.some(tp => tp.name === part)) return
-        const existing = snapshot.draft[part]
-        handleFieldChange(part, change(Array.isArray(existing) ? existing.filter(isRow) : []))
-        setActivePart(part)
+            !parts.every(part => tablePartFields[part] && tableParts.some(tp => tp.name === part))) return
+        for (const part of parts) {
+            const existing = snapshot.draft[part]
+            handleFieldChange(part, change(Array.isArray(existing) ? existing.filter(isRow) : [], part))
+            setActivePart(part)
+        }
     }
+    const appendRows = (rows: Record<string, JsonObject[]>) =>
+        changeParts(Object.keys(rows).filter(part => rows[part].length > 0), (existing, part) => [...existing, ...rows[part]])
 
     const partContent = (tp: (typeof tableParts)[number]) => renderPart?.(tp, {
         rows: Array.isArray(formData[tp.name]) ? (formData[tp.name] as JsonValue[]).filter(isRow) : [],
-        append: formReadOnly || saving || !tablePartFields[tp.name] ? undefined : rows => changePart(tp.name, existing => [...existing, ...rows]),
+        append: formReadOnly || saving || !tablePartFields[tp.name] ? undefined : rows => appendRows({ [tp.name]: rows }),
     })
     /** The rows of a part, beside its own content when the form gives any. */
     const placeEditor = (tp: (typeof tableParts)[number], editor: React.ReactNode) => {
@@ -1596,8 +1607,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             {id && isDocument && formState.serverSnapshot && renderDocumentActions?.({
                 id, saved: formState.serverSnapshot, draft: formData, currency: currency ?? null,
                 busy: saving || refreshing || formState.conflict, dirty: formState.dirty,
-                appendRows: formReadOnly ? undefined : (part, rows) => changePart(part, existing => [...existing, ...rows]),
-                updateRows: formReadOnly ? undefined : (part, change) => changePart(part, existing => existing.map(change)),
+                appendRows: formReadOnly ? undefined : appendRows,
+                updateRows: formReadOnly ? undefined : (part, change) => changeParts([part], existing => existing.map(change)),
                 postWith: canRepost && !formReadOnly ? changes => {
                     if (currentDraft().conflict || saving || refreshing || !validateAll(currentDraft().draft)) return
                     void postCurrentDocument(false, changes)

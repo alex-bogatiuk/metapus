@@ -12,6 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/internal/domain/registers/information"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
 // AddedMovements is an add-on's movement source for a declared document.
@@ -112,7 +113,9 @@ func (r *FactoryRegistry) validateMovementSource(source registeredMovementSource
 }
 
 // InstallRegisters installs a registry's declarative register recorders,
-// shared movement visitor and balance controller. Its providers serve the
+// shared movement visitor and balance controller, and before them the locker of
+// the sequences of documents (entity.SequenceRule), which locks before a posting
+// reads anything. Its providers serve the
 // document movements view. Post through the extended document service so
 // the generators receive the document's add-on data. Install once per engine.
 func InstallRegisters(engine *posting.Engine, reg *FactoryRegistry) []entity.MovementProvider {
@@ -135,6 +138,7 @@ func InstallRegisters(engine *posting.Engine, reg *FactoryRegistry) []entity.Mov
 		visitor = accumulation.NewVisitor(sources, owners)
 	}
 	posting.InstallRegistryPlanningVisitor(engine, visitor)
+	engine.AddRecorder(postgres.NewSequenceLocker())
 	acc := accumulation.InstallRecorders(engine, reg.accumulation...)
 	return append(acc, information.InstallRecorders(engine, reg.information...)...)
 }

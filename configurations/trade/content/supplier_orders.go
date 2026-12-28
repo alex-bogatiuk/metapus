@@ -42,6 +42,7 @@ var receiptSources = goods_receipt.Sources{
 // registerSupplierOrders declares what is ordered from suppliers, for the
 // stock or for the customer orders that lack it.
 func registerSupplierOrders(reg *registry.Registry) {
+	registerSupplierPrices(reg)
 	reg.RegisterAccumulation(supplier_orders.Register)
 	supplier_orders.Register.Control(supplier_order.ControlAwaited(supplier_order_repo.Orders{}))
 	reader, access := demand_repo.Reader{}, demandAccess{}
@@ -55,16 +56,21 @@ func registerSupplierOrders(reg *registry.Registry) {
 		Configure(func(s *domain.BaseDocumentService[*supplier_order.SupplierOrder]) {
 			configureStockItems(s, func(d *supplier_order.SupplierOrder) []supplier_order.GoodsLine { return d.Goods },
 				func(l *supplier_order.GoodsLine) id.ID { return l.ItemID })
+			configurePackages(s, "doc_supplier_orders__goods")
 			configureSettlementHooks(s, settlement_parties_repo.Reader{})
 			s.GetHooks().OnBeforeUpdate(func(ctx context.Context, order *supplier_order.SupplierOrder) error {
-				stored, err := s.Repo.GetByID(ctx, order.ID)
+				stored, err := s.GetByID(ctx, order.ID)
 				if err != nil {
 					return err
 				}
-				return open_items.GuardOrder(ctx, settlements.Suppliers, order, stored)
+				if err := open_items.GuardOrder(ctx, settlements.Suppliers, order, stored); err != nil {
+					return err
+				}
+				return priceSupplierOrder(ctx, order, stored)
 			})
-			configureAmounts(s)
-			configureVAT(s)
+			s.GetHooks().OnBeforeCreate(func(ctx context.Context, order *supplier_order.SupplierOrder) error {
+				return priceSupplierOrder(ctx, order, nil)
+			})
 			hook := supplier_order.BeforeSave(line_code_repo.SupplierOrders)
 			s.GetHooks().OnBeforeCreate(hook)
 			s.GetHooks().OnBeforeUpdate(hook)

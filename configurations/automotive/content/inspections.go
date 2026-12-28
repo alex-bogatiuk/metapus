@@ -141,6 +141,9 @@ func registerInspections(reg *registry.Registry, visit func(*work_order.WorkOrde
 				}
 				return inspection.Sign(ctx, store, act, c, signer)
 			})
+			syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *inspection.VehicleInspection) error) {
+				hooks.On(event, sync)
+			}, inspection.Definition.Name)
 		})
 	reg.RegisterDocument(docs)
 	registerInspectionRevisions(reg, docs, store, forms)

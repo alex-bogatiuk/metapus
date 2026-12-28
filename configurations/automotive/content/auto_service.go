@@ -1,6 +1,8 @@
 package content
 
 import (
+	"context"
+
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/department"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/repair_kind"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/service_bay"
@@ -54,7 +56,12 @@ func registerAutoService(reg *registry.Registry) {
 		OnWrite(work_order_automotive.ProtectHandover(vehicle_repo.Reader{})).
 		OnWrite(work_order_automotive.KeepAgreed(vehicle_repo.Reader{})).
 		OnWrite(work_order_automotive.BeforeWrite(vehicle_repo.Reader{}, registry.HoldOption(reg, AutoService)))
+	syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *work_order.WorkOrder) error) {
+		visit.On(event, sync)
+	}, work_order.Definition.Name)
 	reg.RegisterExtension(visit)
+	reg.RegisterExtension(WorkOrderRecommendations)
+	registerWorkshopPlaces(reg, visit.Read)
 	registerServiceDesk(reg, visit.Read)
 	registerRepairRequests(reg, visit.Of)
 	registerInspections(reg, visit.Read)

@@ -35,7 +35,7 @@ func TestRegisterPeriod(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			from, to, err := registerPeriod(c.params, moscow)
+			from, to, err := Period(c.params, moscow)
 			require.NoError(t, err)
 			if c.from == "" {
 				require.True(t, from.IsZero())
@@ -49,7 +49,7 @@ func TestRegisterPeriod(t *testing.T) {
 			}
 		})
 	}
-	_, _, err := registerPeriod(map[string]any{schema.ParamFromDate: "2026-03-01", schema.ParamToDate: "2026-02-01"}, moscow)
+	_, _, err := Period(map[string]any{schema.ParamFromDate: "2026-03-01", schema.ParamToDate: "2026-02-01"}, moscow)
 	app, ok := apperror.AsAppError(err)
 	require.True(t, ok)
 	require.Equal(t, 400, app.HTTPStatus)
@@ -59,7 +59,7 @@ func TestRegisterPeriod(t *testing.T) {
 		{schema.ParamFromDate: "2026-02-15T10:00:00+03:00", schema.ParamToDate: "2026-02-15"},
 		{schema.ParamFromDate: "2026-02-15T10:00:00Z", schema.ParamToDate: "2026-02-15T10:00:00Z"},
 	} {
-		_, _, err = registerPeriod(ok, moscow)
+		_, _, err = Period(ok, moscow)
 		require.NoError(t, err, "%v", ok)
 	}
 	for _, bad := range []map[string]any{
@@ -67,7 +67,7 @@ func TestRegisterPeriod(t *testing.T) {
 		{schema.ParamFromDate: "2026-02-16T00:00:00+03:00", schema.ParamToDate: "2026-02-15"},
 		{schema.ParamFromDate: "2026-02-15T10:00:01Z", schema.ParamToDate: "2026-02-15T10:00:00Z"},
 	} {
-		_, _, err = registerPeriod(bad, moscow)
+		_, _, err = Period(bad, moscow)
 		require.Error(t, err, "%v", bad)
 	}
 }

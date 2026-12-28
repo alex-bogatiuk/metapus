@@ -6,11 +6,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/customer_order_automotive"
-	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/car_recommendations"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
@@ -35,31 +34,19 @@ var CustomerOrderExtension = registry.Extend[customer_order.CustomerOrder, custo
 var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrder, customer_order.GoodsLine, customer_order_automotive.GoodsLineAutomotive](Name, "goods")
 
 // CustomerOrderRecommendations records suggested parts or work for the customer's vehicle.
-var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации")
+var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации").NoCopy()
 
 func register(reg *registry.Registry) {
 	registerPriceLists(reg)
 	registerVehicles(reg)
+	registerPartRules(reg)
 	registerAutoService(reg)
 	registerRoles(reg)
 	reg.RegisterExtension(ItemExtension)
+	syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *customer_order.CustomerOrder) error) {
+		CustomerOrderExtension.On(event, sync)
+	}, customer_order.Definition.Name)
 	reg.RegisterExtension(CustomerOrderExtension)
 	reg.RegisterExtension(CustomerOrderGoodsExtension)
 	reg.RegisterExtension(CustomerOrderRecommendations)
-	reg.RegisterInformation(car_recommendations.Register)
-	reg.RegisterExtension(registry.AddMovements[customer_order.CustomerOrder](Name, registerCustomerOrderMovements).
-		Sources(car_recommendations.Register.Key(), map[string][]string{
-			"vehicle_id":             {"vehicle_id"},
-			"vin":                    {"vin"},
-			"recommendation_line_id": {"recommendations.line_id"},
-			"item_id":                {"recommendations.item_id"},
-			"description":            {"recommendations.description"},
-			"quantity":               {"recommendations.quantity"},
-			"urgent":                 {"recommendations.urgent"},
-		}))
-}
-
-func registerCustomerOrderMovements(_ context.Context, doc *customer_order.CustomerOrder, out *accumulation.Movements) error {
-	customer_order_automotive.RecordRecommendations(doc, CustomerOrderExtension.Read(doc), CustomerOrderRecommendations.Read(doc), out)
-	return nil
 }

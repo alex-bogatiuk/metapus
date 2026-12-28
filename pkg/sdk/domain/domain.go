@@ -50,6 +50,8 @@ type (
 	// When multiple extensions register hooks for the same event,
 	// priority ensures deterministic execution order.
 	HookRegistry[T any] = core.HookRegistry[T]
+	// HookEvent names a moment of the lifecycle, TransactionPost for one.
+	HookEvent = core.HookEvent
 	// ListFilter contains common filtering options for list operations.
 	// Uses cursor-based (keyset) pagination — no Offset.
 	ListFilter = core.ListFilter
@@ -92,6 +94,7 @@ const (
 	// Failures roll back the mutation. External work is enqueued to an outbox here.
 	TransactionCreate            = core.TransactionCreate
 	TransactionUpdate            = core.TransactionUpdate
+	TransactionDelete            = core.TransactionDelete
 	TransactionSetDeletionMark   = core.TransactionSetDeletionMark
 	TransactionClearDeletionMark = core.TransactionClearDeletionMark
 	// TransactionPost and TransactionUnpost run in the transaction that posts

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Masterminds/squirrel"
 
+	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
@@ -40,6 +41,12 @@ func CatalogSearchCondition(ctx context.Context, table, key, query string, field
 		return matches
 	}
 	for _, field := range fields {
+		if field.Owned != "" {
+			if match := ownedSearch(ctx, reads, registry, def, table, query, field); match != nil {
+				matches = append(matches, match)
+			}
+			continue
+		}
 		part, path, ok := registry.FieldPath(def, field.Path)
 		if !ok || part != nil || len(path) > 2 {
 			continue
@@ -73,6 +80,32 @@ func CatalogSearchCondition(ctx context.Context, table, key, query string, field
 		matches = append(matches, squirrel.Expr(table+"."+first.DBColumn+" IN (?)", ids))
 	}
 	return matches
+}
+
+// ownedSearch finds the owners of the records of a subordinate catalog whose
+// field equals the query. It is equality, so an index of the field serves it.
+func ownedSearch(ctx context.Context, reads *readaccess.Service, registry *metadata.Registry, def metadata.EntityDef, table, query string, field domain.ListSearchField) squirrel.Sqlizer {
+	owned, ok := registry.Get(field.Owned)
+	if !ok || owned.Owner != def.Key || owned.TableName == "" {
+		return nil
+	}
+	column, ok := metadata.NamedField(owned.Fields, field.Path)
+	if !ok || reads.RequireFields(ctx, owned.Key, column.DBColumn, "owner_id") != nil {
+		return nil
+	}
+	value := strings.TrimSpace(query)
+	if field.Normalize != nil {
+		value = field.Normalize(value)
+	}
+	if value == "" {
+		return nil
+	}
+	visible, err := readpolicy.SQLConstraints(ctx, reads, owned.Key, "owned")
+	if err != nil {
+		return nil
+	}
+	return squirrel.Expr(table+".id IN (?)", squirrel.Select("owned.owner_id").From(owned.TableName+" owned").
+		Where(visible).Where(squirrel.Eq{"owned." + column.DBColumn: value}))
 }
 
 func searchField(field domain.ListSearchField, column, query string) squirrel.Sqlizer {

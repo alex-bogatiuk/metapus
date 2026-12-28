@@ -1,12 +1,12 @@
 import { expect, test, type Route } from "@playwright/test"
 import type { WorkOrderResponse, WorkshopIssueListRow, WorkshopIssueResponse } from "@/configuration/trade/types/generated/http-contracts"
 import { minorUnitsSchema } from "@/lib/money"
-import type { DatasetQueryRequest, EntityMetadataResponse } from "@/types/generated/http-contracts"
+import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
 const admin = { ...erpUser, isAdmin: true }
 const zero = minorUnitsSchema.parse("0")
-const report = "/api/v1/reports/trade-work-order-supply"
+const supply = "/api/v1/processings/work_order_supply/commands/status/preview"
 const issues = "/api/v1/document/workshop-issues"
 const returns = "/api/v1/document/workshop-returns"
 const capabilities: EntityMetadataResponse["capabilities"] = {
@@ -34,7 +34,9 @@ const job: WorkOrderResponse = {
   customerId: ids.merchant, currencyId: ids.network, vatMode: "none", status: "in_progress", appliedAdvance: zero, totalAmount: zero, workshopStock: true,
 }
 // The add-on answers with its part of the work order.
-const visit = process.env.E2E_CONFIGURATION === "automotive" ? { mileage: 0, repairRequest: null } : {}
+const automotive = process.env.E2E_CONFIGURATION === "automotive"
+const visit = automotive ? { mileage: 0, repairRequest: null } : {}
+const place = automotive ? { workshop: { id: ids.merchant, name: "Ремзона" }, serviceBay: { id: ids.network, name: "Пост 1" } } : {}
 const row = (id: string, number: string, day: number, more: Partial<WorkshopIssueListRow> = {}): WorkshopIssueListRow => ({
   id, number, date: `2026-12-${day}T10:00:00Z`, version: 1, deletionMark: false, posted: true, postedVersion: 1, workOrderId: job.id,
   warehouse: { id: ids.wallet, name: "Основной склад" }, ...more,
@@ -44,8 +46,8 @@ const draft: WorkshopIssueResponse = {
   organizationId: ids.network, workOrderId: job.id, warehouseId: ids.wallet,
   goods: [{ lineId: ids.address, lineNo: 1, workOrderLine: 5, itemId: ids.outflow, quantity: 2 }],
 }
-const options = (workshop: boolean) => ["work_orders", "workshop_stock"].map(key =>
-  ({ key, label: key, layer: "base", enabled: key === "work_orders" || workshop, enabledByDefault: false, dependsOn: key === "work_orders" ? [] : ["work_orders"] }))
+const options = (workshop: boolean) => ["work_orders", "workshop_stock", ...(automotive ? ["auto_service"] : [])].map(key =>
+  ({ key, label: key, layer: key === "auto_service" ? "addon" : "base", enabled: key !== "workshop_stock" || workshop, enabledByDefault: false, dependsOn: key === "work_orders" ? [] : ["work_orders"] }))
 
 function serve(call: Route, workshop = true) {
   const { pathname } = new URL(call.request().url())
@@ -58,33 +60,22 @@ function serve(call: Route, workshop = true) {
 }
 
 test("the work order shows what the workshop has and the documents that gave it", async ({ page }) => {
-  const queries: DatasetQueryRequest[] = []
   const lists: URL[] = []
+  const complaints: string[] = []
+  page.on("console", message => { if (message.text().includes("same key")) complaints.push(message.text()) })
   await installSession(page, admin)
   await page.route("**/api/v1/**", (call) => {
-    const request = call.request()
-    const url = new URL(request.url())
-    if (url.pathname === report) {
-      queries.push(request.postDataJSON())
-      return json(call, { totalItems: 1, truncated: false, items: [{ line_code: 5, work_code: null, item_id: ids.outflow, item_id__name: "Фильтр масляный",
-        required: "4", in_workshop: "2", not_ordered: "0", reserved: "1", placed: "1", lacking: "0" }] })
-    }
+    const url = new URL(call.request().url())
     if (url.pathname === issues || url.pathname === returns) {
       lists.push(url)
       if (lists.length <= 2) return json(call, { code: "INTERNAL_ERROR", message: "Ошибка", details: {} }, 500)
       const items = url.pathname === issues
-        ? [row(ids.adjustment, "ВЦ-2", 23, { posted: false }), row(ids.address, "ВЦ-1", 21)] : [row(ids.outflow, "ВИ-1", 22)]
+        ? [row(ids.adjustment, "ВЦ-2", 23, { posted: false }), row(ids.address, "ВЦ-1", 21, { recipient: { id: ids.outflow, name: "Петров" }, ...place })] : [row(ids.outflow, "ВИ-1", 22)]
       return json(call, { items, hasMore: false, hasPrev: false, totalCount: null })
     }
     return serve(call)
   })
   await page.goto(`/documents/work-orders/${job.id}`)
-  const supply = page.locator("details", { hasText: "Обеспечение товарами и материалами" })
-  await supply.locator("summary").click()
-  await expect(supply.getByRole("columnheader")).toHaveText(["Номенклатура", "Код работы", "Нужно", "В цехе", "Не заказано", "В резерве", "Едет", "Осталось закупить"])
-  await expect(supply.getByRole("row", { name: /Фильтр масляный/ }).getByRole("cell")).toHaveText(["Фильтр масляный", "—", "4", "2", "0", "1", "1", "0"])
-  expect(queries.at(-1)?.select).toContain("in_workshop")
-
   const moved = page.locator("details", { hasText: "Выдача в цех и возврат" })
   expect(lists).toEqual([])
   await moved.locator("summary").click()
@@ -92,24 +83,36 @@ test("the work order shows what the workshop has and the documents that gave it"
   await moved.getByRole("button", { name: "Обновить" }).click()
   await expect(moved.getByRole("link")).toHaveText(["Выдача в цех ВЦ-1", "Возврат из цеха ВИ-1", "Выдача в цех ВЦ-2"])
   await expect(moved.getByRole("link", { name: "ВИ-1" })).toHaveAttribute("href", `/documents/workshop-returns/${ids.outflow}`)
-  await expect(moved.getByRole("row", { name: /ВЦ-1/ }).getByRole("cell").last()).toHaveText("Проведён")
+  await expect(moved.getByRole("columnheader")).toHaveText(["Документ", "Дата", "Склад", ...(automotive ? ["Цех и пост"] : []), "Получил или сдал", "Состояние"])
+  await expect(moved.getByRole("row", { name: /ВЦ-1/ }).getByRole("cell")).toHaveText(
+    ["Выдача в цех ВЦ-1", "21.12.2026", "Основной склад", ...(automotive ? ["Ремзона, Пост 1"] : []), "Петров", "Проведён"])
   await expect(moved.getByRole("row", { name: /ВЦ-2/ }).getByRole("cell").last()).toHaveText("Не проведён")
   expect(JSON.parse(lists.at(-1)?.searchParams.get("filter") ?? "[]")).toMatchObject([{ field: "work_order_id", operator: "eq", value: job.id }])
+  await expect(page.locator("details", { hasText: "Обеспечение товарами и материалами" })).toBeVisible()
+  expect(complaints).toEqual([])
 })
 
-test("without the option the work order asks for nothing of the workshop", async ({ page }) => {
-  const queries: DatasetQueryRequest[] = []
+test("without the workshop the supply tells what is there, not what to issue", async ({ page }) => {
+  let lacking = 0
   await installSession(page, admin)
   await page.route("**/api/v1/**", (call) => {
-    const request = call.request()
-    if (new URL(request.url()).pathname !== report) return serve(call, false)
-    queries.push(request.postDataJSON())
-    return json(call, { totalItems: 0, truncated: false, items: [] })
+    if (new URL(call.request().url()).pathname !== supply) return serve(call, false)
+    return json(call, { message: "", data: {
+      active: true, workshop: false, issuable: false, warehouse: { id: ids.wallet, name: "Основной склад" }, warehouses: [{ id: ids.wallet, name: "Основной склад" }], surplus: [],
+      lines: [{ code: 5, item: "Фильтр масляный", required: 2 + lacking, inWorkshop: 0, reserved: 0, coming: 0, free: 2, lacking, unordered: 2 + lacking, unplaced: 0,
+        available: 2, state: lacking ? "partly" : "ready", label: lacking ? "Есть на складе частично" : "Есть на складе" }],
+    } })
   })
   await page.goto(`/documents/work-orders/${job.id}`)
-  await page.locator("details", { hasText: "Обеспечение товарами и материалами" }).locator("summary").click()
-  await expect.poll(() => queries.length).toBeGreaterThan(0)
-  expect(queries.at(-1)?.select).not.toContain("in_workshop")
+  const panel = page.locator("details", { hasText: "Обеспечение товарами и материалами" })
+  await panel.locator("summary").click()
+  await expect(panel.getByRole("columnheader")).toHaveText(["Номенклатура", "Состояние", "Нужно", "В резерве", "Едет", "Свободно", "Не хватает", "Есть на складе"])
+  await expect(panel.getByRole("cell", { name: "Есть на складе" })).toBeVisible()
+  await expect(panel.getByRole("link", { name: "Выдать в цех" })).toHaveCount(0)
+  await expect(panel.getByRole("link", { name: "Заказать недостающее" })).toHaveCount(0)
+  lacking = 1
+  await panel.getByRole("button", { name: "Обновить" }).click()
+  await expect(panel.getByRole("link", { name: "Заказать недостающее" })).toBeVisible()
   await expect(page.getByText("Выдача в цех и возврат")).toHaveCount(0)
 })
 

@@ -57,6 +57,19 @@ func Read(ctx context.Context, reader Reader, ids []id.ID) (map[id.ID]Classifica
 	return found, nil
 }
 
+// CheckPosition refuses a group of items as the owner of what only a position
+// has: a package or a barcode.
+func CheckPosition(ctx context.Context, reader Reader, key id.ID) error {
+	found, err := reader.Items(ctx, []id.ID{key})
+	if err != nil {
+		return err
+	}
+	if _, ok := found[key]; !ok {
+		return apperror.NewValidation("Выберите позицию номенклатуры, а не группу").WithDetail("field", "ownerId")
+	}
+	return nil
+}
+
 // CodeGoodsOnly refuses non-stock items in purchase and warehouse documents.
 const CodeGoodsOnly = "TRADE_GOODS_ONLY"
 

@@ -141,7 +141,7 @@ func TestBindDocumentsWithBalances(t *testing.T) {
 		"a catalog":         func(ds *schema.Dataset) { ds.Sources[1].Entity = "region" },
 		"a document twice":  func(ds *schema.Dataset) { ds.Sources[1].Entity = "job" },
 		"a register twice":  func(ds *schema.Dataset) { ds.Sources[3] = ds.Sources[2] },
-		"another view":      func(ds *schema.Dataset) { ds.Sources[3].View = schema.ViewTurnovers },
+		"a hidden kind":     func(ds *schema.Dataset) { ds.Sources[3].View = schema.ViewTurnovers },
 		"another key":       func(ds *schema.Dataset) { ds.Sources[3].Key = "base" },
 		"a hidden shelf":    func(ds *schema.Dataset) { ds.ImplicitAccess[1].Fields = []string{"lot", "region", "quantity"} },
 		"a hidden quantity": func(ds *schema.Dataset) { ds.ImplicitAccess[0].Fields = []string{"lot", "region"} },

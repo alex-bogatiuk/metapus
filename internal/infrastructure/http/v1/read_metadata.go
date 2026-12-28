@@ -82,6 +82,9 @@ func describeEntity(factory ReadMetadataRegistration, kind metadata.EntityType, 
 			def.SearchColumns = &metadata.SearchColumns{SearchCols: fields.SearchCols, TitleCol: fields.TitleCol, SubtitleCol: fields.SubtitleCol}
 		}
 	}
+	if scanner, ok := factory.(interface{ scans() bool }); ok {
+		def.Scan = scanner.scans()
+	}
 	def.ResolveTypedRefs(factories.refNames)
 	return def
 }

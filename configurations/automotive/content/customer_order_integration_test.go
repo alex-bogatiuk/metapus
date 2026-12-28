@@ -14,11 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
+	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_return"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
@@ -279,7 +281,7 @@ func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Contex
 				forms.Register(document.EntityDefinition().Key, form)
 			}
 		}
-		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "goods_receipt" || key == workshop_issue.Definition.Key {
+		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "supplier_order" || key == "goods_receipt" || key == workshop_issue.Definition.Key || key == workshop_return.Definition.Key {
 			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
 				document.Build(v1.DocumentDeps{PrintRenderer: renderer, PrintRegistry: forms, PolicyEngine: policies, BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
@@ -389,4 +391,32 @@ func TestCustomerOrderRecommendationsAutomotive(t *testing.T) {
 		}
 	}
 	t.Fatal("the automotive route contracts were not generated")
+}
+
+func TestPurchasePriceInShopAndService(t *testing.T) {
+	db := sdktest.NewTenant(t, content.Automotive())
+	ctx := db.AdminContext()
+	supplier, currency, warehouse, item := seedCustomerOrderRefs(t, db)
+	_, err := db.Pool.Exec(ctx, `INSERT INTO reg_supplier_prices(period,supplier_id,item_id,unit,currency_id,valid_until,price,without_vat)
+	    VALUES('2026-11-25',$1,$2,'шт.',$3,'2026-12-01',12000,FALSE)`, supplier, item, currency)
+	require.NoError(t, err)
+	var perms []string
+	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT array_agg(p.code) FROM auth_roles r JOIN auth_role_permissions rp ON rp.role_id=r.id JOIN auth_permissions p ON p.id=rp.permission_id WHERE r.code=$1`, trade.RolePurchaser).Scan(&perms))
+	require.Contains(t, perms, "register:supplier_offers:read")
+	require.Contains(t, perms, "register:part_crosses:update")
+	buyer := db.Context(appctx.UserContext{UserID: id.New().String(), Roles: []string{trade.RolePurchaser}, Permissions: perms})
+	check := func(number string) {
+		t.Helper()
+		call := serveTradeDocumentsAs(t, db, buyer)
+		status, o := call("POST", "/document/supplier-order", fmt.Sprintf(`{"number":%q,"date":"2026-11-28T10:00:00Z","supplierId":%q,"warehouseId":%q,"currencyId":%q,"goods":[{"itemId":%q,"quantity":2}]}`, number, supplier, warehouse, currency, item))
+		require.Equal(t, 201, status, o)
+		require.Equal(t, "24000", o["totalAmount"])
+	}
+	check("shop")
+	admin := serveTradeDocuments(t, db)
+	for _, key := range []string{"work_orders", "auto_service"} {
+		status, body := admin("PUT", "/options/"+key, `{"enabled":true}`)
+		require.Equal(t, 200, status, body)
+	}
+	check("service")
 }

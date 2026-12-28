@@ -11,6 +11,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/packaging"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
@@ -82,7 +83,13 @@ type GoodsLine struct {
 	LineID   id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo   int            `db:"line_no" json:"lineNo" meta:"label:№"`
 	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество,recalc:packages*packageRatio,recalcOn:packages|packageRatio"`
+	// PackageID, Packages and PackageRatio are how the quantity was entered:
+	// so many packages of so many units (packaging.Fill). Quantity stays in
+	// the item's unit.
+	PackageID    *id.ID         `db:"package_id" json:"packageId,omitempty" meta:"label:Упаковка,ref:item_package,ownedBy:itemId"`
+	Packages     types.Quantity `db:"packages" json:"packages" meta:"label:Упаковок,recalc:quantity/packageRatio,recalcOn:quantity|packageRatio,clearOn:packageId,copy:false"`
+	PackageRatio types.Quantity `db:"package_ratio" json:"packageRatio" meta:"label:В упаковке,from:packageId.ratio,readOnly:true,total:false,copy:false"`
 	// BinID is the bin the goods are put into; without one they lie outside the bins.
 	BinID  *id.ID           `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
 	Price  types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount"`
@@ -172,6 +179,16 @@ func (e *GoodsReceipt) PricedLines() []pricing.PricedLine {
 	for i := range e.Goods {
 		line := &e.Goods[i]
 		lines[i] = pricing.PricedLine{Quantity: line.Quantity, Price: &line.Price, Amount: &line.Amount}
+	}
+	return lines
+}
+
+// PackedLines are the fields packaging.Fill completes.
+func (e *GoodsReceipt) PackedLines() []packaging.Line {
+	lines := make([]packaging.Line, len(e.Goods))
+	for i := range e.Goods {
+		line := &e.Goods[i]
+		lines[i] = packaging.Line{LineID: line.LineID, ItemID: line.ItemID, PackageID: &line.PackageID, Packages: &line.Packages, Ratio: &line.PackageRatio, Quantity: &line.Quantity}
 	}
 	return lines
 }

@@ -182,6 +182,13 @@ func (x *AddedPart[T, L, PT]) OnWrite(fn func(context.Context, PT, []L) error) *
 	return x
 }
 
+// NoCopy leaves the part out of a copy of the document, as meta:"copy:false"
+// does for a part of the document's own.
+func (x *AddedPart[T, L, PT]) NoCopy() *AddedPart[T, L, PT] {
+	x.spec.noCopy = true
+	return x
+}
+
 func (x *AddedPart[T, L, PT]) extension() *extensionSpec { return x.spec }
 
 func (x *AddedPart[T, L, PT]) HTTPContracts() spec.Bundle {
@@ -191,6 +198,7 @@ func (x *AddedPart[T, L, PT]) HTTPContracts() spec.Bundle {
 func (s *extensionSpec) addedMetadata() metadata.TablePartDef {
 	part := metadata.InspectTablePart(s.added.Field, s.table(), s.group, s.model)
 	part.AddedModel = s.model
+	part.NoCopy = s.noCopy
 	return part
 }
 

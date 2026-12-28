@@ -75,6 +75,16 @@ func (Reader) Movers(ctx context.Context, workOrder id.ID, returns bool, lines [
 	return movers, nil
 }
 
+// EmployeeWorks implements workshop.Reader.
+func (Reader) EmployeeWorks(ctx context.Context, employee id.ID) (bool, error) {
+	var works bool
+	if err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM cat_employees WHERE id = $1 AND NOT deletion_mark)`, employee).Scan(&works); err != nil {
+		return false, fmt.Errorf("check the employee of a document of the workshop: %w", err)
+	}
+	return works, nil
+}
+
 // LastMoved implements workshop.Reader.
 func (Reader) LastMoved(ctx context.Context, workOrder id.ID) (time.Time, error) {
 	var last *time.Time

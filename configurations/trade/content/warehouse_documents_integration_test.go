@@ -124,7 +124,9 @@ func (f *warehouses) costs(t *testing.T, warehouse id.ID, at time.Time, quantity
 	var gotQuantity types.Quantity
 	var gotCost types.MinorUnits
 	for _, b := range balances {
-		gotQuantity, gotCost = gotQuantity+b.Quantity, gotCost+b.Amount
+		if !b.InWorkshop() {
+			gotQuantity, gotCost = gotQuantity+b.Quantity, gotCost+b.Amount
+		}
 	}
 	require.Equal(t, pieces(quantity), gotQuantity)
 	require.Equal(t, cost, gotCost)

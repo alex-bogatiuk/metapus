@@ -39,7 +39,7 @@ type Movement struct {
 // reg_supplier_orders_balances).
 var Register = accumulation.New[Movement](accumulation.Definition{
 	Key: "supplier_orders", Label: "Заказы поставщикам", Table: "reg_supplier_orders", Kind: accumulation.Balances,
-	NonNegative: true, RLSDimensions: map[string]string{settlement_parties.OrganizationDimension: "organization_id"},
+	NonNegative: true, RLSDimensions: map[string]string{settlement_parties.OrganizationDimension: "organization_id", "warehouse": "warehouse_id"},
 })
 
 // Line is the OrderLine of the order line with the code.

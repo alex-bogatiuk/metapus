@@ -1,5 +1,6 @@
 "use client"
 
+import { OrderRecommendations } from "./recommendations"
 import { ServiceActions } from "./service-actions"
 import { useMemo } from "react"
 import { useSearchParams } from "next/navigation"
@@ -17,12 +18,19 @@ import type { EntityFormProps } from "@/lib/entity-registry"
 import type { JsonObject } from "@/lib/json-value"
 import { optionState } from "@/lib/option-access"
 import { useOptionAccess } from "@/stores/useOptionsStore"
-import type { RepairKindResponse, VehicleResponse } from "../types/generated/http-contracts"
+import type { WorkshopColumn } from "@/configuration/trade/components/workshop-documents"
+import type { RepairKindResponse, VehicleResponse, WorkshopIssueAutomotiveListRow } from "../types/generated/http-contracts"
 
 // The initial catalogs include the working stage and express repair kind.
 // The workshop chooses its own walk-in counterparty in that repair kind.
 const working = "01960000-0000-7000-8000-000000000102"
 const express = "01960000-0000-7000-8000-000000000201"
+
+/** Where the goods went or came from: it stays as it was when the visit moves. */
+const places: WorkshopColumn[] = [{
+  key: "place", label: "Цех и пост",
+  value: (row: WorkshopIssueAutomotiveListRow) => [row.workshop?.name ?? row.department?.name, row.serviceBay?.name].filter(Boolean).join(", "),
+}]
 
 function useRepairKind(id?: string) {
   const { has } = usePermissions()
@@ -97,8 +105,8 @@ export default function ReceptionForm({ entityName, id }: EntityFormProps) {
       routePrefix="work-order"
       id={id}
       initialValues={initialValues}
-      renderDocumentActions={reception ? context => <ServiceActions key={context.id} {...context} /> : undefined}
-      appendContent={id && <WorkOrderDetails id={id} />}
+      renderDocumentActions={reception ? context => <><ServiceActions key={context.id} {...context} /><OrderRecommendations key={"advice-" + context.id} {...context} /></> : undefined}
+      appendContent={id && <WorkOrderDetails id={id} workshopColumns={reception ? places : undefined} />}
       renderField={(field, context) => {
         if (reception && field.name === "customerId" && !context.readOnly && has("catalog:counterparty:read")) {
           return <Customer {...context} />

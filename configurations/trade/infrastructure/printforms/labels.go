@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -34,7 +35,14 @@ const (
 type LabelParams struct {
 	Template    LabelTemplate `json:"template" meta:"label:Шаблон,default:price_tag" binding:"required,oneof=price_tag item_label"`
 	PriceTypeID *id.ID        `json:"priceTypeId" meta:"label:Вид цен,ref:price_type"`
-	Items       []LabelLine   `json:"items" meta:"label:Товары" binding:"required,min=1,max=1000"`
+	// Receipts are where the lines may be filled from; the layout ignores them.
+	Receipts []LabelReceipt `json:"receipts" meta:"label:Поступления" binding:"max=100"`
+	Items    []LabelLine    `json:"items" meta:"label:Товары" binding:"max=1000"`
+}
+
+// LabelReceipt is a posted goods receipt whose goods need labels.
+type LabelReceipt struct {
+	ReceiptID id.ID `json:"receiptId" meta:"label:Приходная накладная,ref:goods_receipt" binding:"required"`
 }
 
 // LabelLine is an item and the number of its labels.
@@ -45,6 +53,9 @@ type LabelLine struct {
 
 // CheckLabels checks what the parameters must hold together.
 func CheckLabels(_ context.Context, p LabelParams) error {
+	if len(p.Items) == 0 {
+		return apperror.NewValidation("Товары: добавьте хотя бы одну строку").WithDetail("field", "items")
+	}
 	if p.Template == PriceTag && p.PriceTypeID == nil {
 		return apperror.NewValidation("Укажите вид цен: на ценнике должна быть цена").WithDetail("field", "priceTypeId")
 	}
@@ -116,6 +127,25 @@ func Labels(ctx context.Context, p LabelParams) (processing.Result, error) {
 		message += missing + listed(unpriced)
 	}
 	return processing.Result{Message: message, Page: page}, nil
+}
+
+// ItemNames reads the names of the items a label can be printed for (labelItems).
+func ItemNames(ctx context.Context, items []id.ID) (map[id.ID]string, error) {
+	lines := make([]LabelLine, len(items))
+	for i, key := range items {
+		lines[i].ItemID = key
+	}
+	goods, err := labelItems(ctx, lines)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[id.ID]string, len(goods))
+	for key, good := range goods {
+		if good.name != "" {
+			names[key] = good.name
+		}
+	}
+	return names, nil
 }
 
 type labelItem struct {
@@ -192,7 +222,11 @@ func labelPrices(ctx context.Context, p LabelParams, now time.Time) (priceList, 
 	for i, line := range p.Items {
 		items[i] = line.ItemID
 	}
-	records, err := item_prices.Register.SliceLast(ctx, now, information.Filter{"price_type_id": *p.PriceTypeID, "item_id": unique(items)})
+	rule, err := price_type.RuleFor(ctx, price_type_repo.Reader{ReadOnly: true}, *p.PriceTypeID)
+	if err != nil {
+		return priceList{}, err
+	}
+	records, err := item_prices.Register.SliceLast(ctx, now, information.Filter{"price_type_id": rule.Root, "item_id": unique(items)})
 	if err != nil {
 		return priceList{}, apperror.NewInternal(fmt.Errorf("print labels: read item prices: %w", err))
 	}
@@ -213,7 +247,11 @@ func labelPrices(ctx context.Context, p LabelParams, now time.Time) (priceList, 
 	}
 	for _, record := range records {
 		if unit, ok := units[record.CurrencyID]; ok && record.Price.IsPositive() {
-			list.values[record.ItemID] = render.FormatMoney(record.Price, unit.DecimalPlaces) + " " + unit.Code
+			price, err := rule.Apply(record.Price)
+			if err != nil {
+				return priceList{}, err
+			}
+			list.values[record.ItemID] = render.FormatMoney(price, unit.DecimalPlaces) + " " + unit.Code
 		}
 	}
 	return list, nil

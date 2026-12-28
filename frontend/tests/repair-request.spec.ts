@@ -30,7 +30,7 @@ const meta: EntityMetadataResponse = {
       { name: "reasonCode", type: "integer", label: "Код причины", noTotal: true },
       { name: "itemId", type: "reference", label: "Работа или деталь", referenceType: "item" },
       { name: "decision", type: "enum", label: "Решение клиента", noCopy: true, clearOn: ["itemId", "quantity", "price"], enumValues: [
-        { value: "pending", label: "Ожидает решения" }, { value: "agreed", label: "Согласовано" }, { value: "declined", label: "Отказ" }] },
+        { value: "pending", label: "Ожидает решения" }, { value: "agreed", label: "Согласовано" }, { value: "declined", label: "Отказ" }, { value: "deferred", label: "Отложено" }] },
       { name: "quantity", type: "number", label: "Количество", valueScale: 10000 },
       { name: "coefficient", type: "number", label: "Коэффициент", valueScale: 10000 },
       { name: "tariffChoice", type: "string", label: "Основание тарифа" },
@@ -116,6 +116,7 @@ async function setup(page: Page, allowed = true, stored: RepairRequestResponse =
       commands.push(req.postDataJSON())
       return json(route, { result: { message: "Готово", data: { orderId: ids.outflow } } })
     }
+    if (path === "/catalog/refusal-reasons/lookup") return json(route, { items: [{ id: ids.token, name: "Дорого" }], hasMore: false })
     if (path === "/catalog/counterparties/lookup" || path === "/catalog/vehicles/lookup") {
       searches.push(searchParams.get("search") ?? "")
       const item = path.includes("vehicles") ? { id: ids.address, name: "Golf А123" } : { id: ids.merchant, name: "Иванов Семён" }
@@ -267,11 +268,13 @@ test("the answer to a reason marks its lines and leaves what is in the order", a
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByRole("group")).toHaveCount(1)
   await dialog.getByRole("group", { name: "Решение по причине 2" }).getByRole("radio", { name: "Отказ" }).click()
+  await dialog.getByLabel("Причина отказа").click()
+  await page.getByRole("option", { name: "Дорого" }).click()
   await dialog.getByRole("button", { name: "Отметить в смете" }).click()
   await expect(page.locator('td[data-field="lines.1.decision"]')).toHaveText("Отказ")
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
-  expect(writes[0].lines).toMatchObject([{ decision: "agreed" }, { decision: "declined" }])
+  expect(writes[0].lines).toMatchObject([{ decision: "agreed" }, { decision: "declined", refusalReasonId: ids.token }])
 })
 
 test("an answer saved for a later work offers to move it to the order", async ({ page }) => {
@@ -304,7 +307,7 @@ test("work agreed later goes to the order of the visit", async ({ page }) => {
 })
 
 test("findings of a signed inspection become reasons once, the car comes from the act", async ({ page }) => {
-  const { writes } = await setup(page, true, saved, { ...waiting, vehicleId: ids.address, findings: [{ findingId: ids.outflow, reason: "", complaint: "Изношены колодки", act: "АО-1" }] })
+  const { writes } = await setup(page, true, saved, { ...waiting, vehicleId: ids.address, findings: [{ recommendationId: ids.outflow, reason: "", complaint: "Изношены колодки", act: "АО-1" }] })
   await page.goto(list + "/" + saved.id)
   await page.getByRole("button", { name: "Принять автомобиль" }).click()
   await expect(page.getByText("Автомобиль и пробег взяты из подписанного акта осмотра.")).toBeVisible()
@@ -315,7 +318,7 @@ test("findings of a signed inspection become reasons once, the car comes from th
   await expect(add).toHaveCount(0)
   await page.getByRole("button", { name: "Записать", exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
-  expect(writes[0].reasons?.[1]).toMatchObject({ reasonCode: 2, complaint: "Изношены колодки", source: "inspection", findingId: ids.outflow })
+  expect(writes[0].reasons?.[1]).toMatchObject({ reasonCode: 2, complaint: "Изношены колодки", source: "inspection", recommendationId: ids.outflow })
 })
 
 test("a finished order closes the request, its versions stay open", async ({ page }) => {

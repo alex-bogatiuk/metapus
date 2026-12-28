@@ -45,9 +45,10 @@ func bindCatalogOwnerMetadata(def *metadata.EntityDef, entityDef entity.Definiti
 }
 
 // checkOwnerFields verifies meta:"ownedBy:…": the field refers to a
-// subordinate catalog, and the header field it names refers to the owner.
+// subordinate catalog, and the column of the line or the header field it names
+// refers to the owner. It also verifies what meta:"from:…" copies.
 func (r *FactoryRegistry) checkOwnerFields(def metadata.EntityDef) {
-	check := func(path string, field metadata.FieldDef) {
+	check := func(path string, field metadata.FieldDef, line []metadata.FieldDef) {
 		if field.OwnerField == "" {
 			return
 		}
@@ -56,18 +57,38 @@ func (r *FactoryRegistry) checkOwnerFields(def metadata.EntityDef) {
 			panic(fmt.Sprintf("%s%s: ownedBy %q needs a reference to a subordinate catalog", path, field.Name, field.OwnerField))
 		}
 		owner := target.EntityDefinition().Owner
-		if !slices.ContainsFunc(def.Fields, func(f metadata.FieldDef) bool {
+		among, place := def.Fields, "header field"
+		if slices.ContainsFunc(line, func(f metadata.FieldDef) bool { return f.Name == field.OwnerField }) {
+			among, place = line, "column of the line"
+		}
+		if !slices.ContainsFunc(among, func(f metadata.FieldDef) bool {
 			return f.Name == field.OwnerField && f.Type == metadata.TypeReference && f.ReferenceType == owner
 		}) {
-			panic(fmt.Sprintf("%s%s: ownedBy %q is not a header field that refers to %q", path, field.Name, field.OwnerField, owner))
+			panic(fmt.Sprintf("%s%s: ownedBy %q is not a %s that refers to %q", path, field.Name, field.OwnerField, place, owner))
 		}
 	}
+	checkFrom := func(path string, column metadata.FieldDef, line []metadata.FieldDef) {
+		if column.From == "" {
+			return
+		}
+		reference, name, _ := strings.Cut(column.From, ".")
+		at := slices.IndexFunc(line, func(f metadata.FieldDef) bool { return f.Name == reference })
+		target := r.catalogByKey(line[at].ReferenceType)
+		if target != nil {
+			fields := metadata.Inspect(reflect.New(catalogModelType(target)).Interface(), "", metadata.TypeCatalog).Fields
+			if slices.ContainsFunc(fields, func(f metadata.FieldDef) bool { return f.Name == name && f.Type == column.Type }) {
+				return
+			}
+		}
+		panic(fmt.Sprintf("%s%s: from %q is not a field of a catalog with the column's type", path, column.Name, column.From))
+	}
 	for _, field := range def.Fields {
-		check(def.Name+".", field)
+		check(def.Name+".", field, nil)
 	}
 	for _, part := range def.TableParts {
 		for _, column := range part.Columns {
-			check(def.Name+"."+part.Name+".", column)
+			check(def.Name+"."+part.Name+".", column, part.Columns)
+			checkFrom(def.Name+"."+part.Name+".", column, part.Columns)
 		}
 	}
 }

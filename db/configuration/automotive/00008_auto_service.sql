@@ -102,6 +102,19 @@ CREATE TABLE doc_work_orders__automotive (
  FOREIGN KEY (workshop_id,department_id) REFERENCES cat_workshops(id,owner_id),
  FOREIGN KEY (service_bay_id,workshop_id) REFERENCES cat_service_bays(id,owner_id)
 );
+CREATE TABLE doc_work_orders__automotive__recommendations (
+ line_id UUID PRIMARY KEY,
+ document_id UUID NOT NULL REFERENCES doc_work_orders(id) ON DELETE CASCADE,
+ line_no INT NOT NULL,
+ item_id UUID REFERENCES cat_items(id),
+ description TEXT NOT NULL DEFAULT '',
+ quantity BIGINT NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+ urgent BOOLEAN NOT NULL DEFAULT FALSE,
+ CHECK (item_id IS NOT NULL OR description <> '')
+);
+COMMENT ON TABLE doc_work_orders__automotive__recommendations IS 'Рекомендации клиенту в заказ-наряде';
+CREATE INDEX idx_doc_work_orders__automotive__recommendations_document ON doc_work_orders__automotive__recommendations (document_id, line_no);
+CREATE INDEX idx_doc_work_orders__automotive__recommendations_item ON doc_work_orders__automotive__recommendations (item_id) WHERE item_id IS NOT NULL;
 CREATE TABLE automotive_vehicle_handovers (
  work_order_id UUID PRIMARY KEY REFERENCES doc_work_orders(id),
  order_version INTEGER NOT NULL,
@@ -117,6 +130,7 @@ CREATE INDEX idx_work_orders_automotive_vehicle ON doc_work_orders__automotive (
 -- +goose StatementBegin
 SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 DROP TABLE automotive_vehicle_handovers;
+DROP TABLE doc_work_orders__automotive__recommendations;
 DROP TABLE doc_work_orders__automotive;
 DROP TABLE cat_service_bays;
 DROP TABLE cat_workshops;

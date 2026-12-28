@@ -1048,6 +1048,7 @@ export const EntityMetadataResponseSchema: z.ZodType<Wire.EntityMetadataResponse
   "statuses": MetadataStatusModelDefSchema.optional(),
   "restoresSequence": z.string().optional(),
   "history": z.boolean().optional(),
+  "scan": z.boolean().optional(),
   "attachments": z.boolean().optional(),
   "code": MetadataCodeAssignmentSchema.optional(),
   "hierarchy": MetadataHierarchyRuleSchema.optional(),
@@ -1087,6 +1088,7 @@ export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> 
   "hierarchy": MetadataHierarchyRuleSchema.optional(),
   "readPermission": z.string().optional(),
   "listProjection": z.boolean().optional(),
+  "scan": z.boolean().optional(),
 }))
 
 export const EventLogCursorResponseSchema: z.ZodType<Wire.EventLogCursorResponse> = z.lazy(() => z.object({
@@ -1686,7 +1688,8 @@ export const MetadataFieldDefSchema: z.ZodType<Wire.MetadataFieldDef> = z.lazy((
   "calc": z.string().optional(),
   "blank": z.boolean().optional(),
   "recalc": z.string().optional(),
-  "recalcOn": z.string().optional(),
+  "recalcOn": z.array(z.string()).optional(),
+  "from": z.string().optional(),
   "clearOn": z.array(z.string()).optional(),
   "ownerField": z.string().optional(),
   "default": z.string().optional(),
@@ -2296,6 +2299,25 @@ export const RoleResponseSchema: z.ZodType<Wire.RoleResponse> = z.lazy(() => z.o
 export const SavePrintTemplateRequestSchema: z.ZodType<Wire.SavePrintTemplateRequest> = z.lazy(() => z.strictObject({
   "body": z.string(),
   "version": z.number().int().optional(),
+}))
+
+export const ScanCellSchema: z.ZodType<Wire.ScanCell> = z.lazy(() => z.object({
+  "column": z.string(),
+  "value": z.string(),
+  "name": z.string(),
+}))
+
+export const ScanItemSchema: z.ZodType<Wire.ScanItem> = z.lazy(() => z.object({
+  "id": z.string(),
+  "code": z.string(),
+  "name": z.string(),
+  "quantity": z.number().finite(),
+  "note": z.string(),
+  "cells": z.array(ScanCellSchema),
+}))
+
+export const ScanResponseSchema: z.ZodType<Wire.ScanResponse> = z.lazy(() => z.object({
+  "items": z.array(ScanItemSchema),
 }))
 
 export const SearchPreviewFieldSchema: z.ZodType<Wire.SearchPreviewField> = z.lazy(() => z.object({

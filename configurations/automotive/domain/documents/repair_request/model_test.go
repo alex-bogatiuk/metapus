@@ -40,6 +40,7 @@ func TestEstimateValidation(t *testing.T) {
 		{"absent reason", func(r *request.RepairRequest) { r.Lines[0].ReasonCode = 90 }},
 		{"zero quantity", func(r *request.RepairRequest) { r.Lines[0].Quantity = 0 }},
 		{"negative price", func(r *request.RepairRequest) { r.Lines[0].Price = -1 }},
+		{"refusal without a reason", func(r *request.RepairRequest) { r.Lines[0].Decision = request.Declined }},
 		{"missing agreed price", func(r *request.RepairRequest) { r.Lines[0].Price = 0 }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,4 +149,40 @@ func TestEstimateGrowsAfterReception(t *testing.T) {
 	require.Error(t, edit(func(r *request.RepairRequest) { r.Lines[0].Decision = request.Declined }))
 	require.Error(t, edit(func(r *request.RepairRequest) { r.Lines = nil }))
 	require.Error(t, edit(func(r *request.RepairRequest) { r.CurrencyID = id.New() }))
+	require.Error(t, edit(func(r *request.RepairRequest) { r.Lines[0].RecommendationID = new(id.New()) }))
+	require.Error(t, edit(func(r *request.RepairRequest) {
+		r.Reasons = slices.Clone(stored.Reasons)
+		r.Reasons[0].RecommendationID = new(id.New())
+	}))
+}
+
+func TestRecommendationsOfARequest(t *testing.T) {
+	t.Parallel()
+	r := sample()
+	work, advice := id.New(), id.New()
+	r.Lines[0].RecommendationID, r.Reasons[0].RecommendationID = &work, &advice
+	require.NoError(t, r.AssignReasons(nil))
+	require.Equal(t, request.FromRecommendation, r.Reasons[0].Source)
+	links, err := r.Links()
+	require.NoError(t, err)
+	require.Len(t, links, 2)
+	require.Equal(t, r.Lines[0].ItemID, links[work].ItemID())
+	require.True(t, id.IsNil(links[advice].ItemID()), "a reason takes any work")
+
+	r.Lines[0].RecommendationID = &advice
+	_, err = r.Links()
+	require.Error(t, err, "one recommendation is carried out once")
+}
+
+// Put off work keeps no reason of a refusal and is an answer like any other.
+func TestDeferredLine(t *testing.T) {
+	t.Parallel()
+	r := sample()
+	require.NoError(t, r.AssignReasons(nil))
+	r.Lines[0].Decision, r.Lines[0].RefusalReasonID = request.Deferred, new(id.New())
+	require.NoError(t, r.Validate(t.Context()))
+	require.Nil(t, r.Lines[0].RefusalReasonID)
+	r.Decide(nil, time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC))
+	require.NotNil(t, r.Lines[0].DecidedAt)
+	require.Equal(t, request.Deferred, r.Lines[0].Decision)
 }

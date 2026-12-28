@@ -11,8 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
-	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/car_recommendations"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/recommendation"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/vehicle_history"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/recommendation_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
@@ -83,7 +84,7 @@ func TestVehicleTransferAndSearch(t *testing.T) {
 	require.Equal(t, first.String(), old["customerId"])
 	require.Equal(t, carID.String(), old["vehicleId"])
 	require.EqualValues(t, 120500, old["mileage"])
-	recommendations, err := car_recommendations.Register.RecordsOf(ctx, id.MustParse(order["id"].(string)))
+	recommendations, err := recommendation_repo.OfCar(ctx, recommendation.Car{VehicleID: carID})
 	require.NoError(t, err)
 	require.Len(t, recommendations, 1)
 	require.Equal(t, carID, recommendations[0].VehicleID)
@@ -94,7 +95,7 @@ func TestVehicleTransferAndSearch(t *testing.T) {
 	require.Equal(t, 201, status, withoutVIN)
 	status, order = docs("POST", "/document/customer-order", fmt.Sprintf(`{"number":"ЗП-2","date":"2026-11-28T10:00:00Z","customerId":%q,"vehicleId":%q,"warehouseId":%q,"currencyId":%q,"stateId":%q,"goods":[{"itemId":%q,"quantity":1,"price":"1"}],"recommendations":[{"description":"Проверить крепления"}],"postImmediately":true}`, second, withoutVIN["id"], warehouse, currency, order_state.Working, oil))
 	require.Equal(t, 201, status, order)
-	rows, err := car_recommendations.Register.RecordsOf(ctx, id.MustParse(order["id"].(string)))
+	rows, err := recommendation_repo.OfCar(ctx, recommendation.Car{VehicleID: id.MustParse(withoutVIN["id"].(string))})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, withoutVIN["id"], rows[0].VehicleID.String())

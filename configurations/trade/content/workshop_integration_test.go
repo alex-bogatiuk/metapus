@@ -23,6 +23,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/workshop_return"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
@@ -216,6 +217,20 @@ func TestWorkshopStage(t *testing.T) {
 				f.call(t, http.MethodPost, job.url()+"/post", nil, 200)
 			}
 			f.alter(t, order, func(body fields, _ []fields) { body["stateId"] = order_state.Done }, 200)
+
+			// Either way the sale bears all the four parts cost.
+			f.closeMonth(t, 11)
+			f.costs(t, f.warehouse, monthStart(12), 0, 0)
+			f.inCost(t, monthStart(12), 0, 0)
+			bought, err := purchases.Register.Turnovers(f.ctx, monthStart(11), monthStart(12), accumulation.Filter{"item_id": f.oil})
+			require.NoError(t, err)
+			var paid types.MinorUnits
+			for _, p := range bought {
+				paid += p.Amount
+			}
+			require.Positive(t, paid)
+			require.Equal(t, map[id.ID]types.MinorUnits{idOf(closed): paid}, f.soldFor(t, 11))
+			f.balanced(t, 11, 11)
 		})
 	}
 }
@@ -464,8 +479,8 @@ func TestWorkshopOverWarehousesAndBins(t *testing.T) {
 	f.call(t, http.MethodPost, documentPath(month_closing.Definition)+"/"+closing["id"].(string)+"/post", nil, 200)
 }
 
-// Issued in October and closed in November: until then the warehouse's cost
-// keeps the parts, and closing the work order takes them out of it.
+// Issued in October and closed in November: in between the parts are in the
+// workshop with their cost, and closing the work order takes them out of it.
 func TestWorkshopAcrossMonths(t *testing.T) {
 	f := newPlant(t)
 	f.bought(t, day(10, 1), f.warehouse, 5, 100)
@@ -478,10 +493,12 @@ func TestWorkshopAcrossMonths(t *testing.T) {
 		f.call(t, http.MethodPost, documentPath(month_closing.Definition), fields{"number": number, "date": date, "organizationId": f.organization, "postImmediately": true}, 201)
 	}
 	month("ЗМ-10", "2026-10-31T10:00:00Z")
-	f.costs(t, f.warehouse, day(11, 1), 5, 500)
+	f.costs(t, f.warehouse, day(11, 1), 3, 300)
+	f.inCost(t, day(11, 1), 2, 200)
 	job.close(t)
 	month("ЗМ-11", "2026-11-30T10:00:00Z")
 	f.costs(t, f.warehouse, day(12, 1), 3, 300)
+	f.inCost(t, day(12, 1), 0, 0)
 
 	// The sale cannot be earlier than the goods were given.
 	job.turn(t, workInProgress)

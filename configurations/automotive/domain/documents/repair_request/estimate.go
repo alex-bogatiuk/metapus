@@ -88,7 +88,7 @@ func (r *RepairRequest) calculate(ctx context.Context, old *RepairRequest, s Sou
 			return apperror.NewValidation(fmt.Sprintf("Строка %d. Условия изменились, поэтому прежнее решение клиента не действует. Запишите смету без решения и согласуйте её заново", i+1))
 		}
 		// All lines are nonnegative, and CalculateSale checked the grand total.
-		if l.Decision != Declined {
+		if l.Decision != Declined && l.Decision != Deferred {
 			r.TotalAmount += l.Total
 		}
 		if l.Decision == Agreed {
@@ -99,7 +99,9 @@ func (r *RepairRequest) calculate(ctx context.Context, old *RepairRequest, s Sou
 }
 
 // answered is false for a line the client has not decided on, a new one too.
-func (l Line) answered() bool { return l.Decision == Agreed || l.Decision == Declined }
+func (l Line) answered() bool {
+	return l.Decision == Agreed || l.Decision == Declined || l.Decision == Deferred
+}
 
 // Decide dates the client's answers and numbers the estimate.
 func (r *RepairRequest) Decide(old *RepairRequest, now time.Time) {
@@ -161,11 +163,19 @@ func (r *RepairRequest) Grow(old *RepairRequest, moved map[id.ID]id.ID) error {
 	for _, l := range r.Lines {
 		current[l.LineID] = l
 	}
+	taken := func(r *RepairRequest, code int) id.ID {
+		i := slices.IndexFunc(r.Reasons, func(v Reason) bool { return v.ReasonCode == code })
+		if i < 0 {
+			return id.Nil()
+		}
+		return value(r.Reasons[i].RecommendationID)
+	}
 	for i, l := range old.Lines {
 		if _, ok := moved[l.LineID]; !ok {
 			continue
 		}
-		if now, ok := current[l.LineID]; !ok || !now.sameOffer(l) || now.Decision != l.Decision {
+		if now, ok := current[l.LineID]; !ok || !now.sameOffer(l) || now.Decision != l.Decision ||
+			value(now.RecommendationID) != value(l.RecommendationID) || taken(r, l.ReasonCode) != taken(old, l.ReasonCode) {
 			return apperror.NewConflict(fmt.Sprintf("Строка %d уже перенесена в заказ-наряд. Измените её в наряде, а новую работу добавьте отдельной строкой", i+1))
 		}
 	}

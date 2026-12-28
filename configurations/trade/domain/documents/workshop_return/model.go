@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -23,6 +24,8 @@ var Definition = entity.Definition{
 	// A document without a number gets the next one of its yearly series (ВИ-2026-00001).
 	Number: entity.NumberRule{Prefix: "ВИ"},
 	Parts:  []entity.Part{{Key: "goods", Field: "goods"}},
+	// What goes to the workshop and back takes its cost along.
+	Sequence: entity.SequenceRule{In: []string{inventory_cost.Sequence}, By: inventory_cost.SequenceBy},
 }
 
 // WorkshopReturn takes goods issued for a work order back to the warehouse that
@@ -33,9 +36,11 @@ type WorkshopReturn struct {
 	// OrganizationID is the work order's.
 	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	// WorkOrderID stays the same once the document is stored.
-	WorkOrderID *id.ID      `db:"work_order_id" json:"workOrderId,omitempty" meta:"label:Заказ-наряд,ref:work_order" binding:"required"`
-	WarehouseID id.ID       `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
-	Goods       []GoodsLine `db:"-" json:"goods" meta:"label:Детали и материалы"`
+	WorkOrderID *id.ID `db:"work_order_id" json:"workOrderId,omitempty" meta:"label:Заказ-наряд,ref:work_order" binding:"required"`
+	WarehouseID id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
+	// ReturnedByID is the employee who brought the goods back.
+	ReturnedByID *id.ID      `db:"returned_by_id" json:"returnedById,omitempty" meta:"label:Сдал,ref:employee,copy:false"`
+	Goods        []GoodsLine `db:"-" json:"goods" meta:"label:Детали и материалы"`
 }
 
 // GoodsLine is a row of the goods table part (doc_workshop_returns__goods).
@@ -90,6 +95,11 @@ func (e *WorkshopReturn) Operation() workshop.Operation {
 		op.Lines[i] = workshop.Line{LineNo: l.LineNo, Code: &l.WorkOrderLine, ItemID: l.ItemID, Quantity: l.Quantity, BinID: l.BinID}
 	}
 	return op
+}
+
+// Person implements workshop.Document.
+func (e *WorkshopReturn) Person() workshop.Person {
+	return workshop.Person{Employee: &e.ReturnedByID, Field: "returnedById", Label: "Сдал"}
 }
 
 // Follow implements workshop.Document.

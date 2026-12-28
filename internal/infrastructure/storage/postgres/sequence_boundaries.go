@@ -69,6 +69,25 @@ func SequenceBoundary(ctx context.Context, key string, partition id.ID) (boundar
 	return boundary, true, nil
 }
 
+// SequenceBoundaries returns the boundaries of every partition of the sequence
+// key that was ever closed.
+func SequenceBoundaries(ctx context.Context, key string) (map[id.ID]time.Time, error) {
+	rows, err := MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, "SELECT partition, boundary FROM sys_sequence_boundaries WHERE sequence = $1", key)
+	if err != nil {
+		return nil, fmt.Errorf("read sequence boundaries: %w", err)
+	}
+	boundaries := map[id.ID]time.Time{}
+	var partition id.ID
+	var boundary time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&partition, &boundary}, func() error {
+		boundaries[partition] = boundary
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read sequence boundaries: %w", err)
+	}
+	return boundaries, nil
+}
+
 // moveSequenceBack moves the boundary of the sequence key back to at when it
 // is later.
 func moveSequenceBack(ctx context.Context, key string, partition id.ID, at time.Time) error {

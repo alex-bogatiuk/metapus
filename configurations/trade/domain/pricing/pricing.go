@@ -9,6 +9,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -60,9 +61,9 @@ type LinePricer interface {
 
 // RegisterPrices looks up the selected price type on the order date in
 // item_prices and uses prices in the order currency.
-type RegisterPrices struct{}
+type RegisterPrices struct{ Types price_type.Lookup }
 
-func (RegisterPrices) LinePrices(ctx context.Context, q Query) (map[id.ID]LinePrice, error) {
+func (r RegisterPrices) LinePrices(ctx context.Context, q Query) (map[id.ID]LinePrice, error) {
 	if q.PriceTypeID == nil {
 		return nil, nil
 	}
@@ -75,8 +76,12 @@ func (RegisterPrices) LinePrices(ctx context.Context, q Query) (map[id.ID]LinePr
 	if len(items) == 0 {
 		return nil, nil
 	}
+	rule, err := price_type.RuleFor(ctx, r.Types, *q.PriceTypeID)
+	if err != nil {
+		return nil, apperror.NewInternal(fmt.Errorf("line_prices: resolve price type: %w", err))
+	}
 	prices, err := item_prices.Register.SliceLast(ctx, q.Date, information.Filter{
-		"price_type_id": *q.PriceTypeID,
+		"price_type_id": rule.Root,
 		"item_id":       items,
 	})
 	if err != nil {
@@ -85,7 +90,11 @@ func (RegisterPrices) LinePrices(ctx context.Context, q Query) (map[id.ID]LinePr
 	byItem := make(map[id.ID]LinePrice, len(prices))
 	for _, price := range prices {
 		if price.CurrencyID == q.CurrencyID {
-			byItem[price.ItemID] = LinePrice{Price: price.Price}
+			value, err := rule.Apply(price.Price)
+			if err != nil {
+				return nil, apperror.NewInternal(fmt.Errorf("line_prices: calculate item price: %w", err))
+			}
+			byItem[price.ItemID] = LinePrice{Price: value}
 		}
 	}
 	result := make(map[id.ID]LinePrice, len(items))

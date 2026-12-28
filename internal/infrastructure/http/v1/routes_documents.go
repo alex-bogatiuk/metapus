@@ -40,10 +40,6 @@ func registerDocumentRoutes(rg *gin.RouterGroup, cfg RouterConfig, factoryReg *F
 		docLocker := postgres.NewDocLocker()
 		postingEngine = posting.NewEngine(docLocker)
 	}
-	// Sequences of documents (entity.SequenceRule) lock before a posting
-	// reads anything.
-	postingEngine.AddRecorder(postgres.NewSequenceLocker())
-
 	// Install the registry visitor before modules can install a default.
 	registryProviders := InstallRegisters(postingEngine, factoryReg)
 	var movementProviders []entity.MovementProvider

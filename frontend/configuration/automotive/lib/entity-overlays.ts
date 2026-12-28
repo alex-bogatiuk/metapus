@@ -1,6 +1,6 @@
 /** Entity overlays of the add-on: which columns its lists start with. */
 import { lazy } from "react"
-import { VehicleOrders } from "../components/vehicle-orders"
+import { VehicleDetails } from "../components/vehicle-details"
 import { registerEntityOverlays, type EntityOverlay } from "@/lib/entity-registry-defaults"
 
 const overlays: Record<string, EntityOverlay> = {
@@ -17,6 +17,7 @@ const overlays: Record<string, EntityOverlay> = {
   VehicleEquipment: { defaultVisibleKeys: ["code", "name"] },
   WorkClass: { defaultVisibleKeys: ["code", "name"] },
   WorkPackage: { defaultVisibleKeys: ["code", "name", "reason"] },
+  RefusalReason: { defaultVisibleKeys: ["code", "name"] },
   RepairReason: { defaultVisibleKeys: ["code", "name"] },
   WorkOrder: {
     formComponent: lazy(() => import("../components/reception-form")),
@@ -24,10 +25,12 @@ const overlays: Record<string, EntityOverlay> = {
     defaultFilterKeys: ["vehicleId", "advisorId", "stateId", "customerId"],
     cardBadge: "state",
   },
+  WorkshopIssue: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "workshop", "serviceBay", "recipient"] },
+  WorkshopReturn: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "workshop", "serviceBay", "returnedBy"] },
   RepairKind: { defaultVisibleKeys: ["code", "name", "walkInCustomer"] },
   Workshop: { defaultVisibleKeys: ["code", "name", "owner"] },
   ServiceBay: { defaultVisibleKeys: ["code", "name", "owner"] },
-  Vehicle: { detailContent: VehicleOrders, defaultVisibleKeys: ["name", "plate", "vin", "proprietor", "make", "model", "trim", "mileage"] },
+  Vehicle: { detailContent: VehicleDetails, defaultVisibleKeys: ["name", "plate", "vin", "proprietor", "make", "model", "trim", "mileage"] },
   VehicleMake: { defaultVisibleKeys: ["code", "name", "country"] },
   VehicleModel: { defaultVisibleKeys: ["name", "owner", "generation"] },
   VehicleTrim: { defaultVisibleKeys: ["name", "owner", "engine", "power", "transmission", "drive", "yearFrom", "yearTo"] },

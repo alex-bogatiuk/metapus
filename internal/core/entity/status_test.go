@@ -103,6 +103,10 @@ func TestDefinitionChecksItsSequences(t *testing.T) {
 	split := SequenceRule{In: []string{"cost"}, By: "organization_id"}
 	require.NoError(t, document(split).Validate())
 	require.Error(t, document(SequenceRule{By: "organization_id"}).Validate(), "only a sequence is split")
+	unknown := document(SequenceRule{In: []string{"cost"}, Statuses: []string{"nowhere"}})
+	require.Error(t, unknown.Validate(), "a status of the document")
+	require.True(t, split.Counts("anything"))
+	require.False(t, SequenceRule{In: []string{"cost"}, Statuses: []string{"closed"}}.Counts("open"))
 	require.False(t, split.SplitsLike(SequenceRule{Restores: "cost"}), "one sequence has one split")
 	require.True(t, split.SplitsLike(SequenceRule{Restores: "cost", By: "organization_id"}))
 	require.True(t, split.SplitsLike(SequenceRule{In: []string{"ledger"}}))

@@ -13,6 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/json"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/contracts/spec"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
@@ -388,3 +389,26 @@ type explicitReceipt struct {
 
 func (explicitReceipt) HTTPContracts() spec.Bundle              { return spec.Bundle{} }
 func (explicitReceipt) Build(DocumentDeps) DocumentRouteHandler { return nil }
+
+func TestExtensionHooksRunInTheTransaction(t *testing.T) {
+	t.Parallel()
+	ext := Extend[autoReceipt, receiptShop]("shop", "Магазин")
+	require.PanicsWithValue(t, `extension v1.receiptShop: "before_create" is not a transaction event`, func() {
+		ext.On(domain.BeforeCreate, func(context.Context, *autoReceipt) error { return nil })
+	})
+	var seen []string
+	for _, event := range []domain.HookEvent{domain.TransactionCreate, domain.TransactionPost} {
+		ext.On(event, func(context.Context, *autoReceipt) error {
+			seen = append(seen, "add-on:"+string(event))
+			return nil
+		})
+	}
+	hooks := domain.NewHookRegistry[*autoReceipt]()
+	hooks.On(domain.TransactionPost, func(context.Context, *autoReceipt) error {
+		seen = append(seen, "base")
+		return nil
+	})
+	ext.installHooks(hooks, nil)
+	require.NoError(t, hooks.Run(t.Context(), domain.TransactionPost, &autoReceipt{}))
+	require.Equal(t, []string{"base", "add-on:transaction_post"}, seen)
+}

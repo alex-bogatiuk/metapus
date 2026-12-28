@@ -3,6 +3,7 @@ package v1
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -274,6 +275,42 @@ func (r *AutoDocument[T, PT]) storeBasisReader(get func(context.Context, id.ID) 
 	}})
 }
 
+// chooseReferences puts into the draft what the user chose before it is filled:
+// ?warehouseId=… names a reference of the header by its JSON key. The rule fills
+// the rest around it. The link to the source is not for the query to change.
+func chooseReferences(draft reflect.Value, writable []string, query url.Values) error {
+	for name, values := range query {
+		field, ok := draftReference(draft, writable, name)
+		if !ok {
+			return apperror.NewValidation("В документе нет реквизита, который можно выбрать заранее").WithDetail("field", name)
+		}
+		chosen, err := id.Parse(values[0])
+		if err != nil || id.IsNil(chosen) || len(values) > 1 {
+			return apperror.NewValidation("Выберите одно значение").WithDetail("field", name)
+		}
+		if field.Kind() == reflect.Pointer {
+			field.Set(reflect.ValueOf(&chosen))
+		} else {
+			field.Set(reflect.ValueOf(chosen))
+		}
+	}
+	return nil
+}
+
+// draftReference finds an empty writable reference of the header.
+func draftReference(draft reflect.Value, writable []string, name string) (reflect.Value, bool) {
+	for _, field := range writable {
+		f, ok := draft.Type().FieldByName(field)
+		if !ok || strings.Split(f.Tag.Get("json"), ",")[0] != name || autoRefKey(f) == "" ||
+			f.Type != reflect.TypeFor[id.ID]() && f.Type != reflect.TypeFor[*id.ID]() {
+			continue
+		}
+		value := draft.FieldByIndex(f.Index)
+		return value, value.IsZero()
+	}
+	return reflect.Value{}, false
+}
+
 // basisRoutes are the draft routes of the rules whose target is this
 // document. Each reads the source, fills a new draft and answers it as the
 // document's GET would, without storing it.
@@ -307,6 +344,10 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 				v := reflect.ValueOf(draft).Elem()
 				rule.keep(v, sourceID)
 				v.FieldByName("Date").Set(reflect.ValueOf(time.Now().UTC()))
+				if err := chooseReferences(v, shape.writable, c.Request.URL.Query()); err != nil {
+					h.Error(c, err)
+					return
+				}
 				if err := rule.fill(ctx, doc, draft); err != nil {
 					h.Error(c, err)
 					return

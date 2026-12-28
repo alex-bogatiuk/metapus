@@ -34,9 +34,13 @@ import { formatSummaryNumber } from "@/lib/selection-summary"
 import {
     addToCart, cartTotal, parseQuantity, setCartQuantity, type CartLine, type PickTarget,
 } from "@/lib/pick-lines"
+import { toast } from "sonner"
 import { formatCombo, isImeComposing } from "@/lib/keyboard-utils"
+import { MoneyDecimal } from "@/lib/money"
 import { pickerItemName, useCatalogPickerData, type PickerItemRow } from "@/hooks/useCatalogPickerData"
 import type { DocumentCurrency } from "@/hooks/useDocumentCurrency"
+import { SCAN_TARGET_ATTR } from "@/hooks/useBarcodeScan"
+import { useItemScan } from "@/hooks/useItemScan"
 import { usePickColumns, type PickColumnsSource } from "@/hooks/usePickColumns"
 import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
 
@@ -187,6 +191,19 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
         }
     }
 
+    // A scan goes to the cart as the quantity in the item's unit: the cart has no packages.
+    const dialogRef = useRef<HTMLDivElement>(null)
+    const scanChoice = useItemScan({
+        section: dialogRef, enabled: open, endpoint, scope: "",
+        onItem: (item) => {
+            const quantity = integer ? new MoneyDecimal(item.quantity).ceil().toFixed() : item.quantity
+            setCart((previous) => addToCart(previous, { id: item.id, name: item.name, code: item.code }, quantity))
+            setFlash({ id: item.id, seq: Date.now() })
+            setConfirmClose(false)
+            toast.success(`${item.name}: +${formatSummaryNumber(quantity)}`, { duration: 1500, description: item.note || undefined })
+        },
+    })
+
     const transfer = () => {
         if (!cart.length) return
         onTransfer(cart, merge)
@@ -227,7 +244,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
 
     return (
         <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
-            <DialogContent
+            <DialogContent ref={dialogRef} {...{ [SCAN_TARGET_ATTR]: "" }}
                 className={cn("flex h-[min(86vh,760px)] max-w-none flex-col gap-0 overflow-hidden p-0",
                     !pickColumns ? "w-[min(1120px,96vw)]" : hasTree ? "w-[min(1480px,96vw)]" : "w-[min(1280px,96vw)]")}
                 onOpenAutoFocus={(event) => { event.preventDefault(); searchRef.current?.focus() }}
@@ -238,6 +255,7 @@ export function TablePartPickDialog({ open, onOpenChange, title, target, endpoin
                 }}
                 onInteractOutside={(event) => { if (cart.length) { event.preventDefault(); setConfirmClose(true) } }}
             >
+                {scanChoice}
                 <DialogHeader className="border-b px-5 py-3.5 text-left">
                     <DialogTitle className="flex items-center gap-2 text-base">
                         <PackagePlus className="h-4 w-4 text-muted-foreground" />

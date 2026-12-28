@@ -51,3 +51,15 @@ func TestBindPartsUsesDeclaredKeyAndRejectsUndeclaredCollections(t *testing.T) {
 		t.Fatal("unknown derived collection accepted")
 	}
 }
+
+func TestAPartWithoutItsOptionLeavesTheForm(t *testing.T) {
+	columns := []FieldDef{{Name: "lineId", DBColumn: "line_id"}, {Name: "lineNo", DBColumn: "line_no"}, {Name: "itemId", DBColumn: "item_id"}}
+	reg := NewRegistry()
+	reg.Register(EntityDef{Key: "order", Name: "Order", Type: TypeDocument, TableParts: []TablePartDef{
+		{Name: "advice", Columns: columns}, {Name: "goods", Columns: columns}, {Name: "empty", Columns: columns[:2]}}})
+	view := reg.VisibleFields(func(_, part, name string) bool { return part == "advice" && name == "itemId" })
+	def, ok := view.Get("Order")
+	if !ok || len(def.TableParts) != 2 || def.TableParts[0].Name != "goods" || len(def.DisabledFields) != 1 {
+		t.Fatalf("parts of the form: %+v, disabled %v", def.TableParts, def.DisabledFields)
+	}
+}

@@ -34,6 +34,8 @@ const (
 	Pending  Decision = "pending"
 	Agreed   Decision = "agreed"
 	Declined Decision = "declined"
+	// Deferred work leaves the offer and becomes a recommendation for the car.
+	Deferred Decision = "deferred"
 )
 
 // Source tells who has suggested the work.
@@ -47,7 +49,7 @@ const (
 )
 
 var (
-	Decisions   = choice.List[Decision]{{Value: Pending, Label: "Ожидает решения"}, {Value: Agreed, Label: "Согласовано"}, {Value: Declined, Label: "Отказ"}}
+	Decisions   = choice.List[Decision]{{Value: Pending, Label: "Ожидает решения"}, {Value: Agreed, Label: "Согласовано"}, {Value: Declined, Label: "Отказ"}, {Value: Deferred, Label: "Отложено"}}
 	SourceNames = choice.List[Source]{{Value: FromClient, Label: "Клиент"}, {Value: FromInspection, Label: "Осмотр"}, {Value: FromDiagnostics, Label: "Диагностика"}, {Value: FromRecommendation, Label: "Рекомендация"}}
 )
 
@@ -55,24 +57,26 @@ type RepairRequest struct {
 	entity.Document
 	// Basis is the act of the inspection the request was made by, or the work
 	// order taken without a request: agreed work then goes into that order.
-	Basis          entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:work_order|vehicle_inspection,copy:false"`
-	ClientName     string          `db:"client_name" json:"clientName" meta:"label:Имя клиента" binding:"required"`
-	Phone          string          `db:"phone" json:"phone" meta:"label:Телефон" binding:"required"`
-	Model          string          `db:"model" json:"model" meta:"label:Марка и модель" binding:"required"`
-	ModelID        *id.ID          `db:"vehicle_model_id" json:"vehicleModelId,omitempty" meta:"label:Модель для подбора,ref:vehicle_model"`
-	TrimID         *id.ID          `db:"trim_id" json:"trimId,omitempty" meta:"label:Комплектация,ref:vehicle_trim,ownedBy:vehicleModelId"`
-	RepairKindID   *id.ID          `db:"repair_kind_id" json:"repairKindId,omitempty" meta:"label:Вид ремонта,ref:repair_kind"`
-	DepartmentID   *id.ID          `db:"department_id" json:"departmentId,omitempty" meta:"label:Подразделение,ref:department"`
-	WorkshopID     *id.ID          `db:"workshop_id" json:"workshopId,omitempty" meta:"label:Цех,ref:workshop,ownedBy:departmentId"`
-	VIN            string          `db:"vin" json:"vin" meta:"label:VIN или его часть"`
-	AdvisorID      *id.ID          `db:"advisor_id" json:"advisorId,omitempty" meta:"label:Мастер-приёмщик,ref:employee"`
-	PlannedAt      *time.Time      `db:"planned_at" json:"plannedAt,omitempty" meta:"label:Ожидаемый заезд,copy:false"`
-	DueAt          *time.Time      `db:"due_at" json:"dueAt,omitempty" meta:"label:Обещанный срок готовности,copy:false"`
-	OrganizationID *id.ID          `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
-	WarehouseID    *id.ID          `db:"warehouse_id" json:"warehouseId,omitempty" meta:"label:Склад деталей,ref:warehouse"`
-	CurrencyID     id.ID           `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency"`
-	PriceTypeID    *id.ID          `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен,ref:price_type"`
-	VATMode        vat.Mode        `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
+	Basis      entity.TypedRef `db:"basis" json:"basis" meta:"label:Основание,refs:work_order|vehicle_inspection,copy:false"`
+	ClientName string          `db:"client_name" json:"clientName" meta:"label:Имя клиента" binding:"required"`
+	Phone      string          `db:"phone" json:"phone" meta:"label:Телефон" binding:"required"`
+	Model      string          `db:"model" json:"model" meta:"label:Марка и модель" binding:"required"`
+	// VehicleID names the car of a regular client before it arrives.
+	VehicleID      *id.ID     `db:"vehicle_id" json:"vehicleId,omitempty" meta:"label:Автомобиль,ref:vehicle"`
+	ModelID        *id.ID     `db:"vehicle_model_id" json:"vehicleModelId,omitempty" meta:"label:Модель для подбора,ref:vehicle_model"`
+	TrimID         *id.ID     `db:"trim_id" json:"trimId,omitempty" meta:"label:Комплектация,ref:vehicle_trim,ownedBy:vehicleModelId"`
+	RepairKindID   *id.ID     `db:"repair_kind_id" json:"repairKindId,omitempty" meta:"label:Вид ремонта,ref:repair_kind"`
+	DepartmentID   *id.ID     `db:"department_id" json:"departmentId,omitempty" meta:"label:Подразделение,ref:department"`
+	WorkshopID     *id.ID     `db:"workshop_id" json:"workshopId,omitempty" meta:"label:Цех,ref:workshop,ownedBy:departmentId"`
+	VIN            string     `db:"vin" json:"vin" meta:"label:VIN или его часть"`
+	AdvisorID      *id.ID     `db:"advisor_id" json:"advisorId,omitempty" meta:"label:Мастер-приёмщик,ref:employee"`
+	PlannedAt      *time.Time `db:"planned_at" json:"plannedAt,omitempty" meta:"label:Ожидаемый заезд,copy:false"`
+	DueAt          *time.Time `db:"due_at" json:"dueAt,omitempty" meta:"label:Обещанный срок готовности,copy:false"`
+	OrganizationID *id.ID     `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
+	WarehouseID    *id.ID     `db:"warehouse_id" json:"warehouseId,omitempty" meta:"label:Склад деталей,ref:warehouse"`
+	CurrencyID     id.ID      `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency"`
+	PriceTypeID    *id.ID     `db:"price_type_id" json:"priceTypeId,omitempty" meta:"label:Вид цен,ref:price_type"`
+	VATMode        vat.Mode   `db:"vat_mode" json:"vatMode" meta:"label:НДС"`
 	// EstimateVersion grows with every change of the work, its prices or its
 	// reasons, so a printed offer names the terms the client has seen.
 	EstimateVersion int              `db:"estimate_version" json:"estimateVersion" meta:"label:Версия сметы,readOnly:true,copy:false"`
@@ -89,32 +93,37 @@ type Reason struct {
 	ReasonID   *id.ID `db:"reason_id" json:"reasonId,omitempty" meta:"label:Типовая причина,ref:repair_reason"`
 	Complaint  string `db:"complaint" json:"complaint" meta:"label:Описание"`
 	Source     Source `db:"source" json:"source" meta:"label:Источник,default:client"`
-	// FindingID is the line of the inspection act the reason was taken from.
-	FindingID *id.ID `db:"finding_id" json:"findingId,omitempty" meta:"label:Строка акта осмотра,type:id,copy:false"`
+	// RecommendationID is the recommendation for the car the reason was taken
+	// from, one found by the inspection of this visit too.
+	RecommendationID *id.ID `db:"recommendation_id" json:"recommendationId,omitempty" meta:"label:Рекомендация,type:id,copy:false"`
 }
 
 type Line struct {
-	LineID       id.ID            `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo       int              `db:"line_no" json:"lineNo" meta:"label:№"`
-	ReasonCode   int              `db:"reason_code" json:"reasonCode" meta:"label:Код причины,total:false"`
-	ItemID       id.ID            `db:"item_id" json:"itemId" meta:"label:Работа или деталь,ref:item" binding:"required"`
-	Decision     Decision         `db:"decision" json:"decision" meta:"label:Решение клиента,copy:false,default:pending,clearOn:itemId|quantity|price|coefficient|tariffChoice|packageId|reasonCode"`
-	Quantity     types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество,default:1"`
-	Unit         string           `db:"unit" json:"unit" meta:"label:Ед.,readOnly:true,copy:false"`
-	Price        types.MinorUnits `db:"price" json:"price" meta:"label:Цена,clearOn:itemId,total:false"`
-	Amount       types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,calc:quantity*price"`
-	VATRateID    *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
-	VATAmount    types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,readOnly:true"`
-	Total        types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
-	ItemKind     item.Kind        `db:"item_kind" json:"itemKind" meta:"label:Вид,readOnly:true,copy:false"`
-	PackageID    *id.ID           `db:"package_id" json:"packageId,omitempty" meta:"label:Пакет ТО,ref:work_package,clearOn:itemId,copy:false"`
-	WorkClassID  *id.ID           `db:"work_class_id" json:"workClassId,omitempty" meta:"label:Класс работ,ref:work_class,readOnly:true,copy:false"`
-	NormSource   string           `db:"norm_source" json:"normSource" meta:"label:Источник нормы,readOnly:true,copy:false"`
-	Tariff       types.MinorUnits `db:"tariff" json:"tariff" meta:"label:Тариф за час,readOnly:true,total:false,copy:false"`
-	TariffChoice string           `db:"tariff_choice" json:"tariffChoice" meta:"label:Основание тарифа,clearOn:itemId,copy:false"`
-	Coefficient  types.Quantity   `db:"coefficient" json:"coefficient" meta:"label:Коэффициент,default:1,total:false,clearOn:itemId"`
-	TimeNorm     types.Quantity   `db:"time_norm" json:"timeNorm" meta:"label:Норма (ч),readOnly:true,total:false,copy:false"`
-	DecidedAt    *time.Time       `db:"decided_at" json:"decidedAt,omitempty" meta:"label:Дата решения,readOnly:true,copy:false"`
+	LineID     id.ID    `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo     int      `db:"line_no" json:"lineNo" meta:"label:№"`
+	ReasonCode int      `db:"reason_code" json:"reasonCode" meta:"label:Код причины,total:false"`
+	ItemID     id.ID    `db:"item_id" json:"itemId" meta:"label:Работа или деталь,ref:item" binding:"required"`
+	Decision   Decision `db:"decision" json:"decision" meta:"label:Решение клиента,copy:false,default:pending,clearOn:itemId|quantity|price|coefficient|tariffChoice|packageId|reasonCode"`
+	// RefusalReasonID is why the client has declined the line.
+	RefusalReasonID *id.ID           `db:"refusal_reason_id" json:"refusalReasonId,omitempty" meta:"label:Причина отказа,ref:refusal_reason,copy:false,clearOn:decision"`
+	Quantity        types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество,default:1"`
+	Unit            string           `db:"unit" json:"unit" meta:"label:Ед.,readOnly:true,copy:false"`
+	Price           types.MinorUnits `db:"price" json:"price" meta:"label:Цена,clearOn:itemId,total:false"`
+	Amount          types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,calc:quantity*price"`
+	VATRateID       *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
+	VATAmount       types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,readOnly:true"`
+	Total           types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
+	ItemKind        item.Kind        `db:"item_kind" json:"itemKind" meta:"label:Вид,readOnly:true,copy:false"`
+	PackageID       *id.ID           `db:"package_id" json:"packageId,omitempty" meta:"label:Пакет ТО,ref:work_package,clearOn:itemId,copy:false"`
+	WorkClassID     *id.ID           `db:"work_class_id" json:"workClassId,omitempty" meta:"label:Класс работ,ref:work_class,readOnly:true,copy:false"`
+	NormSource      string           `db:"norm_source" json:"normSource" meta:"label:Источник нормы,readOnly:true,copy:false"`
+	Tariff          types.MinorUnits `db:"tariff" json:"tariff" meta:"label:Тариф за час,readOnly:true,total:false,copy:false"`
+	TariffChoice    string           `db:"tariff_choice" json:"tariffChoice" meta:"label:Основание тарифа,clearOn:itemId,copy:false"`
+	Coefficient     types.Quantity   `db:"coefficient" json:"coefficient" meta:"label:Коэффициент,default:1,total:false,clearOn:itemId"`
+	TimeNorm        types.Quantity   `db:"time_norm" json:"timeNorm" meta:"label:Норма (ч),readOnly:true,total:false,copy:false"`
+	DecidedAt       *time.Time       `db:"decided_at" json:"decidedAt,omitempty" meta:"label:Дата решения,readOnly:true,copy:false"`
+	// RecommendationID is the recommendation the line carries out.
+	RecommendationID *id.ID `db:"recommendation_id" json:"recommendationId,omitempty" meta:"label:Рекомендация,type:id,copy:false,clearOn:itemId"`
 }
 
 func (RepairRequest) EntityDefinition() entity.Definition { return Definition }
@@ -125,10 +134,11 @@ func (r *RepairRequest) GetRLSDimensions() map[string]string {
 
 func (v *Reason) normalize() {
 	v.Complaint = strings.TrimSpace(v.Complaint)
-	if v.FindingID != nil {
-		v.Source = FromInspection
-	} else if v.Source == "" {
+	if v.Source == "" {
 		v.Source = FromClient
+	}
+	if v.RecommendationID != nil && v.Source == FromClient {
+		v.Source = FromRecommendation
 	}
 }
 
@@ -217,7 +227,8 @@ func (r *RepairRequest) Validate(ctx context.Context) error {
 		}
 		codes[v.ReasonCode] = true
 	}
-	for i, l := range r.Lines {
+	for i := range r.Lines {
+		l := &r.Lines[i]
 		if !codes[l.ReasonCode] {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d. Укажите код из причин обращения", i+1))
 		}
@@ -226,6 +237,11 @@ func (r *RepairRequest) Validate(ctx context.Context) error {
 		}
 		if l.Decision != "" && !Decisions.Has(l.Decision) {
 			return apperror.NewValidation(fmt.Sprintf("Строка %d. Выберите решение клиента", i+1))
+		}
+		if l.Decision != Declined {
+			l.RefusalReasonID = nil
+		} else if l.RefusalReasonID == nil {
+			return apperror.NewValidation(fmt.Sprintf("Строка %d. Укажите причину отказа. Если клиент вернётся к работе позже, выберите «Отложено»", i+1)).WithDetail("field", "refusalReasonId")
 		}
 	}
 	return nil

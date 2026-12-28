@@ -7,7 +7,9 @@
 // a return takes them back, and closing the work order consumes the rest. The
 // stock register cannot hold them: its quantities lie in a warehouse, are
 // counted there and can be sold, and over the bins they add up to the stock.
-// The order tells how to undo an issue: what was given under one goes back
+// The cost of the same goods is in the register of the cost of the stock
+// (inventory_cost), by the same line: only the month closing knows it, and those
+// who move the goods need not see it. The order tells how to undo an issue: what was given under one goes back
 // to it.
 package work_in_progress
 
@@ -35,8 +37,11 @@ type Movement struct {
 	ItemID      id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
 	WarehouseID id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад выдачи,ref:warehouse" register:"dimension"`
 	// CustomerOrderID is the order that supplied the goods, Beside when none did.
-	CustomerOrderID id.ID          `db:"customer_order_id" json:"customerOrderId" meta:"label:Обеспечивающий заказ,ref:customer_order" register:"dimension,optional"`
-	Quantity        types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	CustomerOrderID id.ID `db:"customer_order_id" json:"customerOrderId" meta:"label:Обеспечивающий заказ,ref:customer_order" register:"dimension,optional"`
+	// WorkCode is the work a material is consumed by, empty for goods sold and for
+	// what is issued or returned. The month closing charges the cost by it.
+	WorkCode string         `db:"work_code" json:"workCode" meta:"label:Код работы" register:"attribute"`
+	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 }
 
 // Register is the register (reg_work_in_progress_movements,

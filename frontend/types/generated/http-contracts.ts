@@ -1044,6 +1044,7 @@ export type EntityMetadataResponse = {
   "statuses"?: MetadataStatusModelDef
   "restoresSequence"?: string
   "history"?: boolean
+  "scan"?: boolean
   "attachments"?: boolean
   "code"?: MetadataCodeAssignment
   "hierarchy"?: MetadataHierarchyRule
@@ -1083,6 +1084,7 @@ export type EntitySummaryResponse = {
   "hierarchy"?: MetadataHierarchyRule
   "readPermission"?: string
   "listProjection"?: boolean
+  "scan"?: boolean
 }
 
 export type EventLogCursorResponse = {
@@ -1682,7 +1684,8 @@ export type MetadataFieldDef = {
   "calc"?: string
   "blank"?: boolean
   "recalc"?: string
-  "recalcOn"?: string
+  "recalcOn"?: Array<string>
+  "from"?: string
   "clearOn"?: Array<string>
   "ownerField"?: string
   "default"?: string
@@ -2292,6 +2295,25 @@ export type RoleResponse = {
 export type SavePrintTemplateRequest = {
   "body": string
   "version"?: number
+}
+
+export type ScanCell = {
+  "column": string
+  "value": string
+  "name": string
+}
+
+export type ScanItem = {
+  "id": string
+  "code": string
+  "name": string
+  "quantity": number
+  "note": string
+  "cells": Array<ScanCell>
+}
+
+export type ScanResponse = {
+  "items": Array<ScanItem>
 }
 
 export type SearchPreviewField = {

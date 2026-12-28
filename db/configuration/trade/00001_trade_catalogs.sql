@@ -1,6 +1,8 @@
 -- Trade catalogs: VAT rates (Ставки НДС), items (Номенклатура), warehouses
 -- (Склады), price types (Виды цен) and customer order states (Состояния заказов покупателей) with the states
--- every store starts with.
+-- every store starts with. An item has packages (Упаковки) and barcodes
+-- (Штрихкоды) of its own and may be in a group of analogs (Группы аналогов)
+-- and a price group (Ценовые группы).
 
 -- +goose Up
 -- +goose StatementBegin
@@ -49,6 +51,42 @@ INSERT INTO cat_vat_rates (id, code, name, percent, exempt, is_main) VALUES
  ('01960000-0000-7000-8000-000000000106', 'VAT0', '0%', 0, FALSE, FALSE),
  ('01960000-0000-7000-8000-000000000107', 'NOVAT', 'Без НДС', 0, TRUE, FALSE);
 
+CREATE TABLE cat_price_groups (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_price_groups(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_price_groups IS 'Ценовые группы: по ним отбирают номенклатуру и назначают наценки';
+CREATE UNIQUE INDEX idx_cat_price_groups_code ON cat_price_groups (code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE INDEX idx_cat_price_groups_keyset ON cat_price_groups (name,id);
+CREATE TRIGGER trg_cat_price_groups_updated_at BEFORE UPDATE ON cat_price_groups FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TABLE cat_analog_groups (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_analog_groups(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_analog_groups IS 'Группы аналогов: позиции одной группы заменяют друг друга';
+CREATE UNIQUE INDEX idx_cat_analog_groups_code ON cat_analog_groups (code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE INDEX idx_cat_analog_groups_keyset ON cat_analog_groups (name,id);
+CREATE TRIGGER trg_cat_analog_groups_updated_at BEFORE UPDATE ON cat_analog_groups FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
 CREATE TABLE cat_items (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
  code TEXT NOT NULL DEFAULT '',
@@ -64,6 +102,8 @@ CREATE TABLE cat_items (
  manufacturer TEXT NOT NULL DEFAULT '',
  unit TEXT NOT NULL DEFAULT '',
  vat_rate_id UUID REFERENCES cat_vat_rates(id),
+ price_group_id UUID REFERENCES cat_price_groups(id),
+ analog_group_id UUID REFERENCES cat_analog_groups(id),
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
@@ -77,7 +117,63 @@ CREATE INDEX idx_cat_items_keyset ON cat_items (name,id);
 CREATE INDEX idx_cat_items_name_trgm ON cat_items USING gin (name gin_trgm_ops);
 CREATE INDEX idx_cat_items_code_trgm ON cat_items USING gin (code gin_trgm_ops);
 CREATE INDEX idx_cat_items_article ON cat_items (article) WHERE NOT deletion_mark AND article != '';
+CREATE INDEX idx_cat_items_analog_group ON cat_items (analog_group_id) WHERE analog_group_id IS NOT NULL;
+CREATE INDEX idx_cat_items_price_group ON cat_items (price_group_id) WHERE price_group_id IS NOT NULL;
 CREATE TRIGGER trg_cat_items_updated_at BEFORE UPDATE ON cat_items FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- The packages an item is bought in: ratio is how many of the item's units one
+-- holds, in 1/10000. A document keeps the ratio its line was entered with, so
+-- a new one changes no old document.
+CREATE TABLE cat_item_packages (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ owner_id UUID NOT NULL REFERENCES cat_items(id),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_item_packages(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ ratio BIGINT NOT NULL CHECK (ratio > 0),
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_item_packages IS 'Упаковки номенклатуры: сколько единиц учёта в одной упаковке, в 1/10000';
+CREATE UNIQUE INDEX idx_cat_item_packages_owner_code ON cat_item_packages (owner_id, code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE INDEX idx_cat_item_packages_owner ON cat_item_packages (owner_id);
+CREATE INDEX idx_cat_item_packages_keyset ON cat_item_packages (name,id);
+CREATE TRIGGER trg_cat_item_packages_updated_at BEFORE UPDATE ON cat_item_packages FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- The barcodes of an item or of one of its packages. The name is the code as it
+-- was entered, scan_key the form codes are compared in (item_barcode.Key). One
+-- code may be on two items: suppliers repeat them, and a scan offers a choice.
+CREATE TABLE cat_item_barcodes (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ owner_id UUID NOT NULL REFERENCES cat_items(id),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_item_barcodes(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ package_id UUID REFERENCES cat_item_packages(id),
+ scan_key TEXT NOT NULL CHECK (scan_key != ''),
+ format TEXT NOT NULL CHECK (format IN ('ean13', 'ean8', 'upca', 'gtin14', 'other', 'wrong_check')),
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_item_barcodes IS 'Штрихкоды номенклатуры и её упаковок';
+CREATE UNIQUE INDEX idx_cat_item_barcodes_owner_code ON cat_item_barcodes (owner_id, code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE UNIQUE INDEX idx_cat_item_barcodes_owner_key ON cat_item_barcodes (owner_id, scan_key)
+ WHERE NOT deletion_mark;
+CREATE INDEX idx_cat_item_barcodes_scan_key ON cat_item_barcodes (scan_key) WHERE NOT deletion_mark;
+CREATE INDEX idx_cat_item_barcodes_owner ON cat_item_barcodes (owner_id);
+CREATE INDEX idx_cat_item_barcodes_package ON cat_item_barcodes (package_id) WHERE package_id IS NOT NULL;
+CREATE INDEX idx_cat_item_barcodes_keyset ON cat_item_barcodes (name,id);
+CREATE TRIGGER trg_cat_item_barcodes_updated_at BEFORE UPDATE ON cat_item_barcodes FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 CREATE TABLE cat_warehouses (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
@@ -156,6 +252,11 @@ CREATE TABLE cat_price_types (
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  is_main BOOLEAN NOT NULL DEFAULT FALSE,
  without_vat BOOLEAN NOT NULL DEFAULT FALSE,
+ base_price_type_id UUID REFERENCES cat_price_types(id),
+ markup BIGINT NOT NULL DEFAULT 0 CHECK (markup > -1000000),
+ rounding_step BIGINT NOT NULL DEFAULT 0 CHECK (rounding_step >= 0),
+ CHECK (base_price_type_id IS DISTINCT FROM id),
+ CHECK (base_price_type_id IS NOT NULL OR (markup = 0 AND rounding_step = 0)),
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
  version INT NOT NULL DEFAULT 1,
  attributes JSONB NOT NULL DEFAULT '{}',
@@ -194,7 +295,11 @@ DROP TABLE cat_price_types;
 DROP TABLE cat_customer_order_states;
 DROP TABLE cat_storage_bins;
 DROP TABLE cat_warehouses;
+DROP TABLE cat_item_barcodes;
+DROP TABLE cat_item_packages;
 DROP TABLE cat_items;
+DROP TABLE cat_analog_groups;
+DROP TABLE cat_price_groups;
 DROP TABLE cat_vat_rates;
 DROP FUNCTION trade_clear_main_on_mark();
 -- +goose StatementEnd

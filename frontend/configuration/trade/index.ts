@@ -4,6 +4,10 @@
  * registerTradeConfiguration adds their contracts, list
  * columns and navigation.
  */
+import { registerProcessingForm } from "@/lib/processing-forms"
+import { LABELS_KEY, LabelsForm } from "./components/print-labels"
+import { SupplyForm } from "./components/supply-form"
+import { SUPPLY_KEY } from "./components/supply-panel"
 import { registerTradeContracts } from "./lib/api/contracts"
 import { registerTradeEntities } from "./lib/entity-overlays"
 import { registerTradeNavigation } from "./lib/navigation"
@@ -14,4 +18,6 @@ export function registerTradeConfiguration(): void {
   registerTradeEntities()
   registerTradeNavigation()
   registerTradeWidgets()
+  registerProcessingForm(SUPPLY_KEY, SupplyForm)
+  registerProcessingForm(LABELS_KEY, LabelsForm)
 }

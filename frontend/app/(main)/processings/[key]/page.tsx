@@ -4,20 +4,17 @@ import { Suspense } from "react"
 import { redirect, useParams, usePathname, useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import useSWR from "swr"
-import { Button } from "@/components/ui/button"
-import { fieldToInput } from "@/components/shared/auto-form"
-import { FileInput } from "@/components/shared/file-input"
 import { MassEditForm } from "@/components/shared/mass-edit-form"
 import { RegisterLoadForm } from "@/components/shared/register-load-form"
-import { TablePartEditor } from "@/components/shared/table-part-editor"
+import { StandardProcessingForm, processingParameters } from "@/components/shared/standard-processing-form"
 import { useTabState } from "@/hooks/useTabState"
 import { useTabTitle } from "@/hooks/useTabTitle"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
-import { processingForm, processingValuesKey, type ProcessingFormProps } from "@/lib/processing-forms"
+import { processingForm, processingValuesKey } from "@/lib/processing-forms"
 import { MASS_EDIT_KEY } from "@/lib/mass-edit"
 import { REGISTER_LOAD_KEY } from "@/lib/register-load"
 import { withFieldDefaults } from "@/lib/field-defaults"
-import type { JsonObject, JsonValue } from "@/lib/json-value"
+import type { JsonObject } from "@/lib/json-value"
 import type { ProcessingResultResponse } from "@/types/generated/http-contracts"
 import { isBackground, jobUrl } from "@/lib/processing-jobs"
 import { createTabStateKey, useTabStateStore } from "@/stores/useTabStateStore"
@@ -35,70 +32,6 @@ const outcomeKey = createTabStateKey<Outcome | null>("processing.outcome")
 /** Identifies the request in progress: a tab closed meanwhile takes no answer. */
 const requestKey = createTabStateKey<symbol | null>("processing.request")
 
-const hidden = new Set<string>()
-const cancellation: Record<string, string> = {
-    atomic: "До фиксации результата задание можно отменить без сохранения изменений.",
-    batched: "При отмене уже применённые изменения сохранятся.",
-    external: "Отмена остановит дальнейшую работу. Уже отправленные внешние запросы могут выполниться.",
-}
-
-function rows(value: JsonValue | undefined): JsonObject[] {
-    return Array.isArray(value) ? value.filter((row): row is JsonObject =>
-        !!row && typeof row === "object" && !Array.isArray(row)) : []
-}
-
-// The table editor keeps local row keys and reference captions alongside values.
-// Only send the declared columns to the strict parameter decoder.
-function parameters(meta: ProcessingMetadata, values: JsonObject) {
-    const body = { ...values }
-    for (const part of meta.tableParts) {
-        const names = new Set(part.columns.map(col => col.name))
-        body[part.name] = rows(values[part.name]).map(row =>
-            Object.fromEntries(Object.entries(row).filter(([name]) => names.has(name))))
-    }
-    return body
-}
-
-function StandardForm({ meta, values, onChange, disabled, execute }: ProcessingFormProps) {
-    const change = (key: string, value: JsonValue) => onChange({ ...values, [key]: value })
-    return (
-        <div className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-                {meta.fields.map(field => (
-                    <div className="space-y-1.5" key={field.name}>
-                        <label htmlFor={field.name} className="text-sm font-medium">
-                            {field.label || field.name}{field.required && <span className="text-destructive"> *</span>}
-                        </label>
-                        {field.type === "file"
-                            ? <FileInput id={field.name} label={field.label || field.name} value={String(values[field.name] ?? "")} disabled={disabled}
-                                target={processingsApi.fileTarget(meta.key)} onChange={id => change(field.name, id)} />
-                            : fieldToInput(field, values[field.name], change, disabled, false, false, false, null)}
-                    </div>
-                ))}
-            </div>
-            {meta.tableParts.map(part => (
-                <TablePartEditor key={part.name} part={part} rows={rows(values[part.name])}
-                    writable={part.columns.map(col => col.name)} readOnly={false} disabled={disabled}
-                    hiddenColumns={hidden} onChange={next => change(part.name, next)}
-                    renderInput={(col, value, set) => fieldToInput(col, value, (_, next) => set(next), disabled, false)}
-                    currencyId="" />
-            ))}
-            <div className="flex flex-wrap gap-3">
-                {meta.commands.map(cmd => (
-                    <div key={cmd.key} className="max-w-sm space-y-2">
-                        <div className="flex items-center gap-2">
-                            {cmd.preview && cmd.mode !== "view" && <Button variant="outline" disabled={disabled}
-                                aria-label={`Предпросмотр — ${cmd.label}`} onClick={() => execute(cmd.key, true)}>Предпросмотр</Button>}
-                            <Button disabled={disabled} onClick={() => execute(cmd.key, cmd.mode === "view")}>{cmd.label}</Button>
-                        </div>
-                        {cancellation[cmd.mode] && <p className="text-xs text-muted-foreground">{cancellation[cmd.mode]}</p>}
-                    </div>
-                ))}
-            </div>
-        </div>
-    )
-}
-
 function Workspace({ meta }: { meta: ProcessingMetadata }) {
     const router = useRouter()
     const search = useSearchParams()
@@ -110,7 +43,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
     const [request, setRequest] = useTabState(requestKey, null)
     const pending = request !== null
     const output = outcome && "result" in outcome ? outcome : undefined
-    const Form = processingForm(meta.key) ?? platformForms.get(meta.key) ?? StandardForm
+    const Form = processingForm(meta.key) ?? platformForms.get(meta.key) ?? StandardProcessingForm
     const execute = async (name: string, preview = false, input = values) => {
         if (pending || !meta.commands.some(c => c.key === name && (!preview || c.preview))) return
         const own = Symbol(name)
@@ -118,7 +51,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
         setRequest(own)
         setOutcome(null)
         try {
-            const params = parameters(meta, input)
+            const params = processingParameters(meta, input)
             if (preview) {
                 const result = await processingsApi.preview(meta.key, name, params)
                 if (current()) setOutcome({ preview, result })
@@ -169,7 +102,7 @@ function Workspace({ meta }: { meta: ProcessingMetadata }) {
                         <h2 className="font-medium">{output.preview ? "Предпросмотр" : "Результат"}</h2>
                         <p>{output.result.message}</p>
                         {output.result.page && <ResultPage html={output.result.page} />}
-                        {Form === StandardForm && output.result.data !== undefined &&
+                        {Form === StandardProcessingForm && output.result.data !== undefined &&
                             <pre className="overflow-auto text-xs">{JSON.stringify(output.result.data, null, 2)}</pre>}
                     </section>}
                     {meta.commands.some(isBackground) && <JobList meta={meta} />}

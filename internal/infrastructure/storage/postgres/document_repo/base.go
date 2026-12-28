@@ -314,6 +314,8 @@ func (r *BaseDocumentRepo[T]) keepSequences(ctx context.Context, doc T, data map
 	write := postgres.SequenceWrite{}
 	write.Date, _ = data["date"].(time.Time)
 	write.Posted, _ = data["posted"].(bool)
+	status, _ := postgres.StringField(doc, r.definition.Statuses.Column)
+	write.Posted = write.Posted && r.definition.Sequence.Counts(status)
 	var err error
 	if write.Partition, err = postgres.SequencePartition(r.definition.Sequence, data); err != nil {
 		return err
@@ -324,7 +326,8 @@ func (r *BaseDocumentRepo[T]) keepSequences(ctx context.Context, doc T, data map
 	return postgres.KeepSequences(ctx, r.definition, any(doc), write)
 }
 
-// storedForSequence is a stored document as its sequences see it.
+// storedForSequence is a stored document as its sequences see it: posted in a
+// status they count (SequenceRule.Statuses).
 type storedForSequence struct {
 	date      time.Time
 	posted    bool
@@ -490,7 +493,7 @@ func (r *BaseDocumentRepo[T]) Update(ctx context.Context, entity T) error {
 		}
 	}
 	if r.definition.Sequence.Declared() && state.found {
-		before := storedForSequence{date: state.date, posted: state.posted}
+		before := storedForSequence{date: state.date, posted: state.posted && r.definition.Sequence.Counts(state.status)}
 		if state.partition != nil {
 			before.partition = *state.partition
 		}

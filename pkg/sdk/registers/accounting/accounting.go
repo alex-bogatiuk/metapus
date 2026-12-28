@@ -16,3 +16,8 @@ type Unit = core.Unit
 func Convert(amount types.MinorUnits, source, target exchange_rate.CurrencyRef, quote *exchange_rate.Quote) (types.MinorUnits, error) {
 	return core.Convert(amount, source, target, quote)
 }
+
+// ConvertVia rounds only after conversion through the shared quote currency.
+func ConvertVia(amount types.MinorUnits, source, target, common exchange_rate.CurrencyRef, from, to *exchange_rate.Quote) (types.MinorUnits, error) {
+	return core.ConvertVia(amount, source, target, common, from, to)
+}

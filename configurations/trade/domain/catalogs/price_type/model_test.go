@@ -23,6 +23,11 @@ type saveWriter struct {
 	reference   id.ID
 }
 
+func (r *saveWriter) Get(context.Context, id.ID) (Info, error) {
+	return Info{}, errors.New("unexpected lookup")
+}
+func (r *saveWriter) HasSettings(context.Context, id.ID) (bool, error) { return r.used, nil }
+
 func (r *saveWriter) LockWrites(context.Context) error {
 	r.calls = append(r.calls, "LockWrites")
 	return r.lockErr

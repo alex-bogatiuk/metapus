@@ -187,3 +187,10 @@ func CurrencyUnits(ctx context.Context, currencyIDs []id.ID) (map[id.ID]core.Cur
 
 // TenantLocation is the tenant's time zone, which names the day of a document.
 func TenantLocation(ctx context.Context) (*time.Location, error) { return core.TenantLocation(ctx) }
+
+// SequenceBoundaries returns, by partition, the boundaries of the sequence of
+// documents key (entity.SequenceRule): what a closing calculated before the
+// boundary still holds. A partition that was never closed is left out.
+func SequenceBoundaries(ctx context.Context, key string) (map[id.ID]time.Time, error) {
+	return core.SequenceBoundaries(ctx, key)
+}

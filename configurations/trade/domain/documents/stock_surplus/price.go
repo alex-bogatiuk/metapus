@@ -53,7 +53,7 @@ func (e *StockSurplus) fillPrices(ctx context.Context) error {
 	}
 	for _, c := range costs {
 		everywhere.add(c.ItemID, c.Quantity, c.Amount)
-		if c.WarehouseID == e.WarehouseID {
+		if c.WarehouseID == e.WarehouseID && !c.InWorkshop() {
 			here.add(c.ItemID, c.Quantity, c.Amount)
 		}
 	}

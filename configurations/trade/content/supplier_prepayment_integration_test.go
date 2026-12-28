@@ -123,6 +123,8 @@ func TestSupplierPrepaymentBasis(t *testing.T) {
 
 	unpriced := m.purchase(t, "ЗС-3", 0, map[string]any{"goods": []map[string]any{{"itemId": m.oil, "quantity": 5}}})
 	require.Contains(t, m.prepayment(t, m.ctx, "cash-payment", unpriced, 400)["message"], "нет цен")
+	mixed := m.purchase(t, "ЗС-часть", 0, map[string]any{"goods": []map[string]any{{"itemId": m.oil, "quantity": 5}, {"itemId": m.oil, "quantity": 1, "price": "200"}}})
+	require.Contains(t, m.prepayment(t, m.ctx, "cash-payment", mixed, 400)["message"], "нет цен")
 
 	other := m.purchase(t, "ЗС-4", 5, nil)
 	m.unpost(t, other)

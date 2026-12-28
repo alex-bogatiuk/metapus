@@ -104,7 +104,7 @@ export function EstimatePicker({ id, saved, dirty, busy, appendRows, currency }:
       reasonCode: Number(reason), decision: "pending", ...(row.packageId ? { packageId: row.packageId } : {}),
       timeNorm: row.timeNorm, unit: row.unit, normSource: row.normSource, tariffChoice: row.basis, ...calculated(row, scale),
     }))
-    appendRows("lines", lines)
+    appendRows({ lines })
     setRows(null)
     setOpen(false)
   }

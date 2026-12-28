@@ -124,7 +124,7 @@ func issued(ctx context.Context, workOrder id.ID) ([]work_in_progress.Movement, 
 	total := map[work_in_progress.Movement]types.Quantity{}
 	for _, m := range append(has, consumed...) {
 		q := m.Quantity
-		m.MovementBase, m.Quantity = entity.MovementBase{}, 0
+		m.MovementBase, m.WorkCode, m.Quantity = entity.MovementBase{}, "", 0
 		total[m] += q
 	}
 	var rows []work_in_progress.Movement

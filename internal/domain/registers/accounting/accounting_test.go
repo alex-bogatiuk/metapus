@@ -85,3 +85,43 @@ func TestConvertRequiresConsistentUnitsAndDirectQuote(t *testing.T) {
 	halfOver := exchange_rate.Quote{Currency: zeroFrom, BaseCurrency: zeroTo, Rate: decimal.RequireFromString("1.5"), Multiplier: 1}
 	reject(6148914691236517205, zeroFrom, zeroTo, &halfOver)
 }
+
+func TestConvertVia(t *testing.T) {
+	t.Parallel()
+	base := exchange_rate.CurrencyRef{ID: id.New(), DecimalPlaces: 2}
+	from := exchange_rate.CurrencyRef{ID: id.New(), DecimalPlaces: 3}
+	to := exchange_rate.CurrencyRef{ID: id.New(), DecimalPlaces: 2}
+	source := exchange_rate.SourceRef{ID: id.New()}
+	a := &exchange_rate.Quote{Currency: from, BaseCurrency: base, Source: source, Rate: decimal.NewFromInt(1), Multiplier: 3}
+	b := &exchange_rate.Quote{Currency: to, BaseCurrency: base, Source: source, Rate: decimal.NewFromInt(1), Multiplier: 15}
+	tests := []struct {
+		name             string
+		give             types.MinorUnits
+		currency, target exchange_rate.CurrencyRef
+		left, right      *exchange_rate.Quote
+		want             types.MinorUnits
+		invalid          bool
+	}{
+		{"no intermediate rounding", 1, from, to, a, b, 1, false},
+		{"negative half", -1, from, to, a, b, -1, false},
+		{"direct", 1000, from, base, a, nil, 33, false},
+		{"inverse", 10, base, to, nil, b, 150, false},
+		{"missing", 1, from, to, nil, b, 0, true},
+		{"reversed", 1, from, to, b, a, 0, true},
+		{"overflow", math.MaxInt64, base, to, nil, b, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			value, err := accounting.ConvertVia(tt.give, tt.currency, tt.target, base, tt.left, tt.right)
+			if tt.invalid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, value)
+		})
+	}
+	b.Source.ID = id.New()
+	_, err := accounting.ConvertVia(1, from, to, base, a, b)
+	require.Error(t, err)
+}

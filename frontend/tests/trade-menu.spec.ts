@@ -64,7 +64,7 @@ test("the menu follows the areas of work", async ({ page }) => {
 
   await section(page, "Закупки и склад").click()
   await expect(pages(page, "Закупки и склад")).toHaveText([
-    "Заказы поставщикам", "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Инвентаризации", "Списания товаров", "Оприходования товаров",
+    "Закупочные цены", "Заказы поставщикам", "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Инвентаризации", "Списания товаров", "Оприходования товаров",
     "Обеспечение заказов покупателей", "Исполнение заказов поставщикам", "Остатки и обороты запасов", "Складские операции", "Печать ценников и этикеток",
     "Номенклатура", "Контрагенты", "Договоры", "Склады",
   ])
@@ -88,7 +88,7 @@ test("the storage bins come with their option", async ({ page }) => {
   await open(page, null, [], true)
   await section(page, "Закупки и склад").click()
   await expect(pages(page, "Закупки и склад")).toHaveText([
-    "Заказы поставщикам", "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Перемещения по ячейкам", "Инвентаризации", "Списания товаров", "Оприходования товаров",
+    "Закупочные цены", "Заказы поставщикам", "Приходные накладные", "Расходные накладные", "Перемещения товаров", "Перемещения по ячейкам", "Инвентаризации", "Списания товаров", "Оприходования товаров",
     "Обеспечение заказов покупателей", "Исполнение заказов поставщикам", "Остатки и обороты запасов", "Запасы в ячейках", "Складские операции",
     "Номенклатура", "Контрагенты", "Договоры", "Склады", "Складские ячейки",
   ])
@@ -101,6 +101,29 @@ test("the workshop comes with its option, and a storekeeper creates its document
   await expect(panel(page, "Закупки и склад").getByRole("link", { name: "Создать: Возврат из цеха" })).toHaveCount(0)
   await panel(page, "Закупки и склад").getByRole("link", { name: "Создать: Выдача в цех" }).press("Enter")
   await expect(page).toHaveURL("/documents/workshop-issues/new")
+})
+
+test("a storekeeper finds what can be issued for a work order among the actions", async ({ page }) => {
+  const supply = { ...labels, key: "work_order_supply", label: "Наличие по заказ-наряду", url: "/processings/work_order_supply" }
+  await open(page, ["processing:work_order_supply:run"], [supply], false, true)
+  await section(page, "Закупки и склад").click()
+  await expect(pages(page, "Закупки и склад")).toHaveText(["Наличие по заказ-наряду"])
+  await expect(pages(page, "Закупки и склад").first()).toHaveAttribute("href", "/processings/work_order_supply")
+})
+
+test("the cost of the workshop is with the closing of the month, for whoever keeps the cost", async ({ page }) => {
+  const reports = ["report:trade-workshop-cost:read", "report:trade-workshop-reconciliation:read"]
+  await open(page, reports, [], false, true, true)
+  await section(page, "Учёт").click()
+  await expect(pages(page, "Учёт")).toHaveText(["Стоимость деталей в цехе", "Сверка цеха с продажами"])
+  await pages(page, "Учёт").first().click()
+  await expect(page).toHaveURL("/reports/trade-workshop-cost")
+})
+
+test("without the workshop its cost is not in the menu", async ({ page }) => {
+  await open(page, [...read("catalog", "organization"), "report:trade-workshop-cost:read", "report:trade-workshop-reconciliation:read"], [], false, true)
+  await section(page, "Учёт").click()
+  await expect(pages(page, "Учёт")).toHaveText(["Организации"])
 })
 
 test("a cashier has the money and no area that only repeats it", async ({ page }) => {

@@ -288,3 +288,10 @@ type badAddedUnexportedColumn struct {
 
 // The unexported column exists only to be rejected by the declaration check.
 var _ = badAddedUnexportedColumn{sku: "unused"}
+
+func TestAddedPartLeftOutOfACopy(t *testing.T) {
+	t.Parallel()
+	copied, own := AddPart[partOrder, plainPartLine]("shop", "notes", ""), AddPart[partOrder, plainPartLine]("shop", "advice", "").NoCopy()
+	require.False(t, copied.spec.addedMetadata().NoCopy)
+	require.True(t, own.spec.addedMetadata().NoCopy)
+}

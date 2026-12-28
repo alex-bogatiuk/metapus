@@ -63,7 +63,7 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 	}
 	if combined {
 		if slices.ContainsFunc(ds.Sources, func(s schema.Source) bool { return s.View == "" }) {
-			validateDocumentBalances(reg, ds, fail)
+			validateDocumentRegisters(reg, ds, fail)
 			return
 		}
 		validateCombinedRegisters(reg, ds, fail)
@@ -149,12 +149,12 @@ func validateRegisterSources(reg *metadata.Registry, ds *schema.Dataset) {
 	}
 }
 
-// Documents may supplement their rows with the current balances of registers.
-// Since the executor can derive any field from those balances (even by
-// subtraction), require the whole input before the query, for every selection.
-func validateDocumentBalances(reg *metadata.Registry, ds *schema.Dataset, fail func(string, ...any)) {
+// Documents may supplement their rows with the views of registers. Since the
+// executor can derive any field from those (even by subtraction), require the
+// whole input before the query, for every selection.
+func validateDocumentRegisters(reg *metadata.Registry, ds *schema.Dataset, fail func(string, ...any)) {
 	if ds.Movements != nil {
-		fail("documents with current balances have no movements")
+		fail("documents with registers have no movements")
 	}
 	seen := map[string]bool{}
 	var need []schema.FieldAccess
@@ -170,15 +170,25 @@ func validateDocumentBalances(reg *metadata.Registry, ds *schema.Dataset, fail f
 			}
 			continue
 		}
-		if source.View != schema.ViewBalances || source.Key != source.Entity || source.Alias != source.Entity || len(source.Relations) != 0 {
-			fail("source %s is not the current balances of a register under its key", source.Key)
+		if source.Key != source.Entity || source.Alias != source.Entity || len(source.Relations) != 0 {
+			fail("source %s is not a view of a register under its key", source.Key)
 		}
-		var fields []string
+		fields := schema.ViewHeaderColumns(source.View, def.Register.Balances)
 		for _, d := range def.Register.Dimensions {
 			fields = append(fields, d.Column)
 		}
+		if source.View == schema.ViewMovements {
+			for _, a := range def.Register.Attributes {
+				fields = append(fields, a.Column)
+			}
+		}
 		for _, r := range def.Register.Resources {
 			fields = append(fields, r.Column)
+			for _, c := range schema.ViewResourceColumns(source.View, def.Register.Balances, r.Column) {
+				if schema.PartNeedsRecordType(source.View, def.Register.Balances, c.Part) {
+					fields = append(fields, schema.ColumnRecordType) // receipts apart from expenses
+				}
+			}
 			if r.Type == metadata.RegisterAmount {
 				currency, _ := def.Register.Dimension(r.Currency)
 				need = append(need, schema.FieldAccess{Entity: currency.Ref, Fields: []string{"iso_code", "decimal_places"}})
@@ -187,7 +197,7 @@ func validateDocumentBalances(reg *metadata.Registry, ds *schema.Dataset, fail f
 		need = append(need, schema.FieldAccess{Entity: source.Entity, Fields: fields})
 	}
 	if missing, ok := uncovered(ds.ImplicitAccess, need); ok {
-		fail("document balances require implicit read access to %s.%s", missing.Entity, missing.Fields[0])
+		fail("documents with registers require implicit read access to %s.%s", missing.Entity, missing.Fields[0])
 	}
 }
 

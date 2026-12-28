@@ -6,6 +6,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/department"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand_synonym"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/refusal_reason"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/repair_kind"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/repair_reason"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/service_bay"
@@ -25,21 +26,19 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
-// RolePurchaser works with suppliers' price lists and brands.
-const RolePurchaser = "purchaser"
-
 // RoleMechanic opens workshop assignments without access to the financial document.
 const RoleMechanic = "mechanic"
 
 func registerRoles(reg *registry.Registry) {
 	read := []string{
+		"processing:part_lookup:run", "register:part_crosses:read", "register:part_fitments:read",
 		part_brand.Definition.Permission() + ":read", part_brand_synonym.Definition.Permission() + ":read",
 		price_list_load.Definition.Permission() + ":read",
 	}
 	var catalogRead, catalogWrite []string
 	for _, perm := range []string{
 		work_class.Definition.Permission(), work_package.Definition.Permission(),
-		department.Definition.Permission(), workshop.Definition.Permission(), service_bay.Definition.Permission(), repair_kind.Definition.Permission(), repair_reason.Definition.Permission(), vehicle_equipment.Definition.Permission(),
+		department.Definition.Permission(), workshop.Definition.Permission(), service_bay.Definition.Permission(), repair_kind.Definition.Permission(), repair_reason.Definition.Permission(), refusal_reason.Definition.Permission(), vehicle_equipment.Definition.Permission(),
 		vehicle.Definition.Permission(), vehicle_make.Definition.Permission(),
 		vehicle_model.Definition.Permission(), vehicle_trim.Definition.Permission(),
 	} {
@@ -51,6 +50,7 @@ func registerRoles(reg *registry.Registry) {
 		Grants: slices.Concat(read, catalogRead, catalogWrite, []string{
 			"document:repair_request:read", "document:repair_request:create", "document:repair_request:update", "document:repair_request:post", "document:repair_request:unpost", "document:repair_request:delete",
 			"document:vehicle_inspection:read", "document:vehicle_inspection:create", "document:vehicle_inspection:update", "document:vehicle_inspection:post", "document:vehicle_inspection:unpost", "document:vehicle_inspection:delete",
+			"processing:car_recommendations:run", "processing:car_recommendations:decline", "processing:car_recommendations:restore",
 			"processing:estimate_pick:run", "processing:estimate_versions:run", "processing:inspection_revisions:run",
 			"register:work_norms:read", "register:work_norms:update", "register:work_tariffs:read", "register:work_tariffs:update",
 			"register:maintenance_components:read", "register:maintenance_components:update",
@@ -66,13 +66,20 @@ func registerRoles(reg *registry.Registry) {
 			"catalog:vehicle:read", "catalog:service_bay:read", "catalog:workshop:read", "catalog:repair_kind:read",
 		},
 	})
+	// The storekeeper issues goods to a place of the car service.
+	registry.DeclareRole(reg, registry.Role{Code: trade.RoleStorekeeper, Grants: []string{
+		department.Definition.Permission() + ":read", workshop.Definition.Permission() + ":read", service_bay.Definition.Permission() + ":read",
+	}})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(catalogRead, []string{
-		"document:repair_request:read", "document:vehicle_inspection:read", "processing:estimate_versions:run", "processing:inspection_revisions:run",
+		"document:repair_request:read", "document:vehicle_inspection:read", "processing:car_recommendations:run", "processing:estimate_versions:run", "processing:inspection_revisions:run",
 	})})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleUser, Grants: []string{part_brand.Definition.Permission() + ":read"}})
 	registry.DeclareRole(reg, registry.Role{
-		Code: RolePurchaser, Name: "Закупщик", Description: "Прайсы поставщиков и бренды запчастей",
+		Code: trade.RolePurchaser,
 		Grants: slices.Concat(read, []string{
+			"catalog:vehicle_make:read", "catalog:vehicle_model:read", "catalog:vehicle_trim:read",
+			"processing:load_part_rules:run", "processing:load_part_rules:load",
+			"register:part_crosses:update", "register:part_fitments:update",
 			part_brand.Definition.Permission() + ":create", part_brand.Definition.Permission() + ":update",
 			part_brand_synonym.Definition.Permission() + ":create", part_brand_synonym.Definition.Permission() + ":update",
 			"processing:" + core.Key + ":run", "register:" + supplier_offers.Register.Key() + ":read",

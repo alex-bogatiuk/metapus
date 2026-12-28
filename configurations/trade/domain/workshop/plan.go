@@ -67,7 +67,7 @@ func Prepare(ctx context.Context, reader Reader, doc Document) error {
 		return err
 	}
 	if !p.unchanged() {
-		if err := notInWork(need); err != nil {
+		if err := NotInWork(need); err != nil {
 			return err
 		}
 	}

@@ -100,7 +100,7 @@ func fieldsOf(owner string, model reflect.Type, defs []metadata.FieldDef) []fiel
 			continue
 		}
 		f := field{name: def.Name, column: column, reference: def.Type == metadata.TypeReference, keyed: column == "attributes"}
-		if def.Recalc != "" && def.RecalcOn == "" {
+		if def.Recalc != "" && len(def.RecalcOn) == 0 {
 			expr, err := formula.Parse(def.Recalc)
 			if err != nil {
 				panic(fmt.Sprintf("history of %s: %s: %v", owner, def.Name, err))

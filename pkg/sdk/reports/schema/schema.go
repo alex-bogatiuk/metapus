@@ -27,6 +27,10 @@ type (
 	SourceRelation = core.SourceRelation
 	// RegisterView is a virtual table of an accumulation register.
 	RegisterView = core.RegisterView
+	// FieldType is the type of a field's values.
+	FieldType = core.FieldType
+	// EnumValue is a value of a TypeEnum field and its label for people.
+	EnumValue = core.EnumValue
 )
 
 // Virtual tables of an accumulation register and their period parameters.
@@ -52,9 +56,11 @@ const (
 	FilterDate    = core.FilterDate
 	TypeBoolean   = core.TypeBoolean
 	TypeDate      = core.TypeDate
-	TypeInteger   = core.TypeInteger
-	TypeMoney     = core.TypeMoney
-	TypeQuantity  = core.TypeQuantity
+	// TypeEnum is one of the field's EnumValues: reports show and filter by the label.
+	TypeEnum     = core.TypeEnum
+	TypeInteger  = core.TypeInteger
+	TypeMoney    = core.TypeMoney
+	TypeQuantity = core.TypeQuantity
 	// TypeRef is a reference to the object RefEntity names; the fields of that
 	// object are offered in columns and filters.
 	TypeRef      = core.TypeRef

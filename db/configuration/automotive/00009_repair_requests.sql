@@ -51,6 +51,7 @@ CREATE TABLE doc_repair_requests (
  client_name TEXT NOT NULL,
  phone TEXT NOT NULL,
  model TEXT NOT NULL,
+ vehicle_id UUID REFERENCES cat_vehicles(id),
  vehicle_model_id UUID REFERENCES cat_vehicle_models(id),
  trim_id UUID REFERENCES cat_vehicle_trims(id),
  repair_kind_id UUID REFERENCES cat_repair_kinds(id),
@@ -86,6 +87,7 @@ COMMENT ON TABLE doc_repair_requests IS 'Заявки на ремонт';
 CREATE UNIQUE INDEX idx_doc_repair_requests_number ON doc_repair_requests(number) WHERE NOT deletion_mark AND number<>'';
 CREATE INDEX idx_doc_repair_requests_keyset ON doc_repair_requests(date,id);
 CREATE INDEX idx_doc_repair_requests_basis ON doc_repair_requests(basis_id,basis_type) WHERE basis_id IS NOT NULL;
+CREATE INDEX idx_doc_repair_requests_vehicle ON doc_repair_requests(vehicle_id) WHERE vehicle_id IS NOT NULL;
 CREATE INDEX idx_doc_repair_requests_organization ON doc_repair_requests(organization_id);
 CREATE TRIGGER trg_doc_repair_requests_updated_at BEFORE UPDATE ON doc_repair_requests FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
@@ -97,12 +99,13 @@ CREATE TABLE doc_repair_requests__reasons (
  reason_id UUID REFERENCES cat_repair_reasons(id),
  complaint TEXT NOT NULL DEFAULT '',
  source TEXT NOT NULL CHECK(source IN ('client','inspection','diagnostics','recommendation')),
- finding_id UUID,
+ recommendation_id UUID,
  CHECK(reason_id IS NOT NULL OR complaint<>''),
  UNIQUE(document_id,reason_code),
- UNIQUE(document_id,finding_id)
+ UNIQUE(document_id,recommendation_id)
 );
 CREATE INDEX idx_doc_repair_requests__reasons_document ON doc_repair_requests__reasons(document_id,line_no);
+CREATE INDEX idx_doc_repair_requests__reasons_recommendation ON doc_repair_requests__reasons(recommendation_id) WHERE recommendation_id IS NOT NULL;
 
 CREATE TABLE doc_repair_requests__lines (
  line_id UUID PRIMARY KEY,
@@ -110,8 +113,10 @@ CREATE TABLE doc_repair_requests__lines (
  line_no INT NOT NULL,
  reason_code INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
- decision TEXT NOT NULL CHECK(decision IN ('pending','agreed','declined')),
+ decision TEXT NOT NULL CHECK(decision IN ('pending','agreed','declined','deferred')),
  decided_at TIMESTAMPTZ,
+ refusal_reason_id UUID REFERENCES cat_refusal_reasons(id),
+ recommendation_id UUID,
  quantity BIGINT NOT NULL CHECK(quantity>0),
  unit TEXT NOT NULL,
  price BIGINT NOT NULL CHECK(price>=0),
@@ -128,9 +133,12 @@ CREATE TABLE doc_repair_requests__lines (
  coefficient BIGINT NOT NULL CHECK(coefficient>=0),
  time_norm BIGINT NOT NULL CHECK(time_norm>=0),
  CHECK((decision='pending')=(decided_at IS NULL)),
+ CHECK((decision='declined')=(refusal_reason_id IS NOT NULL)),
+ UNIQUE(document_id,recommendation_id),
  FOREIGN KEY(document_id,reason_code) REFERENCES doc_repair_requests__reasons(document_id,reason_code) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX idx_doc_repair_requests__lines_document ON doc_repair_requests__lines(document_id,line_no);
+CREATE INDEX idx_doc_repair_requests__lines_recommendation ON doc_repair_requests__lines(recommendation_id) WHERE recommendation_id IS NOT NULL;
 
 -- What the client was shown and what the client answered. A version is closed
 -- when the terms change and the next one opens.

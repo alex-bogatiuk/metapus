@@ -15,8 +15,8 @@ import (
 func TestVisitDocumentsAreCopiedWithoutTheVisit(t *testing.T) {
 	want := map[string][]string{
 		"vehicle_inspection": {"basis", "clientName", "mileage", "fuelLevel", "revision", "findings"},
-		"repair_request": {"basis", "plannedAt", "dueAt", "estimateVersion", "agreedAmount", "reasons.findingId",
-			"lines.decision", "lines.unit", "lines.itemKind", "lines.packageId", "lines.workClassId", "lines.normSource", "lines.tariff", "lines.tariffChoice", "lines.timeNorm", "lines.decidedAt"},
+		"repair_request": {"basis", "plannedAt", "dueAt", "estimateVersion", "agreedAmount", "reasons.recommendationId",
+			"lines.decision", "lines.refusalReasonId", "lines.unit", "lines.itemKind", "lines.packageId", "lines.workClassId", "lines.normSource", "lines.tariff", "lines.tariffChoice", "lines.timeNorm", "lines.decidedAt", "lines.recommendationId"},
 	}
 	entities := sdktest.BuildReadRegistry(sdktest.Compose(content.Automotive()))
 	for key, fields := range want {
@@ -39,5 +39,15 @@ func TestVisitDocumentsAreCopiedWithoutTheVisit(t *testing.T) {
 			}
 		}
 		require.Equal(t, fields, got, key)
+	}
+	// Recommendations belong to the visit they were made at.
+	for _, key := range []string{"customer_order", "work_order"} {
+		def, ok := entities.Get(key)
+		require.True(t, ok, key)
+		found := false
+		for _, part := range def.TableParts {
+			found = found || part.Name == "recommendations" && part.NoCopy
+		}
+		require.True(t, found, key)
 	}
 }

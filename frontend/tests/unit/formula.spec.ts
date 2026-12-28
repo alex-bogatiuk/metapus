@@ -68,7 +68,7 @@ test("a result that may be empty stays empty while a value it reads is", () => {
 test("editable columns follow the one the user changed", () => {
     const columns = [
         { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
-        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: "amount" },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: ["amount"] },
         { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
     ] as MetadataField[]
     const line = (quantity: number | null, price: string | null, amount: string | null): JsonObject => ({ lineId: "a", quantity, price, amount })
@@ -115,7 +115,7 @@ test("another item takes away the price and the VAT rate of the old one, and the
     const columns = [
         { name: "itemId", label: "Номенклатура", type: "reference" },
         { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
-        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: "amount", clearOn: ["itemId"] },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: ["amount"], clearOn: ["itemId"] },
         { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
         { name: "vatRateId", label: "Ставка", type: "reference", clearOn: ["itemId"] },
         { name: "vatAmount", label: "НДС", type: "money", clearOn: ["amount"] },
@@ -139,7 +139,7 @@ test("another item in an invoice takes away the VAT of the old one, and the pric
     const columns = [
         { name: "itemId", label: "Номенклатура", type: "reference" },
         { name: "quantity", label: "Количество", type: "number", valueScale: 10000 },
-        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: "amount" },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: ["amount"] },
         { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
         { name: "vatRateId", label: "Ставка", type: "reference", clearOn: ["itemId"] },
         { name: "vatAmount", label: "НДС", type: "money", clearOn: ["amount", "vatRateId"] },
@@ -169,4 +169,37 @@ test("a header totals a table-part column, as the server does", () => {
     expect(applyFormulas({ discount: "0" }, header), "no lines yet: zero").toMatchObject({ total: "0" })
     const parts = [{ name: "items", label: "Товары", columns: lineFields }]
     expect(formulaLabel("sum(items.amount)-discount", header, parts)).toBe("Σ «Товары: Сумма» - Скидка")
+})
+
+test("packages, units and the amount follow one another", () => {
+    const quantity = { type: "number", valueScale: 10000 } as const
+    const columns = [
+        { name: "itemId", label: "Номенклатура", type: "reference" },
+        { name: "quantity", label: "Количество", ...quantity, recalc: "packages*packageRatio", recalcOn: ["packages", "packageRatio"] },
+        { name: "packageId", label: "Упаковка", type: "reference", ownerField: "itemId" },
+        { name: "packages", label: "Упаковок", ...quantity, recalc: "quantity/packageRatio", recalcOn: ["quantity", "packageRatio"], clearOn: ["packageId"] },
+        { name: "packageRatio", label: "В упаковке", ...quantity, readOnly: true, from: "packageId.ratio" },
+        { name: "price", label: "Цена", type: "money", recalc: "amount/quantity", recalcOn: ["amount"] },
+        { name: "amount", label: "Сумма", type: "money", recalc: "quantity*price" },
+    ] as MetadataField[]
+    const change = (before: JsonObject, after: JsonObject) =>
+        recalculateRows([before], [after], columns, (row) => String(row.lineId), (column) => column.name !== "packageRatio")[0]
+    const boxed: JsonObject = { lineId: "a", itemId: "oil", quantity: 24, packageId: "box", package: { id: "box", name: "Коробка" }, packages: 2, packageRatio: 12, price: "100", amount: "2400" }
+
+    expect(change(boxed, { ...boxed, packages: 3 })).toEqual({ ...boxed, packages: 3, quantity: 36, amount: "3600" })
+    expect(change(boxed, { ...boxed, quantity: 18 })).toEqual({ ...boxed, quantity: 18, packages: 1.5, amount: "1800" })
+    expect(change(boxed, { ...boxed, amount: "4800" }), "the amount changes the price only").toEqual({ ...boxed, amount: "4800", price: "200" })
+    expect(change(boxed, { ...boxed, packages: 3, quantity: 30 }), "both typed").toMatchObject({ packages: 3, quantity: 30, amount: "3000" })
+
+    // Another package: how many it holds is not known yet, so the quantity stays until it is.
+    const waiting = change(boxed, { ...boxed, packageId: "barrel", package: { id: "barrel", name: "Бочка" } })
+    expect(waiting).toMatchObject({ packageId: "barrel", quantity: 24, packages: null, packageRatio: null, amount: "2400" })
+    expect(change(waiting, { ...waiting, packageRatio: 48 })).toMatchObject({ quantity: 24, packages: 0.5, amount: "2400" })
+    // Packages typed before the ratio has come.
+    const early = change(waiting, { ...waiting, packages: 2 })
+    expect(early).toMatchObject({ packages: 2, quantity: 24 })
+    expect(change(early, { ...early, packageRatio: 48 })).toMatchObject({ packages: 2, quantity: 96, amount: "9600" })
+    // No package, or another item: the quantity is kept in the item's unit.
+    expect(change(boxed, { ...boxed, packageId: null, package: null })).toMatchObject({ quantity: 24, packages: null, packageRatio: null, amount: "2400" })
+    expect(change(boxed, { ...boxed, itemId: "bolt" })).toMatchObject({ itemId: "bolt", packageId: null, package: null, packages: null, packageRatio: null, quantity: 24 })
 })

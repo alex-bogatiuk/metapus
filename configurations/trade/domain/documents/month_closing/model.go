@@ -12,6 +12,10 @@
 // transfers and the write-offs to their registers; an item that has all left
 // takes all of its cost.
 //
+// What the workshop was given leaves the warehouse at the average of the month
+// it was given in and keeps that cost in the workshop, over any number of
+// months, until it is returned or the work order consumes it (workshop.go).
+//
 // The closing is calculated when it is posted, from the registers as they
 // are then: its movements are a function of the month's documents, and
 // reposting it recalculates the month. The documents that move goods are in
@@ -26,8 +30,6 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
-	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -118,7 +120,8 @@ func (e *MonthClosing) CanPost(ctx context.Context) error {
 // RegisterMovements calculates the month (month.go): what came to each
 // warehouse goes into the stock's cost, what left it comes out at the average
 // cost, and the cost of the sales, the transfers and the write-offs goes to
-// their registers, all at the month's last moment.
+// their registers, all at the month's last moment. The issues to the workshop
+// and the returns move the cost at their own moments.
 func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
 		return err
@@ -132,8 +135,11 @@ func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.
 	if err := e.refuseClosedMonth(ctx, from, to, own); err != nil {
 		return err
 	}
-	m := &month{closing: e, at: to.Add(-time.Microsecond), stocks: map[stockKey]*stock{}}
+	m := newMonth(e, to.Add(-time.Microsecond))
 	if err := m.read(ctx, from, to, own); err != nil {
+		return err
+	}
+	if err := m.settleReturns(ctx); err != nil {
 		return err
 	}
 	if err := m.costTransfers(ctx); err != nil {
@@ -142,79 +148,18 @@ func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.
 	return m.write(ctx, out)
 }
 
-// refuseClosedMonth refuses a month another posted closing has costed: the
-// month has cost movements besides the closing's own. The posting reads
-// the movements before it reverses the closing's earlier ones, so those are
-// left out when they are in this month of this organization.
+// refuseClosedMonth refuses a month another posted closing has costed: only
+// closings write the cost of the stock. The posting reads the movements before
+// it reverses the closing's earlier ones, so its own do not count.
 func (e *MonthClosing) refuseClosedMonth(ctx context.Context, from, to time.Time, own accumulation.Filter) error {
-	closed := apperror.NewBusinessRule(CodeAlreadyClosed, fmt.Sprintf("Месяц %s уже закрыт для организации другим документом", from.Format("01.2006")))
-	inMonth := func(organization id.ID, at time.Time) bool {
-		return organization == *e.OrganizationID && !at.Before(from) && at.Before(to)
-	}
-	costed, err := sales.Register.Turnovers(ctx, from, to, own)
+	costed, err := inventory_cost.Register.MovementsBetween(ctx, from, to, own)
 	if err != nil {
 		return err
 	}
-	ownSales, err := sales.Register.Movements(ctx, e.ID)
-	if err != nil {
-		return err
-	}
-	var cost types.MinorUnits
-	for _, s := range costed {
-		cost += s.Cost
-	}
-	for _, s := range ownSales {
-		if inMonth(s.OrganizationID, s.Period) {
-			cost -= s.Cost
+	for _, m := range costed {
+		if m.RecorderID != e.ID {
+			return apperror.NewBusinessRule(CodeAlreadyClosed, fmt.Sprintf("Месяц %s уже закрыт для организации другим документом", from.Format("01.2006")))
 		}
-	}
-	// A month whose goods only moved between warehouses leaves the stock's cost
-	// of the organization as it was: its transfers have cost instead.
-	moved, err := stock_operations.Register.Turnovers(ctx, from, to, own)
-	if err != nil {
-		return err
-	}
-	ownMoved, err := stock_operations.Register.Movements(ctx, e.ID)
-	if err != nil {
-		return err
-	}
-	for _, o := range moved {
-		if o.Kind != stock_operations.Surplus { // the document costs what it found
-			cost += o.Cost
-		}
-	}
-	for _, o := range ownMoved {
-		if inMonth(o.OrganizationID, o.Period) {
-			cost -= o.Cost
-		}
-	}
-	if cost != 0 {
-		return closed
-	}
-	stocked, err := inventory_cost.Register.Turnovers(ctx, from, to, own)
-	if err != nil {
-		return err
-	}
-	ownStock, err := inventory_cost.Register.Movements(ctx, e.ID)
-	if err != nil {
-		return err
-	}
-	var quantity types.Quantity
-	var amount types.MinorUnits
-	for _, s := range stocked {
-		quantity, amount = quantity+s.Quantity, amount+s.Amount
-	}
-	for _, s := range ownStock {
-		switch {
-		case !inMonth(s.OrganizationID, s.Period):
-		case s.RecordType == entity.RecordTypeExpense:
-			quantity, amount = quantity+s.Quantity, amount+s.Amount
-		default:
-			quantity, amount = quantity-s.Quantity, amount-s.Amount
-		}
-	}
-	if quantity != 0 || amount != 0 {
-		return closed
 	}
 	return nil
 }

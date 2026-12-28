@@ -32,10 +32,15 @@ func (r *Reception) Validate(context.Context) error {
 	if r.Mileage < 0 || r.Mileage > math.MaxInt32 {
 		return apperror.NewValidation("Проверьте пробег при заезде").WithDetail("field", "mileage")
 	}
-	if r.WorkshopID != nil && r.DepartmentID == nil {
+	return CheckPlaceChain(r.DepartmentID, r.WorkshopID, r.ServiceBayID)
+}
+
+// CheckPlaceChain requires the department of a workshop and the workshop of a bay.
+func CheckPlaceChain(department, workshop, bay *id.ID) error {
+	if workshop != nil && department == nil {
 		return apperror.NewValidation("Для цеха укажите подразделение").WithDetail("field", "departmentId")
 	}
-	if r.ServiceBayID != nil && r.WorkshopID == nil {
+	if bay != nil && workshop == nil {
 		return apperror.NewValidation("Для поста укажите цех").WithDetail("field", "workshopId")
 	}
 	return nil

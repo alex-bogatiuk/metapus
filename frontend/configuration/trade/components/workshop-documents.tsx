@@ -1,10 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import type { WorkshopIssueListRow } from "@/configuration/trade/types/generated/http-contracts"
+import type { WorkshopIssueListRow, WorkshopReturnListRow } from "@/configuration/trade/types/generated/http-contracts"
 import { usePermissions } from "@/hooks/use-permissions"
 import { apiFetch, buildListQS } from "@/lib/api"
 import { parseWireDate } from "@/lib/calendar-date"
@@ -18,7 +18,15 @@ const kinds = [
 /** Of each kind; a work order has fewer. */
 const limit = 50
 
-type Row = WorkshopIssueListRow & { route: string; label: string }
+type ListRow = WorkshopIssueListRow & Pick<WorkshopReturnListRow, "returnedById" | "returnedBy">
+type Row = ListRow & { route: string; label: string }
+
+/** A column an add-on puts beside the base's: the place of the work, say. */
+export interface WorkshopColumn {
+  key: string
+  label: string
+  value: (row: object) => ReactNode
+}
 
 function state(row: Row): string {
   if (row.deletionMark) return "Помечен на удаление"
@@ -26,7 +34,7 @@ function state(row: Row): string {
 }
 
 /** The issues of the work order's goods to the workshop and their returns. */
-export function WorkshopDocuments({ id }: { id: string }) {
+export function WorkshopDocuments({ id, columns = [] }: { id: string; columns?: WorkshopColumn[] }) {
   const { has } = usePermissions()
   const [rows, setRows] = useState<Row[]>()
   const [more, setMore] = useState(false)
@@ -42,7 +50,7 @@ export function WorkshopDocuments({ id }: { id: string }) {
     try {
       const pages = await Promise.all(readable.map(async ({ route, label }) => {
         const query = buildListQS({ limit, skipCount: true, filter: [{ field: "work_order_id", operator: "eq", value: id }] })
-        const page = await apiFetch<CursorListResponse<WorkshopIssueListRow>>(`/document/${route}${query}`)
+        const page = await apiFetch<CursorListResponse<ListRow>>(`/document/${route}${query}`)
         return { more: page.hasMore, rows: page.items.map(row => ({ ...row, route, label })) }
       }))
       if (current !== request.current) return
@@ -65,7 +73,9 @@ export function WorkshopDocuments({ id }: { id: string }) {
         <Table aria-busy={loading} className="mt-2">
           <TableHeader>
             <TableRow>
-              <TableHead>Документ</TableHead><TableHead>Дата</TableHead><TableHead>Склад</TableHead><TableHead>Состояние</TableHead>
+              <TableHead>Документ</TableHead><TableHead>Дата</TableHead><TableHead>Склад</TableHead>
+              {columns.map(column => <TableHead key={column.key}>{column.label}</TableHead>)}
+              <TableHead>Получил или сдал</TableHead><TableHead>Состояние</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -78,6 +88,8 @@ export function WorkshopDocuments({ id }: { id: string }) {
                 </TableCell>
                 <TableCell>{row.date && parseWireDate(row.date)?.toLocaleDateString("ru-RU")}</TableCell>
                 <TableCell>{row.warehouse?.name ?? "—"}</TableCell>
+                {columns.map(column => <TableCell key={column.key}>{column.value(row) || "—"}</TableCell>)}
+                <TableCell>{(row.recipient ?? row.returnedBy)?.name || "—"}</TableCell>
                 <TableCell>{state(row)}</TableCell>
               </TableRow>
             ))}

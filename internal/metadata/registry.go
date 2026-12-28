@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 )
 
 // EntityType defines the category of the entity.
@@ -209,6 +210,9 @@ type EntityDef struct {
 	// History tells that the object's changes are recorded and served at
 	// GET /:id/history.
 	History bool `json:"history,omitzero"`
+	// Scan tells that the catalog finds its items by a scanned code at GET
+	// /scan (AutoCatalog.Scan).
+	Scan bool `json:"scan,omitzero"`
 	// Attachments tells that files are kept with the object, at GET
 	// /:id/files. Field policies check them as the field AttachmentsField.
 	Attachments bool `json:"attachments,omitzero"`
@@ -316,17 +320,23 @@ type FieldDef struct {
 	Blank bool `json:"blank,omitzero"`
 	// Recalc is the formula a form refills an editable table-part column by
 	// (meta:"recalc:quantity*price") when the user changes a column it reads,
-	// or only RecalcOn (meta:"recalcOn:amount"). The user may then type over
-	// the result. It only fills the form: the server stores what a request
+	// or only those of RecalcOn (meta:"recalcOn:amount"). The user may then type
+	// over the result. It only fills the form: the server stores what a request
 	// carries.
-	Recalc   string `json:"recalc,omitempty"`
-	RecalcOn string `json:"recalcOn,omitempty"`
+	Recalc   string   `json:"recalc,omitempty"`
+	RecalcOn []string `json:"recalcOn,omitempty"`
+	// From is a reference of the same line and a field of what it refers to
+	// (meta:"from:packageId.ratio,readOnly:true"): the form shows that field in
+	// this read-only column as soon as the reference is chosen. The server
+	// works the value out itself when the line is saved.
+	From string `json:"from,omitempty"`
 	// ClearOn are the columns of the line whose change empties this editable
 	// one in the form (meta:"clearOn:amount|vatRateId"): its value belonged to
 	// the old ones, and the server works out a new one when it is saved.
 	ClearOn []string `json:"clearOn,omitempty"`
-	// OwnerField is the reference of the header that owns what this one may
-	// refer to (meta:"ref:storage_bin,ownedBy:warehouseId"): the target is a
+	// OwnerField is the reference that owns what this one may refer to
+	// (meta:"ref:storage_bin,ownedBy:warehouseId"), a column of the same line
+	// or, when the line has none of the name, a field of the header: the target is a
 	// subordinate catalog, and the form offers only the records of the chosen
 	// owner and empties the field when the owner changes. It only guides the
 	// form: the server's own check belongs to the document.
@@ -843,5 +853,10 @@ func (r *Registry) project(d EntityDef) EntityDef {
 			d.TableParts[i].FillLabel = ""
 		}
 	}
+	// A part whose options are all off has nothing but its line numbers left.
+	d.TableParts = slices.DeleteFunc(d.TableParts, func(part TablePartDef) bool {
+		return slices.ContainsFunc(d.DisabledFields, func(path string) bool { return strings.HasPrefix(path, part.Name+".") }) &&
+			!slices.ContainsFunc(part.Columns, func(f FieldDef) bool { return !security.IsTablePartEnvelopeField(f.DBColumn) })
+	})
 	return d
 }

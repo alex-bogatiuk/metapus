@@ -50,8 +50,9 @@
 | [systems/operational-modes.md](systems/operational-modes.md) | SaaS, Self-Hosted, Dedicated режимы | saas, dedicated, self-hosted, modes, deployment |
 | [systems/posting-engine.md](systems/posting-engine.md) | Движок проведения, Visitor pattern, **Debit-First Posting** | posting, engine, visitor, stock, balances, movements, debit-first, withdrawal |
 | [trade/roadmap.md](trade/roadmap.md) | Единый план разработки торговли и автосервиса, зависимости задач и приёмка | trade, automotive, план, этапы, СТО, roadmap |
-| [trade/architecture.md](trade/architecture.md) | Целевая модель заказ-наряда, обеспечения и НЗП. [Состав базы](trade/README.md) | trade, work_order, цех, себестоимость |
+| [trade/architecture.md](trade/architecture.md) | [Закупочные цены и курс](trade/architecture.md#закупочные-цены-и-курс), расчётные виды цен, заказ-наряд, обеспечение и НЗП. [Состав базы](trade/README.md) | trade, supplier_prices, supplier_order, price_type, work_order, цех, себестоимость |
 | [automotive/architecture.md](automotive/architecture.md) | Автомагазин и СТО, границы надстройки, опции, приёмка и ремонт. [Состав надстройки](automotive/README.md) | automotive, автомобиль, VIN, ремонт, осмотр, запись |
+| [automotive/README.md](automotive/README.md#кроссы-и-применяемость) | Направленные замены, проверка применяемости, шаблоны и права импорта | кроссы, аналог, артикул, бренд, комплектация, part_crosses, part_fitments, part_lookup, load_part_rules |
 | [automotive/price-lists.md](automotive/price-lists.md) | Загрузка прайсов поставщиков: бренды и синонимы, предложения, проверка цен, файл в обработке | прайс, price list, supplier offers, part brand, бренд, синоним, предложения поставщиков |
 | [systems/printing-system.md](systems/printing-system.md) | Печатные формы, шаблоны HTML/PDF | printing, templates, pdf, gohtml, export |
 | [systems/realtime-notifications.md](systems/realtime-notifications.md) | Push-уведомления, WebSockets | realtime, websockets, notifications, sse, push |

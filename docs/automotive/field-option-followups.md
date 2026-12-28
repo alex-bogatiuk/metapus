@@ -9,7 +9,7 @@
 - Ввести независимые опции для характеристик и серий. Согласовать реквизиты номенклатуры, строки документов и измерения запасов.
 - Проверить четыре сочетания настроек при поступлении, перемещении и списании. Проверить подбор остатков и расшифровку отчёта.
 
-## trade и automotive · Цеховой учёт (T07, A07)
+## trade и automotive · Цеховой учёт (готово)
 
-- Количественный учёт проверен [в базе](../../configurations/trade/content/workshop_integration_test.go) и [с приёмкой автосервиса](../../configurations/automotive/content/handover_integration_test.go), включая запрет выключения и режим старых нарядов. Для оценки НЗП T07 повторить выключение и включение опции с ненулевой стоимостью.
-- Поля цеха и поста A07 требуют обеих опций, `auto_service` и `workshop_stock`. Проверить четыре сочетания.
+- Количественный учёт проверен [в базе](../../configurations/trade/content/workshop_integration_test.go) и [с приёмкой автосервиса](../../configurations/automotive/content/handover_integration_test.go), включая запрет выключения и режим старых нарядов. [Выключение опции с ненулевой стоимостью](../../configurations/trade/content/workshop_cost_integration_test.go) тоже проверено: месяц закрывается одинаково с опцией и без неё.
+- Поля подразделения, цеха и поста в выдаче и возврате требуют обеих опций, `auto_service` и `workshop_stock`. [Проверены четыре сочетания](../../configurations/automotive/content/workshop_places_integration_test.go) и повторное включение: ранее записанное место сохраняется.

@@ -11,6 +11,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 // Definition is shared by persistence, service, registration and wire contracts.
@@ -34,8 +35,11 @@ type PriceType struct {
 	entity.Catalog
 	CurrencyID id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
 	IsMain     bool  `db:"is_main" json:"isMain" meta:"label:Основной вид цен в своей валюте"`
-	// WithoutVAT: the prices do not include VAT; by default they do.
-	WithoutVAT bool `db:"without_vat" json:"withoutVat" meta:"label:Цены без НДС"`
+	// A derived type applies its percentage and rounding step to the base price.
+	BasePriceTypeID *id.ID           `db:"base_price_type_id" json:"basePriceTypeId,omitempty" meta:"label:Базовый вид цен,ref:price_type"`
+	Markup          types.Quantity   `db:"markup" json:"markup" meta:"label:Наценка (%)"`
+	RoundingStep    types.MinorUnits `db:"rounding_step" json:"roundingStep" meta:"label:Шаг округления"`
+	WithoutVAT      bool             `db:"without_vat" json:"withoutVat" meta:"label:Цены без НДС"`
 }
 
 func (PriceType) EntityDefinition() entity.Definition { return Definition }
@@ -47,16 +51,25 @@ func (e *PriceType) Validate(ctx context.Context) error {
 	if id.IsNil(e.CurrencyID) {
 		return apperror.NewValidation("Укажите валюту вида цен").WithDetail("field", "currency_id")
 	}
+	if e.BasePriceTypeID == nil && (e.Markup != 0 || e.RoundingStep != 0) {
+		return apperror.NewValidation("Для наценки и округления выберите базовый вид цен")
+	}
+	if e.Markup.Int64Scaled() <= -100*types.QuantityScale || e.RoundingStep < 0 {
+		return apperror.NewValidation("Наценка должна быть больше −100 %, шаг округления не может быть отрицательным")
+	}
 	return nil
 }
 
 // Info is what documents need to know of a price type.
 type Info struct {
-	ID           id.ID
-	Name         string
-	CurrencyID   id.ID
-	DeletionMark bool
-	WithoutVAT   bool
+	ID              id.ID
+	Name            string
+	CurrencyID      id.ID
+	DeletionMark    bool
+	WithoutVAT      bool
+	BasePriceTypeID *id.ID
+	Markup          types.Quantity
+	RoundingStep    types.MinorUnits
 }
 
 // Reader checks price types in the transaction of the current write.
@@ -68,6 +81,8 @@ type Reader interface {
 
 // Writer serializes catalog writes and enforces the price type invariants.
 type Writer interface {
+	Lookup
+	HasSettings(context.Context, id.ID) (bool, error)
 	LockWrites(ctx context.Context) error
 	Lock(ctx context.Context, priceTypeID id.ID) (stored Info, found bool, err error)
 	Referenced(ctx context.Context, priceTypeID id.ID) (bool, error)
@@ -87,6 +102,21 @@ func BeforeSave(writer Writer) func(context.Context, *PriceType) error {
 		stored, found, err := writer.Lock(ctx, priceType.ID)
 		if err != nil {
 			return err
+		}
+		if priceType.BasePriceTypeID != nil {
+			_, err := Resolve(ctx, writer, Info{ID: priceType.ID, CurrencyID: priceType.CurrencyID, WithoutVAT: priceType.WithoutVAT, BasePriceTypeID: priceType.BasePriceTypeID})
+			if err != nil {
+				return err
+			}
+		}
+		if found && stored.BasePriceTypeID == nil && priceType.BasePriceTypeID != nil {
+			used, err := writer.HasSettings(ctx, priceType.ID)
+			if err != nil {
+				return err
+			}
+			if used {
+				return apperror.NewValidation("По этому виду уже установлены цены. Создайте новый расчётный вид")
+			}
 		}
 		if found && (stored.CurrencyID != priceType.CurrencyID || stored.WithoutVAT != priceType.WithoutVAT) {
 			used, err := writer.Referenced(ctx, priceType.ID)

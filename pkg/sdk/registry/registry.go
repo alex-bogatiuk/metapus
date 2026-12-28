@@ -111,6 +111,10 @@ type (
 	PickQuery[PT any] = v1.PickQuery[PT]
 	// PickAnswer is the columns' values by item.
 	PickAnswer[R any] = v1.PickAnswer[R]
+	// ScanMatch is an item a scanned code may mean (AutoCatalog.Scan).
+	ScanMatch = v1.ScanMatch
+	// ScanCell is a value a scan puts into another column of the line.
+	ScanCell = v1.ScanCell
 	// ListView is a ready view of a document's list (AutoDocument.ListViews):
 	// a permanent key, a name and the conditions by the field's JSON name.
 	ListView = metadata.ListViewDef

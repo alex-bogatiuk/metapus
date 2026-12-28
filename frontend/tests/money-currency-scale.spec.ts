@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import { minorUnits } from "@/lib/money"
-import type { CustomerOrderResponse, GoodsReceiptResponse } from "@/configuration/trade/types/generated/http-contracts"
+import type { CustomerOrderResponse, GoodsReceiptResponse, PriceTypeResponse } from "@/configuration/trade/types/generated/http-contracts"
 import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json, refreshForm } from "./helpers"
 
@@ -43,12 +43,22 @@ const goods: EntityMetadataResponse = {
     currency,
   ],
   tableParts: [{ name: "goods", label: "Товары", columns: [
-    { name: "price", type: "money", label: "Цена", recalc: "amount/quantity", recalcOn: "amount" },
+    { name: "price", type: "money", label: "Цена", recalc: "amount/quantity", recalcOn: ["amount"] },
     { name: "quantity", type: "number", label: "Количество", valueScale: 10000 },
     { name: "amount", type: "money", label: "Сумма", recalc: "quantity*price" },
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура" },
     { name: "vatAmount", type: "money", label: "НДС", clearOn: ["amount"] },
   ] }],
+}
+const priceType: EntityMetadataResponse = {
+  key: "price_type", name: "PriceType", type: "catalog", routePrefix: "price-types",
+  presentation: { singular: "Вид цен", plural: "Виды цен" },
+  fields: [
+    { name: "code", type: "string", label: "Код" }, { name: "name", type: "string", label: "Наименование" }, currency,
+    { name: "basePriceTypeId", type: "reference", referenceType: "price_type", label: "Базовый вид цен" },
+    { name: "markup", type: "number", valueScale: 10000, label: "Наценка (%)" },
+    { name: "roundingStep", type: "money", label: "Шаг округления" },
+  ],
 }
 const closing: EntityMetadataResponse = {
   key: "month_closing", name: "MonthClosing", type: "document", capabilities, routePrefix: "month-closing",
@@ -77,11 +87,11 @@ interface SetupOptions {
 
 async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase, postDelay, permissions }: SetupOptions = {}) {
   await installSession(page, permissions ? erpUser : admin)
-  const writes: { amount?: string; currencyId?: string; goods?: { price: string; amount: string; quantity: number | string }[] }[] = []
+  const writes: { roundingStep?: string; markup?: number | string; amount?: string; currencyId?: string; goods?: { price: string; amount: string; quantity: number | string }[] }[] = []
   const saved = { id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ПКО-1",
     date: "2026-11-25T10:00:00Z", operation: "other", basis: null, allocationMode: "auto", cashDeskId: desk.id, currencyId: ids.merchant, amount: "123" }
   const invoice: GoodsReceiptResponse = { ...saved, basis: null, number: "ПН-1", warehouseId: ids.wallet, supplierId: ids.user, currencyId: ids.network, vatMode: "none", inputVat: "cost", allocationMode: "auto", prepayment: [], totalAmount: minorUnits("12500"),
-    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, price: minorUnits("12500"), amount: minorUnits("12500"), vatAmount: minorUnits("0"), total: minorUnits("12500") }] }
+    goods: [{ lineId: ids.address, lineNo: 1, itemId: ids.token, quantity: 1, packages: 0, packageRatio: 0, price: minorUnits("12500"), amount: minorUnits("12500"), vatAmount: minorUnits("0"), total: minorUnits("12500") }] }
   const entries = { currency: units, cash_desk: [desk, rubDesk], item: [item], counterparty: [supplier], warehouse: [warehouse] }
   const catalogs = [
     { key: "item", name: "Item", routePrefix: "items", type: "catalog", presentation: { singular: "Товар", plural: "Товары" } },
@@ -98,8 +108,17 @@ async function setup(page: Page, url = path + "new", { resolve, cellMode, noBase
     if (cellMode && pathname === "/api/v1/me/preferences") {
       return json(route, { ...commonAPIResponse(pathname, admin), interface: { tablePartCellMode: true } })
     }
-    if (pathname === "/api/v1/meta/entities") return json(route, [...catalogs, ...[receipt, goods, closing].map(({ fields: _fields, tableParts: _parts, ...summary }) => ({ ...summary, readPermission: `document:${summary.key}:read` }))])
-    for (const meta of [receipt, goods, closing]) {
+    if (pathname === "/api/v1/meta/entities") return json(route, [...catalogs, priceType, ...[receipt, goods, closing].map(({ fields: _fields, tableParts: _parts, ...summary }) => ({ ...summary, readPermission: `document:${summary.key}:read` }))])
+    if (pathname === "/api/v1/catalog/price-types/" + ids.address) {
+      const current: PriceTypeResponse = { id: ids.address, code: "PT", name: "Витрина", version: 1, deletionMark: false, currencyId: ids.network,
+        isMain: false, basePriceTypeId: ids.wallet, markup: 10, roundingStep: minorUnits("125"), withoutVat: false }
+      if (req.method() === "PUT") {
+        writes.push(req.postDataJSON())
+        return json(route, { ...current, ...req.postDataJSON() })
+      }
+      return json(route, current)
+    }
+    for (const meta of [receipt, goods, closing, priceType]) {
       if ([meta.name, meta.key].some(key => pathname === "/api/v1/meta/" + key)) return json(route, meta)
     }
     if (pathname === "/api/v1/resolve-refs") {
@@ -766,4 +785,17 @@ test("what only the server fills is in an open section among the requisites", as
   await page.goto(`/documents/month-closings/${ids.outflow}`)
   const details = page.getByRole("region", { name: "Сведения" })
   await expect(details.locator('[data-field="currencyId"]')).toContainText("RUB")
+})
+
+test("the rounding step of a derived price follows the catalog currency", async ({ page }) => {
+  const writes = await setup(page, "/catalogs/price-types/" + ids.address)
+  const step = field(page, "roundingStep").locator("input")
+  await expect(step).toHaveValue("1,25")
+  await choose(page, "currencyId", "KWD")
+  await expect(field(page, "roundingStep")).toContainText("KWD")
+  await step.fill("1,125")
+  await step.press("Tab")
+  await save(page).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0]).toMatchObject({ roundingStep: "1125", currencyId: ids.token, basePriceTypeId: ids.wallet })
 })

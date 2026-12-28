@@ -14,6 +14,7 @@ CREATE TABLE doc_workshop_issues (
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
  work_order_id UUID NOT NULL REFERENCES doc_work_orders(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+ recipient_id UUID REFERENCES cat_employees(id),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -22,6 +23,7 @@ CREATE TABLE doc_workshop_issues (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+COMMENT ON COLUMN doc_workshop_issues.recipient_id IS 'Кто получил детали';
 COMMENT ON TABLE doc_workshop_issues IS 'Выдача в цех: товары и материалы заказ-наряда, которые взяли со склада';
 CREATE UNIQUE INDEX idx_doc_workshop_issues_number ON doc_workshop_issues (number)
  WHERE NOT deletion_mark AND number != '';
@@ -50,6 +52,7 @@ CREATE TABLE doc_workshop_returns (
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
  work_order_id UUID NOT NULL REFERENCES doc_work_orders(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
+ returned_by_id UUID REFERENCES cat_employees(id),
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -58,6 +61,7 @@ CREATE TABLE doc_workshop_returns (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+COMMENT ON COLUMN doc_workshop_returns.returned_by_id IS 'Кто сдал детали на склад';
 COMMENT ON TABLE doc_workshop_returns IS 'Возврат из цеха: выданное по заказ-наряду, что вернули на склад';
 CREATE UNIQUE INDEX idx_doc_workshop_returns_number ON doc_workshop_returns (number)
  WHERE NOT deletion_mark AND number != '';
@@ -78,7 +82,8 @@ CREATE INDEX idx_doc_workshop_returns__goods_document ON doc_workshop_returns__g
 
 -- What the workshop has of the lines of work orders. warehouse_id is the
 -- warehouse that gave it; customer_order_id is the order it was given under, zero
--- for what came from the free stock beside the order.
+-- for what came from the free stock beside the order. work_code is the work that
+-- consumed a material.
 CREATE TABLE reg_work_in_progress_movements (
  line_id          UUID        PRIMARY KEY,
  recorder_id      UUID        NOT NULL,
@@ -93,6 +98,7 @@ CREATE TABLE reg_work_in_progress_movements (
  item_id UUID NOT NULL REFERENCES cat_items(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  customer_order_id UUID NOT NULL,
+ work_code TEXT NOT NULL,
  quantity BIGINT NOT NULL CHECK (quantity > 0)
 );
 COMMENT ON TABLE reg_work_in_progress_movements IS 'Детали в цехе — выдано (приход), возвращено и израсходовано (расход)';

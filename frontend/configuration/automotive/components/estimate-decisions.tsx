@@ -5,8 +5,10 @@ import useSWR from "swr"
 import { z } from "zod"
 import type { DocumentActionsContext } from "@/components/shared/auto-form"
 import { LoadError } from "@/components/shared/load-error"
+import { ReferenceField } from "@/components/shared/reference-field"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { processingsApi } from "@/lib/api/processings"
@@ -17,7 +19,7 @@ import type { JsonObject } from "@/lib/json-value"
 import { minorUnitsSchema, MoneyDecimal } from "@/lib/money"
 import { referenceDisplayName } from "@/lib/table-part-rows"
 
-const decisions = [["agreed", "Согласовано"], ["declined", "Отказ"], ["pending", "Ожидает решения"]] as const
+const decisions = [["agreed", "Согласовано"], ["deferred", "Отложено"], ["declined", "Отказ"], ["pending", "Ожидает решения"]] as const
 const decisionText = new Map<string, string>(decisions)
 const rowsOf = (value: JsonObject[string] | undefined) => Array.isArray(value) ? value.filter(isRow) : []
 
@@ -25,6 +27,7 @@ const rowsOf = (value: JsonObject[string] | undefined) => Array.isArray(value) ?
 export function Decisions({ saved, dirty, busy, currency, updateRows, moved }: DocumentActionsContext & { moved: readonly string[] }) {
   const [open, setOpen] = useState(false)
   const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [refusals, setRefusals] = useState<Record<string, { id: string; name: string }>>({})
   const unsettled = rowsOf(saved.lines).filter(line => !moved.includes(String(line.lineId)))
   const reasons = rowsOf(saved.reasons).map(reason => {
     const lines = unsettled.filter(line => line.reasonCode === reason.reasonCode)
@@ -37,23 +40,26 @@ export function Decisions({ saved, dirty, busy, currency, updateRows, moved }: D
     }
   }).filter(reason => reason.lines.length > 0)
   if (!updateRows || !reasons.length) return null
+  const unexplained = Object.entries(answers).some(([code, answer]) => answer === "declined" && !refusals[code]?.id)
 
   function apply() {
     updateRows?.("lines", line => {
       const answer = answers[String(line.reasonCode)]
-      return !answer || moved.includes(String(line.lineId)) ? line : { ...line, decision: answer }
+      if (!answer || moved.includes(String(line.lineId))) return line
+      const refusal = answer === "declined" ? refusals[String(line.reasonCode)] : undefined
+      return { ...line, decision: answer, refusalReasonId: refusal?.id ?? null, refusalReason: refusal ? { ...refusal } : null }
     })
     setOpen(false)
   }
 
   return (
-    <Dialog open={open} onOpenChange={next => { setOpen(next); setAnswers({}) }}>
+    <Dialog open={open} onOpenChange={next => { setOpen(next); setAnswers({}); setRefusals({}) }}>
       <DialogTrigger asChild><Button type="button" size="sm" variant="outline" disabled={dirty || busy}
         title={dirty ? "Запишите изменения, чтобы отметить ответ клиента" : undefined}>Решение клиента</Button></DialogTrigger>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Решение клиента по заявке № {String(saved.number)}</DialogTitle>
-          <DialogDescription>Ответ относится ко всем работам и деталям причины. Отдельную строку можно изменить в смете.</DialogDescription>
+          <DialogDescription>Ответ относится ко всем работам и деталям причины. Отдельную строку можно изменить в смете. Отложенное попадёт в рекомендации автомобилю.</DialogDescription>
         </DialogHeader>
         <ul className="divide-y">
           {reasons.map(reason => (
@@ -69,12 +75,20 @@ export function Decisions({ saved, dirty, busy, currency, updateRows, moved }: D
                 value={answers[reason.code] ?? reason.current} onValueChange={value => { if (value) setAnswers({ ...answers, [reason.code]: value }) }}>
                 {decisions.map(([value, label]) => <ToggleGroupItem key={value} value={value}>{label}</ToggleGroupItem>)}
               </ToggleGroup>
+              {answers[reason.code] === "declined" && (
+                <div className="grid w-full gap-1 sm:max-w-sm">
+                  <Label htmlFor={"refusal-" + reason.code}>Причина отказа</Label>
+                  <ReferenceField id={"refusal-" + reason.code} value={refusals[reason.code]?.id ?? ""} displayName={refusals[reason.code]?.name}
+                    apiEndpoint="/catalog/refusal-reasons" placeholder="Выберите причину"
+                    onChange={(id, name) => setRefusals({ ...refusals, [reason.code]: { id, name } })} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
         <DialogFooter>
           <DialogClose asChild><Button type="button" variant="outline">Отмена</Button></DialogClose>
-          <Button type="button" disabled={!Object.keys(answers).length} onClick={apply}>Отметить в смете</Button>
+          <Button type="button" disabled={!Object.keys(answers).length || unexplained} onClick={apply}>Отметить в смете</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

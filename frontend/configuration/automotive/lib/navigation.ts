@@ -1,5 +1,5 @@
 /** The add-on's part of the navigation. */
-import { ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
+import { ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -12,13 +12,23 @@ export const automotiveNavigation: NavigationContribution = {
       section: "Продажи",
       groups: [
         {
+          label: "Запчасти",
+          items: [
+            { entityKey: "processing:part_lookup", fallback: "Проверка замен" },
+            { entityKey: "part_crosses", fallback: "Кроссы артикулов", url: "/registers/part_crosses", permission: "register:part_crosses:read" },
+            { entityKey: "part_fitments", fallback: "Применяемость запчастей", url: "/registers/part_fitments", permission: "register:part_fitments:read" },
+          ],
+        },
+        {
           label: "Приёмка",
           items: [
             { entityKey: "repair_request", fallback: "Заявки на ремонт", option: "auto_service" },
             { entityKey: "vehicle_inspection", fallback: "Акты осмотра", option: "auto_service" },
             { entityKey: "express_visit", fallback: "Экспресс-заезд", url: "/documents/work-orders/new?draft=express", option: "auto_service", permission: "document:work_order:create" },
             { entityKey: "processing:work_sheet", fallback: "Рабочий лист механика", option: "auto_service" },
+            { entityKey: "processing:car_recommendations", fallback: "Рекомендации автомобилям", option: "auto_service" },
             { entityKey: "repair_reason", fallback: "Причины обращения", option: "auto_service" },
+            { entityKey: "refusal_reason", fallback: "Причины отказа", option: "auto_service" },
             { entityKey: "vehicle_equipment", fallback: "Комплектность автомобиля", option: "auto_service" },
             { entityKey: "repair_kind", fallback: "Виды ремонта", option: "auto_service" },
             { entityKey: "department", fallback: "Подразделения", option: "auto_service" },
@@ -52,13 +62,15 @@ export const automotiveNavigation: NavigationContribution = {
       section: "Закупки и склад",
       groups: [
         { label: "Документы", items: [{ entityKey: "price_list_load", fallback: "Загрузки прайс-листов" }] },
-        { label: "Действия", items: [{ entityKey: "processing:load_price_list", fallback: "Загрузка прайсов поставщиков" }] },
+        { label: "Действия", items: [{ entityKey: "processing:load_price_list", fallback: "Загрузка прайсов поставщиков" }, { entityKey: "processing:load_part_rules", fallback: "Загрузка кроссов и применяемости" }] },
         // Synonyms are a section of their brand's card.
         { label: "Справочники", items: [{ entityKey: "part_brand", fallback: "Бренды запчастей" }] },
       ],
     },
   ],
   commands: [
+    { id: "nav:part-crosses", label: "Кроссы артикулов", url: "/registers/part_crosses", keywords: "артикул замена бренд аналог", section: "navigate", permission: "register:part_crosses:read" },
+    { id: "nav:part-fitments", label: "Применяемость запчастей", url: "/registers/part_fitments", keywords: "артикул модель комплектация", section: "navigate", permission: "register:part_fitments:read" },
     { id: "nav:maintenance-components", label: "Состав ТО и сопутствующие позиции", url: "/registers/maintenance_components", keywords: "сто смета нормо-час", section: "navigate", option: "auto_service", permission: "register:maintenance_components:read" },
     { id: "nav:work-package", label: "Пакеты ТО", url: "/catalogs/work-packages", keywords: "сто смета нормо-час", section: "navigate", option: "auto_service", permission: "catalog:work_package:read" },
     { id: "nav:work-tariffs", label: "Тарифы нормо-часа", url: "/registers/work_tariffs", keywords: "сто смета нормо-час", section: "navigate", option: "auto_service", permission: "register:work_tariffs:read" },
@@ -68,6 +80,8 @@ export const automotiveNavigation: NavigationContribution = {
     { id: "nav:vehicle-inspections", label: "Акты осмотра", url: "/documents/vehicle-inspections", keywords: "сто приёмка осмотр повреждения комплектность пробег топливо фото", section: "navigate", option: "auto_service", permission: "document:vehicle_inspection:read" },
     { id: "nav:vehicle-equipment", label: "Комплектность автомобиля", url: "/catalogs/vehicle-equipment", keywords: "сто осмотр запаска домкрат ключи", section: "navigate", option: "auto_service", permission: "catalog:vehicle_equipment:read" },
     { id: "nav:repair-reasons", label: "Причины обращения", url: "/catalogs/repair-reasons", keywords: "сто жалоба", section: "navigate", option: "auto_service", permission: "catalog:repair_reason:read" },
+    { id: "nav:car-recommendations", label: "Рекомендации автомобилям", url: "/processings/car_recommendations", keywords: "сто рекомендации отложенные работы отказ клиента", section: "navigate", option: "auto_service", permission: "processing:car_recommendations:run" },
+    { id: "nav:refusal-reasons", label: "Причины отказа", url: "/catalogs/refusal-reasons", keywords: "сто отказ клиента рекомендации", section: "navigate", option: "auto_service", permission: "catalog:refusal_reason:read" },
     { id: "nav:repair-kinds", label: "Виды ремонта", url: "/catalogs/repair-kinds", keywords: "сто вид ремонта разовый клиент экспресс", section: "navigate", option: "auto_service" },
     { id: "nav:departments", label: "Подразделения", url: "/catalogs/departments", keywords: "сто отдел филиал подразделение", section: "navigate", option: "auto_service" },
     { id: "nav:workshops", label: "Цеха", url: "/catalogs/workshops", keywords: "сто ремонт цех", section: "navigate", option: "auto_service" },
@@ -86,12 +100,13 @@ export const automotiveNavigation: NavigationContribution = {
 export function registerAutomotiveNavigation(): void {
   registerIcons({
     entities: {
+      part_crosses: ListTree, part_fitments: ListChecks,
       work_class: Wrench,
       work_norms: History,
       work_tariffs: ClipboardList,
       work_package: ListTree,
       maintenance_components: Settings2,
-      repair_request: ClipboardList, repair_reason: MessageSquareText, vehicle_inspection: ClipboardCheck, vehicle_equipment: ListChecks,
+      repair_request: ClipboardList, repair_reason: MessageSquareText, refusal_reason: MessageSquareX, vehicle_inspection: ClipboardCheck, vehicle_equipment: ListChecks,
       express_visit: ClipboardPen, repair_kind: Wrench, department: Building2, workshop: Factory, service_bay: Warehouse,
       part_brand: BadgeCheck, part_brand_synonym: SpellCheck, price_list_load: FileDown,
       vehicle: Car, vehicle_history: History, vehicle_make: CarFront, vehicle_model: ListTree, vehicle_trim: Settings2,
@@ -102,7 +117,7 @@ export function registerAutomotiveNavigation(): void {
     "work-packages": "work_package",
     "work-classes": "work_class",
     "part-brands": "part_brand", "part-brand-synonyms": "part_brand_synonym", "price-list-loads": "price_list_load",
-    "repair-requests": "repair_request", "repair-reasons": "repair_reason",
+    "repair-requests": "repair_request", "repair-reasons": "repair_reason", "refusal-reasons": "refusal_reason",
     "vehicle-inspections": "vehicle_inspection", "vehicle-equipment": "vehicle_equipment",
     "repair-kinds": "repair_kind", departments: "department", workshops: "workshop", "service-bays": "service_bay",
     vehicles: "vehicle", "vehicle-makes": "vehicle_make", "vehicle-models": "vehicle_model", "vehicle-trims": "vehicle_trim",
@@ -110,6 +125,8 @@ export function registerAutomotiveNavigation(): void {
 
   registerRouteLabels({
     entities: {
+      part_crosses: "Кроссы артикулов",
+      part_fitments: "Применяемость запчастей",
       "work-classes": "Классы работ",
       "work_norms": "Нормы времени работ",
       "work_tariffs": "Тарифы нормо-часа",
@@ -117,6 +134,7 @@ export function registerAutomotiveNavigation(): void {
       "maintenance_components": "Состав ТО и сопутствующие позиции",
       "repair-requests": "Заявки на ремонт",
       "repair-reasons": "Причины обращения",
+      "refusal-reasons": "Причины отказа",
       "vehicle-inspections": "Акты осмотра",
       "vehicle-equipment": "Комплектность автомобиля",
       "repair-kinds": "Виды ремонта",

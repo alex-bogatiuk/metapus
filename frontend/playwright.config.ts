@@ -2,8 +2,8 @@ import { defineConfig, devices } from '@playwright/test'
 
 const chosen = process.env.E2E_CONFIGURATION
 const configuration = chosen === 'trade' || chosen === 'automotive' ? chosen : 'crypto'
-const automotiveSpecs = ['**/repair-request.spec.ts', '**/vehicle-inspection.spec.ts', '**/price-list.spec.ts', '**/vehicle-reception.spec.ts', '**/workshop-stock.spec.ts']
-const tradeSpecs = ['**/object-history.spec.ts', '**/object-files.spec.ts', '**/functional-options-basis.spec.ts', '**/document-copy.spec.ts', '**/document-refusal.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts', '**/table-part-catalog-pick.spec.ts', '**/order-pick-columns.spec.ts', '**/stock-count.spec.ts', '**/reference-create.spec.ts', '**/list-views.spec.ts', '**/list-view-menu.spec.ts', '**/trade-dashboard.spec.ts', '**/trade-menu.spec.ts', '**/work-order-supply.spec.ts', '**/workshop-stock.spec.ts', '**/section-panel.spec.ts']
+const automotiveSpecs = ['**/part-rules.spec.ts', '**/repair-request.spec.ts', '**/car-recommendations.spec.ts', '**/vehicle-inspection.spec.ts', '**/price-list.spec.ts', '**/vehicle-reception.spec.ts', '**/workshop-stock.spec.ts']
+const tradeSpecs = ['**/supplier-prices.spec.ts', '**/object-history.spec.ts', '**/object-files.spec.ts', '**/functional-options-basis.spec.ts', '**/document-copy.spec.ts', '**/document-refusal.spec.ts', '**/money-currency-scale.spec.ts', '**/trade-register-reports.spec.ts', '**/table-part-catalog-pick.spec.ts', '**/order-pick-columns.spec.ts', '**/stock-count.spec.ts', '**/item-scan.spec.ts', '**/reference-create.spec.ts', '**/list-views.spec.ts', '**/list-view-menu.spec.ts', '**/trade-dashboard.spec.ts', '**/trade-menu.spec.ts', '**/work-order-supply.spec.ts', '**/workshop-stock.spec.ts', '**/section-panel.spec.ts']
 const port = process.env.E2E_FRONTEND_PORT ?? (configuration === 'crypto' ? '3101' : '3000')
 const baseURL = `http://localhost:${port}`
 

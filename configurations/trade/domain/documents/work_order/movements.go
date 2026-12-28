@@ -95,8 +95,13 @@ func (e *WorkOrder) RegisterMovements(_ context.Context, out *accumulation.Movem
 		}
 	}
 	// The issues have taken the goods from the warehouse already: here they
-	// leave the workshop.
+	// leave the workshop, a material for its work.
+	works := map[string]string{}
+	for _, l := range e.Materials {
+		works[work_in_progress.Line(l.Code)] = strconv.Itoa(l.WorkCode)
+	}
 	for _, m := range e.consumed {
+		m.WorkCode = works[m.LineCode]
 		work_in_progress.Register.Expense(out, m)
 	}
 	// Without the workshop the goods leave the warehouse here, so the order that supplied them is

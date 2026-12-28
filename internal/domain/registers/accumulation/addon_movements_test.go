@@ -177,6 +177,9 @@ type controlTestStore struct {
 	rows  map[string][]addOnMovement
 }
 
+func (*controlTestStore) SelectMovementsBetween(context.Context, *Schema, time.Time, time.Time, Filter, any) error {
+	return nil
+}
 func (*controlTestStore) SelectRecorderTotals(context.Context, *Schema, id.ID, any) error { return nil }
 func (s *controlTestStore) LockCombinations(_ context.Context, keys []int64) error {
 	s.locks = append(s.locks, keys...)

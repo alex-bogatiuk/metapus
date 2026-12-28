@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/content"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand_synonym"
 	core "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/price_list"
+	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -29,13 +30,14 @@ import (
 )
 
 type priceListFixture struct {
-	t        *testing.T
-	db       *sdktest.Tenant
-	reg      *registry.Registry
-	policies *security.PolicyEngine
-	reads    *readaccess.Service
-	router   *gin.Engine
-	author   appctx.UserContext
+	processing string
+	t          *testing.T
+	db         *sdktest.Tenant
+	reg        *registry.Registry
+	policies   *security.PolicyEngine
+	reads      *readaccess.Service
+	router     *gin.Engine
+	author     appctx.UserContext
 
 	supplier, currency, foreign, bosch id.ID
 }
@@ -43,7 +45,7 @@ type priceListFixture struct {
 func newPriceListFixture(t *testing.T) *priceListFixture {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	f := &priceListFixture{t: t, db: sdktest.NewTenant(t, content.Automotive()), reg: sdktest.Compose(content.Automotive()),
+	f := &priceListFixture{processing: core.Key, t: t, db: sdktest.NewTenant(t, content.Automotive()), reg: sdktest.Compose(content.Automotive()),
 		supplier: id.New(), currency: id.New(), foreign: id.New(), bosch: id.New()}
 	var err error
 	f.policies, err = sdktest.NewPolicyEngine()
@@ -56,9 +58,9 @@ func newPriceListFixture(t *testing.T) *priceListFixture {
 
 	f.author = appctx.UserContext{UserID: id.New().String()}
 	f.exec(`INSERT INTO auth_users(id,email,password_hash,is_admin,first_name,last_name) VALUES ($1,'purchaser@example.test','fixture',false,'Имя','Фамилия')`, f.author.UserID)
-	f.exec(`INSERT INTO auth_user_roles(user_id,role_id) SELECT $1, id FROM auth_roles WHERE code = $2`, f.author.UserID, content.RolePurchaser)
+	f.exec(`INSERT INTO auth_user_roles(user_id,role_id) SELECT $1, id FROM auth_roles WHERE code = $2`, f.author.UserID, trade.RolePurchaser)
 	require.NoError(t, f.db.Pool.QueryRow(t.Context(), `SELECT array_agg(p.code) FROM auth_roles r JOIN auth_role_permissions rp ON rp.role_id = r.id
-		JOIN auth_permissions p ON p.id = rp.permission_id WHERE r.code = $1`, content.RolePurchaser).Scan(&f.author.Permissions))
+		JOIN auth_permissions p ON p.id = rp.permission_id WHERE r.code = $1`, trade.RolePurchaser).Scan(&f.author.Permissions))
 
 	f.exec(`INSERT INTO cat_currencies (id, code, name, iso_code, symbol, decimal_places, is_base) VALUES ($1,'RUB-T','Рубль','RUB','₽',2,TRUE), ($2,'EUR-T','Евро','EUR','€',2,FALSE)`, f.currency, f.foreign)
 	f.exec(`INSERT INTO cat_counterparties (id, code, name) VALUES ($1,'SUP-1','ООО «Детали»')`, f.supplier)
@@ -81,7 +83,7 @@ func (f *priceListFixture) callAs(user appctx.UserContext, method, path string, 
 	f.t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(f.t, err)
-	req := httptest.NewRequestWithContext(sdktest.WithReadService(f.db.Context(user), f.reads), method, "/processings/load_price_list/"+path, strings.NewReader(string(raw)))
+	req := httptest.NewRequestWithContext(sdktest.WithReadService(f.db.Context(user), f.reads), method, "/processings/"+f.processing+"/"+path, strings.NewReader(string(raw)))
 	req.Header.Set("Idempotency-Key", id.New().String())
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, req)
@@ -93,12 +95,17 @@ func (f *priceListFixture) callAs(user appctx.UserContext, method, path string, 
 
 func (f *priceListFixture) upload(content string) string {
 	f.t.Helper()
+	return f.uploadFile("прайс.csv", content)
+}
+
+func (f *priceListFixture) uploadFile(name, content string) string {
+	f.t.Helper()
 	sum := sha256.Sum256([]byte(content))
 	hash := hex.EncodeToString(sum[:])
 	var file struct {
 		ID string `json:"id"`
 	}
-	f.call("POST", "files", map[string]any{"fileName": "прайс.csv", "size": len(content), "sha256": hash}, 201, &file)
+	f.call("POST", "files", map[string]any{"fileName": name, "size": len(content), "sha256": hash}, 201, &file)
 	f.call("PUT", "files/"+file.ID+"/chunks/0", map[string]any{"content": base64.StdEncoding.EncodeToString([]byte(content)), "sha256": hash}, 204, nil)
 	return file.ID
 }
@@ -134,7 +141,7 @@ func (f *priceListFixture) run(command string, params map[string]any) (job price
 		JobID string `json:"jobId"`
 	}
 	f.call("POST", "commands/"+command+"/run", params, 202, &reply)
-	worked, err := sdktest.RunProcessing(f.db.Context(appctx.UserContext{}), f.reg, f.policies, "processing.load_price_list."+command)
+	worked, err := sdktest.RunProcessing(f.db.Context(appctx.UserContext{}), f.reg, f.policies, "processing."+f.processing+"."+command)
 	require.NoError(f.t, err)
 	require.True(f.t, worked)
 	f.call("GET", "commands/"+command+"/jobs/"+reply.JobID, nil, 200, &job)

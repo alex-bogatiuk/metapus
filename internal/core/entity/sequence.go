@@ -29,6 +29,16 @@ type SequenceRule struct {
 	// that splits the sequence: each value has its own boundary and is closed
 	// on its own. Every document of the sequence names the same split.
 	By string
+	// Statuses are the statuses of Definition.Statuses the document is in its
+	// sequences In with, for one that moves registers only in some of them: a
+	// write that neither leaves nor enters them moves no boundary. Empty means any.
+	Statuses []string
+}
+
+// Counts reports whether a posted document with the status is in the sequences
+// of the rule.
+func (r SequenceRule) Counts(status string) bool {
+	return len(r.Statuses) == 0 || slices.Contains(r.Statuses, status)
 }
 
 // SequencePeriod is the period [From, To) a document restoring a sequence

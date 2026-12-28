@@ -25,4 +25,6 @@ type EntitySummaryResponse struct {
 	ReadPermission string `json:"readPermission,omitempty"`
 	// ListProjection reports whether GET /list accepts ?fields=... projection.
 	ListProjection bool `json:"listProjection,omitzero"`
+	// Scan tells that the catalog answers GET /scan.
+	Scan bool `json:"scan,omitzero"`
 }

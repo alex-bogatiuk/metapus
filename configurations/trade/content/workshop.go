@@ -55,8 +55,9 @@ func registerWorkshop(reg *registry.Registry, enabled workshop.Enabled, binsEnab
 			configureWorkshop(s, reader, access)
 			configureBins(s, storage_bin_repo.StoredIn("doc_workshop_returns__goods", "bin_id"), binsEnabled)
 		})})
-	reg.RegisterBasis(registry.Basis("Выдача в цех", workshop.FromWorkOrder[*workshop_issue.WorkshopIssue](issue)))
-	reg.RegisterBasis(registry.Basis("Возврат из цеха", workshop.FromWorkOrder[*workshop_return.WorkshopReturn](giveBack)))
+	drafts := registry.DeclarePoint[workshop.DraftCompleter](reg, WorkshopDrafts, workshop.Performer{}).Get
+	reg.RegisterBasis(registry.Basis("Выдача в цех", workshop.FromWorkOrder[*workshop_issue.WorkshopIssue](issue, drafts)))
+	reg.RegisterBasis(registry.Basis("Возврат из цеха", workshop.FromWorkOrder[*workshop_return.WorkshopReturn](giveBack, drafts)))
 }
 
 // configureWorkshop completes an issue or a return by its work order
@@ -107,7 +108,7 @@ func workshopSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "work_order_id": {"work_order_id"}, "warehouse_id": {"warehouse_id"},
 		"line_code": {"goods.work_order_line"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
-		"customer_order_id": {}, "order_line": {},
+		"customer_order_id": {}, "order_line": {}, "work_code": {},
 	}
 }
 

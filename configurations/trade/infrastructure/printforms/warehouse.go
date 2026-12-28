@@ -94,7 +94,7 @@ func WorkshopIssue(ctx context.Context, doc *workshop_issue.WorkshopIssue, polic
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: WorkshopIssueForm.Label, number: doc.Number, date: doc.Date,
-		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID),
+		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID, sheetReference{"Получил", "recipient_id", "cat_employees", doc.RecipientID}),
 		items:      items,
 		bins:       []sheetBins{{"Из ячейки", "bin_id", places}},
 		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
@@ -111,7 +111,7 @@ func WorkshopReturn(ctx context.Context, doc *workshop_return.WorkshopReturn, po
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: WorkshopReturnForm.Label, number: doc.Number, date: doc.Date,
-		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID),
+		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID, sheetReference{"Сдал", "returned_by_id", "cat_employees", doc.ReturnedByID}),
 		items:      items,
 		bins:       []sheetBins{{"В ячейку", "bin_id", places}},
 		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
@@ -119,9 +119,9 @@ func WorkshopReturn(ctx context.Context, doc *workshop_return.WorkshopReturn, po
 	})
 }
 
-func workshopHeader(organization, workOrder, warehouse *id.ID) [][]sheetReference {
+func workshopHeader(organization, workOrder, warehouse *id.ID, person sheetReference) [][]sheetReference {
 	return [][]sheetReference{
-		{{"Организация", "organization_id", "cat_organizations", organization}},
+		{{"Организация", "organization_id", "cat_organizations", organization}, person},
 		{{"Заказ-наряд", "work_order_id", "doc_work_orders", workOrder}, {"Склад", "warehouse_id", "cat_warehouses", warehouse}},
 	}
 }

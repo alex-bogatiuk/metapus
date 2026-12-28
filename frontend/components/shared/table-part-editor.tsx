@@ -18,14 +18,17 @@ import {
 import { showApiError } from "@/components/shared/show-api-error"
 import { TablePartLinePanel } from "@/components/shared/table-part-line-panel"
 import { useRowMotion } from "@/hooks/useRowMotion"
-import { SCAN_TARGET_ATTR, useBarcodeScan } from "@/hooks/useBarcodeScan"
+import { SCAN_TARGET_ATTR } from "@/hooks/useBarcodeScan"
+import { useItemScan } from "@/hooks/useItemScan"
+import { useReferenceValues } from "@/hooks/useReferenceValues"
 import { CompoundReferenceField } from "@/components/shared/compound-reference-field"
 import { typedRefValue } from "@/lib/schemas/entity-values"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { OVERLAY_SELECTOR } from "@/components/shared/data-table"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
 import type { MetadataField } from "@/lib/schemas/metadata"
-import { ownerFilter, ownerHint, type FieldOwner } from "@/lib/owner-field"
+import { addScanned } from "@/lib/item-scan"
+import { fieldOwner, ownedByLine, ownerFilter, ownerHint, type FieldOwner } from "@/lib/owner-field"
 import { resolveRefEndpoint } from "@/lib/reference-endpoint"
 import { amountUnitPairs, displayValue } from "@/lib/form-layout"
 import { EMPTY_ROW_SELECTION, clickRow, keepExisting, rowMoveTarget, summaryRows, type RowSelection } from "@/lib/row-selection"
@@ -87,7 +90,7 @@ export interface TablePartEditorProps {
     pick?: PickColumnsSource
     /** The command that fills the part on the server (metadata fillLabel). */
     serverFill?: { label: string; load: () => Promise<JsonObject[]> }
-    /** The owner whose records a column picks (lib/owner-field); undefined for a column without one. */
+    /** The owner in the header whose records a column picks (lib/owner-field); undefined for a column without one. */
     ownerOf?: (column: MetadataField) => FieldOwner | undefined
     /** Offers «Создать» in the pickers of the lines; the line is its key, null for the entry line. */
     onCreateReference?: (line: string | null, column: string, endpoint: string, name: string) => void
@@ -233,8 +236,6 @@ function CommandButton({ label, shortcut, icon, caption, disabled, destructive, 
  * paragraph, which has no room in a grid line.
  */
 const CALC_TYPES = new Set(["integer", "number", "decimal", "money"])
-/** Item fields a scanned code is matched against, the most specific first. */
-const SCAN_FIELDS = ["barcode", "ean", "gtin", "code", "sku", "article", "vendorCode"]
 /** Missing-value mark of a cell with an input (cell mode draws its own): a red dashed rule, as in 1C. */
 const MISSING_MARK = "after:pointer-events-none after:absolute after:inset-x-2 after:bottom-[3px] after:border-b after:border-dashed after:border-destructive/60 after:content-['']"
 
@@ -468,11 +469,14 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     // as 1C recalculates a line's amount; the server stores its own result.
     // Before them, the editable columns that follow another (meta:"recalc:...").
     const calculated = hasFormulas(part.columns)
+    const recalculated = (next: JsonObject[]) => {
+        const filled = recalculateRows(rows, next, part.columns, rowKey, (column) => !!writable?.includes(column.name))
+        return calculated ? filled.map((row) => applyFormulas(row, part.columns)) : filled
+    }
     const change = (next: JsonObject[], label: string, cell?: string) => {
         const top = history[history.length - 1]
         if (!(cell && top?.cell === cell)) setHistory([...history, { before: rows, label, cell }].slice(-HISTORY_LIMIT))
-        const filled = recalculateRows(rows, next, part.columns, rowKey, (column) => !!writable?.includes(column.name))
-        onChange(calculated ? filled.map((row) => applyFormulas(row, part.columns)) : filled)
+        onChange(recalculated(next))
     }
     const undo = () => {
         const steps = historyRef.current
@@ -775,6 +779,12 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         const index = selection.current ? keys.indexOf(selection.current) : -1
         const others = [...targetKeys()].filter((key) => key !== selection.current)
         if (!column || index === -1 || !others.length || !isEditableColumn(column, writable, readOnly)) return null
+        // A package fits only the lines of its own item.
+        if (ownedByLine(column, part.columns)) {
+            const owner = rows[index][column.ownerField!]
+            const fitting = others.filter((key) => rows[keys.indexOf(key)]?.[column.ownerField!] === owner)
+            return fitting.length ? { column, index, others: fitting } : null
+        }
         return { column, index, others }
     })()
     const fillLines = () => {
@@ -792,7 +802,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     const editableColumn = (column: MetadataField) => isEditableColumn(column, writable, readOnly)
     const resolveReferences = async (column: MetadataField, texts: string[]) => {
         const found = new Map<string, { id: string; name: string }>()
-        const endpoint = column.referenceType ? resolveRefEndpoint(column.referenceType) : null
+        // Each line has its own owner here, and the paste may be changing it.
+        const endpoint = column.referenceType && !ownedByLine(column, part.columns) ? resolveRefEndpoint(column.referenceType) : null
         const owner = ownerOf?.(column)
         if (!endpoint || ownerHint(owner)) return found
         const filter = ownerFilter(owner)
@@ -1067,61 +1078,35 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
     const panelLine = selection.current ? keys.indexOf(selection.current) : -1
 
     // ── Barcode scanner ──────────────────────────────────────────────────
-    // A scan finds the item by barcode or code and adds one to its line (or a
-    // new line), wherever the keyboard is on the page.
-    const canScan = editable && !disabled && !!target && !!pickEndpoint
-    const applyScan = (item: { id: string; name: string; code?: string }) => {
-        if (!target) return
-        const result = transferPicks(rows, [{ ...item, quantity: "1" }], target, true)
-        change(result.rows, "сканирование")
-        if (result.touched.length) {
-            select(only(result.touched[0]))
+    // A scan finds the item by barcode or code and adds it to its line (or a
+    // new line), wherever the keyboard is on the page. In the «Подбор» dialog
+    // it goes to the cart.
+    const canScan = canPick && editable && !pickOpen
+    const scanChoice = useItemScan({
+        section: sectionRef, enabled: canScan, endpoint: pickEndpoint,
+        // The document's unit changes what the lines hold: they may be restored from older amounts.
+        scope: JSON.stringify([currencyId, currency?.scale, disabled, readOnly]),
+        onStart: () => {
+            // Whatever the scan typed into an open cell is taken back. Its first key
+            // may have opened a cell this render has not seen yet, so the cell is
+            // closed unconditionally; nothing reached it while its keys were held back.
+            seedRef.current = null
+            if (editing) finishEdit(true)
+            else setEditing(null)
+            if (cellMode) requestAnimationFrame(focusGrid)
+        },
+        onItem: (item) => {
+            if (!target) return
+            const result = addScanned(rows, item, target, part.columns, writable, lineDefaults)
+            change(result.rows, "сканирование")
+            select(only(result.touched))
             setCurrentColumn(target.quantity?.name ?? target.item.name)
-            flash(result.touched)
-        }
-        toast.success(`${item.name}: +1`, { duration: 1500 })
-    }
-    // Scans apply to the current lines, so quick successive scans and edits made
-    // during a lookup are kept. A lookup expires when this editor unmounts or the
-    // document's unit changes: its lines may then be restored from older amounts.
-    const scanRevision = useRef(0)
-    useLayoutEffect(() => {
-        const revision = scanRevision.current
-        return () => { scanRevision.current = revision + 1 }
-    }, [currencyId, currency?.scale, disabled, readOnly])
-    const applyScanRef = useRef(applyScan)
-    useLayoutEffect(() => { applyScanRef.current = applyScan })
-    useBarcodeScan(sectionRef, canScan, (code) => {
-        // Whatever the scan typed into an open cell is taken back. Its first key
-        // may have opened a cell this render has not seen yet, so the cell is
-        // closed unconditionally; nothing reached it while its keys were held back.
-        seedRef.current = null
-        if (editing) finishEdit(true)
-        else setEditing(null)
-        if (cellMode) requestAnimationFrame(focusGrid)
-        if (!pickEndpoint) return
-        const revision = scanRevision.current
-        void apiFetch<CursorListResponse<JsonObject & { id: string }>>(withReferenceListParams(pickEndpoint, { search: code, limit: 10 }))
-            .then((result) => {
-                if (revision !== scanRevision.current) return
-                const wanted = code.trim().toLowerCase()
-                const item = (result.items ?? []).filter((candidate) => candidate.isFolder !== true)
-                    .map((candidate) => ({ candidate, rank: SCAN_FIELDS.findIndex((field) => {
-                        const value = candidate[field]
-                        return typeof value === "string" && value.trim().toLowerCase() === wanted
-                    }) }))
-                    .filter(({ rank }) => rank !== -1)
-                    .sort((a, b) => a.rank - b.rank)[0]?.candidate
-                if (!item) {
-                    toast.error(`Штрихкод «${code}» не найден`)
-                    return
-                }
-                applyScanRef.current({ id: item.id, name: String(item.name ?? item.code ?? code), code: typeof item.code === "string" ? item.code : undefined })
-            })
-            .catch(() => {
-                if (revision === scanRevision.current) toast.error(`Не удалось найти «${code}»`)
-            })
+            flash([result.touched])
+            toast.success(`${item.name}: +${formatSummaryNumber(item.quantity)}`, { duration: 1500, description: item.note || undefined })
+        },
     })
+    // Not a step of the history: undoing the choice of the reference takes its values too.
+    useReferenceValues(rows, part.columns, editable && !disabled, (next) => onChange(recalculated(next)))
 
     // ── A record created from a cell's picker comes back to that cell ────
     const applyCreated = () => {
@@ -1227,7 +1212,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         }
         const endpoint = column.type === "reference" && column.referenceType ? resolveRefEndpoint(column.referenceType) : null
         if (endpoint) {
-            const owner = ownerOf?.(column)
+            const owner = ownedByLine(column, part.columns) ? fieldOwner(column, part.columns, row) : ownerOf?.(column)
             const hint = ownerHint(owner)
             return (
                 <ReferenceField
@@ -1663,6 +1648,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                             {column.calc && <span className="ml-1.5 font-serif text-xs italic text-muted-foreground" title={formulaLabel(column.calc, part.columns)}>ƒ</span>}
                         </p>} />
             )}
+            {scanChoice}
             {target && pickEndpoint && pickOpen && (
                 <TablePartPickDialog open={pickOpen} onOpenChange={(open) => { setPickOpen(open); if (!open && cellMode) requestAnimationFrame(focusGrid) }}
                     title={title} target={target} endpoint={pickEndpoint}

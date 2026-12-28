@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/types"
 )
 
@@ -20,7 +21,7 @@ func TestInspect_Recalc(t *testing.T) {
 
 	columns := def.TableParts[0].Columns
 	require.Equal(t, []string{"", "amount/quantity", "quantity*price"}, []string{columns[0].Recalc, columns[1].Recalc, columns[2].Recalc})
-	require.Equal(t, []string{"", "amount", ""}, []string{columns[0].RecalcOn, columns[1].RecalcOn, columns[2].RecalcOn})
+	require.Equal(t, [][]string{nil, {"amount"}, nil}, [][]string{columns[0].RecalcOn, columns[1].RecalcOn, columns[2].RecalcOn})
 	require.False(t, columns[2].ReadOnly, "the user may type over the result")
 }
 
@@ -74,6 +75,23 @@ func TestInspect_RefusesRecalcsAFormCannotWorkOut(t *testing.T) {
 				Amount types.MinorUnits `json:"amount" meta:"recalcOn:amount"`
 			} `json:"lines"`
 		}{}, "needs a formula"},
+		"shown value the user may type over": {struct {
+			Lines []struct {
+				PackID id.ID          `json:"packId" meta:"ref:pack"`
+				Ratio  types.Quantity `json:"ratio" meta:"from:packId.ratio"`
+			} `json:"lines"`
+		}{}, "must be read-only"},
+		"shown value of no field": {struct {
+			Lines []struct {
+				PackID id.ID          `json:"packId" meta:"ref:pack"`
+				Ratio  types.Quantity `json:"ratio" meta:"readOnly:true,from:packId"`
+			} `json:"lines"`
+		}{}, "expected a reference and its field"},
+		"shown value of another line": {struct {
+			Lines []struct {
+				Ratio types.Quantity `json:"ratio" meta:"readOnly:true,from:packId.ratio"`
+			} `json:"lines"`
+		}{}, "is not a reference of the line"},
 		"header": {struct {
 			Amount types.MinorUnits `json:"amount" meta:"recalc:2*2"`
 		}{}, "for the columns of a table part"},

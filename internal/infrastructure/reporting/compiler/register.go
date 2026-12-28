@@ -20,7 +20,7 @@ import (
 // view's sums.
 func (c *Compiler) registerQuery(ctx context.Context, ds *schema.Dataset, req QueryRequest, selected []string, location *time.Location) (readpolicy.RegisterQuery, error) {
 	var query readpolicy.RegisterQuery
-	from, to, err := registerPeriod(req.Filters, location)
+	from, to, err := Period(req.Filters, location)
 	if err != nil {
 		return query, err
 	}
@@ -104,11 +104,12 @@ func (c *Compiler) foldRegisterRows(ctx context.Context, ds *schema.Dataset, req
 	return squirrel.Select().FromSelect(rows.Having(kept), "base"), nil
 }
 
-// registerPeriod reads the period parameters of a register view as [from,
-// to). A date is a day in loc: from_date starts it, to_date and as_of_date
+// Period reads the period parameters of a register view, or of an executor
+// that declares the same (schema.ParamFromDate, ParamToDate, ParamAsOfDate), as
+// [from, to); a bound without a parameter is zero. A date is a day in loc: from_date starts it, to_date and as_of_date
 // include it. A moment is from_date itself, to_date excluded, as_of_date
 // included. The parameters were validated against the dataset before.
-func registerPeriod(params map[string]any, loc *time.Location) (from, to time.Time, err error) {
+func Period(params map[string]any, loc *time.Location) (from, to time.Time, err error) {
 	parse := func(key string) (time.Time, bool, bool) {
 		text, ok := params[key].(string)
 		if !ok {

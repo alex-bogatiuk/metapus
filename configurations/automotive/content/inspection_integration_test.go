@@ -135,6 +135,13 @@ func (w *workshop) finish(order string) fields {
 	return done
 }
 
+// refusal is the reason «Дорого».
+func (w *workshop) refusal() (reason string) {
+	w.t.Helper()
+	require.NoError(w.t, w.db.Pool.QueryRow(w.db.AdminContext(), `SELECT id::text FROM cat_refusal_reasons WHERE name='Дорого'`).Scan(&reason))
+	return reason
+}
+
 func (w *workshop) printed(path, format string) string {
 	w.t.Helper()
 	page, _ := w.call(200, "GET", path+"/print?format="+format, nil)["raw"].(string)
@@ -291,21 +298,23 @@ func TestInspectionFindsWork(t *testing.T) {
 	finding := row(state, "findings", 0)
 	w.call(409, "GET", requests+"/based-on/vehicle_inspection/"+act["id"].(string), nil)
 	edit = editable(r)
-	edit["reasons"] = append(part(edit, "reasons"), fields{"complaint": finding["complaint"], "findingId": finding["findingId"]})
+	edit["reasons"] = append(part(edit, "reasons"), fields{"complaint": finding["complaint"], "source": "inspection", "recommendationId": finding["recommendationId"]})
 	edit["lines"] = append(part(edit, "lines"), fields{"reasonCode": 3, "itemId": w.brakes, "quantity": 1, "price": "300000"})
 	r = w.call(200, "PUT", request, edit)
 	require.EqualValues(t, 2, r["estimateVersion"])
 	require.Equal(t, "inspection", row(r, "reasons", 2)["source"])
 	require.Equal(t, "950000", r["totalAmount"])
 	foreign := editable(r)
-	foreign["reasons"] = append(part(foreign, "reasons"), fields{"complaint": "Чужая", "findingId": id.New()})
-	w.call(400, "PUT", request, foreign)
+	foreign["reasons"] = append(part(foreign, "reasons"), fields{"complaint": "Чужая", "recommendationId": id.New()})
+	w.call(409, "PUT", request, foreign)
 
 	// Two reasons are agreed, one is declined.
 	edit = editable(r)
 	for i, decision := range []string{"agreed", "agreed", "declined"} {
 		row(edit, "lines", i)["decision"] = decision
 	}
+	w.call(400, "PUT", request, edit) // a refusal has a reason
+	row(edit, "lines", 2)["refusalReasonId"] = w.refusal()
 	r = w.call(200, "PUT", request, edit)
 	require.EqualValues(t, 2, r["estimateVersion"], "an answer does not change the offer")
 	require.Equal(t, "650000", r["totalAmount"])
@@ -453,7 +462,7 @@ func TestWalkInInspection(t *testing.T) {
 	require.Equal(t, w.currency.String(), offer["currencyId"])
 	require.Len(t, part(offer, "reasons"), 2)
 	offer["number"] = "ЗР-1"
-	offer["lines"] = []fields{{"reasonCode": 1, "itemId": w.diagnostics, "quantity": 1, "price": "100000", "decision": "agreed"}, {"reasonCode": 2, "itemId": w.brakes, "quantity": 1, "price": "300000", "decision": "declined"}}
+	offer["lines"] = []fields{{"reasonCode": 1, "itemId": w.diagnostics, "quantity": 1, "price": "100000", "decision": "agreed"}, {"reasonCode": 2, "itemId": w.brakes, "quantity": 1, "price": "300000", "decision": "declined", "refusalReasonId": w.refusal()}}
 	r := w.call(201, "POST", requests, offer)
 	rival := fresh(w.call(200, "GET", requests+"/based-on/work_order/"+o["id"].(string), nil))
 	rival["number"], rival["reasons"] = "ЗР-2", []fields{{"reasonCode": 1, "complaint": "Стук"}}

@@ -4,6 +4,25 @@ import type { JsonValue } from "@/lib/json-value"
 import type { MinorUnits } from "@/lib/money"
 import type * as Platform from "@/types/generated/http-contracts"
 
+export type AnalogGroupCursorResponse = {
+  "items": Array<PriceGroupListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type AnalogGroupResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+}
+
 export type BankAccountCursorResponse = {
   "items": Array<BankAccountListRow>
   "nextCursor"?: string
@@ -437,6 +456,12 @@ export type ContractTradeResponse = {
   "priceTypeId"?: string
 }
 
+export type CreateAnalogGroupRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+}
+
 export type CreateBankAccountRequest = {
   "code"?: string
   "name": string
@@ -621,6 +646,22 @@ export type CreateGoodsReceiptRequest = {
   "postImmediately"?: boolean
 }
 
+export type CreateItemBarcodeRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "packageId"?: string | null
+}
+
+export type CreateItemPackageRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "ratio": number | string
+}
+
 export type CreateItemRequest = {
   "code"?: string
   "name": string
@@ -634,6 +675,8 @@ export type CreateItemRequest = {
   "timeNorm"?: number | string
   "hourly"?: boolean
   "vatRateId"?: string | null
+  "priceGroupId"?: string | null
+  "analogGroupId"?: string | null
 }
 
 export type CreateMonthClosingRequest = {
@@ -643,6 +686,12 @@ export type CreateMonthClosingRequest = {
   "attributes"?: Record<string, JsonValue>
   "organizationId"?: string | null
   "postImmediately"?: boolean
+}
+
+export type CreatePriceGroupRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
 }
 
 export type CreatePriceSettingRequest = {
@@ -662,6 +711,9 @@ export type CreatePriceTypeRequest = {
   "attributes"?: Record<string, JsonValue>
   "currencyId": string
   "isMain"?: boolean
+  "basePriceTypeId"?: string | null
+  "markup"?: number | string
+  "roundingStep"?: MinorUnits
   "withoutVat"?: boolean
 }
 
@@ -731,6 +783,7 @@ export type CreateSupplierOrderRequest = {
   "warehouseId": string
   "expectedDate"?: string | null
   "currencyId": string
+  "priceCurrencyId"?: string | null
   "vatMode"?: string
   "status"?: string
   "goods"?: Array<SupplierOrderGoodsLineRequest>
@@ -790,6 +843,7 @@ export type CreateWorkshopIssueRequest = {
   "organizationId"?: string | null
   "workOrderId": string
   "warehouseId": string
+  "recipientId"?: string | null
   "goods"?: Array<WorkshopIssueGoodsLineRequest>
   "postImmediately"?: boolean
 }
@@ -802,27 +856,19 @@ export type CreateWorkshopReturnRequest = {
   "organizationId"?: string | null
   "workOrderId": string
   "warehouseId": string
+  "returnedById"?: string | null
   "goods"?: Array<WorkshopIssueGoodsLineRequest>
   "postImmediately"?: boolean
 }
 
 export type CrewCursorResponse = {
-  "items": Array<CrewListRow>
+  "items": Array<PriceGroupListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
   "hasPrev": boolean
   "targetIndex"?: number
   "totalCount": number | null
-}
-
-export type CrewListRow = {
-  "id": string
-  "version": number
-  "deletionMark": boolean
-  "code"?: string
-  "name"?: string
-  "attributes"?: Record<string, JsonValue>
 }
 
 export type CrewResponse = {
@@ -1211,6 +1257,8 @@ export type GoodsReceiptGoodsLineRequest = {
   "lineId"?: string | null
   "itemId": string
   "quantity"?: number | string
+  "packageId"?: string | null
+  "packages"?: number | string
   "binId"?: string | null
   "price"?: MinorUnits
   "amount"?: MinorUnits
@@ -1226,6 +1274,8 @@ export type GoodsReceiptGoodsLineResponse = {
   "lineNo": number
   "itemId": string
   "quantity": number
+  "packageId"?: string
+  "packages": number
   "binId"?: string
   "price": MinorUnits
   "amount": MinorUnits
@@ -1234,9 +1284,11 @@ export type GoodsReceiptGoodsLineResponse = {
   "customerOrderId"?: string
   "supplierOrderId"?: string
   "supplierOrderLine"?: number
+  "packageRatio": number
   "total": MinorUnits
   "placedOrderId"?: string
   "item"?: Platform.PostgresRefDisplay
+  "package"?: Platform.PostgresRefDisplay
   "bin"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
   "customerOrder"?: Platform.PostgresRefDisplay
@@ -1318,6 +1370,46 @@ export type GoodsReceiptResponse = {
   "prepayment"?: Array<GoodsReceiptPrepaymentLineResponse>
 }
 
+export type ItemBarcodeCursorResponse = {
+  "items": Array<ItemBarcodeListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type ItemBarcodeListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "ownerId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "packageId"?: string
+  "scanKey"?: string
+  "format"?: string
+  "owner"?: Platform.PostgresRefDisplay
+  "package"?: Platform.PostgresRefDisplay
+}
+
+export type ItemBarcodeResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "packageId"?: string
+  "scanKey": string
+  "format": string
+  "owner"?: Platform.PostgresRefDisplay
+  "package"?: Platform.PostgresRefDisplay
+}
+
 export type ItemCursorResponse = {
   "items": Array<ItemListRow>
   "nextCursor"?: string
@@ -1344,8 +1436,46 @@ export type ItemListRow = {
   "timeNorm"?: number
   "hourly"?: boolean
   "vatRateId"?: string
+  "priceGroupId"?: string
+  "analogGroupId"?: string
   "parent"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
+  "priceGroup"?: Platform.PostgresRefDisplay
+  "analogGroup"?: Platform.PostgresRefDisplay
+}
+
+export type ItemPackageCursorResponse = {
+  "items": Array<ItemPackageListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type ItemPackageListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "ownerId"?: string
+  "attributes"?: Record<string, JsonValue>
+  "ratio"?: number
+  "owner"?: Platform.PostgresRefDisplay
+}
+
+export type ItemPackageResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "ratio": number
+  "owner"?: Platform.PostgresRefDisplay
 }
 
 export type ItemResponse = {
@@ -1364,8 +1494,12 @@ export type ItemResponse = {
   "timeNorm": number
   "hourly": boolean
   "vatRateId"?: string
+  "priceGroupId"?: string
+  "analogGroupId"?: string
   "parent"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
+  "priceGroup"?: Platform.PostgresRefDisplay
+  "analogGroup"?: Platform.PostgresRefDisplay
 }
 
 export type ItemTreeResponse = Array<ItemResponse>
@@ -1410,6 +1544,34 @@ export type MonthClosingResponse = {
   "currencyId": string
   "organization"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
+}
+
+export type PriceGroupCursorResponse = {
+  "items": Array<PriceGroupListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type PriceGroupListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+}
+
+export type PriceGroupResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
 }
 
 export type PriceSettingCursorResponse = {
@@ -1488,8 +1650,12 @@ export type PriceTypeListRow = {
   "attributes"?: Record<string, JsonValue>
   "currencyId"?: string
   "isMain"?: boolean
+  "basePriceTypeId"?: string
+  "markup"?: number
+  "roundingStep"?: MinorUnits
   "withoutVat"?: boolean
   "currency"?: Platform.PostgresRefDisplay
+  "basePriceType"?: Platform.PostgresRefDisplay
 }
 
 export type PriceTypeResponse = {
@@ -1501,8 +1667,12 @@ export type PriceTypeResponse = {
   "attributes"?: Record<string, JsonValue>
   "currencyId": string
   "isMain": boolean
+  "basePriceTypeId"?: string
+  "markup": number
+  "roundingStep": MinorUnits
   "withoutVat": boolean
   "currency"?: Platform.PostgresRefDisplay
+  "basePriceType"?: Platform.PostgresRefDisplay
 }
 
 export type StockCountCursorResponse = {
@@ -1826,6 +1996,7 @@ export type SupplierOrderGoodsFillRequest = {
   "warehouseId"?: string | null
   "expectedDate"?: string | null
   "currencyId"?: string | null
+  "priceCurrencyId"?: string | null
   "vatMode"?: string | null
   "status"?: string | null
 }
@@ -1835,7 +2006,10 @@ export type SupplierOrderGoodsLineRequest = {
   "lineId"?: string | null
   "itemId": string
   "quantity"?: number | string
-  "price"?: MinorUnits
+  "packageId"?: string | null
+  "packages"?: number | string
+  "price"?: MinorUnits | null
+  "refreshPrice"?: boolean
   "amount"?: MinorUnits
   "vatRateId"?: string | null
   "customerOrderId"?: string | null
@@ -1847,16 +2021,22 @@ export type SupplierOrderGoodsLineResponse = {
   "lineNo": number
   "itemId": string
   "quantity": number
-  "price": MinorUnits
+  "packageId"?: string
+  "packages": number
+  "price"?: MinorUnits
+  "refreshPrice": boolean
   "amount": MinorUnits
   "vatRateId"?: string
   "customerOrderId"?: string
   "refused": number
   "code": number
+  "packageRatio": number
+  "priceOrigin": string
   "vatAmount": MinorUnits
   "total": MinorUnits
   "cancelled": number
   "item"?: Platform.PostgresRefDisplay
+  "package"?: Platform.PostgresRefDisplay
   "vatRate"?: Platform.PostgresRefDisplay
   "customerOrder"?: Platform.PostgresRefDisplay
 }
@@ -1878,6 +2058,7 @@ export type SupplierOrderListRow = {
   "warehouseId"?: string
   "expectedDate"?: string
   "currencyId"?: string
+  "priceCurrencyId"?: string
   "vatMode"?: string
   "status"?: string
   "totalAmount"?: MinorUnits
@@ -1887,6 +2068,7 @@ export type SupplierOrderListRow = {
   "contract"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
+  "priceCurrency"?: Platform.PostgresRefDisplay
 }
 
 export type SupplierOrderResponse = {
@@ -1906,6 +2088,7 @@ export type SupplierOrderResponse = {
   "warehouseId": string
   "expectedDate"?: string
   "currencyId": string
+  "priceCurrencyId"?: string
   "vatMode": string
   "status": string
   "totalAmount": MinorUnits
@@ -1915,10 +2098,18 @@ export type SupplierOrderResponse = {
   "contract"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
   "currency"?: Platform.PostgresRefDisplay
+  "priceCurrency"?: Platform.PostgresRefDisplay
   "goods"?: Array<SupplierOrderGoodsLineResponse>
 }
 
 export type TypedRef = { "refType": string, "refId": string }
+
+export type UpdateAnalogGroupRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "version": number
+}
 
 export type UpdateBankAccountRequest = {
   "code"?: string
@@ -2109,6 +2300,24 @@ export type UpdateGoodsReceiptRequest = {
   "version": number
 }
 
+export type UpdateItemBarcodeRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "packageId"?: string | null
+  "version": number
+}
+
+export type UpdateItemPackageRequest = {
+  "code"?: string
+  "name": string
+  "ownerId": string
+  "attributes"?: Record<string, JsonValue>
+  "ratio": number | string
+  "version": number
+}
+
 export type UpdateItemRequest = {
   "code"?: string
   "name": string
@@ -2122,6 +2331,8 @@ export type UpdateItemRequest = {
   "timeNorm"?: number | string
   "hourly"?: boolean
   "vatRateId"?: string | null
+  "priceGroupId"?: string | null
+  "analogGroupId"?: string | null
   "version": number
 }
 
@@ -2131,6 +2342,13 @@ export type UpdateMonthClosingRequest = {
   "description"?: string
   "attributes"?: Record<string, JsonValue>
   "organizationId"?: string | null
+  "version": number
+}
+
+export type UpdatePriceGroupRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
   "version": number
 }
 
@@ -2151,6 +2369,9 @@ export type UpdatePriceTypeRequest = {
   "attributes"?: Record<string, JsonValue>
   "currencyId": string
   "isMain"?: boolean
+  "basePriceTypeId"?: string | null
+  "markup"?: number | string
+  "roundingStep"?: MinorUnits
   "withoutVat"?: boolean
   "version": number
 }
@@ -2222,6 +2443,7 @@ export type UpdateSupplierOrderRequest = {
   "warehouseId": string
   "expectedDate"?: string | null
   "currencyId": string
+  "priceCurrencyId"?: string | null
   "vatMode"?: string
   "status"?: string
   "goods"?: Array<SupplierOrderGoodsLineRequest>
@@ -2284,6 +2506,7 @@ export type UpdateWorkshopIssueRequest = {
   "organizationId"?: string | null
   "workOrderId": string
   "warehouseId": string
+  "recipientId"?: string | null
   "goods"?: Array<WorkshopIssueGoodsLineRequest>
   "version": number
 }
@@ -2296,6 +2519,7 @@ export type UpdateWorkshopReturnRequest = {
   "organizationId"?: string | null
   "workOrderId": string
   "warehouseId": string
+  "returnedById"?: string | null
   "goods"?: Array<WorkshopIssueGoodsLineRequest>
   "version": number
 }
@@ -2697,6 +2921,7 @@ export type WorkshopIssueGoodsFillRequest = {
   "organizationId"?: string | null
   "workOrderId"?: string | null
   "warehouseId"?: string | null
+  "recipientId"?: string | null
 }
 }
 
@@ -2732,9 +2957,11 @@ export type WorkshopIssueListRow = {
   "organizationId"?: string
   "workOrderId"?: string
   "warehouseId"?: string
+  "recipientId"?: string
   "organization"?: Platform.PostgresRefDisplay
   "workOrder"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
+  "recipient"?: Platform.PostgresRefDisplay
 }
 
 export type WorkshopIssueResponse = {
@@ -2750,14 +2977,16 @@ export type WorkshopIssueResponse = {
   "organizationId"?: string
   "workOrderId"?: string
   "warehouseId": string
+  "recipientId"?: string
   "organization"?: Platform.PostgresRefDisplay
   "workOrder"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
+  "recipient"?: Platform.PostgresRefDisplay
   "goods"?: Array<WorkshopIssueGoodsLineResponse>
 }
 
 export type WorkshopReturnCursorResponse = {
-  "items": Array<WorkshopIssueListRow>
+  "items": Array<WorkshopReturnListRow>
   "nextCursor"?: string
   "prevCursor"?: string
   "hasMore": boolean
@@ -2774,7 +3003,28 @@ export type WorkshopReturnGoodsFillRequest = {
   "organizationId"?: string | null
   "workOrderId"?: string | null
   "warehouseId"?: string | null
+  "returnedById"?: string | null
 }
+}
+
+export type WorkshopReturnListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "workOrderId"?: string
+  "warehouseId"?: string
+  "returnedById"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "returnedBy"?: Platform.PostgresRefDisplay
 }
 
 export type WorkshopReturnResponse = {
@@ -2790,9 +3040,11 @@ export type WorkshopReturnResponse = {
   "organizationId"?: string
   "workOrderId"?: string
   "warehouseId": string
+  "returnedById"?: string
   "organization"?: Platform.PostgresRefDisplay
   "workOrder"?: Platform.PostgresRefDisplay
   "warehouse"?: Platform.PostgresRefDisplay
+  "returnedBy"?: Platform.PostgresRefDisplay
   "goods"?: Array<WorkshopIssueGoodsLineResponse>
 }
 

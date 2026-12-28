@@ -5,6 +5,7 @@ package content_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -83,4 +84,14 @@ func TestDeclaredRolesDoTheirJobs(t *testing.T) {
 	// reopened by an administrator.
 	callDocument(t, router, f.roleUser(t, content.RoleStorekeeper), http.MethodPost, order, f.documentBody(customer_order.Definition, "чужой"), 403)
 	require.NotContains(t, appctx.GetUser(f.roleUser(t, registry.RoleManager)).Permissions, customer_order.Definition.Permission()+":reopen")
+}
+
+// withoutPermissions is the user less some of the role's rights.
+func withoutPermissions(t *testing.T, f *workshop, user context.Context, without ...string) context.Context {
+	t.Helper()
+	known := appctx.GetUser(user)
+	require.NotNil(t, known)
+	kept := slices.DeleteFunc(slices.Clone(known.Permissions), func(p string) bool { return slices.Contains(without, p) })
+	require.Len(t, kept, len(known.Permissions)-len(without))
+	return f.db.Context(appctx.UserContext{UserID: known.UserID, Roles: known.Roles, Permissions: kept})
 }

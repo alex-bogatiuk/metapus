@@ -3,7 +3,7 @@
  * the sidebar and the command palette, and the route icons, labels and
  * entity keys the tabs need before metadata loads.
  */
-import { UserRound, UsersRound, Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ClipboardPen, Forklift, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Undo2, Warehouse, Wrench } from "lucide-react"
+import { Barcode, Package, Replace, UserRound, UsersRound, Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ClipboardPen, Forklift, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, PackageSearch, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Undo2, Warehouse, Wrench } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -35,6 +35,7 @@ export const tradeNavigation: NavigationContribution = {
           items: [
             { entityKey: "price_setting", fallback: "Установки цен номенклатуры", create: true },
             { entityKey: "price_type", fallback: "Виды цен" },
+            { entityKey: "price_group", fallback: "Ценовые группы" },
           ],
         },
         {
@@ -69,6 +70,7 @@ export const tradeNavigation: NavigationContribution = {
         {
           label: "Документы",
           items: [
+            { entityKey: "supplier_prices", fallback: "Закупочные цены", url: "/registers/supplier_prices", permission: "register:supplier_prices:read" },
             { entityKey: "supplier_order", fallback: "Заказы поставщикам", create: true },
             { entityKey: "goods_receipt", fallback: "Приходные накладные", create: true },
             { entityKey: "goods_issue", fallback: "Расходные накладные", create: true },
@@ -100,12 +102,18 @@ export const tradeNavigation: NavigationContribution = {
         },
         {
           label: "Действия",
-          items: [{ entityKey: "processing:print_labels", fallback: "Печать ценников и этикеток" }],
+          items: [
+            { entityKey: "processing:work_order_supply", fallback: "Наличие по заказ-наряду", option: "work_orders" },
+            { entityKey: "processing:print_labels", fallback: "Печать ценников и этикеток" },
+          ],
         },
         {
           label: "Справочники",
           items: [
             { entityKey: "item", fallback: "Номенклатура" },
+            { entityKey: "item_barcode", fallback: "Штрихкоды" },
+            { entityKey: "item_package", fallback: "Упаковки" },
+            { entityKey: "analog_group", fallback: "Группы аналогов" },
             { entityKey: "counterparty", fallback: "Контрагенты" },
             { entityKey: "contract", fallback: "Договоры" },
             { entityKey: "warehouse", fallback: "Склады" },
@@ -151,6 +159,13 @@ export const tradeNavigation: NavigationContribution = {
       groups: [
         { label: "Закрытие периода", items: [{ entityKey: "month_closing", fallback: "Закрытия месяца", create: true }] },
         {
+          label: "Отчёты",
+          items: [
+            { entityKey: "report-trade-workshop-cost", fallback: "Стоимость деталей в цехе", url: "/reports/trade-workshop-cost", permission: "report:trade-workshop-cost:read", option: "workshop_stock" },
+            { entityKey: "report-trade-workshop-reconciliation", fallback: "Сверка цеха с продажами", url: "/reports/trade-workshop-reconciliation", permission: "report:trade-workshop-reconciliation:read", option: "workshop_stock" },
+          ],
+        },
+        {
           label: "Справочники",
           items: [
             { entityKey: "organization", fallback: "Организации" },
@@ -189,11 +204,16 @@ export const tradeNavigation: NavigationContribution = {
     { id: "nav:cash-receipts", label: "Приходные кассовые ордера", url: "/documents/cash-receipts", keywords: "приходные кассовые ордера cash receipt", section: "navigate" },
     { id: "nav:cash-desks", label: "Кассы", url: "/catalogs/cash-desks", keywords: "кассы cash desk", section: "navigate" },
     { id: "nav:items", label: "Номенклатура", url: "/catalogs/items", keywords: "номенклатура запчасти артикул товары items", section: "navigate" },
+    { id: "nav:item-barcodes", label: "Штрихкоды", url: "/catalogs/item-barcodes", keywords: "штрихкоды товаров ean barcode", section: "navigate" },
+    { id: "nav:item-packages", label: "Упаковки", url: "/catalogs/item-packages", keywords: "упаковки коробка кратность единицы packages", section: "navigate" },
+    { id: "nav:analog-groups", label: "Группы аналогов", url: "/catalogs/analog-groups", keywords: "аналоги замена взаимозаменяемые товары analogs", section: "navigate" },
+    { id: "nav:price-groups", label: "Ценовые группы", url: "/catalogs/price-groups", keywords: "ценовые группы товаров price groups", section: "navigate" },
     { id: "nav:warehouses", label: "Склады", url: "/catalogs/warehouses", keywords: "склады склад warehouses", section: "navigate" },
     { id: "nav:storage-bins", label: "Складские ячейки", url: "/catalogs/storage-bins", keywords: "складские ячейки полка стеллаж адресное хранение storage bins", section: "navigate" },
     { id: "nav:customer-order-states", label: "Состояния заказов покупателей", url: "/catalogs/customer-order-states", keywords: "состояния статусы заказов покупателей order states", section: "navigate" },
     { id: "nav:price-types", label: "Виды цен", url: "/catalogs/price-types", keywords: "виды цен прайс розница опт price types", section: "navigate" },
     { id: "nav:vat-rates", label: "Ставки НДС", url: "/catalogs/vat-rates", keywords: "ставки ндс налог процент vat rates", section: "navigate" },
+    { id: "nav:supplier-prices", label: "Закупочные цены", url: "/registers/supplier_prices", keywords: "поставщик цены закупки", section: "navigate", permission: "register:supplier_prices:read" },
     { id: "nav:supplier-orders", label: "Заказы поставщикам", url: "/documents/supplier-orders", keywords: "заказ поставщику закупка потребность под заказ supplier order purchase", section: "navigate" },
     { id: "create:supplier-order", label: "Создать заказ поставщику", url: "/documents/supplier-orders/new", icon: Plus, keywords: "создать заказ поставщику закупка потребность", section: "create" },
     { id: "nav:goods-receipts", label: "Приходные накладные", url: "/documents/goods-receipts", keywords: "приходная накладная поступление поставщик goods receipt", section: "navigate" },
@@ -222,6 +242,8 @@ export const tradeNavigation: NavigationContribution = {
     { id: "report:trade-stock-balances", label: "Остатки и обороты запасов", url: "/reports/trade-stock-balances", keywords: "остатки обороты запасы склад ведомость stock balances", section: "report", permission: "report:trade-stock-balances:read" },
     { id: "report:trade-bin-stock", label: "Запасы в ячейках", url: "/reports/trade-bin-stock", keywords: "запасы ячейки остатки полки где лежит bin stock", section: "report", permission: "report:trade-bin-stock:read", option: "storage_bins" },
     { id: "report:trade-work-in-progress", label: "Детали в цехе", url: "/reports/trade-work-in-progress", keywords: "детали в цехе незавершённое производство нзп выдано возвращено остаток наряд work in progress", section: "report", permission: "report:trade-work-in-progress:read", option: "workshop_stock" },
+    { id: "report:trade-workshop-cost", label: "Стоимость деталей в цехе", url: "/reports/trade-workshop-cost", keywords: "стоимость себестоимость детали в цехе незавершённое производство нзп остаток наряд work in progress cost", section: "report", permission: "report:trade-workshop-cost:read", option: "workshop_stock" },
+    { id: "report:trade-workshop-reconciliation", label: "Сверка цеха с продажами", url: "/reports/trade-workshop-reconciliation", keywords: "сверка цех нзп продажи себестоимость закрытие месяца расхождение наряд reconciliation", section: "report", permission: "report:trade-workshop-reconciliation:read", option: "workshop_stock" },
     { id: "report:trade-stock-operations", label: "Складские операции", url: "/reports/trade-stock-operations", keywords: "складские операции перемещения списания оприходования себестоимость потери stock operations", section: "report", permission: "report:trade-stock-operations:read" },
     { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
     { id: "report:trade-work-orders", label: "Реестр заказ-нарядов", url: "/reports/trade-work-orders", keywords: "наряды оплата аванс долг", section: "report", permission: "report:trade-work-orders:read", option: "work_orders" },
@@ -237,9 +259,9 @@ export const tradeNavigation: NavigationContribution = {
 }
 
 export function registerTradeNavigation(): void {
-  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, workshop_issue: Forklift, workshop_return: Undo2, employee: UserRound, crew: UsersRound, work_order: ClipboardPen, work_order_state: ListChecks, customer_order: ClipboardList, supplier_order: ClipboardPen, customer_order_state: ListChecks, price_type: Tag, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer }, pages: { "/processings/print_labels": Printer } })
+  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, workshop_issue: Forklift, workshop_return: Undo2, employee: UserRound, crew: UsersRound, work_order: ClipboardPen, work_order_state: ListChecks, customer_order: ClipboardList, supplier_prices: Tags, supplier_order: ClipboardPen, customer_order_state: ListChecks, price_type: Tag, price_group: Tags, analog_group: Replace, item_package: Package, item_barcode: Barcode, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer, "processing:work_order_supply": PackageSearch }, pages: { "/processings/print_labels": Printer, "/processings/work_order_supply": PackageSearch } })
 
-  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", "workshop-issues": "workshop_issue", "workshop-returns": "workshop_return", employees: "employee", crews: "crew", "work-order-states": "work_order_state", "work-orders": "work_order", "customer-orders": "customer_order", "supplier-orders": "supplier_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
+  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", "workshop-issues": "workshop_issue", "workshop-returns": "workshop_return", employees: "employee", crews: "crew", "work-order-states": "work_order_state", "work-orders": "work_order", "customer-orders": "customer_order", "supplier-orders": "supplier_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "price-groups": "price_group", "analog-groups": "analog_group", "item-packages": "item_package", "item-barcodes": "item_barcode", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
 
   registerRouteLabels({
     entities: {
@@ -284,10 +306,15 @@ export function registerTradeNavigation(): void {
       "work-order": "Заказ-наряды",
       "customer-orders": "Заказы покупателей",
       "customer-order": "Заказы покупателей",
+      supplier_prices: "Закупочные цены",
       "supplier-orders": "Заказы поставщикам",
       "supplier-order": "Заказы поставщикам",
       "customer-order-states": "Состояния заказов покупателей",
       "price-types": "Виды цен",
+      "price-groups": "Ценовые группы",
+      "analog-groups": "Группы аналогов",
+      "item-packages": "Упаковки",
+      "item-barcodes": "Штрихкоды",
       "vat-rates": "Ставки НДС",
       "price-settings": "Установки цен номенклатуры",
       "price-setting": "Установки цен номенклатуры",
