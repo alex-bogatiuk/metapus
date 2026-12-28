@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/application/processing"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
@@ -178,4 +179,28 @@ func (o DocumentOutput[T, PT]) UpdateForProcessing(ctx context.Context, key stri
 		return writer.UpdateAndRepost(ctx, doc)
 	}
 	return writer.Update(ctx, doc)
+}
+
+// CatalogCreator lets a synchronous add-on command create a base catalog
+// entry with exactly the service, option and permissions of the catalog.
+func CatalogCreator[T entity.DefinitionProvider, PT catalogModel[T]](reg *FactoryRegistry, key string) func(context.Context, PT) error {
+	var model T
+	def := model.EntityDefinition()
+	catalog, ok := reg.catalogByKey(def.Key).(*AutoCatalog[T, PT])
+	if !ok || reg.layer.Kind != LayerAddOn || reg.catalogLayers[def.Key].Kind != LayerBase || key == "" {
+		panic("catalog creator requires a base catalog and a processing")
+	}
+	return func(ctx context.Context, row PT) error {
+		if row == nil || !processing.MayWrite(ctx, key, def.Permission()+":create") {
+			return apperror.NewForbidden("Нет права на создание элемента справочника")
+		}
+		if err := catalog.optionGate(catalog.presentation.Singular).check(ctx); err != nil {
+			return err
+		}
+		service, err := catalog.ServiceFor(ctx)
+		if err != nil {
+			return err
+		}
+		return service.Create(ctx, row)
+	}
 }

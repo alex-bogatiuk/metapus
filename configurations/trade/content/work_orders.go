@@ -32,13 +32,23 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/workshop_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
 var WorkOrders = registry.NewOption("work_orders", "Заказ-наряды", registry.OptionCanDisable(work_order_repo.CanDisable))
 
-func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, pricer func() pricing.LinePricer, enabled bins.Enabled) {
+// Identify workshop quotes for both the form and the persisted calculation.
+type workshopPrices struct{ pricing.LinePricer }
+
+func (p workshopPrices) LinePrices(ctx context.Context, q pricing.Query) (map[id.ID]pricing.LinePrice, error) {
+	q.Workshop = true
+	return p.LinePricer.LinePrices(ctx, q)
+}
+
+func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next func() pricing.LinePricer, enabled bins.Enabled) {
+	pricer := func() pricing.LinePricer { return workshopPrices{next()} }
 	registry.DeclareOption(reg, WorkOrders)
 	hold := registry.HoldOption(reg, WorkOrders)
 	registry.DeclareOption(reg, WorkshopStock)

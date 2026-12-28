@@ -252,3 +252,8 @@ func DeclarePoint[I any](reg *Registry, point *Point[I], base I) *DeclaredPoint[
 func ReplacePoint[I any](reg *Registry, point *Point[I], wrap func(next I) I) {
 	v1.ReplacePoint(reg, point, wrap)
 }
+
+// CatalogCreator authorizes a synchronous processing to use a base catalog's create pipeline.
+func CatalogCreator[T core.DefinitionProvider, PT CatalogModel[T]](reg *Registry, key string) func(context.Context, PT) error {
+	return v1.CatalogCreator[T, PT](reg, key)
+}

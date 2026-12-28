@@ -7,6 +7,7 @@
  * response contracts into the base's routes. It adds vehicle reception to
  * work orders and provides the forms for loading price lists.
  */
+import { PartPick } from "./components/part-pick"
 import { PartLookup, PartRuleImport, PartRuleOutcome } from "@/configuration/automotive/components/part-rules"
 import { PriceListForm } from "@/configuration/automotive/components/price-list-form"
 import { PriceListOutcome } from "@/configuration/automotive/components/price-list-outcome"
@@ -23,6 +24,7 @@ export function registerAutomotiveConfiguration(): void {
   registerHTTPRoutes(httpRoutes)
   registerAutomotiveEntities()
   registerAutomotiveNavigation()
+  registerProcessingForm("part_pick", PartPick)
   registerProcessingForm("part_lookup", PartLookup)
   registerProcessingForm("load_part_rules", PartRuleImport, PartRuleOutcome)
   registerProcessingForm(PRICE_LIST_KEY, PriceListForm, PriceListOutcome)

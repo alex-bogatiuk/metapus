@@ -5,6 +5,8 @@ import { CustomerOrderHistory } from "../components/order-state-history"
 import { ReceiptLabels } from "../components/print-labels"
 import { WorkOrderDetails } from "../components/work-order-supply"
 
+export const customerOrderOverlay: EntityOverlay = { detailContent: CustomerOrderHistory, defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "state", "status"], cardBadge: "state" }
+
 const overlays: Record<string, EntityOverlay> = {
   // Goods are told apart by the maker's article; most have no parent group to show.
   Item: { defaultVisibleKeys: ["code", "name", "kind", "article", "manufacturer", "unit"] },
@@ -14,7 +16,7 @@ const overlays: Record<string, EntityOverlay> = {
   VatRate: { defaultVisibleKeys: ["code", "name", "percent", "exempt", "isMain"] },
   Employee: { defaultVisibleKeys: ["code", "name", "position", "crew"] },
   WorkOrder: { detailContent: WorkOrderDetails, defaultVisibleKeys: ["number", "date", "customer", "responsible", "totalAmount", "state"], cardBadge: "state" },
-  CustomerOrder: { detailContent: CustomerOrderHistory, defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "state", "status"], cardBadge: "state" },
+  CustomerOrder: customerOrderOverlay,
   SupplierOrder: { defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "expectedDate", "status"], cardBadge: "status" },
   GoodsIssue: { defaultVisibleKeys: ["number", "date", "customer", "totalAmount", "warehouse"] },
   BinTransfer: { defaultVisibleKeys: ["number", "date", "warehouse", "organization"] },

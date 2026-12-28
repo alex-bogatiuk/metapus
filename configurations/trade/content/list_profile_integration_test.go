@@ -427,7 +427,7 @@ func checkPickerCancellation(t *testing.T, path string) {
 		if e != nil {
 			return e
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode != http.StatusOK {
 			return fmt.Errorf("list status %d", res.StatusCode)
 		}

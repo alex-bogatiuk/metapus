@@ -71,3 +71,8 @@ func (r Rule) Apply(price types.MinorUnits) (types.MinorUnits, error) {
 	}
 	return types.MinorUnits(value.IntPart()), nil
 }
+
+// ApplyMarkup applies the same one-step percentage and rounding as a derived type.
+func ApplyMarkup(price types.MinorUnits, markup types.Quantity, step types.MinorUnits) (types.MinorUnits, error) {
+	return (Rule{steps: []Info{{Markup: markup, RoundingStep: step}}}).Apply(price)
+}

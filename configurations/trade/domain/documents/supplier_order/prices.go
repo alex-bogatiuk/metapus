@@ -61,7 +61,8 @@ func missingRate() error {
 
 type Offers func(context.Context, *SupplierOrder, []id.ID) (map[id.ID]supplier_prices.Record, error)
 
-func (e *SupplierOrder) exchanges(ctx context.Context, service *exchange_rate.Service, prices map[id.ID]supplier_prices.Record) (map[id.ID]*Exchange, error) {
+// Exchanges resolves the fresh quotes needed to price purchases in the order currency.
+func (e *SupplierOrder) Exchanges(ctx context.Context, service *exchange_rate.Service, prices map[id.ID]supplier_prices.Record) (map[id.ID]*Exchange, error) {
 	currencies := make([]id.ID, 0, len(prices)+1)
 	seen := make(map[id.ID]bool)
 	for _, p := range prices {
@@ -184,7 +185,7 @@ func (e *SupplierOrder) PriceGoods(ctx context.Context, stored *SupplierOrder, o
 			return err
 		}
 	}
-	fx, err := e.exchanges(ctx, service, selected)
+	fx, err := e.Exchanges(ctx, service, selected)
 	if err != nil {
 		return err
 	}

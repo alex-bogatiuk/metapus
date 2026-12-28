@@ -76,6 +76,7 @@ CREATE TABLE cat_items__automotive (
 );
 COMMENT ON TABLE cat_items__automotive IS 'Реквизиты «Автобизнеса» к номенклатуре: бренд и нормализованный артикул';
 COMMENT ON COLUMN cat_items__automotive.normalized_article IS 'Артикул в верхнем регистре без «-», «/», «.» и пробелов; заполняется при записи позиции';
+CREATE UNIQUE INDEX ux_automotive_part ON cat_items__automotive(brand_id, normalized_article) WHERE brand_id IS NOT NULL AND normalized_article <> '';
 CREATE INDEX idx_cat_items__automotive_brand ON cat_items__automotive (brand_id) WHERE brand_id IS NOT NULL;
 -- The list search matches a prefix of the normalized article.
 CREATE INDEX idx_cat_items__automotive_normalized_article ON cat_items__automotive (normalized_article text_pattern_ops)

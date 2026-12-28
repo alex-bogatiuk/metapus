@@ -20,6 +20,7 @@ import (
 
 // Query supplies the document header and all lines, including priced lines.
 type Query struct {
+	Workshop       bool // work order or its supply order
 	Date           time.Time
 	PriceTypeID    *id.ID // nil if the document has no price type
 	CurrencyID     id.ID

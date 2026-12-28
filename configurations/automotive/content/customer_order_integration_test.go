@@ -232,7 +232,7 @@ func serveTradeDocuments(t *testing.T, db *sdktest.Tenant) func(method, path, bo
 	return serveTradeDocumentsAs(t, db, db.AdminContext())
 }
 
-func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Context) func(method, path, body string) (int, map[string]any) {
+func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Context, replayKey ...string) func(method, path, body string) (int, map[string]any) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	stack, err := sdktest.Assemble(content.Automotive())
@@ -291,7 +291,11 @@ func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Contex
 		t.Helper()
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Idempotency-Key", id.New().String())
+		key := id.New().String()
+		if len(replayKey) > 0 {
+			key = replayKey[0]
+		}
+		req.Header.Set("Idempotency-Key", key)
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		var out map[string]any

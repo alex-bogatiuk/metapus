@@ -63,6 +63,8 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 	MassEdit("priceTypeId")
 
 func register(reg *registry.Registry) {
+	search := registry.DeclarePoint[ItemSearch](reg, OrderSearch, codeSearch{})
+	issues := registry.DeclarePoint[IssueValidator](reg, IssueCheck, noIssueCheck{})
 	registerMoney(reg)
 	registerLabels(reg)
 	binsEnabled := registerBins(reg)
@@ -113,7 +115,9 @@ func register(reg *registry.Registry) {
 		GenitivePlural: "номенклатуры",
 		Description:    "Товары, услуги и работы. На складе учитываются только товары.",
 	}).MassEdit("parentId", "manufacturer", "vatRateId", "priceGroupId", "analogGroupId").
-		ListSearch(itemBarcodeSearch).Scan(scanItem).Configure(func(s *domain.CatalogService[*item.Item]) {
+		ListSearch(itemBarcodeSearch).Scan(func(ctx context.Context, code string) ([]registry.ScanMatch, error) {
+		return search.Get().Search(ctx, code)
+	}).Configure(func(s *domain.CatalogService[*item.Item]) {
 		s.Hooks().OnBeforeUpdate(item.BeforeUpdate(item_repo.Writer{}))
 	}))
 	registerItemCodes(reg)
@@ -232,6 +236,7 @@ func register(reg *registry.Registry) {
 		GenitivePlural: "расходных накладных",
 		Description:    "Продажа товаров, услуг и работ. Со склада списываются только товары.",
 	}).Print(printforms.GoodsIssue, printforms.GoodsIssueForm).Configure(func(s *domain.BaseDocumentService[*goods_issue.GoodsIssue]) {
+		s.GetHooks().On(domain.TransactionPost, issues.Get().CheckIssue)
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		check := func(ctx context.Context, issue *goods_issue.GoodsIssue) error {
 			return customer_order.CheckNotSupplying(ctx, customer_order_repo.Orders{}, issue.CustomerOrderID)

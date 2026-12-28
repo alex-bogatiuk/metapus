@@ -1,9 +1,11 @@
 /** Entity overlays of the add-on: which columns its lists start with. */
+import { customerOrderOverlay } from "@/configuration/trade/lib/entity-overlays"
 import { lazy } from "react"
 import { VehicleDetails } from "../components/vehicle-details"
 import { registerEntityOverlays, type EntityOverlay } from "@/lib/entity-registry-defaults"
 
 const overlays: Record<string, EntityOverlay> = {
+  CustomerOrder: { ...customerOrderOverlay, formComponent: lazy(() => import("../components/part-order")) },
   RepairRequest: {
     formComponent: lazy(() => import("../components/repair-request-form")),
     defaultVisibleKeys: ["number", "date", "clientName", "phone", "model", "plannedAt", "advisor", "totalAmount", "agreedAmount"],

@@ -1,5 +1,5 @@
 /** The add-on's part of the navigation. */
-import { ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
+import { PackageSearch, Percent, ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -14,6 +14,8 @@ export const automotiveNavigation: NavigationContribution = {
         {
           label: "Запчасти",
           items: [
+            { entityKey: "processing:part_pick", fallback: "Подбор автозапчастей" },
+            { entityKey: "part_markups", fallback: "Матрица наценок на запчасти", url: "/registers/part_markups", permission: "register:part_markups:read" },
             { entityKey: "processing:part_lookup", fallback: "Проверка замен" },
             { entityKey: "part_crosses", fallback: "Кроссы артикулов", url: "/registers/part_crosses", permission: "register:part_crosses:read" },
             { entityKey: "part_fitments", fallback: "Применяемость запчастей", url: "/registers/part_fitments", permission: "register:part_fitments:read" },
@@ -69,6 +71,7 @@ export const automotiveNavigation: NavigationContribution = {
     },
   ],
   commands: [
+    { id: "nav:part-markups", label: "Матрица наценок на запчасти", url: "/registers/part_markups", keywords: "цена наценка округление", section: "navigate", permission: "register:part_markups:read" },
     { id: "nav:part-crosses", label: "Кроссы артикулов", url: "/registers/part_crosses", keywords: "артикул замена бренд аналог", section: "navigate", permission: "register:part_crosses:read" },
     { id: "nav:part-fitments", label: "Применяемость запчастей", url: "/registers/part_fitments", keywords: "артикул модель комплектация", section: "navigate", permission: "register:part_fitments:read" },
     { id: "nav:maintenance-components", label: "Состав ТО и сопутствующие позиции", url: "/registers/maintenance_components", keywords: "сто смета нормо-час", section: "navigate", option: "auto_service", permission: "register:maintenance_components:read" },
@@ -100,7 +103,7 @@ export const automotiveNavigation: NavigationContribution = {
 export function registerAutomotiveNavigation(): void {
   registerIcons({
     entities: {
-      part_crosses: ListTree, part_fitments: ListChecks,
+      "processing:part_pick": PackageSearch, part_markups: Percent, part_crosses: ListTree, part_fitments: ListChecks,
       work_class: Wrench,
       work_norms: History,
       work_tariffs: ClipboardList,
@@ -125,6 +128,7 @@ export function registerAutomotiveNavigation(): void {
 
   registerRouteLabels({
     entities: {
+      part_markups: "Матрица наценок на запчасти",
       part_crosses: "Кроссы артикулов",
       part_fitments: "Применяемость запчастей",
       "work-classes": "Классы работ",

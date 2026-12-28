@@ -31,6 +31,7 @@ const RoleMechanic = "mechanic"
 
 func registerRoles(reg *registry.Registry) {
 	read := []string{
+		"processing:part_pick:run", "processing:part_pick:offers",
 		"processing:part_lookup:run", "register:part_crosses:read", "register:part_fitments:read",
 		part_brand.Definition.Permission() + ":read", part_brand_synonym.Definition.Permission() + ":read",
 		price_list_load.Definition.Permission() + ":read",
@@ -48,6 +49,7 @@ func registerRoles(reg *registry.Registry) {
 	registry.DeclareRole(reg, registry.Role{
 		Code: registry.RoleManager,
 		Grants: slices.Concat(read, catalogRead, catalogWrite, []string{
+			"processing:part_pick:transfer", "catalog:organization:read", "catalog:currency:read", "catalog:counterparty:read", "catalog:contract:read",
 			"document:repair_request:read", "document:repair_request:create", "document:repair_request:update", "document:repair_request:post", "document:repair_request:unpost", "document:repair_request:delete",
 			"document:vehicle_inspection:read", "document:vehicle_inspection:create", "document:vehicle_inspection:update", "document:vehicle_inspection:post", "document:vehicle_inspection:unpost", "document:vehicle_inspection:delete",
 			"processing:car_recommendations:run", "processing:car_recommendations:decline", "processing:car_recommendations:restore",
@@ -80,6 +82,7 @@ func registerRoles(reg *registry.Registry) {
 			"catalog:vehicle_make:read", "catalog:vehicle_model:read", "catalog:vehicle_trim:read",
 			"processing:load_part_rules:run", "processing:load_part_rules:load",
 			"register:part_crosses:update", "register:part_fitments:update",
+			"register:part_markups:read", "register:part_markups:update",
 			part_brand.Definition.Permission() + ":create", part_brand.Definition.Permission() + ":update",
 			part_brand_synonym.Definition.Permission() + ":create", part_brand_synonym.Definition.Permission() + ":update",
 			"processing:" + core.Key + ":run", "register:" + supplier_offers.Register.Key() + ":read",

@@ -141,7 +141,8 @@ func FillPrices(ctx context.Context, pricer pricing.LinePricer, order *CustomerO
 	}
 
 	query := pricing.Query{
-		Date: order.Date, CurrencyID: order.CurrencyID, WarehouseID: order.Warehouse(), CustomerID: order.CustomerID,
+		Workshop: order.WorkOrderID != nil,
+		Date:     order.Date, CurrencyID: order.CurrencyID, WarehouseID: order.Warehouse(), CustomerID: order.CustomerID,
 		PriceTypeID: copyID(order.PriceTypeID), OrganizationID: copyID(order.OrganizationID),
 		PayerID: copyID(order.PayerID), ContractID: copyID(order.ContractID),
 		Lines: make([]pricing.Line, len(order.Goods)),

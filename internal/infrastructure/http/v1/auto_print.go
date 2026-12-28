@@ -76,11 +76,14 @@ func (r *AutoDocument[T, PT]) outputDocument() *AutoDocument[T, PT] { return r }
 func DocumentOutputs[T entity.DefinitionProvider, PT documentModel[T]](reg *FactoryRegistry, opt *options.Option) DocumentOutput[T, PT] {
 	var model T
 	name := model.EntityDefinition().Key
-	if reg.layer.Kind != LayerAddOn || reg.documentOwners[name].Kind != LayerBase || opt == nil || reg.declaredOption(opt.Key()).Option != opt {
-		panic(fmt.Sprintf("document output %s requires a base document and a declared option", name))
+	if reg.layer.Kind != LayerAddOn || reg.documentOwners[name].Kind != LayerBase || opt != nil && reg.declaredOption(opt.Key()).Option != opt {
+		panic(fmt.Sprintf("document output %s requires a base document and, if given, a declared option", name))
 	}
 	for _, registration := range reg.documents {
 		if typed, ok := registration.(interface{ outputDocument() *AutoDocument[T, PT] }); ok {
+			if opt == nil && entityOption(registration) != nil {
+				panic("optional document requires an option")
+			}
 			return DocumentOutput[T, PT]{doc: typed.outputDocument(), option: opt}
 		}
 	}
@@ -97,6 +100,8 @@ func (o DocumentOutput[T, PT]) Print(build PrintDataBuilder[PT], form printing.P
 	if r.print.options == nil {
 		r.print.options = map[string]string{}
 	}
-	r.print.options[form.Name] = o.option.Key()
+	if o.option != nil {
+		r.print.options[form.Name] = o.option.Key()
+	}
 	r.Print(build, form)
 }

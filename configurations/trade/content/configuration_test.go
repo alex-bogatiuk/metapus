@@ -14,8 +14,8 @@ import (
 func TestTradeKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
 	cfg := content.Trade()
-	require.Equal(t, "20.14.0", cfg.APIVersion())
-	require.Equal(t, "12.0.0", cfg.(configuration.Versioned).Version())
+	require.Equal(t, "20.15.0", cfg.APIVersion())
+	require.Equal(t, "12.1.0", cfg.(configuration.Versioned).Version())
 	sdktest.Check(t, cfg)
 }
 

@@ -272,7 +272,7 @@ func TestInspectionFindsWork(t *testing.T) {
 	w.call(400, "POST", object+"/post", nil)
 	edit := editable(act)
 	edit["mileage"], edit["fuelLevel"] = 45210, "half"
-	act = w.call(200, "PUT", object, edit)
+	w.call(200, "PUT", object, edit)
 	w.call(200, "POST", object+"/post", nil)
 	act = w.call(200, "GET", object, nil)
 	require.EqualValues(t, 1, act["revision"])

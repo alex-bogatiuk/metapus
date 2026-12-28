@@ -6,9 +6,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/customer_order_automotive"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/selection"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/parts_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
+	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
@@ -37,16 +41,28 @@ var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrd
 var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации").NoCopy()
 
 func register(reg *registry.Registry) {
+	registry.ReplacePoint(reg, trade.LinePrices, func(next pricing.LinePricer) pricing.LinePricer { return partPrices{next} })
+	registry.ReplacePoint(reg, trade.IssueCheck, func(next trade.IssueValidator) trade.IssueValidator { return issueCheck{next} })
 	registerPriceLists(reg)
 	registerVehicles(reg)
 	registerPartRules(reg)
+	registerDesk(reg)
+	reg.RegisterInformation(markupEditor{selection.Matrix})
 	registerAutoService(reg)
 	registerRoles(reg)
 	reg.RegisterExtension(ItemExtension)
-	syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *customer_order.CustomerOrder) error) {
-		CustomerOrderExtension.On(event, sync)
-	}, customer_order.Definition.Name)
 	reg.RegisterExtension(CustomerOrderExtension)
 	reg.RegisterExtension(CustomerOrderGoodsExtension)
 	reg.RegisterExtension(CustomerOrderRecommendations)
+}
+
+// The descriptors are shared across registries. Install their hooks once.
+func init() {
+	syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *customer_order.CustomerOrder) error) {
+		CustomerOrderExtension.On(event, sync)
+	}, customer_order.Definition.Name)
+	CustomerOrderExtension.On(domain.TransactionUpdate, func(ctx context.Context, o *customer_order.CustomerOrder) error {
+		return parts_repo.PruneSources(ctx, o.ID)
+	})
+	CustomerOrderExtension.On(domain.TransactionPost, checkOrder)
 }

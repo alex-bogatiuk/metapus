@@ -159,7 +159,18 @@ export interface DocumentActionsContext {
     basedOn: { routePrefix: string; label: string; open: () => void }[]
 }
 
+export interface DraftActionsContext {
+    id?: string
+    draft: JsonObject
+    dirty: boolean
+    busy: boolean
+    save: () => void
+    reload: () => void
+}
+
 export interface AutoFormProps {
+    /** Commands on editable drafts, including documents that have no ID yet. */
+    renderDraftActions?: (context: DraftActionsContext) => React.ReactNode
     /** Document-specific commands share the form's save ticket and basis routes. */
     renderDocumentActions?: (context: DocumentActionsContext) => React.ReactNode
     /** Entity name for metadata lookup (e.g. "Vehicle", "Counterparty") */
@@ -529,7 +540,7 @@ export default function AutoForm(props: AutoFormProps) {
     return <AutoFormContent key={tabId === pathname ? undefined : tabId} {...props} tabId={tabId} />
 }
 
-function AutoFormContent({ entityName, id, entityType, routePrefix, appendContent, initialValues: providedValues, hiddenFields = NO_FIELDS, readOnly = false, renderField, renderPart, renderDocumentActions, tabId }: AutoFormProps & { tabId: string }) {
+function AutoFormContent({ entityName, id, entityType, routePrefix, appendContent, initialValues: providedValues, hiddenFields = NO_FIELDS, readOnly = false, renderField, renderPart, renderDocumentActions, renderDraftActions, tabId }: AutoFormProps & { tabId: string }) {
     // A background refresh of the source must never reset a draft in use.
     const [initialValues] = useState(providedValues)
     const router = useRouter()
@@ -1604,6 +1615,12 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 backTargetId={id === "new" ? undefined : id}
             />
 
+            {isDocument && !formReadOnly && renderDraftActions?.({
+                id: isNew ? undefined : id, draft: formData, dirty: formState.dirty,
+                busy: saving || refreshing || formState.conflict,
+                save: () => { if (canSaveCurrent) void handleSave() },
+                reload: requestReload,
+            })}
             {id && isDocument && formState.serverSnapshot && renderDocumentActions?.({
                 id, saved: formState.serverSnapshot, draft: formData, currency: currency ?? null,
                 busy: saving || refreshing || formState.conflict, dirty: formState.dirty,

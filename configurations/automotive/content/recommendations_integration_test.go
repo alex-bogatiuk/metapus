@@ -330,9 +330,9 @@ func TestDeferredAndDeclinedWork(t *testing.T) {
 
 	// The client changes the mind: the history of the line goes on.
 	deferred := w.only(fields{})["id"]
-	r = w.change(200, request, func(d fields) { row(d, "lines", 1)["decision"] = "pending" })
+	w.change(200, request, func(d fields) { row(d, "lines", 1)["decision"] = "pending" })
 	require.Equal(t, "offered", w.states()[pads])
-	r = w.change(200, request, func(d fields) { row(d, "lines", 1)["decision"] = "agreed" })
+	w.change(200, request, func(d fields) { row(d, "lines", 1)["decision"] = "agreed" })
 	require.Equal(t, "agreed", w.states()[pads])
 	r = w.change(200, request, func(d fields) { row(d, "lines", 1)["decision"] = "deferred" })
 	require.Equal(t, []string{"Актуальна", "Предложена", "Согласована", "Актуальна"}, w.history(deferred))

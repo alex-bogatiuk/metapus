@@ -93,9 +93,16 @@ func Brands(ctx context.Context, reads *readaccess.Service, spelling string) (ma
 }
 
 func Crosses(ctx context.Context, reads *readaccess.Service, p parts.Part) ([]parts.Cross, error) {
+	return CrossesFor(ctx, reads, []parts.Part{p})
+}
+
+func CrossesFor(ctx context.Context, reads *readaccess.Service, keys []parts.Part) ([]parts.Cross, error) {
+	brands, articles := pairs(keys)
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
- SELECT brand_id,article,target_brand_id,target_article,source,kind,bilateral,priority FROM reg_part_crosses
- WHERE (brand_id=$1 AND article=$2) OR (bilateral AND target_brand_id=$1 AND target_article=$2)`, p.BrandID, p.Article)
+ WITH wanted AS (SELECT * FROM unnest($1::uuid[],$2::text[]) AS p(brand_id,article))
+ SELECT c.* FROM wanted JOIN reg_part_crosses c USING(brand_id,article)
+ UNION SELECT c.* FROM wanted w JOIN reg_part_crosses c ON c.bilateral
+ AND c.target_brand_id=w.brand_id AND c.target_article=w.article`, brands, articles)
 	if err != nil {
 		return nil, err
 	}
@@ -137,4 +144,10 @@ func Fitments(ctx context.Context, reads *readaccess.Service, keys []parts.Part,
 		out[k] = append(out[k], f)
 	}
 	return out, nil
+}
+
+// Lock serializes an absent-to-present transition. Callers sort keys first.
+func Lock(ctx context.Context, key string) error {
+	_, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('automotive:' || $1::text,0))", key)
+	return err
 }
