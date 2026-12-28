@@ -1,5 +1,5 @@
 /** The add-on's part of the navigation. */
-import { PackageSearch, Percent, ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
+import { CalendarClock, PackageSearch, Percent, ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -15,6 +15,7 @@ export const automotiveNavigation: NavigationContribution = {
           label: "Запчасти",
           items: [
             { entityKey: "processing:part_pick", fallback: "Подбор автозапчастей" },
+            { entityKey: "processing:order_desk", fallback: "Стол заказов" },
             { entityKey: "part_markups", fallback: "Матрица наценок на запчасти", url: "/registers/part_markups", permission: "register:part_markups:read" },
             { entityKey: "processing:part_lookup", fallback: "Проверка замен" },
             { entityKey: "part_crosses", fallback: "Кроссы артикулов", url: "/registers/part_crosses", permission: "register:part_crosses:read" },
@@ -24,6 +25,7 @@ export const automotiveNavigation: NavigationContribution = {
         {
           label: "Приёмка",
           items: [
+            { entityKey: "processing:service_appointments", fallback: "Запись в сервис", option: "auto_service" },
             { entityKey: "repair_request", fallback: "Заявки на ремонт", option: "auto_service" },
             { entityKey: "vehicle_inspection", fallback: "Акты осмотра", option: "auto_service" },
             { entityKey: "express_visit", fallback: "Экспресс-заезд", url: "/documents/work-orders/new?draft=express", option: "auto_service", permission: "document:work_order:create" },
@@ -71,6 +73,8 @@ export const automotiveNavigation: NavigationContribution = {
     },
   ],
   commands: [
+    { id: "nav:service-appointments", label: "Запись в сервис", url: "/processings/service_appointments", keywords: "запись сервис посты оборудование календарь приёмка перенос отмена неявка appointments", section: "navigate", option: "auto_service", permission: "processing:service_appointments:run" },
+    { id: "nav:order-desk", label: "Стол заказов", url: "/processings/order_desk", keywords: "стол заказов отказ перезаказ замена готовность этикетка выдача", section: "navigate", permission: "processing:order_desk:run" },
     { id: "nav:part-markups", label: "Матрица наценок на запчасти", url: "/registers/part_markups", keywords: "цена наценка округление", section: "navigate", permission: "register:part_markups:read" },
     { id: "nav:part-crosses", label: "Кроссы артикулов", url: "/registers/part_crosses", keywords: "артикул замена бренд аналог", section: "navigate", permission: "register:part_crosses:read" },
     { id: "nav:part-fitments", label: "Применяемость запчастей", url: "/registers/part_fitments", keywords: "артикул модель комплектация", section: "navigate", permission: "register:part_fitments:read" },
@@ -103,7 +107,8 @@ export const automotiveNavigation: NavigationContribution = {
 export function registerAutomotiveNavigation(): void {
   registerIcons({
     entities: {
-      "processing:part_pick": PackageSearch, part_markups: Percent, part_crosses: ListTree, part_fitments: ListChecks,
+      "processing:service_appointments": CalendarClock,
+      "processing:part_pick": PackageSearch, "processing:order_desk": ClipboardList, order_line_statuses: History, part_markups: Percent, part_crosses: ListTree, part_fitments: ListChecks,
       work_class: Wrench,
       work_norms: History,
       work_tariffs: ClipboardList,
@@ -114,6 +119,7 @@ export function registerAutomotiveNavigation(): void {
       part_brand: BadgeCheck, part_brand_synonym: SpellCheck, price_list_load: FileDown,
       vehicle: Car, vehicle_history: History, vehicle_make: CarFront, vehicle_model: ListTree, vehicle_trim: Settings2,
     },
+    pages: { "/processings/service_appointments": CalendarClock },
   })
 
   registerRouteEntities({
@@ -128,6 +134,7 @@ export function registerAutomotiveNavigation(): void {
 
   registerRouteLabels({
     entities: {
+      order_line_statuses: "История статусов строк заказов",
       part_markups: "Матрица наценок на запчасти",
       part_crosses: "Кроссы артикулов",
       part_fitments: "Применяемость запчастей",

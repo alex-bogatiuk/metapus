@@ -194,10 +194,14 @@ type receptionView struct {
 	CustomerID    *id.ID          `json:"customerId,omitempty"`
 }
 
-func registerRepairReception(reg *registry.Registry, docs *requestDocuments, visit func(*work_order.WorkOrder) *service.Reception) {
+// requestAcceptor creates the work order of a request or adds the newly agreed
+// work to it inside the command of the processing key, and returns the order.
+type requestAcceptor func(ctx context.Context, key string, p request.Reception) (id.ID, error)
+
+func registerRepairReception(reg *registry.Registry, docs *requestDocuments, visit func(*work_order.WorkOrder) *service.Reception) requestAcceptor {
 	hold := registry.HoldOption(reg, AutoService)
 	orders := registry.DocumentOutputs[work_order.WorkOrder](reg, AutoService)
-	read := func(ctx context.Context, p request.Reception, lock bool) (*readaccess.Service, *request.RepairRequest, *vehicle_repo.Order, error) {
+	read := func(ctx context.Context, key string, p request.Reception, lock bool) (*readaccess.Service, *request.RepairRequest, *vehicle_repo.Order, error) {
 		reads, ok := readaccess.FromContext(ctx)
 		if !ok || reads.RequireFields(ctx, "work_order", "id", "repair_request") != nil ||
 			reads.RequireFields(ctx, "repair_request",
@@ -208,7 +212,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 				"lines.price", "lines.amount", "lines.vat_rate_id", "lines.total") != nil {
 			return nil, nil, nil, apperror.NewForbidden("Нет доступа к составу сметы или заказ-наряду")
 		}
-		r, err := docs.ReadForProcessing(ctx, _reception, p.RequestID, lock)
+		r, err := docs.ReadForProcessing(ctx, key, p.RequestID, lock)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -226,7 +230,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		}
 		return act, nil
 	}
-	create := func(ctx context.Context, reads *readaccess.Service, p request.Reception, r *request.RepairRequest) (id.ID, error) {
+	create := func(ctx context.Context, key string, reads *readaccess.Service, p request.Reception, r *request.RepairRequest) (id.ID, error) {
 		if r.VehicleID != nil && *r.VehicleID != p.VehicleID {
 			return id.Nil(), apperror.NewConflict("Выбран не тот автомобиль, который указан в заявке")
 		}
@@ -248,7 +252,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		}
 		*visit(o) = v
 		audit.EnrichCreatedByDirect(ctx, &o.CreatedBy, &o.UpdatedBy)
-		if err := orders.CreateDraftForProcessing(ctx, _reception, o); err != nil {
+		if err := orders.CreateDraftForProcessing(ctx, key, o); err != nil {
 			return id.Nil(), err
 		}
 		if o.TotalAmount != r.AgreedAmount {
@@ -260,7 +264,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		return o.ID, vehicle_repo.RecordOrigins(ctx, r, origins)
 	}
 	// extend adds the work agreed after the reception to the order.
-	extend := func(ctx context.Context, p request.Reception, r *request.RepairRequest, order *vehicle_repo.Order) error {
+	extend := func(ctx context.Context, key string, p request.Reception, r *request.RepairRequest, order *vehicle_repo.Order) error {
 		moved, err := vehicle_repo.ReceptionOrigins(ctx, r.ID)
 		if err != nil {
 			return err
@@ -271,7 +275,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		}
 		var before types.MinorUnits
 		var target *work_order.WorkOrder
-		if err := orders.UpdateForProcessing(ctx, _reception, order.ID, func(o *work_order.WorkOrder) error {
+		if err := orders.UpdateForProcessing(ctx, key, order.ID, func(o *work_order.WorkOrder) error {
 			before, target = o.TotalAmount, o
 			// The order is locked now: a transfer of another request may have come first.
 			now, err := vehicle_repo.OrderByID(ctx, o.ID)
@@ -299,38 +303,42 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		}
 		return nil
 	}
-	accept := func(ctx context.Context, p request.Reception) (processing.Result, error) {
-		reads, r, order, err := read(ctx, p, true)
+	transfer := func(ctx context.Context, processingKey string, p request.Reception) (id.ID, error) {
+		reads, r, order, err := read(ctx, processingKey, p, true)
 		if err != nil {
-			return processing.Result{}, err
+			return id.Nil(), err
 		}
 		on, err := hold(ctx)
 		if err != nil {
-			return processing.Result{}, err
+			return id.Nil(), err
 		}
 		if !on {
-			return processing.Result{}, apperror.NewValidation("Включите автосервис")
+			return id.Nil(), apperror.NewValidation("Включите автосервис")
 		}
 		var key id.ID
 		if order == nil {
-			key, err = create(ctx, reads, p, r)
+			key, err = create(ctx, processingKey, reads, p, r)
 		} else {
-			key, err = order.ID, extend(ctx, p, r, order)
+			key, err = order.ID, extend(ctx, processingKey, p, r, order)
 		}
 		if err != nil {
-			return processing.Result{}, err
+			return id.Nil(), err
 		}
-		if _, err := orders.ReadForProcessing(ctx, _reception, key, false); err != nil {
-			return processing.Result{}, err
+		if _, err := orders.ReadForProcessing(ctx, processingKey, key, false); err != nil {
+			return id.Nil(), err
 		}
 		// The car and the lines of the order are linked to the request only now.
-		if err := recommendation_repo.Sync(ctx, entity.NewTypedRef(work_order.Definition.Name, key)); err != nil {
+		return key, recommendation_repo.Sync(ctx, entity.NewTypedRef(work_order.Definition.Name, key))
+	}
+	accept := func(ctx context.Context, p request.Reception) (processing.Result, error) {
+		key, err := transfer(ctx, _reception, p)
+		if err != nil {
 			return processing.Result{}, err
 		}
 		return processing.Output("Заказ-наряд по заявке", receptionView{OrderID: &key, Linked: true, Open: true})
 	}
 	status := func(ctx context.Context, p request.Reception) (processing.Result, error) {
-		reads, r, order, err := read(ctx, p, false)
+		reads, r, order, err := read(ctx, _reception, p, false)
 		if err != nil {
 			return processing.Result{}, err
 		}
@@ -377,6 +385,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 			{Key: "accept", Label: "Перенести согласованное в заказ-наряд", Restricted: true, Run: accept},
 		},
 	})
+	return transfer
 }
 
 type freeFinding struct {

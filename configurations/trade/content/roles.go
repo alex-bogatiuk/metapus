@@ -13,10 +13,13 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_group"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/qualification"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/resource"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/vat_rate"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_schedule"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_payment"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bank_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bin_transfer"
@@ -27,6 +30,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/resource_booking"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_surplus"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_transfer"
@@ -42,7 +46,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/item_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/resource_qualifications"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/schedule_exceptions"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/schedule_shifts"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
@@ -83,6 +90,7 @@ func registerRoles(reg *registry.Registry) {
 	bank := []entity.Definition{bank_receipt.Definition, bank_payment.Definition}
 	invoices := []entity.Definition{goods_issue.Definition, goods_receipt.Definition}
 	workshop := []entity.Definition{workshop_issue.Definition, workshop_return.Definition}
+	schedulingCatalogs := []entity.Definition{qualification.Definition, work_schedule.Definition, resource.Definition}
 	// Whoever answers for the goods prepares these and does not post them:
 	// nobody writes off what they are short of themselves.
 	adjustments := []entity.Definition{stock_write_off.Definition, stock_surplus.Definition}
@@ -99,9 +107,15 @@ func registerRoles(reg *registry.Registry) {
 		allow(_full, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_read, cash...), allow(_read, bank...), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition), allow(_full, workshop...), allow(_read, stock_count.Definition), allow(_read, adjustments...),
-		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register),
+		allow(_edit, schedulingCatalogs...), allow(_full, resource_booking.Definition),
+		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register, sales.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register, schedule_shifts.Register, schedule_exceptions.Register, resource_qualifications.Register),
+		[]string{
+			"register:" + schedule_shifts.Register.Key() + ":update",
+			"register:" + schedule_exceptions.Register.Key() + ":update",
+			"register:" + resource_qualifications.Register.Key() + ":update",
+		},
 		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport),
-		[]string{"processing:change_catalog:run", "processing:print_labels:run", "processing:" + SupplyStatus + ":run"},
+		[]string{"processing:change_catalog:run", "processing:print_labels:run", "processing:" + SupplyStatus + ":run", "processing:" + ResourceSchedule + ":run", "processing:" + ResourceSchedule + ":book", "processing:" + ResourceSchedule + ":reschedule"},
 	)})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(
 		[]string{"register:supplier_prices:read"},
@@ -109,10 +123,12 @@ func registerRoles(reg *registry.Registry) {
 		allow(_read, customer_order.Definition, supplier_order.Definition, price_setting.Definition), allow(_full, invoices...),
 		allow(_full, cash...), allow(_full, bank...), allow(_full, month_closing.Definition), allow(_read, bin_transfer.Definition),
 		allow(_full, stock_transfer.Definition, stock_count.Definition), allow(_full, workshop...), allow(_full, adjustments...),
+		allow(_read, schedulingCatalogs...), allow(_read, resource_booking.Definition),
 		readRegisters(stock.Register, bin_stock.Register, customer_orders.Register, supplier_orders.Register, customer_settlements.Register, supplier_settlements.Register,
-			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register),
+			sales.Register, purchases.Register, inventory_cost.Register, funds.Register, item_prices.Register, stock_operations.Register, work_in_progress.Register,
+			schedule_shifts.Register, schedule_exceptions.Register, resource_qualifications.Register),
 		readReports(StockBalancesReport, BinStockReport, CustomerOrdersReport, SupplierOrdersReport, CustomerDemandReport, CustomerSettlementsReport, SupplierSettlementsReport, SalesReport, StockOperationsReport, WorkOrdersReport, WorkOutputReport, WorkOrderSupplyReport, WorkInProgressReport, WorkshopCostReport, WorkshopReconciliationReport),
-		[]string{"processing:" + SupplyStatus + ":run"},
+		[]string{"processing:" + SupplyStatus + ":run", "processing:" + ResourceSchedule + ":run"},
 	)})
 	registry.DeclareRole(reg, registry.Role{
 		Code: RoleStorekeeper, Name: "Кладовщик", Description: "Приёмка, отгрузка, выдача в цех, перемещение и пересчёт товаров, остатки и ячейки складов",

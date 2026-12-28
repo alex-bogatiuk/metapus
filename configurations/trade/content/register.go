@@ -65,6 +65,8 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 func register(reg *registry.Registry) {
 	search := registry.DeclarePoint[ItemSearch](reg, OrderSearch, codeSearch{})
 	issues := registry.DeclarePoint[IssueValidator](reg, IssueCheck, noIssueCheck{})
+	receipts := registry.DeclarePoint[ReceiptObserver](reg, ReceiptPosted, noReceiptObserver{})
+	issueDrafts := registry.DeclarePoint[IssueDraftCompleter](reg, IssueDrafts, noIssueDrafts{})
 	registerMoney(reg)
 	registerLabels(reg)
 	binsEnabled := registerBins(reg)
@@ -169,11 +171,12 @@ func register(reg *registry.Registry) {
 	reg.RegisterDatasetExecutor(CustomerDemandReport, demand_repo.Report{})
 	reg.RegisterDatasetExecutor(WorkOrdersReport, work_order_repo.Journal{})
 	reg.RegisterDatasetExecutor(WorkOutputReport, work_order_repo.Output{})
+	reg.RegisterDatasetExecutor(PieceworkReport, work_order_repo.Piecework{Enabled: registry.HoldOption(reg, WorkExecution)})
 	reg.RegisterDatasetExecutor(WorkOrderSupplyReport, work_supply_repo.Report{})
 	reg.RegisterDatasetExecutor(WorkshopCostReport, workshop_cost_repo.Balances{})
 	reg.RegisterDatasetExecutor(WorkshopReconciliationReport, workshop_cost_repo.Reconciliation{})
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}})
-	registerWorkOrders(reg, priceTypes, prices.Get, binsEnabled)
+	orders := registerWorkOrders(reg, priceTypes, prices.Get, binsEnabled)
 	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 		GenitivePlural: "заказов покупателей",
@@ -230,6 +233,9 @@ func register(reg *registry.Registry) {
 		s.GetHooks().OnBeforeUpdate(pick)
 		configureInvoice(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_goods_receipts__goods", "bin_id"), binsEnabled)
+		s.GetHooks().On(domain.TransactionPost, func(ctx context.Context, doc *goods_receipt.GoodsReceipt) error {
+			return receipts.Get().OnReceiptPosted(ctx, doc)
+		})
 	})})
 	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
@@ -275,7 +281,13 @@ func register(reg *registry.Registry) {
 	}))
 	registerWarehouseDocuments(reg, binsEnabled)
 	registerSupplierOrders(reg)
-	reg.RegisterBasis(registry.Basis("Расходная накладная", notSupplying(goods_issue.FromCustomerOrder(orderLineReaders{}))))
+	registerExecution(reg, orders)
+	reg.RegisterBasis(registry.Basis("Расходная накладная", notSupplying(func(ctx context.Context, source *customer_order.CustomerOrder, target *goods_issue.GoodsIssue) error {
+		if err := goods_issue.FromCustomerOrder(orderLineReaders{})(ctx, source, target); err != nil {
+			return err
+		}
+		return issueDrafts.Get().CompleteIssueDraft(ctx, source, target)
+	})))
 	reg.RegisterBasis(registry.Basis("Заказ поставщику", supplier_order.ForCustomerOrder(demand_repo.Reader{}, demandAccess{})))
 	reg.RegisterBasis(registry.Basis("Приходная накладная под заказ", goods_receipt.ForCustomerOrder(demand_repo.Reader{}, demandAccess{})))
 	reg.RegisterBasis(registry.Basis("Приходный кассовый ордер", open_items.ForIssue[cash_receipt.CashReceipt](settlementReaders{})))

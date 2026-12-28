@@ -11,6 +11,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/workshop"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/maintenance"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/appointment_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/parts_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
@@ -18,9 +20,22 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
-var AutoService = registry.NewOption("auto_service", "Автосервис", registry.OptionDependsOn(trade.WorkOrders), registry.OptionCanDisable(vehicle_repo.CanDisableService))
+var AutoService = registry.NewOption("auto_service", "Автосервис", registry.OptionDependsOn(trade.WorkOrders), registry.OptionCanDisable(func(ctx context.Context) error {
+	if err := vehicle_repo.CanDisableService(ctx); err != nil {
+		return err
+	}
+	return appointment_repo.CanDisableService(ctx)
+}))
 
-func registerAutoService(reg *registry.Registry) {
+// WorkOrderGoodsExtension records requested article, fitment check and origin
+// line code on work-order goods lines.
+var WorkOrderGoodsExtension = registry.ExtendPart[work_order.WorkOrder, work_order.GoodsLine, work_order_automotive.GoodsLineAutomotive](Name, "goods")
+
+// WorkOrderMaterialsExtension records requested article, fitment check and
+// origin line code on work-order included material lines.
+var WorkOrderMaterialsExtension = registry.ExtendPart[work_order.WorkOrder, work_order.MaterialLine, work_order_automotive.MaterialLineAutomotive](Name, "materials")
+
+func registerAutoService(reg *registry.Registry) (func(*work_order.WorkOrder) work_order_automotive.Reception, *requestDocuments) {
 	registry.DeclareOption(reg, AutoService)
 	reg.RegisterCatalog(registry.Catalog[work_class.WorkClass](registry.Presentation{
 		Singular: "Класс работ", Plural: "Классы работ", NewLabel: "Новый класс работ", Genitive: "класс работ", GenitivePlural: "классов работ", Description: "Объедините работы с общим тарифом нормо-часа.",
@@ -56,13 +71,21 @@ func registerAutoService(reg *registry.Registry) {
 		OnWrite(work_order_automotive.ProtectHandover(vehicle_repo.Reader{})).
 		OnWrite(work_order_automotive.KeepAgreed(vehicle_repo.Reader{})).
 		OnWrite(work_order_automotive.BeforeWrite(vehicle_repo.Reader{}, registry.HoldOption(reg, AutoService)))
+	visit.On(domain.TransactionUpdate, func(ctx context.Context, o *work_order.WorkOrder) error {
+		return parts_repo.PruneWorkOrderSources(ctx, o.ID)
+	})
+	visit.On(domain.TransactionPost, checkWorkOrderMargin)
 	syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *work_order.WorkOrder) error) {
 		visit.On(event, sync)
 	}, work_order.Definition.Name)
 	reg.RegisterExtension(visit)
+	reg.RegisterExtension(WorkOrderGoodsExtension)
+	reg.RegisterExtension(WorkOrderMaterialsExtension)
 	reg.RegisterExtension(WorkOrderRecommendations)
 	registerWorkshopPlaces(reg, visit.Read)
 	registerServiceDesk(reg, visit.Read)
-	registerRepairRequests(reg, visit.Of)
+	repairDocs, accept := registerRepairRequests(reg, visit.Of)
 	registerInspections(reg, visit.Read)
+	registerAppointments(reg, repairDocs, accept, visit.Of)
+	return visit.Read, repairDocs
 }

@@ -219,6 +219,7 @@ export type CustomerOrderGoodsLineAutomotiveRequest = {
 export type CustomerOrderGoodsLineAutomotiveResponse = {
   "requestedArticle": string
   "fitmentChecked": boolean
+  "originLineCode": number
 }
 
 export type DepartmentCursorResponse = {
@@ -675,6 +676,68 @@ export type RepairRequestResponse = {
   "lines"?: Array<RepairRequestLinesLineResponse>
 }
 
+export type ResourceAutomotiveListRow = {
+  "department"?: Platform.PostgresRefDisplay
+  "departmentId"?: string
+  "workshop"?: Platform.PostgresRefDisplay
+  "workshopId"?: string
+  "serviceBay"?: Platform.PostgresRefDisplay
+  "serviceBayId"?: string
+}
+
+export type ResourceAutomotiveRequest = {
+  "departmentId"?: string | null
+  "workshopId"?: string | null
+  "serviceBayId"?: string | null
+}
+
+export type ResourceAutomotiveResponse = {
+  "department"?: Platform.PostgresRefDisplay
+  "departmentId"?: string
+  "workshop"?: Platform.PostgresRefDisplay
+  "workshopId"?: string
+  "serviceBay"?: Platform.PostgresRefDisplay
+  "serviceBayId"?: string
+}
+
+export type ResourceBookingAutomotiveListRow = {
+  "clientName"?: string
+  "phone"?: string
+  "model"?: string
+  "vehicle"?: Platform.PostgresRefDisplay
+  "vehicleId"?: string
+  "vehicleModel"?: Platform.PostgresRefDisplay
+  "vehicleModelId"?: string
+  "repairRequestDisplay"?: Platform.PostgresRefDisplay
+  "repairRequest"?: TypedRef | null
+  "advisor"?: Platform.PostgresRefDisplay
+  "advisorId"?: string
+}
+
+export type ResourceBookingAutomotiveRequest = {
+  "clientName"?: string | null
+  "phone"?: string | null
+  "model"?: string | null
+  "vehicleId"?: string | null
+  "vehicleModelId"?: string | null
+  "repairRequest"?: TypedRef | null
+  "advisorId"?: string | null
+}
+
+export type ResourceBookingAutomotiveResponse = {
+  "clientName": string
+  "phone": string
+  "model": string
+  "vehicle"?: Platform.PostgresRefDisplay
+  "vehicleId"?: string
+  "vehicleModel"?: Platform.PostgresRefDisplay
+  "vehicleModelId"?: string
+  "repairRequestDisplay"?: Platform.PostgresRefDisplay
+  "repairRequest": TypedRef | null
+  "advisor"?: Platform.PostgresRefDisplay
+  "advisorId"?: string
+}
+
 export type ServiceBayCursorResponse = {
   "items": Array<WorkshopListRow>
   "nextCursor"?: string
@@ -694,6 +757,46 @@ export type ServiceBayResponse = {
   "ownerId": string
   "attributes"?: Record<string, JsonValue>
   "owner"?: Platform.PostgresRefDisplay
+}
+
+export type StorageBinAutomotiveListRow = {
+  "zone"?: string
+  "rack"?: string
+  "row"?: string
+  "shelf"?: string
+  "barcode"?: string
+}
+
+export type StorageBinAutomotiveRequest = {
+  "zone"?: string | null
+  "rack"?: string | null
+  "row"?: string | null
+  "shelf"?: string | null
+  "barcode"?: string | null
+}
+
+export type StorageBinAutomotiveResponse = {
+  "zone": string
+  "rack": string
+  "row": string
+  "shelf": string
+  "barcode": string
+}
+
+export type SupplierOrderGoodsLineAutomotiveRequest = {
+  "externalNumber"?: string | null
+  "expectedDate"?: string | null
+  "supplierStatus"?: string | null
+  "substituteArticle"?: string | null
+  "refusalReason"?: string | null
+}
+
+export type SupplierOrderGoodsLineAutomotiveResponse = {
+  "externalNumber": string
+  "expectedDate"?: string
+  "supplierStatus": string
+  "substituteArticle": string
+  "refusalReason": string
 }
 
 export type TypedRef = { "refType": string, "refId": string }
@@ -1292,6 +1395,28 @@ export type WorkOrderAutomotiveResponse = {
   "workshopId"?: string
   "serviceBay"?: Platform.PostgresRefDisplay
   "serviceBayId"?: string
+}
+
+export type WorkOrderGoodsLineAutomotiveRequest = {
+  "requestedArticle"?: string | null
+  "fitmentChecked"?: boolean | null
+}
+
+export type WorkOrderGoodsLineAutomotiveResponse = {
+  "requestedArticle": string
+  "fitmentChecked": boolean
+  "originLineCode": number
+}
+
+export type WorkOrderMaterialsLineAutomotiveRequest = {
+  "requestedArticle"?: string | null
+  "fitmentChecked"?: boolean | null
+}
+
+export type WorkOrderMaterialsLineAutomotiveResponse = {
+  "requestedArticle": string
+  "fitmentChecked": boolean
+  "originLineCode": number
 }
 
 export type WorkPackageCursorResponse = {

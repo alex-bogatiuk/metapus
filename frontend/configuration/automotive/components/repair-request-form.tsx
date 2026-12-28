@@ -30,6 +30,7 @@ import { useOptionAccess } from "@/stores/useOptionsStore"
 import { Decisions, EstimateVersions } from "./estimate-decisions"
 import { EstimatePicker } from "./estimate-picker"
 import { RemovedFromEstimate, RequestRecommendations } from "./recommendations"
+import { SERVICE_APPOINTMENTS_KEY } from "../lib/service-appointments"
 
 const reception = "repair_reception"
 const trace = z.object({ source: z.number(), reason: z.number(), part: z.enum(["works", "goods"]), target: z.number() })
@@ -49,7 +50,10 @@ const orderPath = (id?: string) => buildEntityUrlByRoute("work-order", "document
 
 export default function RepairRequestForm({ entityName, id }: EntityFormProps) {
   const { has } = usePermissions()
-  const enabled = optionState("auto_service", useOptionAccess()) === "enabled"
+  const optionAccess = useOptionAccess()
+  const enabled = optionState("auto_service", optionAccess) === "enabled"
+  const schedulingEnabled = optionState("resource_scheduling", optionAccess) === "enabled"
+  const canSchedule = enabled && schedulingEnabled && has(`processing:${SERVICE_APPOINTMENTS_KEY}:run`)
   const check = enabled && id && has("processing:repair_reception:run") && has("document:work_order:read")
   const { data, error, mutate } = useSWR(
     check ? [getSessionGeneration(), reception, id] : null,
@@ -73,6 +77,11 @@ export default function RepairRequestForm({ entityName, id }: EntityFormProps) {
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-6 py-2 text-sm empty:hidden">
             <AfterSave version={context.saved.version} refresh={() => void mutate()} />
             {data?.orderId && <Button asChild size="sm"><Link href={orderPath(data.orderId)}>Открыть заказ-наряд</Link></Button>}
+            {canSchedule && !finished && (
+              <Button asChild size="sm" variant="outline">
+                <Link href={`/processings/${SERVICE_APPOINTMENTS_KEY}?repairRequestId=${context.id}`}>Записать в сервис</Link>
+              </Button>
+            )}
             {error && <Button type="button" size="sm" variant="outline" onClick={() => void mutate()}>Повторить проверку наряда</Button>}
             {check && !data && !error && <span role="status">Проверяем приёмку…</span>}
             {data && canAccept && !finished && (data.orderId

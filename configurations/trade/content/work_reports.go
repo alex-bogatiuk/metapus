@@ -73,6 +73,17 @@ func workOutputReport() *schema.Dataset {
 	return ds
 }
 
+func pieceworkReport() *schema.Dataset {
+	ds := workOutputReport()
+	ds.Key, ds.ExecutorKey, ds.Name, ds.Permission = PieceworkReport, PieceworkReport, "Время и сдельные начисления", "report:"+PieceworkReport+":read"
+	ds.ImplicitAccess = append(ds.ImplicitAccess, workAccess("performers.employee_id", "performers.crew_id", "works.item_id")...)
+	hours := func(name, label string) schema.Field {
+		return schema.Field{Name: name, Label: label, Kind: schema.FieldMeasure, Type: schema.TypeQuantity, Agg: schema.AggSum, Sortable: true, Access: workAccess("performers.share")}
+	}
+	ds.Fields = append(ds.Fields, hours("actual_hours", "Работа, ч"), hours("idle_hours", "Простой, ч"), hours("pause_hours", "Пауза, ч"), workAmount("accrued", "Начислено", "works.total"))
+	return ds
+}
+
 // workOrderSupplyReport shows, now, how the goods and materials of work orders
 // are supplied, line by line (work_supply_repo.Report).
 func workOrderSupplyReport() *schema.Dataset {

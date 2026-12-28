@@ -27,6 +27,10 @@ const overlays: Record<string, EntityOverlay> = {
   WorkshopIssue: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "recipient", "description"] },
   WorkshopReturn: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "returnedBy", "description"] },
   StorageBin: { defaultVisibleKeys: ["code", "name", "owner"] },
+  Qualification: { defaultVisibleKeys: ["code", "name", "description"] },
+  WorkSchedule: { defaultVisibleKeys: ["code", "name", "timeZone", "cycleDays", "anchorDate"] },
+  Resource: { defaultVisibleKeys: ["code", "name", "kind", "schedule", "timeZone", "capacity", "active"] },
+  ResourceBooking: { defaultVisibleKeys: ["number", "date", "status", "subject", "startsAt", "endsAt", "customer"], cardBadge: "status" },
   GoodsReceipt: { detailContent: ReceiptLabels, defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "warehouse"] },
 }
 

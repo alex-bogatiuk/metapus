@@ -717,6 +717,47 @@ export type CreatePriceTypeRequest = {
   "withoutVat"?: boolean
 }
 
+export type CreateQualificationRequest = {
+  "code"?: string
+  "name": string
+  "parentId"?: string | null
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "description"?: string
+}
+
+export type CreateResourceBookingRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "status"?: string
+  "subject"?: string
+  "customerId"?: string | null
+  "workOrderId"?: string | null
+  "timeZone"?: string
+  "cancelReason"?: string
+  "allocations"?: Array<ResourceBookingAllocationsLineRequest>
+  "postImmediately"?: boolean
+}
+
+export type CreateResourceRequest = {
+  "code"?: string
+  "name": string
+  "parentId"?: string | null
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "kind"?: string
+  "employeeId"?: string | null
+  "scheduleId"?: string | null
+  "timeZone"?: string
+  "capacity"?: number
+  "active"?: boolean
+  "color"?: string
+}
+
 export type CreateStockCountRequest = {
   "number"?: string
   "date": string
@@ -833,6 +874,15 @@ export type CreateWorkOrderStateRequest = {
   "name": string
   "attributes"?: Record<string, JsonValue>
   "status": string
+}
+
+export type CreateWorkScheduleRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "timeZone"?: string
+  "cycleDays"?: number
+  "anchorDate"?: string
 }
 
 export type CreateWorkshopIssueRequest = {
@@ -1675,6 +1725,184 @@ export type PriceTypeResponse = {
   "basePriceType"?: Platform.PostgresRefDisplay
 }
 
+export type QualificationCursorResponse = {
+  "items": Array<QualificationListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type QualificationListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "parentId"?: string
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "description"?: string
+  "parent"?: Platform.PostgresRefDisplay
+}
+
+export type QualificationResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "parentId"?: string
+  "isFolder": boolean
+  "attributes"?: Record<string, JsonValue>
+  "description": string
+  "parent"?: Platform.PostgresRefDisplay
+}
+
+export type QualificationTreeResponse = Array<QualificationResponse>
+
+export type ResourceBookingAllocationsLineRequest = {
+  "lineId"?: string | null
+  "resourceId": string
+  "qualificationId"?: string | null
+  "startsAt": string
+  "endsAt": string
+  "units"?: number
+  "note"?: string
+}
+
+export type ResourceBookingAllocationsLineResponse = {
+  "lineId": string
+  "lineNo": number
+  "resourceId": string
+  "qualificationId"?: string
+  "startsAt": string
+  "endsAt": string
+  "units": number
+  "note": string
+  "resource"?: Platform.PostgresRefDisplay
+  "qualification"?: Platform.PostgresRefDisplay
+}
+
+export type ResourceBookingCursorResponse = {
+  "items": Array<ResourceBookingListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type ResourceBookingListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "status"?: string
+  "subject"?: string
+  "customerId"?: string
+  "workOrderId"?: string
+  "timeZone"?: string
+  "cancelReason"?: string
+  "startsAt"?: string
+  "endsAt"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "customer"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
+}
+
+export type ResourceBookingResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "status": string
+  "subject": string
+  "customerId"?: string
+  "workOrderId"?: string
+  "timeZone": string
+  "cancelReason": string
+  "startsAt": string
+  "endsAt": string
+  "organization"?: Platform.PostgresRefDisplay
+  "customer"?: Platform.PostgresRefDisplay
+  "workOrder"?: Platform.PostgresRefDisplay
+  "allocations"?: Array<ResourceBookingAllocationsLineResponse>
+}
+
+export type ResourceCursorResponse = {
+  "items": Array<ResourceListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type ResourceListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "parentId"?: string
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "kind"?: string
+  "employeeId"?: string
+  "scheduleId"?: string
+  "timeZone"?: string
+  "capacity"?: number
+  "active"?: boolean
+  "color"?: string
+  "parent"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "employee"?: Platform.PostgresRefDisplay
+  "schedule"?: Platform.PostgresRefDisplay
+}
+
+export type ResourceResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "parentId"?: string
+  "isFolder": boolean
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "kind": string
+  "employeeId"?: string
+  "scheduleId"?: string
+  "timeZone": string
+  "capacity": number
+  "active": boolean
+  "color": string
+  "parent"?: Platform.PostgresRefDisplay
+  "organization"?: Platform.PostgresRefDisplay
+  "employee"?: Platform.PostgresRefDisplay
+  "schedule"?: Platform.PostgresRefDisplay
+}
+
+export type ResourceTreeResponse = Array<ResourceResponse>
+
 export type StockCountCursorResponse = {
   "items": Array<StockCountListRow>
   "nextCursor"?: string
@@ -2376,6 +2604,49 @@ export type UpdatePriceTypeRequest = {
   "version": number
 }
 
+export type UpdateQualificationRequest = {
+  "code"?: string
+  "name": string
+  "parentId"?: string | null
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "description"?: string
+  "version": number
+}
+
+export type UpdateResourceBookingRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "status"?: string
+  "subject"?: string
+  "customerId"?: string | null
+  "workOrderId"?: string | null
+  "timeZone"?: string
+  "cancelReason"?: string
+  "allocations"?: Array<ResourceBookingAllocationsLineRequest>
+  "version": number
+}
+
+export type UpdateResourceRequest = {
+  "code"?: string
+  "name": string
+  "parentId"?: string | null
+  "isFolder"?: boolean
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string | null
+  "kind"?: string
+  "employeeId"?: string | null
+  "scheduleId"?: string | null
+  "timeZone"?: string
+  "capacity"?: number
+  "active"?: boolean
+  "color"?: string
+  "version": number
+}
+
 export type UpdateStockCountRequest = {
   "number"?: string
   "date": string
@@ -2495,6 +2766,16 @@ export type UpdateWorkOrderStateRequest = {
   "name": string
   "attributes"?: Record<string, JsonValue>
   "status": string
+  "version": number
+}
+
+export type UpdateWorkScheduleRequest = {
+  "code"?: string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "timeZone"?: string
+  "cycleDays"?: number
+  "anchorDate"?: string
   "version": number
 }
 
@@ -2901,6 +3182,40 @@ export type WorkOrderWorksPickResponse = {
 export type WorkOrderWorksPickRow = {
   "free"?: number
   "price"?: MinorUnits
+}
+
+export type WorkScheduleCursorResponse = {
+  "items": Array<WorkScheduleListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type WorkScheduleListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code"?: string
+  "name"?: string
+  "attributes"?: Record<string, JsonValue>
+  "timeZone"?: string
+  "cycleDays"?: number
+  "anchorDate"?: string
+}
+
+export type WorkScheduleResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "code": string
+  "name": string
+  "attributes"?: Record<string, JsonValue>
+  "timeZone": string
+  "cycleDays": number
+  "anchorDate": string
 }
 
 export type WorkshopIssueCursorResponse = {

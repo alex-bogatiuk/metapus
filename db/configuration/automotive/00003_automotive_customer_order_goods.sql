@@ -12,11 +12,13 @@ SELECT pg_advisory_xact_lock(hashtext('metapus_migrations'));
 CREATE TABLE doc_customer_orders__goods__automotive (
  line_id UUID PRIMARY KEY REFERENCES doc_customer_orders__goods(line_id) ON DELETE CASCADE,
  requested_article TEXT NOT NULL DEFAULT '',
- fitment_checked BOOLEAN NOT NULL DEFAULT FALSE
+ fitment_checked BOOLEAN NOT NULL DEFAULT FALSE,
+ origin_line_code INT NOT NULL DEFAULT 0 CHECK (origin_line_code >= 0)
 );
 COMMENT ON TABLE doc_customer_orders__goods__automotive IS 'Артикул и применимость, запрошенные покупателем для строки заказа';
 COMMENT ON COLUMN doc_customer_orders__goods__automotive.requested_article IS 'Артикул, который назвал покупатель, как введён';
 COMMENT ON COLUMN doc_customer_orders__goods__automotive.fitment_checked IS 'Применимость детали к автомобилю покупателя проверена';
+COMMENT ON COLUMN doc_customer_orders__goods__automotive.origin_line_code IS 'Код исходной строки заказа покупателя при частичной замене артикула';
 -- The base replaces its part rows when editing an order. Keep the private
 -- source on the document, joined to the current row by stable line_id.
 CREATE TABLE doc_customer_orders__part_selection (

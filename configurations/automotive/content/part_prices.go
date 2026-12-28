@@ -9,9 +9,12 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/selection"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/parts_repo"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
@@ -118,7 +121,7 @@ func purchases(ctx context.Context, ids []id.ID, date time.Time, currency id.ID,
 }
 
 func (p partPrices) LinePrices(ctx context.Context, q pricing.Query) (map[id.ID]pricing.LinePrice, error) {
-	if q.Workshop || q.PriceTypeID == nil {
+	if q.PriceTypeID == nil {
 		return p.next.LinePrices(ctx, q)
 	}
 	rules, err := matrix(ctx, *q.PriceTypeID)
@@ -151,7 +154,9 @@ func (p partPrices) LinePrices(ctx context.Context, q pricing.Query) (map[id.ID]
 	fallback.Lines = make([]pricing.Line, 0, len(q.Lines))
 	for _, l := range q.Lines {
 		c := costs[l.ItemID]
-		if l.Price != 0 {
+		// Apply the parts markup matrix strictly to stocked goods; services/works
+		// (including workshop labor lines) always fall back to base register/tariff pricing.
+		if l.Price != 0 || !c.Active {
 			fallback.Lines = append(fallback.Lines, l)
 			continue
 		}
@@ -176,32 +181,44 @@ func (p partPrices) LinePrices(ctx context.Context, q pricing.Query) (map[id.ID]
 }
 
 func checkMargin(ctx context.Context, date time.Time, currency id.ID, mode vat.Mode, lines []pricing.SaleLine, order id.ID, issue bool) error {
+	var sources []parts_repo.Bound
+	if !id.IsNil(order) {
+		var err error
+		sources, err = parts_repo.Sources(ctx, order)
+		if err != nil {
+			return err
+		}
+	}
+	return checkMarginWithSources(ctx, date, currency, mode, lines, sources, issue)
+}
+
+func checkMarginWithSources(ctx context.Context, date time.Time, currency id.ID, mode vat.Mode, lines []pricing.SaleLine, sources []parts_repo.Bound, byOrderLine bool) error {
 	ids := make([]id.ID, 0, len(lines))
 	for _, l := range lines {
-		if pricing.Stocked(*l.Kind) {
+		if l.Kind != nil && pricing.Stocked(*l.Kind) {
 			ids = append(ids, l.ItemID)
 		}
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	costs, err := purchases(ctx, ids, date, currency, mode)
 	if err != nil {
 		return err
 	}
-	byCode := make(map[int]parts_repo.Bound)
-	byLine := make(map[id.ID]parts_repo.Bound)
-	if !id.IsNil(order) {
-		sources, err := parts_repo.Sources(ctx, order)
-		if err != nil {
-			return err
-		}
-		for _, s := range sources {
-			byCode[s.Code] = s
-			byLine[s.Line] = s
-		}
+	byCode := make(map[int]parts_repo.Bound, len(sources))
+	byLine := make(map[id.ID]parts_repo.Bound, len(sources))
+	for _, s := range sources {
+		byCode[s.Code] = s
+		byLine[s.Line] = s
 	}
 	for _, l := range lines {
+		if l.Kind == nil || !pricing.Stocked(*l.Kind) {
+			continue
+		}
 		p := costs[l.ItemID]
 		source := byLine[l.LineID]
-		if issue && l.OrderLine != nil {
+		if byOrderLine && l.OrderLine != nil {
 			source = byCode[*l.OrderLine]
 		}
 		if source.Item == l.ItemID && source.Purchase > 0 {
@@ -231,6 +248,30 @@ func checkOrder(ctx context.Context, d *customer_order.CustomerOrder) error {
 		return nil
 	}
 	return checkMargin(ctx, d.Date, d.CurrencyID, d.VATMode, d.SaleLines(), d.ID, false)
+}
+
+func checkWorkOrderMargin(ctx context.Context, d *work_order.WorkOrder) error {
+	if d.Status == state.Cancelled || len(d.Goods) == 0 {
+		return nil
+	}
+	sources, err := parts_repo.WorkOrderSources(ctx, d.ID)
+	if err != nil {
+		return err
+	}
+	goodsKind := item.Goods
+	lines := make([]pricing.SaleLine, len(d.Goods))
+	for i := range d.Goods {
+		g := &d.Goods[i]
+		lines[i] = pricing.SaleLine{
+			LineID:   g.LineID,
+			ItemID:   g.ItemID,
+			Quantity: g.Quantity,
+			Kind:     &goodsKind,
+			Price:    &g.Price,
+			Amount:   &g.Amount,
+		}
+	}
+	return checkMarginWithSources(ctx, d.Date, d.CurrencyID, d.VATMode, lines, sources, false)
 }
 
 // visiblePurchases uses the buyer's own projection. Never return the value

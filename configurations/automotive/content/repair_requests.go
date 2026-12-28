@@ -8,6 +8,7 @@ import (
 	request "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/repair_request"
 	service "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/printforms"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/appointment_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
@@ -26,7 +27,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
-func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkOrder) *service.Reception) {
+func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkOrder) *service.Reception) (*requestDocuments, requestAcceptor) {
 	registerChoices(request.Decisions)
 	registerChoices(request.SourceNames)
 	reg.RegisterCatalog(registry.Catalog[repair_reason.RepairReason](registry.Presentation{
@@ -34,7 +35,7 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 	}).Option(AutoService))
 	prices := price_type_repo.Reader{}
 	pricer := func() pricing.LinePricer {
-		return pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}}
+		return partPrices{pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}}}
 	}
 	sources := request.Sources{Items: item_repo.Reader{}, Prices: prices, Taxes: vat_repo.Reader{}, Pricer: pricer(), Rules: vehicle_repo.Reader{}}
 	hold := registry.HoldOption(reg, AutoService)
@@ -59,6 +60,18 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 			return apperror.NewConflict("По заявке уже оформлен заказ-наряд, поэтому удалить её нельзя")
 		}
 		return nil
+	}
+	// booked keeps a request that a visit is booked for: a mark while the visit
+	// is open, the deletion while any booking names it.
+	booked := func(ctx context.Context, r *request.RepairRequest, open bool) error {
+		number, found, err := appointment_repo.RequestBooked(ctx, r.ID)
+		if open && err == nil {
+			number, found, err = appointment_repo.ActiveVisit(ctx, appointment_repo.LinkRequest, r.ID, id.Nil())
+		}
+		if err != nil || !found {
+			return err
+		}
+		return apperror.NewConflict("По заявке есть запись в сервис № " + number + ". Отмените запись или удалите её")
 	}
 	docs := registry.Document[request.RepairRequest](registry.Presentation{
 		Singular: "Заявка на ремонт", Plural: "Заявки на ремонт", NewLabel: "Новая заявка на ремонт", Genitive: "заявку на ремонт", GenitivePlural: "заявок на ремонт",
@@ -128,9 +141,17 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 				if _, err := s.GetByIDForUpdate(ctx, r.ID); err != nil {
 					return err
 				}
-				return unlinked(ctx, r)
+				if err := unlinked(ctx, r); err != nil {
+					return err
+				}
+				return booked(ctx, r, false)
 			})
-			s.GetHooks().On(domain.TransactionSetDeletionMark, unlinked)
+			s.GetHooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, r *request.RepairRequest) error {
+				if err := unlinked(ctx, r); err != nil {
+					return err
+				}
+				return booked(ctx, r, true)
+			})
 			s.GetHooks().On(domain.TransactionCreate, vehicle_repo.SaveEstimate)
 			s.GetHooks().On(domain.TransactionUpdate, vehicle_repo.SaveEstimate)
 			syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *request.RepairRequest) error) {
@@ -139,7 +160,7 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 		})
 	reg.RegisterDocument(docs)
 	registerRecommendations(reg, docs)
-	registerRepairReception(reg, docs, visit)
+	accept := registerRepairReception(reg, docs, visit)
 	registerEstimateVersions(reg, docs)
 	registerRequestBasis(reg, visit)
 	const picker = "estimate_pick"
@@ -174,6 +195,7 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 			}{rows})
 		}}},
 	})
+	return docs, accept
 }
 
 func checkRequestRefs(ctx context.Context, r *request.RepairRequest) error {

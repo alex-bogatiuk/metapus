@@ -5,11 +5,16 @@ import (
 
 	"github.com/Masterminds/squirrel"
 
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/readpolicy"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/tenant"
 )
 
 type Journal struct{}
 type Output struct{}
+type Piecework struct {
+	Enabled func(context.Context) (bool, error)
+}
 
 func orders(access readpolicy.ReadConstraints) (squirrel.SelectBuilder, error) {
 	q, err := access.Source("work_order")
@@ -51,14 +56,36 @@ func (Output) BuildQuery(_ context.Context, _ map[string]any, access readpolicy.
 	if err != nil {
 		return q, err
 	}
-	q = q.Join("doc_work_orders__works w ON w.document_id=d.id").
-		Join("doc_work_orders__performers p ON p.document_id=d.id AND p.work_code=w.work_code").
+	q = q.Join("trade_work_shares w ON w.document_id=d.id").
 		Where("d.posted AND d.status='closed'").
-		Columns("d.closed_at", "w.work_code", "w.item_id", "p.employee_id", "p.crew_id", "p.share", "w.total", "w.time_norm::numeric*w.quantity/10000 AS norm",
-			"SUM(p.share) OVER(PARTITION BY d.id,w.work_code ORDER BY p.line_no,p.line_id) AS cumulative")
-	split := func(column string) string {
-		return "ROUND(" + column + "::numeric*cumulative/1000000)-ROUND(" + column + "::numeric*(cumulative-share)/1000000)"
+		Columns("d.closed_at", "w.work_code", "w.item_id", "w.employee_id", "w.crew_id", "w.share", "w.hours", "w.output")
+	return squirrel.Select().FromSelect(q, "base"), nil
+}
+
+func (r Piecework) BuildQuery(ctx context.Context, p map[string]any, access readpolicy.ReadConstraints) (squirrel.SelectBuilder, error) {
+	tx, err := tenant.GetTxManager(ctx)
+	if err != nil {
+		return squirrel.Select(), err
 	}
-	rows := squirrel.Select("parts.*", split("norm")+" AS hours", split("total")+" AS output").FromSelect(q, "parts")
-	return squirrel.Select().FromSelect(rows, "base"), nil
+	var on bool
+	err = tx.RunInTransaction(ctx, func(ctx context.Context) error {
+		var e error
+		on, e = r.Enabled(ctx)
+		return e
+	})
+	if err != nil {
+		return squirrel.Select(), err
+	}
+	if !on {
+		return squirrel.Select(), apperror.NewBusinessRule(apperror.CodeOptionDisabled, "Включите учёт времени исполнителей")
+	}
+	q, err := (Output{}).BuildQuery(ctx, p, access)
+	if err != nil {
+		return q, err
+	}
+	q = q.Columns("base.*", "ROUND(e.work_ms::numeric/360) AS actual_hours", "ROUND(e.idle_ms::numeric/360) AS idle_hours",
+		"ROUND(e.pause_ms::numeric/360) AS pause_hours",
+		"CASE WHEN e.percent_bp>0 AND e.basis=base.output THEN e.amount END AS accrued").
+		Join("trade_execution_current e ON e.document_id=base.work_order_id AND e.work_code=base.work_code AND e.performer_id=coalesce(base.employee_id,base.crew_id) AND e.crew=(base.crew_id IS NOT NULL) AND e.state='finished'")
+	return squirrel.Select().FromSelect(q, "base"), nil
 }

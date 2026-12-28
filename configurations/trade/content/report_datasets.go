@@ -27,6 +27,7 @@ const (
 	StockOperationsReport        = "trade-stock-operations"
 	SupplierOrdersReport         = "trade-supplier-orders"
 	WorkOrdersReport             = "trade-work-orders"
+	PieceworkReport              = "trade-piecework"
 	WorkOutputReport             = "trade-work-output"
 	CustomerDemandReport         = "trade-customer-demand"
 	WorkOrderSupplyReport        = "trade-work-order-supply"
@@ -48,7 +49,7 @@ func reportDatasets() []*schema.Dataset {
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
 		customerOrdersReport(),
 		supplierOrdersReport(),
-		customerDemandReport(), workOrdersReport(), workOutputReport(), workOrderSupplyReport(), workInProgressReport(),
+		customerDemandReport(), workOrdersReport(), workOutputReport(), pieceworkReport(), workOrderSupplyReport(), workInProgressReport(),
 		workshopCostReport(), workshopReconciliationReport(),
 		registerreport.Dataset(BinStockReport, "Запасы в ячейках", bin_stock.Register, schema.ViewBalances),
 		registerreport.Dataset(StockOperationsReport, "Складские операции", stock_operations.Register, schema.ViewTurnovers),

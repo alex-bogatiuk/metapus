@@ -3,7 +3,7 @@
  * the sidebar and the command palette, and the route icons, labels and
  * entity keys the tabs need before metadata loads.
  */
-import { Barcode, Package, Replace, UserRound, UsersRound, Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ClipboardPen, Forklift, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, PackageSearch, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Undo2, Warehouse, Wrench } from "lucide-react"
+import { Award, Barcode, CalendarClock, CalendarRange, CalendarX2, Clock, Package, Replace, UserRound, UsersRound, Wallet, ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Landmark, ArrowDownLeft, ArrowUpRight, Boxes, CalendarCheck, ClipboardCheck, ClipboardList, ClipboardPen, Forklift, ListChecks, PackageCheck, PackageMinus, PackageOpen, PackagePlus, PackageSearch, Percent, Plus, Printer, ShoppingCart, Tag, Tags, Truck, Undo2, Warehouse, Wrench } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -26,8 +26,22 @@ export const tradeNavigation: NavigationContribution = {
           label: "Документы",
           items: [
             { entityKey: "work_order", fallback: "Заказ-наряды", create: true, option: "work_orders" },
+            { entityKey: "resource_booking", fallback: "Бронирования ресурсов", create: true, option: "resource_scheduling" },
             { entityKey: "customer_order", fallback: "Заказы покупателей", create: true },
             { entityKey: "goods_issue", fallback: "Расходные накладные", create: true },
+          ],
+        },
+        {
+          label: "Планирование",
+          items: [
+            { entityKey: "processing:work_execution", fallback: "Рабочее место исполнителя", option: "work_execution" },
+            { entityKey: "processing:resource_schedule", fallback: "Расписание и бронирование", option: "resource_scheduling" },
+            { entityKey: "resource", fallback: "Ресурсы", option: "resource_scheduling" },
+            { entityKey: "work_schedule", fallback: "Графики смен", option: "resource_scheduling" },
+            { entityKey: "qualification", fallback: "Квалификации", option: "resource_scheduling" },
+            { entityKey: "schedule_shifts", fallback: "Смены графиков работы", url: "/registers/schedule_shifts", permission: "register:schedule_shifts:read", option: "resource_scheduling" },
+            { entityKey: "schedule_exceptions", fallback: "Исключения графиков работы", url: "/registers/schedule_exceptions", permission: "register:schedule_exceptions:read", option: "resource_scheduling" },
+            { entityKey: "resource_qualifications", fallback: "Квалификации ресурсов", url: "/registers/resource_qualifications", permission: "register:resource_qualifications:read", option: "resource_scheduling" },
           ],
         },
         {
@@ -44,6 +58,7 @@ export const tradeNavigation: NavigationContribution = {
             { entityKey: "report-trade-sales", fallback: "Продажи", url: "/reports/trade-sales", permission: "report:trade-sales:read" },
             { entityKey: "report-trade-work-orders", fallback: "Реестр заказ-нарядов", url: "/reports/trade-work-orders", permission: "report:trade-work-orders:read", option: "work_orders" },
             { entityKey: "report-trade-work-output", fallback: "Выработка исполнителей", url: "/reports/trade-work-output", permission: "report:trade-work-output:read", option: "work_orders" },
+            { entityKey: "report-trade-piecework", fallback: "Время и сдельные начисления", url: "/reports/trade-piecework", permission: "report:trade-piecework:read", option: "work_execution" },
             { entityKey: "report-trade-work-order-supply", fallback: "Обеспечение заказ-нарядов", url: "/reports/trade-work-order-supply", permission: "report:trade-work-order-supply:read", option: "work_orders" },
             { entityKey: "report-trade-customer-orders", fallback: "Исполнение заказов покупателей", url: "/reports/trade-customer-orders", permission: "report:trade-customer-orders:read" },
             { entityKey: "report-trade-customer-demand", fallback: "Обеспечение заказов покупателей", url: "/reports/trade-customer-demand", permission: "report:trade-customer-demand:read" },
@@ -219,6 +234,13 @@ export const tradeNavigation: NavigationContribution = {
     { id: "nav:goods-receipts", label: "Приходные накладные", url: "/documents/goods-receipts", keywords: "приходная накладная поступление поставщик goods receipt", section: "navigate" },
     { id: "nav:work-orders", label: "Заказ-наряды", url: "/documents/work-orders", keywords: "работы услуги заказ наряд", section: "navigate", option: "work_orders" },
     { id: "create:work-order", label: "Создать заказ-наряд", url: "/documents/work-orders/new", icon: Plus, keywords: "работы услуги заказ наряд", section: "create", option: "work_orders" },
+    { id: "nav:work-execution", label: "Рабочее место исполнителя", url: "/processings/work_execution", keywords: "механик работа время простой", section: "navigate", option: "work_execution", permission: "processing:work_execution:run" },
+    { id: "nav:resource-schedule", label: "Расписание и бронирование ресурсов", url: "/processings/resource_schedule", keywords: "расписание запись загрузка ресурсы слоты смены бронирование schedule", section: "navigate", option: "resource_scheduling" },
+    { id: "nav:resource-bookings", label: "Бронирования ресурсов", url: "/documents/resource-bookings", keywords: "бронирование запись ресурс слот booking", section: "navigate", option: "resource_scheduling" },
+    { id: "create:resource-booking", label: "Создать бронирование ресурсов", url: "/documents/resource-bookings/new", icon: Plus, keywords: "создать бронирование запись ресурс", section: "create", option: "resource_scheduling" },
+    { id: "nav:resources", label: "Ресурсы", url: "/catalogs/resources", keywords: "ресурсы посты сотрудники оборудование capacity", section: "navigate", option: "resource_scheduling" },
+    { id: "nav:work-schedules", label: "Графики смен", url: "/catalogs/work-schedules", keywords: "графики смен цикл часовой пояс schedule", section: "navigate", option: "resource_scheduling" },
+    { id: "nav:qualifications", label: "Квалификации", url: "/catalogs/qualifications", keywords: "квалификации навыки допуски специализации qualification", section: "navigate", option: "resource_scheduling" },
     { id: "nav:customer-orders", label: "Заказы покупателей", url: "/documents/customer-orders", keywords: "заказ покупателя резерв под заказ клиент customer order", section: "navigate" },
     { id: "create:customer-order", label: "Создать заказ покупателя", url: "/documents/customer-orders/new", icon: Plus, keywords: "создать заказ покупателя резерв", section: "create" },
     { id: "nav:price-settings", label: "Установки цен номенклатуры", url: "/documents/price-settings", keywords: "установка цен прайс цены продажи price", section: "navigate" },
@@ -248,6 +270,7 @@ export const tradeNavigation: NavigationContribution = {
     { id: "report:trade-sales", label: "Продажи", url: "/reports/trade-sales", keywords: "продажи выручка себестоимость sales", section: "report", permission: "report:trade-sales:read" },
     { id: "report:trade-work-orders", label: "Реестр заказ-нарядов", url: "/reports/trade-work-orders", keywords: "наряды оплата аванс долг", section: "report", permission: "report:trade-work-orders:read", option: "work_orders" },
     { id: "report:trade-work-output", label: "Выработка исполнителей", url: "/reports/trade-work-output", keywords: "работы нормо-часы выработка исполнители", section: "report", permission: "report:trade-work-output:read", option: "work_orders" },
+    { id: "report:trade-piecework", label: "Время и сдельные начисления", url: "/reports/trade-piecework", keywords: "работы нормо-часы выработка исполнители", section: "report", permission: "report:trade-piecework:read", option: "work_execution" },
     { id: "report:trade-work-order-supply", label: "Обеспечение заказ-нарядов", url: "/reports/trade-work-order-supply", keywords: "обеспечение наряды ремонт запчасти детали материалы не хватает резерв едет work order supply", section: "report", permission: "report:trade-work-order-supply:read", option: "work_orders" },
     { id: "report:trade-customer-settlements", label: "Расчёты с покупателями", url: "/reports/trade-customer-settlements", keywords: "расчёты покупатели долг задолженность дебиторка settlements", section: "report", permission: "report:trade-customer-settlements:read" },
     { id: "report:trade-supplier-settlements", label: "Расчёты с поставщиками", url: "/reports/trade-supplier-settlements", keywords: "расчёты поставщики долг задолженность кредиторка settlements", section: "report", permission: "report:trade-supplier-settlements:read" },
@@ -259,9 +282,9 @@ export const tradeNavigation: NavigationContribution = {
 }
 
 export function registerTradeNavigation(): void {
-  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, workshop_issue: Forklift, workshop_return: Undo2, employee: UserRound, crew: UsersRound, work_order: ClipboardPen, work_order_state: ListChecks, customer_order: ClipboardList, supplier_prices: Tags, supplier_order: ClipboardPen, customer_order_state: ListChecks, price_type: Tag, price_group: Tags, analog_group: Replace, item_package: Package, item_barcode: Barcode, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, "processing:print_labels": Printer, "processing:work_order_supply": PackageSearch }, pages: { "/processings/print_labels": Printer, "/processings/work_order_supply": PackageSearch } })
+  registerIcons({ entities: { cash_desk: Wallet, cash_receipt: ArrowDownToLine, cash_payment: ArrowUpFromLine, bank_account: Landmark, bank_receipt: ArrowDownLeft, bank_payment: ArrowUpRight, item: Wrench, warehouse: Warehouse, storage_bin: Boxes, goods_receipt: PackageOpen, goods_issue: PackageCheck, bin_transfer: ArrowLeftRight, stock_transfer: Truck, stock_count: ClipboardCheck, stock_write_off: PackageMinus, stock_surplus: PackagePlus, workshop_issue: Forklift, workshop_return: Undo2, employee: UserRound, crew: UsersRound, work_order: ClipboardPen, work_order_state: ListChecks, customer_order: ClipboardList, supplier_prices: Tags, supplier_order: ClipboardPen, customer_order_state: ListChecks, price_type: Tag, price_group: Tags, analog_group: Replace, item_package: Package, item_barcode: Barcode, vat_rate: Percent, price_setting: Tags, month_closing: CalendarCheck, qualification: Award, work_schedule: CalendarRange, resource: UsersRound, resource_booking: CalendarClock, schedule_shifts: Clock, schedule_exceptions: CalendarX2, resource_qualifications: Award, "processing:print_labels": Printer, "processing:work_order_supply": PackageSearch, "processing:work_execution": Clock, "processing:resource_schedule": CalendarClock }, pages: { "/processings/print_labels": Printer, "/processings/work_order_supply": PackageSearch, "/processings/work_execution": Clock, "/processings/resource_schedule": CalendarClock } })
 
-  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", "workshop-issues": "workshop_issue", "workshop-returns": "workshop_return", employees: "employee", crews: "crew", "work-order-states": "work_order_state", "work-orders": "work_order", "customer-orders": "customer_order", "supplier-orders": "supplier_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "price-groups": "price_group", "analog-groups": "analog_group", "item-packages": "item_package", "item-barcodes": "item_barcode", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing" })
+  registerRouteEntities({ "cash-desks": "cash_desk", "cash-receipts": "cash_receipt", "cash-payments": "cash_payment", "bank-accounts": "bank_account", "bank-receipts": "bank_receipt", "bank-payments": "bank_payment", items: "item", warehouses: "warehouse", "storage-bins": "storage_bin", "goods-receipts": "goods_receipt", "goods-issues": "goods_issue", "bin-transfers": "bin_transfer", "stock-transfers": "stock_transfer", "stock-counts": "stock_count", "stock-write-offs": "stock_write_off", "stock-surpluses": "stock_surplus", "workshop-issues": "workshop_issue", "workshop-returns": "workshop_return", employees: "employee", crews: "crew", "work-order-states": "work_order_state", "work-orders": "work_order", "customer-orders": "customer_order", "supplier-orders": "supplier_order", "customer-order-states": "customer_order_state", "price-types": "price_type", "price-groups": "price_group", "analog-groups": "analog_group", "item-packages": "item_package", "item-barcodes": "item_barcode", "vat-rates": "vat_rate", "price-settings": "price_setting", "month-closings": "month_closing", qualifications: "qualification", "work-schedules": "work_schedule", resources: "resource", "resource-bookings": "resource_booking" })
 
   registerRouteLabels({
     entities: {
@@ -320,6 +343,17 @@ export function registerTradeNavigation(): void {
       "price-setting": "Установки цен номенклатуры",
       "month-closings": "Закрытия месяца",
       "month-closing": "Закрытия месяца",
+      qualifications: "Квалификации",
+      qualification: "Квалификации",
+      "work-schedules": "Графики смен",
+      "work-schedule": "Графики смен",
+      resources: "Ресурсы",
+      resource: "Ресурсы",
+      "resource-bookings": "Бронирования ресурсов",
+      "resource-booking": "Бронирования ресурсов",
+      schedule_shifts: "Смены графиков работы",
+      schedule_exceptions: "Исключения графиков работы",
+      resource_qualifications: "Квалификации ресурсов",
     },
   })
 

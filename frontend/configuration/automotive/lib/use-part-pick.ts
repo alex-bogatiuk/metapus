@@ -27,32 +27,74 @@ export const keyFor = (r: Row) => [r.fromBrand, r.fromArticle, r.brandId, r.arti
 const cartKey = createTabStateKey<{ version: number; lines: Choice[] }>("part-pick.cart")
 const fieldsKey = createTabStateKey<JsonObject>("part-pick.fields")
 const saved = z.object({ id: z.string().uuid() })
-export type DeskProps = { order?: JsonObject; onDone: (id: string) => void; onBusy?: (busy: boolean) => void }
+export type WorkOrderTargetPart = "goods" | "materials"
+export type WorkOption = { workCode: number; label: string }
+export type DeskProps = {
+  order?: JsonObject
+  workOrder?: JsonObject
+  onDone: (id: string) => void
+  onBusy?: (busy: boolean) => void
+}
 
-export function usePartPick({ order, onDone, onBusy }: DeskProps) {
+function extractWorks(workOrder?: JsonObject): WorkOption[] {
+  const raw = workOrder?.works
+  if (!Array.isArray(raw)) return []
+  const list: WorkOption[] = []
+  for (const row of raw) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue
+    const code = Number((row as JsonObject).workCode ?? 0)
+    if (!Number.isInteger(code) || code <= 0) continue
+    const nameObj = (row as JsonObject).item
+    const itemName = nameObj && typeof nameObj === "object" && !Array.isArray(nameObj) && typeof (nameObj as JsonObject).name === "string"
+      ? String((nameObj as JsonObject).name)
+      : ""
+    list.push({ workCode: code, label: itemName ? `Работа ${code} · ${itemName}` : `Работа ${code}` })
+  }
+  return list
+}
+
+export function usePartPick({ order, workOrder, onDone, onBusy }: DeskProps) {
   const { has } = usePermissions()
   const [fields, setFields] = useTabState(fieldsKey, {})
-  const version = Number(order?.version ?? 0)
+  const doc = workOrder ?? order
+  const version = Number(doc?.version ?? 0)
   const [basket, saveBasket] = useTabState(cartKey, { version, lines: [] })
   const cart = basket.version === version ? basket.lines : []
   const setCart = (lines: Choice[]) => saveBasket({ version, lines })
   const [rows, setRows] = useState<Row[]>()
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
+  const [targetPart, setTargetPart] = useState<WorkOrderTargetPart>("goods")
+  const works = extractWorks(workOrder)
+  const [selectedWorkCode, setSelectedWorkCode] = useState<number>(() => (works.length === 1 ? works[0].workCode : 0))
+  const workCode = selectedWorkCode > 0 && works.some(w => w.workCode === selectedWorkCode)
+    ? selectedWorkCode
+    : (works.length === 1 ? works[0].workCode : 0)
   const lock = useRef(false)
   const canBuy = has("register:supplier_prices:read")
   const offers = has("processing:part_pick:offers")
-  const canWrite = has("processing:part_pick:transfer") && has(order ? "document:customer_order:update" : "document:customer_order:create")
-  const get = (name: string) => String(order?.[name] || fields[name] || "")
+  const canWrite = has("processing:part_pick:transfer") && has(
+    workOrder ? "document:work_order:update" : order ? "document:customer_order:update" : "document:customer_order:create",
+  )
+  const get = (name: string) => String(doc?.[name] || fields[name] || "")
   const change = (name: string, value: string) => {
     setRows(undefined)
     setError("")
     setFields({ ...fields, [name]: value, ...(name === "currencyId" && { priceTypeId: "" }) })
   }
   const header = () => {
-    const params: JsonObject = order ? { orderId: String(order.id), version: Number(order.version) } : {}
+    const params: JsonObject = workOrder
+      ? {
+          workOrderId: String(workOrder.id),
+          version: Number(workOrder.version),
+          targetPart,
+          ...(targetPart === "materials" && workCode > 0 ? { workCode } : {}),
+        }
+      : order
+        ? { orderId: String(order.id), version: Number(order.version) }
+        : {}
     for (const key of ["vehicleId", "customerId", "warehouseId", "organizationId", "currencyId", "priceTypeId"]) {
-      if ((!order || key === "vehicleId") && get(key)) params[key] = get(key)
+      if ((!doc || key === "vehicleId") && get(key)) params[key] = get(key)
     }
     return params
   }
@@ -67,7 +109,7 @@ export function usePartPick({ order, onDone, onBusy }: DeskProps) {
       if (transfer) {
         const choices = cart.map(({ row, query, quantity, checked }) => ({
           query, fromBrand: row.fromBrand, fromArticle: row.fromArticle, brandId: row.brandId, article: row.article,
-          supplierId: row.supplierId, price: row.price, quantity: quantity.replace(",", "."), checked,
+          supplierId: row.supplierId, price: row.price ?? "0", quantity: quantity.replace(",", "."), checked,
         }))
         const reply = await processingsApi.run("part_pick", "transfer", jsonObjectSnapshot({ ...header(), cart: choices }))
         const checked = saved.safeParse(reply.result?.data)
@@ -85,7 +127,7 @@ export function usePartPick({ order, onDone, onBusy }: DeskProps) {
       }
     } catch (e) {
       if (isCurrentSession(generation)) setError(e instanceof ApiError && e.parsedBody?.message || (transfer
-        ? "Не удалось подтвердить перенос. Проверьте заказы перед повтором." : "Не удалось выполнить подбор. Повторите поиск."))
+        ? "Не удалось подтвердить перенос. Проверьте документ перед повтором." : "Не удалось выполнить подбор. Повторите поиск."))
     } finally {
       lock.current = false
       setBusy(false)
@@ -95,6 +137,9 @@ export function usePartPick({ order, onDone, onBusy }: DeskProps) {
   const add = (row: Row) => setCart([...cart, { row, quantity: String(row.multiple || 1), checked: false, query: get("query") }])
   const edit = (index: number, patch?: Partial<Choice>) => setCart(cart.flatMap((line, i) =>
     i !== index ? [line] : patch ? [{ ...line, ...patch }] : []))
-  return { rows, cart, edit, add, clear: () => setCart([]), get, change, error, busy, canBuy, canWrite,
-    search: () => run(false), transfer: () => run(true) }
+  return {
+    rows, cart, edit, add, clear: () => setCart([]), get, change, error, busy, canBuy, canWrite,
+    targetPart, setTargetPart, works, workCode, setWorkCode: setSelectedWorkCode,
+    search: () => run(false), transfer: () => run(true),
+  }
 }

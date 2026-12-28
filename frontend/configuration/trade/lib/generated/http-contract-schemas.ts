@@ -720,6 +720,47 @@ export const CreatePriceTypeRequestSchema: z.ZodType<Wire.CreatePriceTypeRequest
   "withoutVat": z.boolean().optional(),
 }))
 
+export const CreateQualificationRequestSchema: z.ZodType<Wire.CreateQualificationRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "description": z.string().optional(),
+}))
+
+export const CreateResourceBookingRequestSchema: z.ZodType<Wire.CreateResourceBookingRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "status": z.string().optional(),
+  "subject": z.string().optional(),
+  "customerId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
+  "timeZone": z.string().optional(),
+  "cancelReason": z.string().optional(),
+  "allocations": z.array(ResourceBookingAllocationsLineRequestSchema).optional(),
+  "postImmediately": z.boolean().optional(),
+}))
+
+export const CreateResourceRequestSchema: z.ZodType<Wire.CreateResourceRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "kind": z.string().optional(),
+  "employeeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "scheduleId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "timeZone": z.string().optional(),
+  "capacity": z.number().int().optional(),
+  "active": z.boolean().optional(),
+  "color": z.string().optional(),
+}))
+
 export const CreateStockCountRequestSchema: z.ZodType<Wire.CreateStockCountRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -836,6 +877,15 @@ export const CreateWorkOrderStateRequestSchema: z.ZodType<Wire.CreateWorkOrderSt
   "name": z.string(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "status": z.string(),
+}))
+
+export const CreateWorkScheduleRequestSchema: z.ZodType<Wire.CreateWorkScheduleRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "timeZone": z.string().optional(),
+  "cycleDays": z.number().int().optional(),
+  "anchorDate": z.string().optional(),
 }))
 
 export const CreateWorkshopIssueRequestSchema: z.ZodType<Wire.CreateWorkshopIssueRequest> = z.lazy(() => z.strictObject({
@@ -1678,6 +1728,184 @@ export const PriceTypeResponseSchema: z.ZodType<Wire.PriceTypeResponse> = z.lazy
   "basePriceType": Platform.PostgresRefDisplaySchema.optional(),
 }))
 
+export const QualificationCursorResponseSchema: z.ZodType<Wire.QualificationCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(QualificationListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const QualificationListRowSchema: z.ZodType<Wire.QualificationListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "parentId": z.string().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "description": z.string().optional(),
+  "parent": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const QualificationResponseSchema: z.ZodType<Wire.QualificationResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "parentId": z.string().optional(),
+  "isFolder": z.boolean(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "description": z.string(),
+  "parent": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const QualificationTreeResponseSchema: z.ZodType<Wire.QualificationTreeResponse> = z.lazy(() => z.array(QualificationResponseSchema))
+
+export const ResourceBookingAllocationsLineRequestSchema: z.ZodType<Wire.ResourceBookingAllocationsLineRequest> = z.lazy(() => z.strictObject({
+  "lineId": z.string().nullable().optional(),
+  "resourceId": z.string(),
+  "qualificationId": z.string().nullable().optional(),
+  "startsAt": z.string(),
+  "endsAt": z.string(),
+  "units": z.number().int().optional(),
+  "note": z.string().optional(),
+}))
+
+export const ResourceBookingAllocationsLineResponseSchema: z.ZodType<Wire.ResourceBookingAllocationsLineResponse> = z.lazy(() => z.object({
+  "lineId": z.string(),
+  "lineNo": z.number().int(),
+  "resourceId": z.string(),
+  "qualificationId": z.string().optional(),
+  "startsAt": z.string(),
+  "endsAt": z.string(),
+  "units": z.number().int(),
+  "note": z.string(),
+  "resource": Platform.PostgresRefDisplaySchema.optional(),
+  "qualification": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const ResourceBookingCursorResponseSchema: z.ZodType<Wire.ResourceBookingCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(ResourceBookingListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const ResourceBookingListRowSchema: z.ZodType<Wire.ResourceBookingListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "status": z.string().optional(),
+  "subject": z.string().optional(),
+  "customerId": z.string().optional(),
+  "workOrderId": z.string().optional(),
+  "timeZone": z.string().optional(),
+  "cancelReason": z.string().optional(),
+  "startsAt": z.string().optional(),
+  "endsAt": z.string().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const ResourceBookingResponseSchema: z.ZodType<Wire.ResourceBookingResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "status": z.string(),
+  "subject": z.string(),
+  "customerId": z.string().optional(),
+  "workOrderId": z.string().optional(),
+  "timeZone": z.string(),
+  "cancelReason": z.string(),
+  "startsAt": z.string(),
+  "endsAt": z.string(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "customer": Platform.PostgresRefDisplaySchema.optional(),
+  "workOrder": Platform.PostgresRefDisplaySchema.optional(),
+  "allocations": z.array(ResourceBookingAllocationsLineResponseSchema).optional(),
+}))
+
+export const ResourceCursorResponseSchema: z.ZodType<Wire.ResourceCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(ResourceListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const ResourceListRowSchema: z.ZodType<Wire.ResourceListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "parentId": z.string().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "kind": z.string().optional(),
+  "employeeId": z.string().optional(),
+  "scheduleId": z.string().optional(),
+  "timeZone": z.string().optional(),
+  "capacity": z.number().int().optional(),
+  "active": z.boolean().optional(),
+  "color": z.string().optional(),
+  "parent": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "employee": Platform.PostgresRefDisplaySchema.optional(),
+  "schedule": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const ResourceResponseSchema: z.ZodType<Wire.ResourceResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "parentId": z.string().optional(),
+  "isFolder": z.boolean(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "kind": z.string(),
+  "employeeId": z.string().optional(),
+  "scheduleId": z.string().optional(),
+  "timeZone": z.string(),
+  "capacity": z.number().int(),
+  "active": z.boolean(),
+  "color": z.string(),
+  "parent": Platform.PostgresRefDisplaySchema.optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "employee": Platform.PostgresRefDisplaySchema.optional(),
+  "schedule": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const ResourceTreeResponseSchema: z.ZodType<Wire.ResourceTreeResponse> = z.lazy(() => z.array(ResourceResponseSchema))
+
 export const StockCountCursorResponseSchema: z.ZodType<Wire.StockCountCursorResponse> = z.lazy(() => z.object({
   "items": z.array(StockCountListRowSchema),
   "nextCursor": z.string().optional(),
@@ -2379,6 +2607,49 @@ export const UpdatePriceTypeRequestSchema: z.ZodType<Wire.UpdatePriceTypeRequest
   "version": z.number().int(),
 }))
 
+export const UpdateQualificationRequestSchema: z.ZodType<Wire.UpdateQualificationRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "description": z.string().optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateResourceBookingRequestSchema: z.ZodType<Wire.UpdateResourceBookingRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().nullable().optional(),
+  "status": z.string().optional(),
+  "subject": z.string().optional(),
+  "customerId": z.string().nullable().optional(),
+  "workOrderId": z.string().nullable().optional(),
+  "timeZone": z.string().optional(),
+  "cancelReason": z.string().optional(),
+  "allocations": z.array(ResourceBookingAllocationsLineRequestSchema).optional(),
+  "version": z.number().int(),
+}))
+
+export const UpdateResourceRequestSchema: z.ZodType<Wire.UpdateResourceRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "parentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "isFolder": z.boolean().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "kind": z.string().optional(),
+  "employeeId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "scheduleId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "timeZone": z.string().optional(),
+  "capacity": z.number().int().optional(),
+  "active": z.boolean().optional(),
+  "color": z.string().optional(),
+  "version": z.number().int(),
+}))
+
 export const UpdateStockCountRequestSchema: z.ZodType<Wire.UpdateStockCountRequest> = z.lazy(() => z.strictObject({
   "number": z.string().optional(),
   "date": z.string(),
@@ -2498,6 +2769,16 @@ export const UpdateWorkOrderStateRequestSchema: z.ZodType<Wire.UpdateWorkOrderSt
   "name": z.string(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "status": z.string(),
+  "version": z.number().int(),
+}))
+
+export const UpdateWorkScheduleRequestSchema: z.ZodType<Wire.UpdateWorkScheduleRequest> = z.lazy(() => z.strictObject({
+  "code": z.string().optional(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "timeZone": z.string().optional(),
+  "cycleDays": z.number().int().optional(),
+  "anchorDate": z.string().optional(),
   "version": z.number().int(),
 }))
 
@@ -2904,6 +3185,40 @@ export const WorkOrderWorksPickResponseSchema: z.ZodType<Wire.WorkOrderWorksPick
 export const WorkOrderWorksPickRowSchema: z.ZodType<Wire.WorkOrderWorksPickRow> = z.lazy(() => z.object({
   "free": z.number().finite().optional(),
   "price": minorUnitsSchema.optional(),
+}))
+
+export const WorkScheduleCursorResponseSchema: z.ZodType<Wire.WorkScheduleCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(WorkScheduleListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const WorkScheduleListRowSchema: z.ZodType<Wire.WorkScheduleListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string().optional(),
+  "name": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "timeZone": z.string().optional(),
+  "cycleDays": z.number().int().optional(),
+  "anchorDate": z.string().optional(),
+}))
+
+export const WorkScheduleResponseSchema: z.ZodType<Wire.WorkScheduleResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "code": z.string(),
+  "name": z.string(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "timeZone": z.string(),
+  "cycleDays": z.number().int(),
+  "anchorDate": z.string(),
 }))
 
 export const WorkshopIssueCursorResponseSchema: z.ZodType<Wire.WorkshopIssueCursorResponse> = z.lazy(() => z.object({

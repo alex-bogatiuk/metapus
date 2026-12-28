@@ -3,7 +3,9 @@ package content
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -38,3 +40,28 @@ type IssueValidator interface {
 type noIssueCheck struct{}
 
 func (noIssueCheck) CheckIssue(context.Context, *goods_issue.GoodsIssue) error { return nil }
+
+// ReceiptPosted runs after a goods receipt is posted, still in its transaction.
+var ReceiptPosted = registry.NewPoint[ReceiptObserver]("receipt_posted")
+
+type ReceiptObserver interface {
+	OnReceiptPosted(context.Context, *goods_receipt.GoodsReceipt) error
+}
+type noReceiptObserver struct{}
+
+func (noReceiptObserver) OnReceiptPosted(context.Context, *goods_receipt.GoodsReceipt) error {
+	return nil
+}
+
+// IssueDrafts lets an add-on complete a goods issue draft entered on the basis
+// of a customer order (for example, picking storage bins by storage zones).
+var IssueDrafts = registry.NewPoint[IssueDraftCompleter]("issue_drafts")
+
+type IssueDraftCompleter interface {
+	CompleteIssueDraft(context.Context, *customer_order.CustomerOrder, *goods_issue.GoodsIssue) error
+}
+type noIssueDrafts struct{}
+
+func (noIssueDrafts) CompleteIssueDraft(context.Context, *customer_order.CustomerOrder, *goods_issue.GoodsIssue) error {
+	return nil
+}

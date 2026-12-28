@@ -7,16 +7,20 @@
  * response contracts into the base's routes. It adds vehicle reception to
  * work orders and provides the forms for loading price lists.
  */
+import { OrderDeskPage } from "./components/order-desk"
 import { PartPick } from "./components/part-pick"
 import { PartLookup, PartRuleImport, PartRuleOutcome } from "@/configuration/automotive/components/part-rules"
 import { PriceListForm } from "@/configuration/automotive/components/price-list-form"
 import { PriceListOutcome } from "@/configuration/automotive/components/price-list-outcome"
 import { RecommendationsPage } from "@/configuration/automotive/components/recommendations"
+import { ServiceAppointmentsPage } from "@/configuration/automotive/components/service-appointments"
 import { registerAutomotiveEntities } from "@/configuration/automotive/lib/entity-overlays"
 import { httpRoutes } from "@/configuration/automotive/lib/generated/http-contract-routes"
 import { registerAutomotiveNavigation } from "@/configuration/automotive/lib/navigation"
+import { ORDER_DESK_KEY } from "@/configuration/automotive/lib/order-desk"
 import { PRICE_LIST_KEY } from "@/configuration/automotive/lib/price-list"
 import { RECOMMENDATIONS_KEY } from "@/configuration/automotive/lib/recommendations"
+import { SERVICE_APPOINTMENTS_KEY } from "@/configuration/automotive/lib/service-appointments"
 import { registerHTTPRoutes } from "@/lib/http-contracts"
 import { registerProcessingForm } from "@/lib/processing-forms"
 
@@ -24,9 +28,11 @@ export function registerAutomotiveConfiguration(): void {
   registerHTTPRoutes(httpRoutes)
   registerAutomotiveEntities()
   registerAutomotiveNavigation()
+  registerProcessingForm(ORDER_DESK_KEY, OrderDeskPage)
   registerProcessingForm("part_pick", PartPick)
   registerProcessingForm("part_lookup", PartLookup)
   registerProcessingForm("load_part_rules", PartRuleImport, PartRuleOutcome)
   registerProcessingForm(PRICE_LIST_KEY, PriceListForm, PriceListOutcome)
   registerProcessingForm(RECOMMENDATIONS_KEY, RecommendationsPage)
+  registerProcessingForm(SERVICE_APPOINTMENTS_KEY, ServiceAppointmentsPage)
 }

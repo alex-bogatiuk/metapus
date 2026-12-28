@@ -29,8 +29,8 @@ import (
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
-	"github.com/alex-bogatiuk/metapus/pkg/sdk/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
+	pgnumerator "github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing/render"
@@ -265,7 +265,7 @@ func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Contex
 	})
 	router.Use(sdktest.ErrorHandler())
 	for _, route := range sdktest.NewRouter(reg).Routes() {
-		if path := strings.TrimPrefix(route.Path, "/api/v1"); strings.HasPrefix(path, "/options") || strings.HasSuffix(path, "/records/changes") {
+		if path := strings.TrimPrefix(route.Path, "/api/v1"); strings.HasPrefix(path, "/options") || strings.HasSuffix(path, "/records/changes") || strings.HasPrefix(path, "/catalog/storage-bins") || strings.HasPrefix(path, "/catalog/resources") {
 			router.Handle(route.Method, path, route.HandlerFunc)
 		}
 	}
@@ -281,9 +281,9 @@ func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Contex
 				forms.Register(document.EntityDefinition().Key, form)
 			}
 		}
-		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "supplier_order" || key == "goods_receipt" || key == workshop_issue.Definition.Key || key == workshop_return.Definition.Key {
+		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "supplier_order" || key == "goods_receipt" || key == "bin_transfer" || key == workshop_issue.Definition.Key || key == workshop_return.Definition.Key || key == "resource_booking" {
 			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
-				document.Build(v1.DocumentDeps{PrintRenderer: renderer, PrintRegistry: forms, PolicyEngine: policies, BaseHandler: handlers.NewBaseHandler(), Numerator: numerator.Noop(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
+				document.Build(v1.DocumentDeps{PrintRenderer: renderer, PrintRegistry: forms, PolicyEngine: policies, BaseHandler: handlers.NewBaseHandler(), Numerator: pgnumerator.New(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())
 		}
 	}

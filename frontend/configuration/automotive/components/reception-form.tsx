@@ -2,6 +2,7 @@
 
 import { OrderRecommendations } from "./recommendations"
 import { ServiceActions } from "./service-actions"
+import { WorkOrderPartActions } from "./work-order-parts"
 import { useMemo } from "react"
 import { useSearchParams } from "next/navigation"
 import useSWR from "swr"
@@ -105,6 +106,7 @@ export default function ReceptionForm({ entityName, id }: EntityFormProps) {
       routePrefix="work-order"
       id={id}
       initialValues={initialValues}
+      renderDraftActions={context => <WorkOrderPartActions {...context} />}
       renderDocumentActions={reception ? context => <><ServiceActions key={context.id} {...context} /><OrderRecommendations key={"advice-" + context.id} {...context} /></> : undefined}
       appendContent={id && <WorkOrderDetails id={id} workshopColumns={reception ? places : undefined} />}
       renderField={(field, context) => {

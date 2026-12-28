@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useCurrencyScale } from "@/hooks/useCurrencyScale"
 import { usePermissions } from "@/hooks/use-permissions"
 import { invalidateListPage } from "@/lib/entity-list-cache"
 import { moneyText } from "@/lib/grid-paste"
-import { keyFor, usePartPick, type DeskProps, type Row } from "../lib/use-part-pick"
+import { keyFor, usePartPick, type DeskProps, type Row, type WorkOrderTargetPart } from "../lib/use-part-pick"
 
 const filters = [
   ["organization", "Организация", "organizations"],
@@ -45,23 +46,55 @@ function Sources({ row }: { row: Row }) {
 
 export function PartDesk(props: DeskProps) {
   const { has } = usePermissions()
-  const { rows, cart, edit, add, clear, get, change, error, busy, canBuy, canWrite, search, transfer } = usePartPick(props)
+  const {
+    rows, cart, edit, add, clear, get, change, error, busy, canBuy, canWrite,
+    targetPart, setTargetPart, works, workCode, setWorkCode, search, transfer,
+  } = usePartPick(props)
   const { decimalPlaces, symbol } = useCurrencyScale(get("currencyId") || undefined)
   const price = (amount?: string) => amount && decimalPlaces !== null ? moneyText(amount, decimalPlaces) + " " + symbol : "—"
+  const doc = props.workOrder ?? props.order
+  const isWorkOrder = Boolean(props.workOrder)
+  const materialMode = isWorkOrder && targetPart === "materials"
   const ready = !!get("customerId") && !!get("warehouseId") && !!get("organizationId") && decimalPlaces !== null
-  const writable = canWrite && ready && cart.every(line =>
-    /^\d+(?:[.,]\d{1,4})?$/.test(line.quantity) && /[1-9]/.test(line.quantity) && (line.row.fitment.status === "fits" || line.checked))
+  const workReady = !materialMode || workCode > 0
+  const writable = canWrite && ready && workReady && cart.every(line =>
+    /^\d+(?:[.,]\d{1,4})?$/.test(line.quantity) && /[1-9]/.test(line.quantity) &&
+    (line.row.fitment.status === "fits" || line.checked) &&
+    (materialMode || Boolean(line.row.price)))
   return <div className="flex min-w-0 flex-col gap-4">
     <FieldGroup className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
       {filters.map(([name, label, route, key]) => {
-        if (!has("catalog:" + (key ?? name) + ":read") || (props.order && name !== "vehicle")) return null
+        if (!has("catalog:" + (key ?? name) + ":read") || (doc && name !== "vehicle")) return null
         const field = name + "Id"
         return <Field key={field} className="min-w-0"><FieldLabel htmlFor={"pick-" + field}>{label}</FieldLabel>
           <ReferenceField id={"pick-" + field} apiEndpoint={"/catalog/" + route} value={get(field)}
             placeholder={name === "priceType" ? "Основной" : name === "vehicle" ? "VIN или госномер" : "Выберите"}
-            disabled={busy || !!cart.length || !!props.order?.[field]} onChange={value => change(field, value || "")} />
+            disabled={busy || !!cart.length || !!doc?.[field]} onChange={value => change(field, value || "")} />
         </Field>
       })}
+      {isWorkOrder && (
+        <Field className="min-w-0">
+          <FieldLabel htmlFor="pick-target-part">Раздел заказ-наряда</FieldLabel>
+          <Select value={targetPart} disabled={busy || !!cart.length} onValueChange={v => setTargetPart(v as WorkOrderTargetPart)}>
+            <SelectTrigger id="pick-target-part"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="goods">Товары (клиенту)</SelectItem>
+              <SelectItem value="materials">Включённые материалы</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+      {materialMode && (
+        <Field className="min-w-0 sm:col-span-2">
+          <FieldLabel htmlFor="pick-work-code">Работа заказ-наряда</FieldLabel>
+          <Select value={workCode > 0 ? String(workCode) : ""} disabled={busy} onValueChange={v => setWorkCode(Number(v))}>
+            <SelectTrigger id="pick-work-code"><SelectValue placeholder={works.length ? "Выберите работу" : "Добавьте работу в наряд"} /></SelectTrigger>
+            <SelectContent>
+              {works.map(w => <SelectItem key={w.workCode} value={String(w.workCode)}>{w.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
     </FieldGroup>
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
@@ -97,7 +130,7 @@ export function PartDesk(props: DeskProps) {
           <TableCell className="max-w-60 whitespace-normal break-words">
             <strong>{row.brand} {row.article}</strong><p>{row.name}</p>
             {row.kind && <p className="text-xs text-muted-foreground">{row.kind} · приоритет {row.priority} · вместо {row.origin} {row.fromArticle}</p>}
-            {row.inOrder > 0 && <Badge variant="secondary">В заказе {row.inOrder}</Badge>}
+            {row.inOrder > 0 && <Badge variant="secondary">{isWorkOrder ? "В наряде" : "В заказе"} {row.inOrder}</Badge>}
           </TableCell>
           <TableCell className="max-w-48 whitespace-normal"><Fit fitment={row.fitment} /></TableCell>
           <TableCell className="whitespace-normal tabular-nums"><Sources row={row} /></TableCell>
@@ -105,7 +138,7 @@ export function PartDesk(props: DeskProps) {
           {canBuy && <TableCell className="text-right font-mono tabular-nums">{price(row.purchase)}</TableCell>}
           <TableCell className="text-right font-mono tabular-nums">{price(row.price)}</TableCell>
           {canWrite && <TableCell className="text-right"><Button variant="outline" type="button" size="sm"
-            disabled={busy || !ready || selected || !available || !row.price || row.fitment.status === "excluded" || (!row.itemId && !has("catalog:item:create"))}
+            disabled={busy || !ready || selected || !available || (!materialMode && !row.price) || row.fitment.status === "excluded" || (!row.itemId && !has("catalog:item:create"))}
             onClick={() => add(row)}>{selected ? "В корзине" : <><Plus data-icon="inline-start" />В корзину</>}</Button></TableCell>}
         </TableRow>
       })}</TableBody>
@@ -124,8 +157,10 @@ export function PartDesk(props: DeskProps) {
         <Button type="button" variant="ghost" size="icon" aria-label={"Убрать " + row.article} disabled={busy} onClick={() => edit(i)}><Trash2 /></Button>
       </div>)}
       <div className="flex flex-wrap items-center justify-end gap-3">
-        {!writable && <span className="text-sm text-muted-foreground">Проверьте реквизиты заказа, количество и применяемость.</span>}
-        <Button type="button" disabled={busy || !writable} onClick={() => void transfer()}>{props.order ? "Добавить в заказ" : "Создать заказ"}</Button>
+        {!writable && <span className="text-sm text-muted-foreground">Проверьте реквизиты, работу, количество и применяемость.</span>}
+        <Button type="button" disabled={busy || !writable} onClick={() => void transfer()}>
+          {isWorkOrder ? "Добавить в заказ-наряд" : props.order ? "Добавить в заказ" : "Создать заказ"}
+        </Button>
       </div>
     </section>}
   </div>

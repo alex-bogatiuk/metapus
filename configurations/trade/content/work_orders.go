@@ -47,7 +47,7 @@ func (p workshopPrices) LinePrices(ctx context.Context, q pricing.Query) (map[id
 	return p.LinePricer.LinePrices(ctx, q)
 }
 
-func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next func() pricing.LinePricer, enabled bins.Enabled) {
+func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next func() pricing.LinePricer, enabled bins.Enabled) *registry.AutoDocument[work_order.WorkOrder, *work_order.WorkOrder] {
 	pricer := func() pricing.LinePricer { return workshopPrices{next()} }
 	registry.DeclareOption(reg, WorkOrders)
 	hold := registry.HoldOption(reg, WorkOrders)
@@ -68,7 +68,7 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 		Singular: "Состояние заказ-наряда", Plural: "Состояния заказ-нарядов", NewLabel: "Новое состояние", Genitive: "состояние заказ-наряда", GenitivePlural: "состояний заказ-нарядов", Description: "Каждое состояние относится к одному этапу выполнения работ.",
 	}).Option(WorkOrders))
 	reg.RegisterInformation(work_order_history.Register)
-	reg.RegisterDocument(workOrderRegistration{registry.Document[work_order.WorkOrder](registry.Presentation{
+	order := registry.Document[work_order.WorkOrder](registry.Presentation{
 		Singular: "Заказ-наряд", Plural: "Заказ-наряды", NewLabel: "Новый заказ-наряд", Genitive: "заказ-наряд", GenitivePlural: "заказ-нарядов",
 		Description: "Назначьте работам разные коды. У материалов и исполнителей укажите код соответствующей работы.",
 	}).Option(WorkOrders).
@@ -99,6 +99,11 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 					}
 					doc.CostCurrencyID = &currency
 				}
+				if stored != nil {
+					if err := guardExecution(ctx, doc, stored); err != nil {
+						return err
+					}
+				}
 				if err := open_items.PrepareWorkOrder(ctx, doc, stored); err != nil {
 					return err
 				}
@@ -117,6 +122,8 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 				return prepare(ctx, doc, stored)
 			})
 			configureBins(s, work_order_repo.StoredBins, enabled)
+			s.GetHooks().On(domain.TransactionUnpost, stopExecution)
+			s.GetHooks().On(domain.TransactionSetDeletionMark, stopExecution)
 			s.GetHooks().On(domain.TransactionCreate, work_order.RecordState)
 			s.GetHooks().On(domain.TransactionUpdate, work_order.RecordState)
 			s.GetHooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, doc *work_order.WorkOrder) error {
@@ -125,7 +132,8 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 				}
 				return work_supply.CheckDeletion(ctx, work_supply_repo.Reader{}, doc)
 			})
-		})})
+		})
+	reg.RegisterDocument(workOrderRegistration{order})
 	reg.RegisterBasis(registry.Basis("Заказ на обеспечение", work_supply.ForWorkOrder(work_supply_repo.Reader{}, workSupplyAccess{})))
 	reg.RegisterBasis(registry.Basis("Оплата в кассу", open_items.ForWorkOrder[cash_receipt.CashReceipt](settlementReaders{}, false)))
 	reg.RegisterBasis(registry.Basis("Оплата на счёт", open_items.ForWorkOrder[bank_receipt.BankReceipt](settlementReaders{}, false)))
@@ -135,6 +143,7 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 	registerSupplyStatus(reg, inWorkshop)
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(allow(_edit, employee.Definition, crew.Definition), allow(_read, state.Definition), allow(_full, work_order.Definition))})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: allow(_read, employee.Definition, crew.Definition, state.Definition, work_order.Definition)})
+	return order
 }
 
 // Restrict movements to fields the reader also sees in the order. The stock

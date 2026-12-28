@@ -222,6 +222,7 @@ export const CustomerOrderGoodsLineAutomotiveRequestSchema: z.ZodType<Wire.Custo
 export const CustomerOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.CustomerOrderGoodsLineAutomotiveResponse> = z.lazy(() => z.object({
   "requestedArticle": z.string(),
   "fitmentChecked": z.boolean(),
+  "originLineCode": z.number().int(),
 }))
 
 export const DepartmentCursorResponseSchema: z.ZodType<Wire.DepartmentCursorResponse> = z.lazy(() => z.object({
@@ -678,6 +679,68 @@ export const RepairRequestResponseSchema: z.ZodType<Wire.RepairRequestResponse> 
   "lines": z.array(RepairRequestLinesLineResponseSchema).optional(),
 }))
 
+export const ResourceAutomotiveListRowSchema: z.ZodType<Wire.ResourceAutomotiveListRow> = z.lazy(() => z.object({
+  "department": Platform.PostgresRefDisplaySchema.optional(),
+  "departmentId": z.string().optional(),
+  "workshop": Platform.PostgresRefDisplaySchema.optional(),
+  "workshopId": z.string().optional(),
+  "serviceBay": Platform.PostgresRefDisplaySchema.optional(),
+  "serviceBayId": z.string().optional(),
+}))
+
+export const ResourceAutomotiveRequestSchema: z.ZodType<Wire.ResourceAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "departmentId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "workshopId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "serviceBayId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+}))
+
+export const ResourceAutomotiveResponseSchema: z.ZodType<Wire.ResourceAutomotiveResponse> = z.lazy(() => z.object({
+  "department": Platform.PostgresRefDisplaySchema.optional(),
+  "departmentId": z.string().optional(),
+  "workshop": Platform.PostgresRefDisplaySchema.optional(),
+  "workshopId": z.string().optional(),
+  "serviceBay": Platform.PostgresRefDisplaySchema.optional(),
+  "serviceBayId": z.string().optional(),
+}))
+
+export const ResourceBookingAutomotiveListRowSchema: z.ZodType<Wire.ResourceBookingAutomotiveListRow> = z.lazy(() => z.object({
+  "clientName": z.string().optional(),
+  "phone": z.string().optional(),
+  "model": z.string().optional(),
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleId": z.string().optional(),
+  "vehicleModel": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleModelId": z.string().optional(),
+  "repairRequestDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "repairRequest": TypedRefSchema.nullable().optional(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "advisorId": z.string().optional(),
+}))
+
+export const ResourceBookingAutomotiveRequestSchema: z.ZodType<Wire.ResourceBookingAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "clientName": z.string().nullable().optional(),
+  "phone": z.string().nullable().optional(),
+  "model": z.string().nullable().optional(),
+  "vehicleId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "vehicleModelId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+  "repairRequest": TypedRefSchema.nullable().optional(),
+  "advisorId": z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000").nullable().optional(),
+}))
+
+export const ResourceBookingAutomotiveResponseSchema: z.ZodType<Wire.ResourceBookingAutomotiveResponse> = z.lazy(() => z.object({
+  "clientName": z.string(),
+  "phone": z.string(),
+  "model": z.string(),
+  "vehicle": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleId": z.string().optional(),
+  "vehicleModel": Platform.PostgresRefDisplaySchema.optional(),
+  "vehicleModelId": z.string().optional(),
+  "repairRequestDisplay": Platform.PostgresRefDisplaySchema.optional(),
+  "repairRequest": TypedRefSchema.nullable(),
+  "advisor": Platform.PostgresRefDisplaySchema.optional(),
+  "advisorId": z.string().optional(),
+}))
+
 export const ServiceBayCursorResponseSchema: z.ZodType<Wire.ServiceBayCursorResponse> = z.lazy(() => z.object({
   "items": z.array(WorkshopListRowSchema),
   "nextCursor": z.string().optional(),
@@ -697,6 +760,46 @@ export const ServiceBayResponseSchema: z.ZodType<Wire.ServiceBayResponse> = z.la
   "ownerId": z.string(),
   "attributes": z.record(z.string(), jsonValueSchema).optional(),
   "owner": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const StorageBinAutomotiveListRowSchema: z.ZodType<Wire.StorageBinAutomotiveListRow> = z.lazy(() => z.object({
+  "zone": z.string().optional(),
+  "rack": z.string().optional(),
+  "row": z.string().optional(),
+  "shelf": z.string().optional(),
+  "barcode": z.string().optional(),
+}))
+
+export const StorageBinAutomotiveRequestSchema: z.ZodType<Wire.StorageBinAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "zone": z.string().nullable().optional(),
+  "rack": z.string().nullable().optional(),
+  "row": z.string().nullable().optional(),
+  "shelf": z.string().nullable().optional(),
+  "barcode": z.string().nullable().optional(),
+}))
+
+export const StorageBinAutomotiveResponseSchema: z.ZodType<Wire.StorageBinAutomotiveResponse> = z.lazy(() => z.object({
+  "zone": z.string(),
+  "rack": z.string(),
+  "row": z.string(),
+  "shelf": z.string(),
+  "barcode": z.string(),
+}))
+
+export const SupplierOrderGoodsLineAutomotiveRequestSchema: z.ZodType<Wire.SupplierOrderGoodsLineAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "externalNumber": z.string().nullable().optional(),
+  "expectedDate": z.string().nullable().optional(),
+  "supplierStatus": z.string().nullable().optional(),
+  "substituteArticle": z.string().nullable().optional(),
+  "refusalReason": z.string().nullable().optional(),
+}))
+
+export const SupplierOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.SupplierOrderGoodsLineAutomotiveResponse> = z.lazy(() => z.object({
+  "externalNumber": z.string(),
+  "expectedDate": z.string().optional(),
+  "supplierStatus": z.string(),
+  "substituteArticle": z.string(),
+  "refusalReason": z.string(),
 }))
 
 export const TypedRefSchema: z.ZodType<Wire.TypedRef> = z.lazy(() => z.object({refType:z.string().min(1),refId:z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000")}))
@@ -1295,6 +1398,28 @@ export const WorkOrderAutomotiveResponseSchema: z.ZodType<Wire.WorkOrderAutomoti
   "workshopId": z.string().optional(),
   "serviceBay": Platform.PostgresRefDisplaySchema.optional(),
   "serviceBayId": z.string().optional(),
+}))
+
+export const WorkOrderGoodsLineAutomotiveRequestSchema: z.ZodType<Wire.WorkOrderGoodsLineAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "requestedArticle": z.string().nullable().optional(),
+  "fitmentChecked": z.boolean().nullable().optional(),
+}))
+
+export const WorkOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.WorkOrderGoodsLineAutomotiveResponse> = z.lazy(() => z.object({
+  "requestedArticle": z.string(),
+  "fitmentChecked": z.boolean(),
+  "originLineCode": z.number().int(),
+}))
+
+export const WorkOrderMaterialsLineAutomotiveRequestSchema: z.ZodType<Wire.WorkOrderMaterialsLineAutomotiveRequest> = z.lazy(() => z.strictObject({
+  "requestedArticle": z.string().nullable().optional(),
+  "fitmentChecked": z.boolean().nullable().optional(),
+}))
+
+export const WorkOrderMaterialsLineAutomotiveResponseSchema: z.ZodType<Wire.WorkOrderMaterialsLineAutomotiveResponse> = z.lazy(() => z.object({
+  "requestedArticle": z.string(),
+  "fitmentChecked": z.boolean(),
+  "originLineCode": z.number().int(),
 }))
 
 export const WorkPackageCursorResponseSchema: z.ZodType<Wire.WorkPackageCursorResponse> = z.lazy(() => z.object({

@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useState } from "react"
 import useSWR from "swr"
 import { toast } from "sonner"
@@ -16,6 +17,9 @@ import { processingsApi } from "@/lib/api/processings"
 import { getSessionGeneration } from "@/lib/auth-scope"
 import { moneyText } from "@/lib/grid-paste"
 import { minorUnitsSchema } from "@/lib/money"
+import { optionState } from "@/lib/option-access"
+import { useOptionAccess } from "@/stores/useOptionsStore"
+import { SERVICE_APPOINTMENTS_KEY } from "../lib/service-appointments"
 
 const handover = "vehicle_handover"
 const receipt = z.object({ debt: minorUnitsSchema, handedOverAt: z.string().datetime({ offset: true }).optional() })
@@ -32,6 +36,11 @@ export function ServiceActions({ saved, ...context }: DocumentActionsContext) {
 
 function VisitActions({ id, saved, draft, busy, dirty, postWith, basedOn, currency }: DocumentActionsContext) {
   const { has } = usePermissions()
+  const optionAccess = useOptionAccess()
+  const canSchedule =
+    (saved.status === "draft" || saved.status === "in_progress") &&
+    optionState("resource_scheduling", optionAccess) === "enabled" &&
+    has(`processing:${SERVICE_APPOINTMENTS_KEY}:run`)
   const [delivering, setDelivering] = useState(false)
   const version = saved.version
   const closed = saved.status === "closed" && saved.posted === true
@@ -64,12 +73,17 @@ function VisitActions({ id, saved, draft, busy, dirty, postWith, basedOn, curren
     }
   }
 
-  if (!check && !payments.length && !(canAdvance && next)) return null
+  if (!check && !payments.length && !(canAdvance && next) && !canSchedule) return null
   return (
     <div role="group" aria-label="Приёмка и выдача" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-6 py-2 text-sm">
       {canAdvance && next && (
         <Button type="button" size="sm" disabled={locked || saved.stateId !== draft.stateId}
           onClick={() => postWith({ stateId: next.stateId })}>{next.label}</Button>
+      )}
+      {canSchedule && (
+        <Button asChild size="sm" variant="outline">
+          <Link href={`/processings/${SERVICE_APPOINTMENTS_KEY}?workOrderId=${id}`}>Записать в сервис</Link>
+        </Button>
       )}
       {check && (
         <span role="status" className="tabular-nums">

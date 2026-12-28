@@ -9,6 +9,8 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/item_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/part_brand"
+	request "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/repair_request"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/parts"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/registers/supplier_offers"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/selection"
@@ -18,6 +20,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_prices"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
@@ -50,13 +53,19 @@ type pickParams struct {
 	VATMode        string             `json:"vatMode" meta:"label:НДС"`
 	Date           time.Time          `json:"date,omitempty" meta:"label:Дата"`
 	OrderID        id.ID              `json:"orderId,omitempty" meta:"label:Заказ,ref:customer_order"`
+	WorkOrderID    id.ID              `json:"workOrderId,omitempty" meta:"label:Заказ-наряд,ref:work_order"`
+	TargetPart     string             `json:"targetPart,omitempty" meta:"label:Раздел наряда"`
+	WorkCode       int                `json:"workCode,omitempty" meta:"label:Код работы"`
 	Version        int                `json:"version" meta:"label:Версия"`
 	Cart           []selection.Choice `json:"cart" meta:"label:Корзина" binding:"max=60,dive"`
 }
 type desk struct {
-	search trade.ItemSearch
-	create func(context.Context, *item.Item) error
-	orders registry.DocumentOutput[customer_order.CustomerOrder, *customer_order.CustomerOrder]
+	search            trade.ItemSearch
+	create            func(context.Context, *item.Item) error
+	orders            registry.DocumentOutput[customer_order.CustomerOrder, *customer_order.CustomerOrder]
+	workOrders        registry.DocumentOutput[work_order.WorkOrder, *work_order.WorkOrder]
+	workOrdersEnabled func(context.Context) (bool, error)
+	visitRead         func(*work_order.WorkOrder) work_order_automotive.Reception
 }
 type orderSearch struct{ next trade.ItemSearch }
 
@@ -78,15 +87,21 @@ func (s orderSearch) Search(ctx context.Context, text string) ([]registry.ScanMa
 	}
 	return found, nil
 }
-func registerDesk(reg *registry.Registry) {
-	d := &desk{create: registry.CatalogCreator[item.Item](reg, _pick), orders: registry.DocumentOutputs[customer_order.CustomerOrder](reg, nil)}
+func registerDesk(reg *registry.Registry, visitRead func(*work_order.WorkOrder) work_order_automotive.Reception) {
+	d := &desk{
+		create:            registry.CatalogCreator[item.Item](reg, _pick),
+		orders:            registry.DocumentOutputs[customer_order.CustomerOrder](reg, nil),
+		workOrders:        registry.DocumentOutputs[work_order.WorkOrder](reg, trade.WorkOrders),
+		workOrdersEnabled: registry.HoldOption(reg, trade.WorkOrders),
+		visitRead:         visitRead,
+	}
 	registry.ReplacePoint(reg, trade.OrderSearch, func(next trade.ItemSearch) trade.ItemSearch { d.search = orderSearch{next}; return d.search })
 	reg.RegisterProcessing(registry.Processing[pickParams]{
-		Key: _pick, Label: "Подбор автозапчастей", Subsystem: "Продажи", Description: "Найдите запчасти, проверьте применяемость и перенесите корзину в заказ покупателя.",
+		Key: _pick, Label: "Подбор автозапчастей", Subsystem: "Продажи", Description: "Найдите запчасти, проверьте применяемость и перенесите корзину в заказ покупателя или заказ-наряд.",
 		Commands: []processing.Command[pickParams]{
 			{Key: "find", Label: "Найти на складе", Preview: d.preview(false)},
 			{Key: "offers", Label: "Найти с предложениями поставщиков", Restricted: true, Preview: d.preview(true)},
-			{Key: "transfer", Label: "Перенести в заказ", Restricted: true, Run: d.transfer},
+			{Key: "transfer", Label: "Перенести в документ", Restricted: true, Run: d.transfer},
 		},
 	})
 }
@@ -94,6 +109,7 @@ func registerDesk(reg *registry.Registry) {
 type terms struct {
 	reads          *readaccess.Service
 	order          *customer_order.CustomerOrder
+	workOrder      *work_order.WorkOrder
 	kind           price_type.Info
 	model, trim    id.ID
 	offers, prices bool
@@ -121,12 +137,25 @@ func (d *desk) terms(ctx context.Context, p pickParams, offers bool) (terms, err
 	if !ok || !perm(ctx, "processing:part_lookup:run") {
 		return t, apperror.NewForbidden("Нет доступа к подбору")
 	}
-	for key, fields := range map[string][]string{
-		"item":           {"name", "kind", "brand_id", "article", "normalized_article", "unit", "price_group_id"},
-		"customer_order": {"organization_id", "warehouse_id", "customer_id", "currency_id", "price_type_id", "vehicle_id", "goods.item_id", "goods.quantity"},
-		"part_brand":     {"name"}, "part_crosses": {"brand_id", "article", "target_brand_id", "target_article", "kind", "priority", "source", "bilateral"},
+	if !id.IsNil(p.OrderID) && !id.IsNil(p.WorkOrderID) {
+		return t, apperror.NewValidation("Выберите либо заказ покупателя, либо заказ-наряд")
+	}
+	if p.TargetPart != "" && p.TargetPart != "goods" && p.TargetPart != "materials" {
+		return t, apperror.NewValidation("Укажите раздел заказ-наряда: goods или materials").WithDetail("field", "targetPart")
+	}
+	workMode := !id.IsNil(p.WorkOrderID)
+	required := map[string][]string{
+		"item":          {"name", "kind", "brand_id", "article", "normalized_article", "unit", "price_group_id"},
+		"part_brand":    {"name"},
+		"part_crosses":  {"brand_id", "article", "target_brand_id", "target_article", "kind", "priority", "source", "bilateral"},
 		"part_fitments": {"brand_id", "article", "model_id", "trim_id", "fits", "note"},
-	} {
+	}
+	if workMode {
+		required["work_order"] = []string{"organization_id", "warehouse_id", "customer_id", "currency_id", "price_type_id", "vat_mode", "date", "contract_id", "version", "status", "goods.item_id", "goods.quantity", "materials.item_id", "materials.quantity"}
+	} else {
+		required["customer_order"] = []string{"organization_id", "warehouse_id", "customer_id", "currency_id", "price_type_id", "vehicle_id", "goods.item_id", "goods.quantity"}
+	}
+	for key, fields := range required {
 		if err := reads.RequireFields(ctx, key, fields...); err != nil {
 			return t, err
 		}
@@ -137,47 +166,87 @@ func (d *desk) terms(ctx context.Context, p pickParams, offers bool) (terms, err
 	if offers && (!perm(ctx, "processing:part_pick:offers") || !canReadTerms(ctx)) {
 		return t, apperror.NewForbidden("Нет доступа к условиям поставки")
 	}
-	t.prices = reads.RequireFields(ctx, "customer_order", "goods.price", "goods.amount", "total_amount") == nil
-	o := &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: ptr(p.OrganizationID), WarehouseID: ptr(p.WarehouseID), CustomerID: p.CustomerID, CurrencyID: p.CurrencyID, PriceTypeID: ptr(p.PriceTypeID), ContractID: ptr(p.ContractID), VATMode: vat.Mode(p.VATMode)}
-	if !p.Date.IsZero() {
-		o.Date = p.Date
-	}
-	if !id.IsNil(p.OrderID) {
-		if err := reads.RequireFields(ctx, "customer_order", "date", "contract_id", "vat_mode", "goods.reserve", "version"); err != nil {
-			return t, err
-		}
-		if _, err := reads.ReadOne(ctx, "customer_order", p.OrderID); err != nil {
-			return t, err
-		}
-		saved, err := d.orders.ReadForProcessing(ctx, _pick, p.OrderID, false)
+	vehicleID := p.VehicleID
+	var o *customer_order.CustomerOrder
+	scopeEntity := "customer_order"
+	if workMode {
+		on, err := d.workOrdersEnabled(ctx)
 		if err != nil {
 			return t, err
 		}
-		if saved.WorkOrderID != nil || saved.IsPosted() || saved.Version != p.Version || saved.DeletionMark {
-			return t, apperror.NewConflict("Перечитайте заказ. Подбор доступен в непроведённом заказе магазина")
+		if !on {
+			return t, apperror.NewValidation("Включите заказ-наряды в настройках")
 		}
-		car := CustomerOrderExtension.Read(saved).VehicleID
-		if car != nil && *car != p.VehicleID {
-			return t, apperror.NewConflict("Проверьте автомобиль заказа")
+		if _, err := reads.ReadOne(ctx, "work_order", p.WorkOrderID); err != nil {
+			return t, err
 		}
-		o = saved
+		saved, err := d.workOrders.ReadForProcessing(ctx, _pick, p.WorkOrderID, false)
+		if err != nil {
+			return t, err
+		}
+		if !request.OpenForWork(saved.Status) || saved.DeletionMark || saved.Version != p.Version {
+			return t, apperror.NewConflict("Перечитайте заказ-наряд. Подбор доступен в наряде в статусах «Черновик» или «В работе»")
+		}
+		if car := d.visitRead(saved).VehicleID; car != nil {
+			if !id.IsNil(vehicleID) && *car != vehicleID {
+				return t, apperror.NewConflict("Проверьте автомобиль заказ-наряда")
+			}
+			vehicleID = *car
+		}
+		o = saved.SaleHeader()
+		o.Goods = make([]customer_order.GoodsLine, 0, len(saved.Goods)+len(saved.Materials))
+		for _, g := range saved.Goods {
+			o.Goods = append(o.Goods, customer_order.GoodsLine{ItemID: g.ItemID, Quantity: g.Quantity})
+		}
+		for _, m := range saved.Materials {
+			o.Goods = append(o.Goods, customer_order.GoodsLine{ItemID: m.ItemID, Quantity: m.Quantity})
+		}
+		t.workOrder = saved
+		t.prices = reads.RequireFields(ctx, "work_order", "goods.price", "goods.amount", "total_amount") == nil
+		scopeEntity = "work_order"
+	} else {
+		t.prices = reads.RequireFields(ctx, "customer_order", "goods.price", "goods.amount", "total_amount") == nil
+		o = &customer_order.CustomerOrder{Document: entity.NewDocument(), OrganizationID: ptr(p.OrganizationID), WarehouseID: ptr(p.WarehouseID), CustomerID: p.CustomerID, CurrencyID: p.CurrencyID, PriceTypeID: ptr(p.PriceTypeID), ContractID: ptr(p.ContractID), VATMode: vat.Mode(p.VATMode)}
+		if !p.Date.IsZero() {
+			o.Date = p.Date
+		}
+		if !id.IsNil(p.OrderID) {
+			if err := reads.RequireFields(ctx, "customer_order", "date", "contract_id", "vat_mode", "goods.reserve", "version"); err != nil {
+				return t, err
+			}
+			if _, err := reads.ReadOne(ctx, "customer_order", p.OrderID); err != nil {
+				return t, err
+			}
+			saved, err := d.orders.ReadForProcessing(ctx, _pick, p.OrderID, false)
+			if err != nil {
+				return t, err
+			}
+			if saved.WorkOrderID != nil || saved.IsPosted() || saved.Version != p.Version || saved.DeletionMark {
+				return t, apperror.NewConflict("Перечитайте заказ. Подбор доступен в непроведённом заказе магазина")
+			}
+			car := CustomerOrderExtension.Read(saved).VehicleID
+			if car != nil && *car != vehicleID {
+				return t, apperror.NewConflict("Проверьте автомобиль заказа")
+			}
+			o = saved
+		}
 	}
 	t.order = o
-	for key, value := range map[string]id.ID{"organization": uid(o.OrganizationID), "warehouse": o.Warehouse(), "counterparty": o.CustomerID, "currency": o.CurrencyID, "contract": uid(o.ContractID), "vehicle": p.VehicleID} {
+	for key, value := range map[string]id.ID{"organization": uid(o.OrganizationID), "warehouse": o.Warehouse(), "counterparty": o.CustomerID, "currency": o.CurrencyID, "contract": uid(o.ContractID), "vehicle": vehicleID} {
 		if !id.IsNil(value) {
 			if _, err := reads.ReadOne(ctx, key, value); err != nil {
 				return t, err
 			}
 		}
 	}
-	if o.OrganizationID != nil && !security.GetDataScope(ctx).CanAccessRecord("customer_order", map[string]string{"organization": o.OrganizationID.String()}) {
+	if o.OrganizationID != nil && !security.GetDataScope(ctx).CanAccessRecord(scopeEntity, map[string]string{"organization": o.OrganizationID.String()}) {
 		return t, apperror.NewForbidden("Нет доступа к организации")
 	}
-	if !id.IsNil(p.VehicleID) {
+	if !id.IsNil(vehicleID) {
 		if err := reads.RequireFields(ctx, "vehicle", "vin", "model_id", "trim_id"); err != nil {
 			return t, err
 		}
-		car, err := vehicle_repo.CardOf(ctx, p.VehicleID)
+		car, err := vehicle_repo.CardOf(ctx, vehicleID)
 		if err != nil {
 			return t, err
 		}
@@ -189,7 +258,7 @@ func (d *desk) terms(ctx context.Context, p pickParams, offers bool) (terms, err
 	if !t.prices || id.IsNil(o.CurrencyID) {
 		return t, nil
 	}
-	fresh := id.IsNil(p.OrderID)
+	fresh := !workMode && id.IsNil(p.OrderID)
 	if o.ContractID != nil && reads.RequireFields(ctx, "contract", "price_type_id") != nil {
 		return t, apperror.NewForbidden("Нет доступа к условиям договора")
 	}
