@@ -4,10 +4,10 @@ import { useState } from "react"
 import useSWR from "swr"
 import { z } from "zod"
 import { FileInput } from "@/components/shared/file-input"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { usePermissions } from "@/hooks/use-permissions"
@@ -75,33 +75,33 @@ export function PartLookup({ values, onChange, disabled, execute, result }: Proc
   const article = String(values.article ?? "")
   const modelId = String(values.modelId ?? "")
   const trimId = String(values.trimId ?? "")
-  if (loading) return <p role="status">Проверка доступа…</p>
+  if (loading) return <p role="status" className="pt-4">Проверка доступа…</p>
   if (!["register:part_crosses:read", "register:part_fitments:read", "catalog:part_brand:read", "catalog:part_brand_synonym:read"].every(has)) {
-    return <p role="alert">Для проверки нужны права чтения брендов, синонимов, кроссов и применяемости.</p>
+    return <p role="alert" className="pt-4">Для проверки нужны права чтения брендов, синонимов, кроссов и применяемости.</p>
   }
   return (
-    <form className="flex flex-col items-start gap-4" onSubmit={event => {
+    <form className="flex flex-col gap-4" onSubmit={event => {
       event.preventDefault()
       if (!disabled) void execute("find", true, { brand, article, ...(modelId && { modelId }), ...(trimId && { trimId }) })
     }}>
-      <FieldGroup className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Field><FieldLabel htmlFor="brand">Бренд</FieldLabel>
+      <ProcessingToolbar>
+        <ToolbarField label="Бренд" htmlFor="brand">
           <Input id="brand" required disabled={disabled} value={brand} onChange={event => onChange({ ...values, brand: event.target.value })} />
-        </Field>
-        <Field><FieldLabel htmlFor="article">Артикул</FieldLabel>
+        </ToolbarField>
+        <ToolbarField label="Артикул" htmlFor="article">
           <Input id="article" required disabled={disabled} value={article} onChange={event => onChange({ ...values, article: event.target.value })} />
-        </Field>
-        <Field><FieldLabel htmlFor="modelId">Модель</FieldLabel>
+        </ToolbarField>
+        <ToolbarField label="Модель" htmlFor="modelId">
           <ReferenceField id="modelId" value={modelId} apiEndpoint="/catalog/vehicle-models" disabled={disabled || !has("catalog:vehicle_model:read")}
             onChange={modelId => onChange({ ...values, modelId, trimId: "" })} />
-        </Field>
-        <Field><FieldLabel htmlFor="trimId">Комплектация</FieldLabel>
+        </ToolbarField>
+        <ToolbarField label="Комплектация" htmlFor="trimId">
           <ReferenceField id="trimId" value={trimId} apiEndpoint="/catalog/vehicle-trims" disabled={disabled || !modelId || !has("catalog:vehicle_trim:read")}
             filter={ownerFilter({ id: modelId, label: "Модель" })} onChange={trimId => onChange({ ...values, trimId })} />
-        </Field>
-      </FieldGroup>
-      <Button type="submit" disabled={disabled || !brand.trim() || !article.trim()}>Проверить замены</Button>
-      <div className="w-full min-w-0"><PartResults result={result} /></div>
+        </ToolbarField>
+        <Button type="submit" disabled={disabled || !brand.trim() || !article.trim()}>Проверить замены</Button>
+      </ProcessingToolbar>
+      <PartResults result={result} />
     </form>
   )
 }
@@ -119,23 +119,25 @@ function useImportAccess() {
 export function PartRuleImport({ meta, values, onChange, disabled, execute }: ProcessingFormProps) {
   const [sending, setSending] = useState(false)
   const { loading, allowed } = useImportAccess()
-  if (loading) return <p role="status">Проверка доступа…</p>
-  if (!allowed) return <p role="alert">Для загрузки нужны права чтения и изменения обоих регистров.</p>
+  if (loading) return <p role="status" className="pt-4">Проверка доступа…</p>
+  if (!allowed) return <p role="alert" className="pt-4">Для загрузки нужны права чтения и изменения обоих регистров.</p>
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm">До 200 000 строк в CSV, TXT или XLSX. Сохраните заголовки и порядок колонок образца.</p>
-      <div className="flex flex-wrap gap-2">
+      <ProcessingToolbar>
+        <Button size="sm" disabled={disabled || sending || !values.file} onClick={() => execute("check")}>Проверить файл</Button>
         {samples.map(([label, header]) => (
           <Button key={label} asChild variant="outline" size="sm">
             <a download={label + ".csv"} href={"data:text/csv;charset=utf-8," + encodeURIComponent("\uFEFF" + header + "\r\n")}>{label} · шаблон CSV</a>
           </Button>
         ))}
+      </ProcessingToolbar>
+      <div className="max-w-3xl">
+        <FileInput label="Файл правил" value={String(values.file ?? "")} disabled={disabled} target={processingsApi.fileTarget(meta.key)}
+          onBusy={setSending} onChange={file => onChange({ file })} />
       </div>
-      <p className="text-sm">Тип аналога — «Оригинал», «Прямой дубликат», «Эконом» или «Устаревший». Приоритет от 1 до 9999, сначала 1.
+      <p className="max-w-3xl text-sm">До 200 000 строк в CSV, TXT или XLSX. Сохраните заголовки и порядок колонок образца.</p>
+      <p className="max-w-3xl text-sm">Тип аналога — «Оригинал», «Прямой дубликат», «Эконом» или «Устаревший». Приоритет от 1 до 9999, сначала 1.
         Для двусторонней замены и признака «Подходит» укажите «Да» или «Нет». Пустая комплектация означает всю модель.</p>
-      <FileInput label="Файл правил" value={String(values.file ?? "")} disabled={disabled} target={processingsApi.fileTarget(meta.key)}
-        onBusy={setSending} onChange={file => onChange({ file })} />
-      <Button className="self-start" disabled={disabled || sending || !values.file} onClick={() => execute("check")}>Проверить файл</Button>
     </div>
   )
 }

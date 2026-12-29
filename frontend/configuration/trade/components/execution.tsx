@@ -2,6 +2,7 @@
 
 import { Clock, Play, Pause, Check, TimerOff } from "lucide-react"
 import { ResourceCalendar } from "@/components/shared/resource-calendar"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { usePermissions } from "@/hooks/use-permissions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -49,18 +50,17 @@ export function ExecutionForm({ values, onChange, disabled }: ProcessingFormProp
   const working = desk?.status === "in_progress"
   const problem = error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>
 
-  return <section className="flex min-w-0 flex-col gap-4 p-4">
-    <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+  return <section className="flex min-w-0 flex-col gap-4">
+    <ProcessingToolbar><form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
       void load(number.trim())
     }}>
-      <Field className="max-w-64">
-        <FieldLabel htmlFor="execution-number">Номер заказ-наряда</FieldLabel>
+      <ToolbarField label="Номер заказ-наряда" htmlFor="execution-number" className="w-64">
         <Input id="execution-number" autoComplete="off" disabled={blocked} value={number}
           onChange={event => onChange({ number: event.target.value })} />
-      </Field>
+      </ToolbarField>
       <Button disabled={blocked || !number.trim()}>{busy ? "Подождите…" : desk?.number === number.trim() ? "Обновить задания" : "Открыть задания"}</Button>
-    </form>
+    </form></ProcessingToolbar>
     {!edit && problem}
     {desk && desk.number === number.trim() && <>
       <div className="flex flex-wrap items-center gap-2" aria-live="polite">

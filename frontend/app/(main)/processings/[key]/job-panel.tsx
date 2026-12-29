@@ -3,7 +3,9 @@
 import { useState } from "react"
 import Link from "next/link"
 import useSWR from "swr"
+import { ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ProcessingToolbar } from "@/components/shared/processing-toolbar"
 import { MassEditOutcomes } from "@/components/shared/mass-edit-form"
 import { RegisterLoadOutcome } from "@/components/shared/register-load-form"
 import { formatBytes } from "@/lib/file-upload"
@@ -55,11 +57,17 @@ export function JobPanel(props: JobProps) {
             setCancelling(false)
         }
     }
-    if (error) return <p role="alert">Не удалось получить состояние задания.</p>
-    if (!data) return <p role="status">Загрузка задания…</p>
+    if (error) return <p role="alert" className="pt-4">Не удалось получить состояние задания.</p>
+    if (!data) return <p role="status" className="pt-4">Загрузка задания…</p>
     const { status, progress, result } = data
     return (
-        <section className="space-y-4 rounded-lg border p-4">
+        <section className="space-y-4">
+            <ProcessingToolbar>
+                {isActiveJob(status)
+                    ? <Button size="sm" variant="outline" disabled={cancelling || status === "cancel_requested"} onClick={cancel}>Отменить задание</Button>
+                    : <Button asChild size="sm" variant="outline"><Link href={meta.url} replace><ArrowLeft data-icon="inline-start" />Вернуться к параметрам</Link></Button>}
+            </ProcessingToolbar>
+            {errorText && <p role="alert">{errorText}</p>}
             <h2 className="font-medium" role="status">{command.label} — {jobStatusLabel(status)}</h2>
             {/* A phase the processing names itself; the queue's own ones are the status above. */}
             {isActiveJob(status) && progress.phase && jobStatusLabel(progress.phase) === progress.phase && <p>{progress.phase}</p>}
@@ -78,10 +86,6 @@ export function JobPanel(props: JobProps) {
             {Outcome
                 ? <Outcome meta={meta} command={command} job={data} disabled={disabled} execute={execute} />
                 : result.data !== undefined && <pre className="overflow-auto text-xs">{JSON.stringify(result.data, null, 2)}</pre>}
-            {errorText && <p role="alert">{errorText}</p>}
-            {isActiveJob(status)
-                ? <Button variant="outline" disabled={cancelling || status === "cancel_requested"} onClick={cancel}>Отменить задание</Button>
-                : <Button asChild variant="outline"><Link href={meta.url} replace>Вернуться к параметрам</Link></Button>}
         </section>
     )
 }

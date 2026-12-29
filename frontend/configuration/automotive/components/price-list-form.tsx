@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { fieldToInput } from "@/components/shared/auto-form"
 import { FileInput } from "@/components/shared/file-input"
+import { PROCESSING_FIELDS, ProcessingToolbar } from "@/components/shared/processing-toolbar"
 import { PriceListBrands } from "@/configuration/automotive/components/price-list-brands"
 import {
   brandDecisions, COLUMNS, decided, mapColumns, missingParameters, priceListParams, priceListSample, type PriceListSample,
@@ -52,7 +53,15 @@ export function PriceListForm({ meta, values, onChange, disabled, execute }: Pro
 
   return (
     <div className="space-y-6">
-      <section className="space-y-2" aria-labelledby="price-list-file">
+      <ProcessingToolbar>
+        <Button size="sm" disabled={!sample || busy || missing.length > 0 || incomplete} onClick={() => execute("check", false, priceListParams(values))}>Проверить прайс</Button>
+        {sample && <p className="self-center text-sm text-muted-foreground">
+          {missing.length > 0 ? `Укажите: ${missing.join(", ")}.`
+            : incomplete ? "Выберите бренд для каждого решения «Это другой бренд»."
+              : "Проверка ничего не записывает. Загрузить прайс можно после неё."}
+        </p>}
+      </ProcessingToolbar>
+      <section className="max-w-3xl space-y-2" aria-labelledby="price-list-file">
         <h2 id="price-list-file" className="font-medium">Файл поставщика</h2>
         <FileInput id="file" label="Файл прайса" value={file} fileName={sample?.fileName} disabled={disabled}
           target={processingsApi.fileTarget(meta.key)} onChange={(id) => change("file", id)} onBusy={setSending} />
@@ -92,7 +101,7 @@ export function PriceListForm({ meta, values, onChange, disabled, execute }: Pro
 
         <section className="space-y-3" aria-labelledby="price-list-terms">
           <h2 id="price-list-terms" className="font-medium">Условия загрузки</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className={PROCESSING_FIELDS}>
             {input("supplierId")}
             {input("currencyId")}
             {!values.brandColumn && input("brandId", "Нужен, когда в файле нет колонки бренда")}
@@ -111,14 +120,6 @@ export function PriceListForm({ meta, values, onChange, disabled, execute }: Pro
           </section>
         )}
 
-        <div className="space-y-2">
-          <Button disabled={busy || missing.length > 0 || incomplete} onClick={() => execute("check", false, priceListParams(values))}>Проверить прайс</Button>
-          <p className="text-xs text-muted-foreground">
-            {missing.length > 0 ? `Укажите: ${missing.join(", ")}.`
-              : incomplete ? "Выберите бренд для каждого решения «Это другой бренд»."
-                : "Проверка ничего не записывает. Загрузить прайс можно после неё."}
-          </p>
-        </div>
       </>}
     </div>
   )

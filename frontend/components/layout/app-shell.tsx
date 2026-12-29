@@ -121,7 +121,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <MFAEnrollmentBanner />
         <RouteSync />
         <SiteHeader />
-        <div key={reopened} id="main-content" tabIndex={-1} className="flex flex-1 flex-col min-h-0 overflow-hidden bg-workspace-surface outline-none">
+        {/* A layer of its own: what sticks inside a page never covers the menu over it. */}
+        <div key={reopened} id="main-content" tabIndex={-1} className="isolate flex flex-1 flex-col min-h-0 overflow-hidden bg-workspace-surface outline-none">
           {children}
         </div>
       </SidebarInset>

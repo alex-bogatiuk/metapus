@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FileInput } from "@/components/shared/file-input"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { processingsApi } from "@/lib/api/processings"
 import { uploadErrorMessage } from "@/lib/file-upload"
 import { jsonObjectSchema } from "@/lib/json-value"
@@ -160,25 +161,29 @@ export function RegisterLoadForm({ meta, values: raw, onChange, disabled, execut
     }
 
     if (registers.error) return <RequestError error={registers.error} />
-    if (!registers.data) return <p role="status">Загрузка списка регистров…</p>
-    if (registers.data.length === 0) return <p className="text-sm text-muted-foreground">Нет регистров, которые вы можете загружать из файла.</p>
+    if (!registers.data) return <p role="status" className="pt-4">Загрузка списка регистров…</p>
+    if (registers.data.length === 0) return <p className="pt-4 text-sm text-muted-foreground">Нет регистров, которые вы можете загружать из файла.</p>
 
     const problems = register && sample ? registerLoadProblems(register, values, columns) : []
+    const blocked = busy || !register || !sample || problems.length > 0
     const run = (command: string) => void execute(command, false, registerLoadParams(values, columns))
     return (
         <div className="space-y-6">
-            <div className="max-w-md space-y-1.5">
-                <Label htmlFor="register-load-register">Регистр</Label>
-                <Select value={values.register} disabled={busy} onValueChange={key => change({ register: key, columns: undefined, scope: [], mode: "upsert", period: "" })}>
-                    <SelectTrigger id="register-load-register" className="w-full"><SelectValue placeholder="Выберите регистр" /></SelectTrigger>
-                    <SelectContent>
-                        {registers.data.map(item => <SelectItem key={item.key} value={item.key}>{item.label}</SelectItem>)}
-                    </SelectContent>
-                </Select>
-            </div>
+            <ProcessingToolbar>
+                <ToolbarField label="Регистр" htmlFor="register-load-register" className="w-80">
+                    <Select value={values.register} disabled={busy} onValueChange={key => change({ register: key, columns: undefined, scope: [], mode: "upsert", period: "" })}>
+                        <SelectTrigger id="register-load-register" className="w-full"><SelectValue placeholder="Выберите регистр" /></SelectTrigger>
+                        <SelectContent>
+                            {registers.data.map(item => <SelectItem key={item.key} value={item.key}>{item.label}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                </ToolbarField>
+                <Button type="button" variant="outline" disabled={blocked} onClick={() => run("check")}>Проверить</Button>
+                <Button type="button" disabled={blocked} onClick={() => run("load")}>Загрузить</Button>
+            </ProcessingToolbar>
 
             {register && (
-                <section className="space-y-2" aria-labelledby="register-load-file">
+                <section className="max-w-3xl space-y-2" aria-labelledby="register-load-file">
                     <h2 id="register-load-file" className="font-medium">Файл</h2>
                     <FileInput id="file" label="Файл для загрузки" value={values.file} disabled={disabled} target={processingsApi.fileTarget(meta.key)}
                         onChange={file => change({ file, columns: undefined })} onBusy={setSending} />
@@ -194,16 +199,10 @@ export function RegisterLoadForm({ meta, values: raw, onChange, disabled, execut
                     <ColumnMapping register={register} sample={sample} columns={columns} disabled={busy} onChange={next => change({ columns: next })} />
                 </section>
                 <LoadTerms register={register} values={values} disabled={busy} onChange={change} />
-                <div className="space-y-2">
-                    <div className="flex flex-wrap gap-2">
-                        <Button type="button" variant="outline" disabled={busy || problems.length > 0} onClick={() => run("check")}>Проверить</Button>
-                        <Button type="button" disabled={busy || problems.length > 0} onClick={() => run("load")}>Загрузить</Button>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                        {problems.length > 0 ? problems.join(" ")
-                            : "Проверка ничего не записывает. Загрузка запишет все строки или, если в файле есть ошибки, ни одной."}
-                    </p>
-                </div>
+                <p className="text-sm text-muted-foreground">
+                    {problems.length > 0 ? problems.join(" ")
+                        : "Проверка ничего не записывает. Загрузка запишет все строки или, если в файле есть ошибки, ни одной."}
+                </p>
             </>}
         </div>
     )

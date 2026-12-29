@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import type { DocumentActionsContext } from "@/components/shared/auto-form"
+import { ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -31,15 +32,12 @@ export function RecommendationsPage({ values, onChange }: ProcessingFormProps) {
   const vehicle = typeof values.vehicleId === "string" ? values.vehicleId : ""
   const filter = Object.fromEntries(Object.entries(values).filter(([name]) => ["state", "source", "urgent", "from", "to"].includes(name)))
   return (
-    <div className="space-y-4">
-      <div className="grid max-w-md gap-1">
-        <Label htmlFor="recommendations-vehicle">Автомобиль</Label>
+    <RecommendationList context={vehicle ? { vehicleId: vehicle } : {}} filter={{ ...filter, state: filter.state || "open" }}
+      onFilter={next => onChange({ ...values, ...next })}
+      lead={<ToolbarField label="Автомобиль" htmlFor="recommendations-vehicle" className="w-56">
         <ReferenceField id="recommendations-vehicle" value={vehicle} apiEndpoint="/catalog/vehicles" placeholder="Все автомобили"
           onChange={vehicleId => onChange({ ...values, vehicleId: vehicleId || null })} />
-      </div>
-      <RecommendationList context={vehicle ? { vehicleId: vehicle } : {}} filter={{ ...filter, state: filter.state || "open" }}
-        onFilter={next => onChange({ ...values, ...next })} />
-    </div>
+      </ToolbarField>} />
   )
 }
 

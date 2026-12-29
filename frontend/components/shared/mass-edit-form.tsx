@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { fieldToInput } from "@/components/shared/auto-form"
+import { ProcessingToolbar } from "@/components/shared/processing-toolbar"
 import { api } from "@/lib/api"
 import { processingsApi } from "@/lib/api/processings"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
@@ -90,10 +91,10 @@ export function MassEditForm({ values, onChange, disabled, execute, result }: Pr
     const items = preview ? previewedItems(preview) : []
 
     if (!params.items.length) return (
-        <p>Объекты не выбраны. Откройте список справочника, отметьте нужные строки и выберите в меню списка «Изменить реквизиты…».</p>
+        <p className="pt-4 text-sm">Объекты не выбраны. Откройте список справочника, отметьте нужные строки и выберите в меню списка «Изменить реквизиты…».</p>
     )
-    if (error) return <p role="alert">Не удалось загрузить реквизиты справочника.</p>
-    if (!catalog || !meta) return <p role="status">Загрузка реквизитов…</p>
+    if (error) return <p role="alert" className="pt-4">Не удалось загрузить реквизиты справочника.</p>
+    if (!catalog || !meta) return <p role="status" className="pt-4">Загрузка реквизитов…</p>
 
     const parent = catalog.hierarchy && catalog.routePrefix
         ? { endpoint: `/catalog/${catalog.routePrefix}`, filter: catalog.hierarchy.folderParentOnly ? FOLDERS_ONLY : undefined }
@@ -107,7 +108,13 @@ export function MassEditForm({ values, onChange, disabled, execute, result }: Pr
     const setValue = (name: string, value: JsonValue) => setFields(chosen.map(item => item.field === name ? { field: name, value } : item))
 
     return (
-        <div className="space-y-5">
+        <div className="space-y-4">
+            <ProcessingToolbar>
+                <Button size="sm" variant="outline" disabled={disabled || !chosen.length} onClick={() => execute("run", true)}>Проверить изменения</Button>
+                <Button size="sm" disabled={disabled || !items.length} onClick={() => execute("run", false, { ...values, items })}>
+                    {items.length ? `Изменить (${items.length})` : "Изменить"}
+                </Button>
+            </ProcessingToolbar>
             <p className="text-sm">
                 {catalog.presentation?.plural ?? catalog.name}: выбрано объектов {params.items.length}.{" "}
                 {catalog.routePrefix && <Link className="underline" href={buildEntityUrlByRoute(catalog.routePrefix, "catalog")}>Изменить выбор</Link>}
@@ -130,17 +137,9 @@ export function MassEditForm({ values, onChange, disabled, execute, result }: Pr
                     )
                 })}
             </fieldset>
-            <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" disabled={disabled || !chosen.length} onClick={() => execute("run", true)}>Проверить изменения</Button>
-                    <Button disabled={disabled || !items.length} onClick={() => execute("run", false, { ...values, items })}>
-                        {items.length ? `Изменить (${items.length})` : "Изменить"}
-                    </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                    Изменить можно после проверки. Объекты, которые к этому времени изменит кто-то другой, будут пропущены. При отмене уже записанные изменения сохранятся.
-                </p>
-            </div>
+            <p className="max-w-3xl text-xs text-muted-foreground">
+                Изменить можно после проверки. Объекты, которые к этому времени изменит кто-то другой, будут пропущены. При отмене уже записанные изменения сохранятся.
+            </p>
             {preview && <PreviewTable preview={preview} fields={fields} routePrefix={catalog.routePrefix} />}
         </div>
     )

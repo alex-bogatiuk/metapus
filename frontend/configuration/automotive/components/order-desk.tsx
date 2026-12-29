@@ -7,6 +7,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { toast } from "sonner"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { showApiError } from "@/components/shared/show-api-error"
 import { Badge, type BadgeProps } from "@/components/ui/badge"
@@ -351,30 +352,32 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-wrap items-end gap-3">
+      <ProcessingToolbar actions={
+        <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+          <RefreshCw data-icon="inline-start" />Обновить
+        </Button>
+      }>
         <form
-          className="flex min-w-60 flex-1 items-end gap-2"
+          className="flex max-w-full items-end gap-2"
           onSubmit={e => {
             e.preventDefault()
             setFilters(prev => ({ ...prev, query: searchInput }))
           }}
         >
-          <Field className="flex-1">
-            <FieldLabel htmlFor="order-desk-query">Поиск по заказу, артикулу, внешнему № или VIN</FieldLabel>
+          <ToolbarField label="Заказ, артикул, внешний № или VIN" htmlFor="order-desk-query" className="w-72">
             <Input
               id="order-desk-query"
               value={searchInput}
               placeholder="ЗП-2026-..., артикул, внешний номер, клиент, VIN"
               onChange={e => setSearchInput(e.target.value)}
             />
-          </Field>
-          <Button type="submit" variant="outline" size="sm" disabled={loading}>
+          </ToolbarField>
+          <Button type="submit" variant="outline" disabled={loading}>
             <Search data-icon="inline-start" />Найти
           </Button>
         </form>
         {has("catalog:warehouse:read") && (
-          <Field className="w-48">
-            <FieldLabel htmlFor="order-desk-warehouse">Склад</FieldLabel>
+          <ToolbarField label="Склад" htmlFor="order-desk-warehouse">
             <ReferenceField
               id="order-desk-warehouse"
               apiEndpoint="/catalog/warehouses"
@@ -382,12 +385,11 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
               placeholder="Все склады"
               onChange={v => setFilters(prev => ({ ...prev, warehouseId: v || "" }))}
             />
-          </Field>
+          </ToolbarField>
         )}
         {has("catalog:counterparty:read") && (
           <>
-            <Field className="w-48">
-              <FieldLabel htmlFor="order-desk-customer">Покупатель</FieldLabel>
+            <ToolbarField label="Покупатель" htmlFor="order-desk-customer">
               <ReferenceField
                 id="order-desk-customer"
                 apiEndpoint="/catalog/counterparties"
@@ -395,9 +397,8 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
                 placeholder="Все покупатели"
                 onChange={v => setFilters(prev => ({ ...prev, customerId: v || "" }))}
               />
-            </Field>
-            <Field className="w-48">
-              <FieldLabel htmlFor="order-desk-supplier">Поставщик</FieldLabel>
+            </ToolbarField>
+            <ToolbarField label="Поставщик" htmlFor="order-desk-supplier">
               <ReferenceField
                 id="order-desk-supplier"
                 apiEndpoint="/catalog/counterparties"
@@ -405,20 +406,10 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
                 placeholder="Все поставщики"
                 onChange={v => setFilters(prev => ({ ...prev, supplierId: v || "" }))}
               />
-            </Field>
+            </ToolbarField>
           </>
         )}
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <Checkbox
-            checked={filters.includeClosed}
-            onCheckedChange={v => setFilters(prev => ({ ...prev, includeClosed: v === true }))}
-          />
-          Включая закрытые
-        </label>
-        <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
-          <RefreshCw data-icon="inline-start" />Обновить
-        </Button>
-      </div>
+      </ProcessingToolbar>
 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Фильтр готовности">
         {readinessChips.map(chip => {
@@ -437,6 +428,13 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
             </Button>
           )
         })}
+        <label className="flex ml-2 h-8 items-center gap-2 text-sm">
+          <Checkbox
+            checked={filters.includeClosed}
+            onCheckedChange={v => setFilters(prev => ({ ...prev, includeClosed: v === true }))}
+          />
+          Включая закрытые
+        </label>
       </div>
 
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -463,11 +461,11 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
               const primaryAlloc = row.allocations.find(a => a.awaited > 0) ?? row.allocations[0]
               return (
                 <TableRow key={`${row.customerOrderId}:${row.lineCode}`}>
-                  <TableCell className="max-w-52 whitespace-normal align-top">
-                    <div className="flex items-center gap-1.5">
+                  <TableCell className="max-w-60 whitespace-normal align-top">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Link
                         href={`/documents/customer-order/${row.customerOrderId}`}
-                        className="font-medium underline underline-offset-4"
+                        className="whitespace-nowrap font-medium underline underline-offset-4"
                       >
                         {row.customerOrderNumber}
                       </Link>
@@ -498,7 +496,7 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
 
                   <TableCell className="whitespace-normal align-top tabular-nums">
                     <Badge variant={readinessVariant[row.readiness]}>{row.readinessLabel}</Badge>
-                    <div className="mt-1 grid grid-cols-2 gap-x-3 text-xs text-muted-foreground">
+                    <div className="mt-1 grid w-max grid-cols-2 gap-x-3 text-xs text-muted-foreground">
                       <span>Заказано: <strong>{formatQty(row.ordered)}</strong></span>
                       <span>В резерве: <strong>{formatQty(row.reserved)}</strong></span>
                       <span>Едет: <strong>{formatQty(row.placed)}</strong></span>

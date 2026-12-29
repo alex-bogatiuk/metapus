@@ -2,11 +2,11 @@
 
 import { PackageSearch, Plus, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -62,19 +62,18 @@ export function PartDesk(props: DeskProps) {
     (line.row.fitment.status === "fits" || line.checked) &&
     (materialMode || Boolean(line.row.price)))
   return <div className="flex min-w-0 flex-col gap-4">
-    <FieldGroup className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+    <ProcessingToolbar>
       {filters.map(([name, label, route, key]) => {
         if (!has("catalog:" + (key ?? name) + ":read") || (doc && name !== "vehicle")) return null
         const field = name + "Id"
-        return <Field key={field} className="min-w-0"><FieldLabel htmlFor={"pick-" + field}>{label}</FieldLabel>
+        return <ToolbarField key={field} label={label} htmlFor={"pick-" + field}>
           <ReferenceField id={"pick-" + field} apiEndpoint={"/catalog/" + route} value={get(field)}
             placeholder={name === "priceType" ? "Основной" : name === "vehicle" ? "VIN или госномер" : "Выберите"}
             disabled={busy || !!cart.length || !!doc?.[field]} onChange={value => change(field, value || "")} />
-        </Field>
+        </ToolbarField>
       })}
       {isWorkOrder && (
-        <Field className="min-w-0">
-          <FieldLabel htmlFor="pick-target-part">Раздел заказ-наряда</FieldLabel>
+        <ToolbarField label="Раздел заказ-наряда" htmlFor="pick-target-part" className="w-56">
           <Select value={targetPart} disabled={busy || !!cart.length} onValueChange={v => setTargetPart(v as WorkOrderTargetPart)}>
             <SelectTrigger id="pick-target-part"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -82,35 +81,34 @@ export function PartDesk(props: DeskProps) {
               <SelectItem value="materials">Включённые материалы</SelectItem>
             </SelectContent>
           </Select>
-        </Field>
+        </ToolbarField>
       )}
       {materialMode && (
-        <Field className="min-w-0 sm:col-span-2">
-          <FieldLabel htmlFor="pick-work-code">Работа заказ-наряда</FieldLabel>
+        <ToolbarField label="Работа заказ-наряда" htmlFor="pick-work-code" className="w-72">
           <Select value={workCode > 0 ? String(workCode) : ""} disabled={busy} onValueChange={v => setWorkCode(Number(v))}>
             <SelectTrigger id="pick-work-code"><SelectValue placeholder={works.length ? "Выберите работу" : "Добавьте работу в наряд"} /></SelectTrigger>
             <SelectContent>
               {works.map(w => <SelectItem key={w.workCode} value={String(w.workCode)}>{w.label}</SelectItem>)}
             </SelectContent>
           </Select>
-        </Field>
+        </ToolbarField>
       )}
-    </FieldGroup>
-    <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
-      event.preventDefault()
-      event.stopPropagation()
-      if (!busy) void search()
-    }}>
-      <Field className="min-w-48 flex-1"><FieldLabel htmlFor="part-query">Артикул, штрихкод или наименование</FieldLabel>
-        <Input id="part-query" disabled={busy} value={get("query")} onChange={e => change("query", e.target.value)} />
-      </Field>
-      <Field className="w-full sm:w-56"><FieldLabel htmlFor="part-brand">Бренд или синоним</FieldLabel>
-        <Input id="part-brand" disabled={busy} value={get("brand")} onChange={e => change("brand", e.target.value)} />
-      </Field>
-      <Button type="submit" disabled={busy || (!get("query").trim() && !get("vehicleId"))}>
-        <PackageSearch data-icon="inline-start" />Найти запчасти
-      </Button>
-    </form>
+      <form className="flex max-w-full grow flex-wrap items-end gap-3" onSubmit={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!busy) void search()
+      }}>
+        <ToolbarField label="Артикул, штрихкод или наименование" htmlFor="part-query" className="w-96">
+          <Input id="part-query" disabled={busy} value={get("query")} onChange={e => change("query", e.target.value)} />
+        </ToolbarField>
+        <ToolbarField label="Бренд или синоним" htmlFor="part-brand">
+          <Input id="part-brand" disabled={busy} value={get("brand")} onChange={e => change("brand", e.target.value)} />
+        </ToolbarField>
+        <Button type="submit" disabled={busy || (!get("query").trim() && !get("vehicleId"))}>
+          <PackageSearch data-icon="inline-start" />Найти запчасти
+        </Button>
+      </form>
+    </ProcessingToolbar>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {busy && <p role="status" className="text-sm">Выполняется запрос…</p>}
     {!ready && <p className="text-sm text-muted-foreground">Для остатков выберите организацию, для цен ещё и валюту. Для заказа нужны склад и покупатель.</p>}

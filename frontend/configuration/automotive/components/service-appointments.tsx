@@ -24,6 +24,7 @@ import { toast } from "sonner"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { ResourceCalendar } from "@/components/shared/resource-calendar"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -531,184 +532,167 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardContent className="pt-4">
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5 items-end">
-            <div className="space-y-1">
-              <Label htmlFor="sa-date">Дата записи</Label>
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 shrink-0"
-                  aria-label="Предыдущий день"
-                  disabled={disabled || appointments.loading}
-                  onClick={() => appointments.setDate(shiftDate(appointments.date, -1))}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Input
-                  id="sa-date"
-                  type="date"
-                  value={appointments.date}
-                  disabled={disabled || appointments.loading}
-                  onChange={e => appointments.setDate(e.target.value)}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9 shrink-0"
-                  aria-label="Следующий день"
-                  disabled={disabled || appointments.loading}
-                  onClick={() => appointments.setDate(shiftDate(appointments.date, 1))}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="sa-department">Подразделение</Label>
-              <ReferenceField
-                id="sa-department"
-                value={appointments.departmentId}
-                disabled={disabled || appointments.loading}
-                apiEndpoint="/catalog/departments"
-                placeholder="Все подразделения"
-                onChange={appointments.setDepartmentId}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="sa-workshop">Цех</Label>
-              <ReferenceField
-                id="sa-workshop"
-                value={appointments.workshopId}
-                disabled={disabled || appointments.loading}
-                apiEndpoint="/catalog/workshops"
-                filter={workshopFilter}
-                placeholder="Все цеха"
-                onChange={appointments.setWorkshopId}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="sa-tz">Часовой пояс</Label>
-              <Select
-                value={appointments.timeZone}
-                disabled={disabled || appointments.loading}
-                onValueChange={appointments.setTimeZone}
-              >
-                <SelectTrigger id="sa-tz">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {COMMON_TIME_ZONES.map(tz => (
-                    <SelectItem key={tz} value={tz}>
-                      {tz}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-9"
-                disabled={disabled || appointments.loading}
-                onClick={() => appointments.setDate(todayDateString(displayTz))}
-              >
-                Сегодня
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-9"
-                disabled={disabled || appointments.loading}
-                onClick={() => void appointments.loadDay()}
-              >
-                <RefreshCw className={cn("mr-1.5 h-4 w-4", appointments.loading && "animate-spin")} />
-                Обновить
-              </Button>
-            </div>
+      <ProcessingToolbar actions={<>
+        {canBook && (appointments.data?.resources.length ?? 0) > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            disabled={disabled}
+            onClick={() => {
+              const ids =
+                appointments.selectedIds.length > 0
+                  ? appointments.selectedIds
+                  : [appointments.data!.resources[0].resource.id]
+              const firstWin =
+                appointments.selectedIds.length > 0
+                  ? appointments.selectedCommonWindows[0]
+                  : appointments.data!.resources[0].resource.freeWindows[0]
+              openBookDialog(ids, firstWin?.startsAt, firstWin?.endsAt)
+            }}
+          >
+            <CalendarPlus className="mr-1.5 h-4 w-4" />
+            Новая запись
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || appointments.loading}
+          onClick={() => void appointments.loadDay()}
+        >
+          <RefreshCw className={cn("mr-1.5 h-4 w-4", appointments.loading && "animate-spin")} />
+          Обновить
+        </Button>
+      </>}>
+        <ToolbarField label="Дата записи" htmlFor="sa-date" className="w-60">
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-9 w-9 shrink-0"
+              aria-label="Предыдущий день"
+              disabled={disabled || appointments.loading}
+              onClick={() => appointments.setDate(shiftDate(appointments.date, -1))}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Input
+              id="sa-date"
+              className="min-w-0"
+              type="date"
+              value={appointments.date}
+              disabled={disabled || appointments.loading}
+              onChange={e => appointments.setDate(e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-9 w-9 shrink-0"
+              aria-label="Следующий день"
+              disabled={disabled || appointments.loading}
+              onClick={() => appointments.setDate(shiftDate(appointments.date, 1))}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
           </div>
+        </ToolbarField>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9"
+          disabled={disabled || appointments.loading}
+          onClick={() => appointments.setDate(todayDateString(displayTz))}
+        >
+          Сегодня
+        </Button>
+        <ToolbarField label="Подразделение" htmlFor="sa-department">
+          <ReferenceField
+            id="sa-department"
+            value={appointments.departmentId}
+            disabled={disabled || appointments.loading}
+            apiEndpoint="/catalog/departments"
+            placeholder="Все подразделения"
+            onChange={appointments.setDepartmentId}
+          />
+        </ToolbarField>
+        <ToolbarField label="Цех" htmlFor="sa-workshop">
+          <ReferenceField
+            id="sa-workshop"
+            value={appointments.workshopId}
+            disabled={disabled || appointments.loading}
+            apiEndpoint="/catalog/workshops"
+            filter={workshopFilter}
+            placeholder="Все цеха"
+            onChange={appointments.setWorkshopId}
+          />
+        </ToolbarField>
+        <ToolbarField label="Часовой пояс" htmlFor="sa-tz" className="w-44">
+          <Select
+            value={appointments.timeZone}
+            disabled={disabled || appointments.loading}
+            onValueChange={appointments.setTimeZone}
+          >
+            <SelectTrigger id="sa-tz">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {COMMON_TIME_ZONES.map(tz => (
+                <SelectItem key={tz} value={tz}>
+                  {tz}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </ToolbarField>
+      </ProcessingToolbar>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <ToggleGroup
-                type="single"
-                size="sm"
-                variant="outline"
-                value={viewMode}
-                aria-label="Режим отображения записи в сервис"
-                onValueChange={val => {
-                  if (val === "calendar" || val === "list") setViewMode(val)
-                }}
-              >
-                <ToggleGroupItem value="calendar" className="h-7 gap-1.5 px-2.5 text-xs">
-                  <CalendarRange className="h-3.5 w-3.5" />
-                  Календарь постов
-                </ToggleGroupItem>
-                <ToggleGroupItem value="list" className="h-7 gap-1.5 px-2.5 text-xs">
-                  <List className="h-3.5 w-3.5" />
-                  Список на день ({dayStats.total})
-                </ToggleGroupItem>
-              </ToggleGroup>
-
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                <Badge variant="outline" className="font-normal">
-                  Загрузка: {dayStats.loadPct}%
-                </Badge>
-                <Badge variant="outline" className="font-normal">
-                  Записано: {dayStats.confirmed}
-                </Badge>
-                <Badge variant="outline" className="font-normal">
-                  В приёмке: {dayStats.inProgress}
-                </Badge>
-                {dayStats.normMismatches > 0 && (
-                  <Badge variant="secondary" className="gap-1 font-normal">
-                    <AlertTriangle className="h-3 w-3" />
-                    Уточнить бронь: {dayStats.normMismatches}
-                  </Badge>
-                )}
-                {(appointments.data?.hidden ?? 0) > 0 && (
-                  <Badge variant="outline" className="font-normal">
-                    Скрыто по правам: {appointments.data?.hidden}
-                  </Badge>
-                )}
-              </div>
-            </div>
-
-            {canBook && (appointments.data?.resources.length ?? 0) > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={disabled}
-                onClick={() => {
-                  const ids =
-                    appointments.selectedIds.length > 0
-                      ? appointments.selectedIds
-                      : [appointments.data!.resources[0].resource.id]
-                  const firstWin =
-                    appointments.selectedIds.length > 0
-                      ? appointments.selectedCommonWindows[0]
-                      : appointments.data!.resources[0].resource.freeWindows[0]
-                  openBookDialog(ids, firstWin?.startsAt, firstWin?.endsAt)
-                }}
-              >
-                <CalendarPlus className="mr-1.5 h-4 w-4" />
-                Новая запись
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      <div className="flex flex-wrap items-center gap-2">
+        <ToggleGroup
+          type="single"
+          size="sm"
+          variant="outline"
+          value={viewMode}
+          aria-label="Режим отображения записи в сервис"
+          onValueChange={val => {
+            if (val === "calendar" || val === "list") setViewMode(val)
+          }}
+        >
+          <ToggleGroupItem value="calendar" className="h-7 gap-1.5 px-2.5 text-xs">
+            <CalendarRange className="h-3.5 w-3.5" />
+            Календарь постов
+          </ToggleGroupItem>
+          <ToggleGroupItem value="list" className="h-7 gap-1.5 px-2.5 text-xs">
+            <List className="h-3.5 w-3.5" />
+            Список на день ({dayStats.total})
+          </ToggleGroupItem>
+        </ToggleGroup>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <Badge variant="outline" className="font-normal">
+            Загрузка: {dayStats.loadPct}%
+          </Badge>
+          <Badge variant="outline" className="font-normal">
+            Записано: {dayStats.confirmed}
+          </Badge>
+          <Badge variant="outline" className="font-normal">
+            В приёмке: {dayStats.inProgress}
+          </Badge>
+          {dayStats.normMismatches > 0 && (
+            <Badge variant="secondary" className="gap-1 font-normal">
+              <AlertTriangle className="h-3 w-3" />
+              Уточнить бронь: {dayStats.normMismatches}
+            </Badge>
+          )}
+          {(appointments.data?.hidden ?? 0) > 0 && (
+            <Badge variant="outline" className="font-normal">
+              Скрыто по правам: {appointments.data?.hidden}
+            </Badge>
+          )}
+        </div>
+      </div>
 
       {appointments.prefill && (
         <Alert className="border-primary/40 bg-muted/40">

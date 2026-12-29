@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react"
 import { CalendarClock, CalendarPlus, CalendarRange, Clock, List, RefreshCw, Repeat2, Users } from "lucide-react"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { ResourceCalendar } from "@/components/shared/resource-calendar"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -252,168 +253,146 @@ export function ResourceScheduleForm({ disabled }: ProcessingFormProps) {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardContent className="pt-4">
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6 items-end">
-            <div className="space-y-1">
-              <Label htmlFor="rs-date">Дата</Label>
-              <Input
-                id="rs-date"
-                type="date"
-                value={schedule.date}
-                disabled={disabled || schedule.loading}
-                onChange={e => schedule.setDate(e.target.value)}
-              />
-            </div>
+      <ProcessingToolbar actions={<>
+        {canBook && (schedule.data?.resources.length ?? 0) > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            disabled={disabled}
+            onClick={() => {
+              const idsToBook =
+                schedule.selectedIds.length > 0
+                  ? schedule.selectedIds
+                  : [schedule.data!.resources[0].id]
+              const first =
+                schedule.selectedIds.length > 0
+                  ? schedule.selectedCommonWindows[0]
+                  : schedule.data!.resources[0].freeWindows[0]
+              openBookDialog(idsToBook, first?.startsAt, first?.endsAt)
+            }}
+          >
+            <CalendarPlus className="mr-1.5 h-4 w-4" />
+            Новое бронирование
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || schedule.loading}
+          onClick={() => void schedule.load()}
+        >
+          <RefreshCw className={cn("mr-1.5 h-4 w-4", schedule.loading && "animate-spin")} />
+          Обновить
+        </Button>
+      </>}>
+        <ToolbarField label="Дата" htmlFor="rs-date" className="w-40">
+          <Input
+            id="rs-date"
+            type="date"
+            value={schedule.date}
+            disabled={disabled || schedule.loading}
+            onChange={e => schedule.setDate(e.target.value)}
+          />
+        </ToolbarField>
+        <ToolbarField label="Горизонт" htmlFor="rs-days" className="w-28">
+          <Select
+            value={String(schedule.days)}
+            disabled={disabled || schedule.loading}
+            onValueChange={val => schedule.setDays(Number(val))}
+          >
+            <SelectTrigger id="rs-days">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="1">1 день</SelectItem>
+              <SelectItem value="3">3 дня</SelectItem>
+              <SelectItem value="7">7 дней</SelectItem>
+            </SelectContent>
+          </Select>
+        </ToolbarField>
+        <ToolbarField label="Часовой пояс (IANA)" htmlFor="rs-tz" className="w-44">
+          <Select
+            value={schedule.timeZone}
+            disabled={disabled || schedule.loading}
+            onValueChange={schedule.setTimeZone}
+          >
+            <SelectTrigger id="rs-tz">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {COMMON_TIME_ZONES.map(tz => (
+                <SelectItem key={tz} value={tz}>
+                  {tz}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </ToolbarField>
+        <ToolbarField label="Вид ресурса" htmlFor="rs-kind">
+          <Select
+            value={schedule.kind || "__all__"}
+            disabled={disabled || schedule.loading}
+            onValueChange={val => schedule.setKind(val === "__all__" ? "" : val)}
+          >
+            <SelectTrigger id="rs-kind">
+              <SelectValue placeholder="Все виды" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">Все виды</SelectItem>
+              {Object.entries(RESOURCE_KIND_LABELS).map(([k, label]) => (
+                <SelectItem key={k} value={k}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </ToolbarField>
+        <ToolbarField label="Квалификация" htmlFor="rs-qualification">
+          <ReferenceField
+            id="rs-qualification"
+            value={schedule.qualificationId}
+            disabled={disabled || schedule.loading}
+            apiEndpoint="/catalog/qualifications"
+            placeholder="Любая квалификация"
+            onChange={schedule.setQualificationId}
+          />
+        </ToolbarField>
+        <ToolbarField label="Слот, мин" htmlFor="rs-min-duration" className="w-24">
+          <Input
+            id="rs-min-duration"
+            type="number"
+            min={0}
+            step={15}
+            className="px-2 tabular-nums"
+            value={schedule.minDurationMinutes}
+            disabled={disabled || schedule.loading}
+            onChange={e => schedule.setMinDurationMinutes(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </ToolbarField>
+      </ProcessingToolbar>
 
-            <div className="space-y-1">
-              <Label htmlFor="rs-days">Горизонт</Label>
-              <Select
-                value={String(schedule.days)}
-                disabled={disabled || schedule.loading}
-                onValueChange={val => schedule.setDays(Number(val))}
-              >
-                <SelectTrigger id="rs-days">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="1">1 день</SelectItem>
-                  <SelectItem value="3">3 дня</SelectItem>
-                  <SelectItem value="7">7 дней</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="rs-tz">Часовой пояс (IANA)</Label>
-              <Select
-                value={schedule.timeZone}
-                disabled={disabled || schedule.loading}
-                onValueChange={schedule.setTimeZone}
-              >
-                <SelectTrigger id="rs-tz">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {COMMON_TIME_ZONES.map(tz => (
-                    <SelectItem key={tz} value={tz}>
-                      {tz}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="rs-kind">Вид ресурса</Label>
-              <Select
-                value={schedule.kind || "__all__"}
-                disabled={disabled || schedule.loading}
-                onValueChange={val => schedule.setKind(val === "__all__" ? "" : val)}
-              >
-                <SelectTrigger id="rs-kind">
-                  <SelectValue placeholder="Все виды" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">Все виды</SelectItem>
-                  {Object.entries(RESOURCE_KIND_LABELS).map(([k, label]) => (
-                    <SelectItem key={k} value={k}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="rs-qualification">Квалификация</Label>
-              <ReferenceField
-                id="rs-qualification"
-                value={schedule.qualificationId}
-                disabled={disabled || schedule.loading}
-                apiEndpoint="/catalog/qualifications"
-                placeholder="Любая квалификация"
-                onChange={schedule.setQualificationId}
-              />
-            </div>
-
-            <div className="flex items-end gap-2">
-              <div className="min-w-20 flex-1 space-y-1">
-                <Label htmlFor="rs-min-duration" className="whitespace-nowrap">Слот, мин</Label>
-                <Input
-                  id="rs-min-duration"
-                  type="number"
-                  min={0}
-                  step={15}
-                  className="px-2 tabular-nums"
-                  value={schedule.minDurationMinutes}
-                  disabled={disabled || schedule.loading}
-                  onChange={e => schedule.setMinDurationMinutes(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-9"
-                disabled={disabled || schedule.loading}
-                onClick={() => void schedule.load()}
-              >
-                <RefreshCw className={cn("mr-1.5 h-4 w-4", schedule.loading && "animate-spin")} />
-                Обновить
-              </Button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Представление:</span>
-              <ToggleGroup
-                type="single"
-                size="sm"
-                variant="outline"
-                value={viewMode}
-                aria-label="Режим отображения расписания"
-                onValueChange={val => {
-                  if (val === "calendar" || val === "list") setViewMode(val)
-                }}
-              >
-                <ToggleGroupItem value="calendar" className="h-7 gap-1.5 px-2.5 text-xs">
-                  <CalendarRange className="h-3.5 w-3.5" />
-                  Календарь
-                </ToggleGroupItem>
-                <ToggleGroupItem value="list" className="h-7 gap-1.5 px-2.5 text-xs">
-                  <List className="h-3.5 w-3.5" />
-                  Список
-                </ToggleGroupItem>
-              </ToggleGroup>
-            </div>
-            {canBook && (schedule.data?.resources.length ?? 0) > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 px-2.5 text-xs"
-                disabled={disabled}
-                onClick={() => {
-                  const idsToBook =
-                    schedule.selectedIds.length > 0
-                      ? schedule.selectedIds
-                      : [schedule.data!.resources[0].id]
-                  const first =
-                    schedule.selectedIds.length > 0
-                      ? schedule.selectedCommonWindows[0]
-                      : schedule.data!.resources[0].freeWindows[0]
-                  openBookDialog(idsToBook, first?.startsAt, first?.endsAt)
-                }}
-              >
-                <CalendarPlus className="mr-1 h-3.5 w-3.5" />
-                Новое бронирование
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      <div className="flex">
+        <ToggleGroup
+          type="single"
+          size="sm"
+          variant="outline"
+          value={viewMode}
+          aria-label="Режим отображения расписания"
+          onValueChange={val => {
+            if (val === "calendar" || val === "list") setViewMode(val)
+          }}
+        >
+          <ToggleGroupItem value="calendar" className="h-7 gap-1.5 px-2.5 text-xs">
+            <CalendarRange className="h-3.5 w-3.5" />
+            Календарь
+          </ToggleGroupItem>
+          <ToggleGroupItem value="list" className="h-7 gap-1.5 px-2.5 text-xs">
+            <List className="h-3.5 w-3.5" />
+            Список
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
 
       {notice && (
         <Alert>

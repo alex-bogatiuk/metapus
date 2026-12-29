@@ -98,6 +98,50 @@ test("Доступная обработка открывается из меню
     await expect(page.getByRole("heading", { name: item.label })).toBeVisible()
 })
 
+test("Обработка занимает всю ширину, а команды остаются на виду при прокрутке", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 500 })
+    await setup(page)
+    const fields = Array.from({ length: 60 }, (_, index) => ({ name: `field${index}`, label: `Поле ${index}`, type: "string" }))
+    await page.route(`**/api/v1${item.url}`, route => json(route, { ...meta, fields: [...meta.fields, ...fields] }))
+    await page.goto(item.url)
+    const content = page.locator("#main-content")
+    await expect(content.getByRole("link", { name: "Все обработки" })).toHaveCount(0)
+
+    const area = (await content.boundingBox())!
+    const form = (await content.locator("main").boundingBox())!
+    expect(form.width).toBeGreaterThan(area.width - 20)
+    const rows = (await content.getByRole("button", { name: /Добавить строку/ }).first().boundingBox())!
+    expect(rows.x - area.x).toBeLessThan(40)
+
+    const command = content.getByRole("button", { name: "Проверить", exact: true })
+    const before = (await command.boundingBox())!
+    await content.hover()
+    await page.mouse.wheel(0, 10_000)
+    await expect(content.getByRole("button", { name: /Добавить строку/ }).first()).toBeInViewport()
+    expect((await command.boundingBox())!.y).toBeCloseTo(before.y, 0)
+
+    // The answer is in sight although the command is at the top and the page is long.
+    await page.route("**/check/run", route => json(route, { code: "VALIDATION_ERROR", message: "Укажите артикул" }, 422))
+    await page.mouse.wheel(0, -10_000)
+    await command.click()
+    await expect(content.getByRole("alert")).toBeInViewport({ ratio: 1 })
+
+    await content.getByRole("button", { name: "Описание обработки" }).click()
+    await expect(page.getByRole("dialog").getByText(item.description)).toBeVisible()
+})
+
+test("Открытое меню закрывает собой верхнюю полосу обработки", async ({ page }) => {
+    await setup(page)
+    await page.goto(item.url)
+    const box = (await page.locator("#main-content").getByRole("button", { name: "Проверить", exact: true }).boundingBox())!
+    const onTop = () => page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('[role="dialog"]'),
+        [box.x + box.width / 2, box.y + box.height / 2])
+    expect(await onTop()).toBe(false)
+    await page.getByRole("button", { name: "Обработки", exact: true }).click()
+    await expect(page.getByRole("dialog", { name: "Обработки" })).toBeVisible()
+    await expect.poll(onTop).toBe(true)
+})
+
 const tab = (page: Page, id: string) => page.locator(`[data-tab-id="${id}"]`)
 const nameField = (page: Page) => page.getByLabel("Название", { exact: false }).first()
 

@@ -1,10 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import { useId, useState } from "react"
+import { useId, useState, type ReactNode } from "react"
 import useSWR from "swr"
 import { toast } from "sonner"
 import { LoadError } from "@/components/shared/load-error"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { showApiError } from "@/components/shared/show-api-error"
 import { Badge, type BadgeProps } from "@/components/ui/badge"
@@ -48,31 +49,29 @@ function Filters({ filter, onChange }: { filter: JsonObject; onChange: (filter: 
     const field = meta?.fields.find(item => item.name === name)
     if (!field?.enumValues) return null
     return (
-      <div className="grid gap-1">
-        <Label htmlFor={scope + name}>{field.label}</Label>
+      <ToolbarField label={field.label ?? name} htmlFor={scope + name} className="w-40">
         <Select value={String(filter[name] || ANY)} onValueChange={value => set(name, value === ANY ? null : value)}>
-          <SelectTrigger id={scope + name} className="h-8 w-44"><SelectValue /></SelectTrigger>
+          <SelectTrigger id={scope + name} className="w-full"><SelectValue /></SelectTrigger>
           <SelectContent>
             {any && <SelectItem value={ANY}>{any}</SelectItem>}
             {field.enumValues.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
           </SelectContent>
         </Select>
-      </div>
+      </ToolbarField>
     )
   }
   const date = (name: string, label: string) => (
-    <div className="grid gap-1">
-      <Label htmlFor={scope + name}>{label}</Label>
-      <DatePicker id={scope + name} className="w-36" value={typeof filter[name] === "string" ? parseWireDate(filter[name]) : undefined}
+    <ToolbarField label={label} htmlFor={scope + name} className="w-36">
+      <DatePicker id={scope + name} value={typeof filter[name] === "string" ? parseWireDate(filter[name]) : undefined}
         onChange={value => { const next = value ? calendarDay(value) : null; if (next !== (filter[name] ?? null)) set(name, next) }} />
-    </div>
+    </ToolbarField>
   )
   return <>
     {choice("state")}
     {choice("source", "Все источники")}
     {date("from", "С даты")}
     {date("to", "По дату")}
-    <div className="flex h-8 items-center gap-2">
+    <div className="flex h-9 items-center gap-2">
       <Checkbox id={scope + "urgent"} checked={filter.urgent === true} onCheckedChange={value => set("urgent", value === true)} />
       <Label htmlFor={scope + "urgent"}>Только срочные</Label>
     </div>
@@ -91,12 +90,14 @@ export interface RecommendationPick {
  * context, of all the cars. The server tells the states and what the user may
  * see; the list shows them, their history and takes a refusal of the client.
  */
-export function RecommendationList({ context, filter, onFilter, revision, pick }: {
+export function RecommendationList({ context, filter, onFilter, revision, pick, lead }: {
   context: JsonObject
   filter: JsonObject
   onFilter: (filter: JsonObject) => void
   revision?: JsonValue
   pick?: RecommendationPick
+  /** What the page of the processing puts before the filter. */
+  lead?: ReactNode
 }) {
   const { has } = usePermissions()
   const params = { ...filter, ...context }
@@ -132,10 +133,12 @@ export function RecommendationList({ context, filter, onFilter, revision, pick }
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <Filters filter={filter} onChange={onFilter} />
+      <ProcessingToolbar actions={
         <Button type="button" size="sm" variant="outline" disabled={busy || !data?.rows.length} onClick={() => void print()}>Печать</Button>
-      </div>
+      }>
+        {lead}
+        <Filters filter={filter} onChange={onFilter} />
+      </ProcessingToolbar>
       {error ? <LoadError message={error instanceof Error && error.message || "Не удалось загрузить рекомендации."} retry={async () => { await mutate() }} />
         : !data ? <p role="status" className="text-sm text-muted-foreground">Загрузка…</p>
         : !data.carKnown ? <p className="text-sm text-muted-foreground">Укажите в заявке автомобиль или полный VIN и запишите её, чтобы увидеть рекомендации.</p>

@@ -106,7 +106,7 @@ const send = (page: Page) => page.getByLabel("Файл прайса").setInputFi
 test("a price list is sent, mapped, checked, decided on and loaded", async ({ page }) => {
   const sent = await setup(page)
   await page.goto(url)
-  await expect(page.getByRole("button", { name: "Проверить прайс" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Проверить прайс" })).toBeDisabled()
   await send(page)
 
   await expect(page.getByRole("combobox", { name: "Колонка артикула" })).toHaveText("Артикул")

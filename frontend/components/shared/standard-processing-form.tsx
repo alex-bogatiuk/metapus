@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button"
 import { fieldToInput } from "@/components/shared/auto-form"
 import { FileInput } from "@/components/shared/file-input"
+import { PROCESSING_FIELDS, ProcessingToolbar } from "@/components/shared/processing-toolbar"
 import { TablePartEditor, type TablePartEditorProps } from "@/components/shared/table-part-editor"
 import { processingsApi, type ProcessingMetadata } from "@/lib/api/processings"
 import type { JsonObject, JsonValue } from "@/lib/json-value"
@@ -40,9 +41,20 @@ interface StandardProcessingFormProps extends ProcessingFormProps {
 /** The form of a processing by its metadata. */
 export function StandardProcessingForm({ meta, values, onChange, disabled, execute, fills }: StandardProcessingFormProps) {
     const change = (key: string, value: JsonValue) => onChange({ ...values, [key]: value })
+    const notes = [...new Set(meta.commands.flatMap(cmd => cancellation[cmd.mode] ?? []))]
     return (
-        <div className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-4">
+            <ProcessingToolbar>
+                {meta.commands.map((cmd, index) => (
+                    <div key={cmd.key} className="flex items-center gap-2">
+                        <Button size="sm" variant={index ? "outline" : "default"} disabled={disabled} onClick={() => execute(cmd.key, cmd.mode === "view")}>{cmd.label}</Button>
+                        {cmd.preview && cmd.mode !== "view" && <Button size="sm" variant="outline" disabled={disabled}
+                            aria-label={`Предпросмотр — ${cmd.label}`} onClick={() => execute(cmd.key, true)}>Предпросмотр</Button>}
+                    </div>
+                ))}
+            </ProcessingToolbar>
+            {notes.map(note => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
+            <div className={PROCESSING_FIELDS}>
                 {meta.fields.map(field => (
                     <div className="space-y-1.5" key={field.name}>
                         <label htmlFor={field.name} className="text-sm font-medium">
@@ -62,18 +74,6 @@ export function StandardProcessingForm({ meta, values, onChange, disabled, execu
                     renderInput={(col, value, set) => fieldToInput(col, value, (_, next) => set(next), disabled, false)}
                     currencyId="" serverFill={fills?.[part.name]} />
             ))}
-            <div className="flex flex-wrap gap-3">
-                {meta.commands.map(cmd => (
-                    <div key={cmd.key} className="max-w-sm space-y-2">
-                        <div className="flex items-center gap-2">
-                            {cmd.preview && cmd.mode !== "view" && <Button variant="outline" disabled={disabled}
-                                aria-label={`Предпросмотр — ${cmd.label}`} onClick={() => execute(cmd.key, true)}>Предпросмотр</Button>}
-                            <Button disabled={disabled} onClick={() => execute(cmd.key, cmd.mode === "view")}>{cmd.label}</Button>
-                        </div>
-                        {cancellation[cmd.mode] && <p className="text-xs text-muted-foreground">{cancellation[cmd.mode]}</p>}
-                    </div>
-                ))}
-            </div>
         </div>
     )
 }

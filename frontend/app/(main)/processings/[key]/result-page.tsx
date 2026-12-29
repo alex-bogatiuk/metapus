@@ -8,7 +8,7 @@ export function ResultPage({ html }: { html: string }) {
         <div className="space-y-3">
             <Button onClick={() => printPage(html)}><Printer className="mr-2 h-4 w-4" />Печать</Button>
             {/* No scripts, no origin: the page shows, nothing in it runs. */}
-            <iframe title="Макет для печати" sandbox="" srcDoc={html} className="h-[36rem] w-full rounded-md border bg-white" />
+            <iframe title="Макет для печати" sandbox="" srcDoc={html} className="h-[36rem] w-full max-w-5xl rounded-md border bg-white" />
         </div>
     )
 }
