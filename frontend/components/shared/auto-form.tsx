@@ -41,6 +41,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { documentState } from "@/components/shared/document-state-icon"
 import { FormToolbar } from "@/components/shared/form-toolbar"
 import { ObjectFilesButton } from "@/components/shared/object-files"
 import { CreateBasedOnButton } from "@/components/shared/create-based-on-button"
@@ -1444,19 +1445,16 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     // A document waiting for a decision, or refused one, says so in its own badge.
     const decided = hasReasonedActions && (formData.status === "rejected" || formData.status === "pending_approval")
     const stage = !isNew && !decided && layout.status && formData[layout.status.name] ? displayValue(layout.status, formData[layout.status.name]) : undefined
-    const docStatus = isDocument && !isNew
-        ? hasReasonedActions && formData.status === "rejected"
-            ? { label: "Отклонён", variant: "destructive" as const }
-            : hasReasonedActions && formData.status === "pending_approval"
-                ? { label: "Ожидает решения", variant: "outline" as const }
-        : formData.posted
-            ? { label: "Проведён", variant: "success" as const }
-            : formData.deletionMark
-                ? { label: "Помечен на удаление", variant: "destructive" as const }
-                // A document kept only for the record has nothing to finish.
-                : hasDocCapability("update") || hasDocCapability("post")
-                    ? { label: "Черновик", variant: "outline" as const }
-                    : undefined
+    const postingState = isDocument && !isNew && !decided
+        // A document kept only for the record has nothing to finish.
+        ? documentState(formData, hasDocCapability("update") || hasDocCapability("post"))
+        : undefined
+    const docStatus = isDocument
+        ? isNew || !decided
+            ? undefined
+            : formData.status === "rejected"
+                ? { label: "Отклонён", variant: "destructive" as const }
+                : { label: "Ожидает решения", variant: "outline" as const }
         : storedGroupOrItem && formData.isFolder === true
             ? { label: "Группа", variant: "outline" as const }
             : undefined
@@ -1581,6 +1579,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             <FormToolbar
                 title={title}
                 status={docStatus}
+                documentState={postingState}
                 stage={stage}
                 primaryAction={toolbarPrimaryAction}
                 secondaryActions={toolbarSecondaryActions}

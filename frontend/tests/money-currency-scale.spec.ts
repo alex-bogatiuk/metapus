@@ -727,11 +727,11 @@ const order: EntityMetadataResponse = {
   statuses: { field: "status", initial: "in_progress", values: [{ value: "in_progress", label: "В работе" }] },
   tableParts: [{ name: "goods", label: "Товары", columns: [{ name: "quantity", type: "number", label: "Количество", valueScale: 10000 }] }],
 }
-async function openOrder(page: Page, record: string) {
+async function openOrder(page: Page, record: string, state: Partial<CustomerOrderResponse> = {}) {
   await setup(page)
   const saved: CustomerOrderResponse = {
     id: ids.outflow, version: 1, deletionMark: false, posted: false, postedVersion: 0, number: "ЗП-1", date: "2026-12-10T09:00:00Z", description: "Позвонить",
-    customerId: ids.user, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", status: "in_progress", totalAmount: minorUnits("450000"), goods: [],
+    customerId: ids.user, warehouseId: ids.wallet, currencyId: ids.network, vatMode: "none", status: "in_progress", totalAmount: minorUnits("450000"), goods: [], ...state,
   }
   const { fields: _fields, tableParts: _parts, statuses: _statuses, ...summary } = order
   await page.route("**/api/v1/meta/entities", (route) => json(route, [summary]))
@@ -742,13 +742,27 @@ async function openOrder(page: Page, record: string) {
 }
 const total = (page: Page) => page.locator('[data-form-zone="totals"] [data-field="totalAmount"]')
 
+for (const [name, state, icon] of [
+  ["Черновик", {}, "circle"], ["Проведён", { posted: true, postedVersion: 1 }, "circle-check"], ["Помечен на удаление", { deletionMark: true }, "ban"],
+] as const) {
+  test(`«${name}» is the icon of the list beside the title, with its name in a hint`, async ({ page }) => {
+    await openOrder(page, ids.outflow, state)
+    const mark = page.locator("[data-document-state]")
+    await expect(mark).toHaveAccessibleName(name)
+    await expect(mark).toHaveAttribute("title", name)
+    await expect(mark).toHaveText("")
+    await expect(mark.locator(`svg.lucide-${icon}`)).toBeVisible()
+    const [title, sign, stage] = await Promise.all([page.locator("h1"), mark, page.locator("[data-stage]")].map((l) => l.boundingBox()))
+    expect(sign!.x).toBeGreaterThan(title!.x + title!.width)
+    expect(sign!.x + sign!.width).toBeLessThan(stage!.x)
+  })
+}
+
 test("an order tells its status beside the title and its total beside the comment", async ({ page }) => {
   await openOrder(page, ids.outflow)
   await expect(page.locator("[data-stage]")).toHaveText("В работе")
-  for (const badge of [page.locator("[data-stage]"), page.getByText("Черновик", { exact: true })]) {
-    await expect(badge).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)")
-    await expect(badge).toHaveCSS("text-transform", "none")
-  }
+  await expect(page.locator("[data-stage]")).toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)")
+  await expect(page.locator("[data-stage]")).toHaveCSS("text-transform", "none")
   await expect(total(page)).toContainText("4 500,00 RUB")
   await expect(field(page, "status")).toHaveCount(0)
   await expect(page.getByText("Сведения", { exact: true })).toHaveCount(0)

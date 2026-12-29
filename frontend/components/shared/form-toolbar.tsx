@@ -6,6 +6,7 @@ import Link from "next/link"
 import { ArrowLeft, MoreHorizontal, HelpCircle, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { NamedDocumentStateIcon, type DocumentState } from "@/components/shared/document-state-icon"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,6 +33,8 @@ interface FormToolbarProps {
     label: string
     variant?: "default" | "secondary" | "outline" | "destructive" | "success"
   }
+  /** Whether the document is posted: the icon it has in the lists. */
+  documentState?: DocumentState
   /** The stage of work the document is at, beside whether it is posted: in the colour of the lists. */
   stage?: string
   primaryAction?: {
@@ -72,6 +75,7 @@ export function FormToolbar({
   title,
   onHelp,
   status,
+  documentState,
   stage,
   primaryAction,
   secondaryActions = [],
@@ -130,6 +134,7 @@ export function FormToolbar({
                 {status.label}
               </Badge>
             )}
+            {documentState && <NamedDocumentStateIcon state={documentState} />}
             {stage && (
               <Badge
                 variant="secondary"

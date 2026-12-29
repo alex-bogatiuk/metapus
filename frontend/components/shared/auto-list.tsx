@@ -21,7 +21,7 @@ import type { JsonObject } from "@/lib/json-value"
  */
 
 import React, { useMemo, useCallback, useEffect, useState } from "react"
-import { Ban, CircleCheck, Circle } from "lucide-react"
+import { documentState, DocumentStateIcon } from "@/components/shared/document-state-icon"
 import { api, apiFetch, readCachedMetaEntity } from "@/lib/api"
 import { camelToSnake } from "@/lib/filter-utils"
 import {
@@ -325,10 +325,8 @@ export default function AutoList({ entityName, entityType, routePrefix, renderSe
         if (!isDocument) return undefined
         const posts = !documentCapabilities || hasDocumentCapability(documentCapabilities, "post") || hasDocumentCapability(documentCapabilities, "update")
         return function DocumentStatusIcon(item: DynamicRow) {
-            if (item.deletionMark) return React.createElement(Ban, { className: "h-4 w-4 text-destructive" })
-            if (item.posted) return React.createElement(CircleCheck, { className: "h-4 w-4 text-success" })
-            // A document kept only for the record is never posted.
-            return posts ? React.createElement(Circle, { className: "h-4 w-4 text-muted-foreground" }) : null
+            const state = documentState(item, posts)
+            return state ? <DocumentStateIcon state={state} /> : null
         }
     }, [isDocument, documentCapabilities])
 
