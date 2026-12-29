@@ -35,7 +35,7 @@ import { ListContent } from "@/components/shared/list-content"
 import { ListSelectionStatus } from "@/components/shared/list-selection-status"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { cellValueFilter } from "@/lib/list-column-filter"
-import type { FilterEntry } from "@/lib/filter-utils"
+import { hasConditions, type FilterEntry, type FilterValues } from "@/lib/filter-utils"
 import type { JsonObject } from "@/lib/json-value"
 import { EXPLICIT_BATCH_LIMIT } from "@/hooks/useListSelection"
 import { collectTableFields } from "@/lib/list-projection"
@@ -870,7 +870,7 @@ export function CatalogListPage<T extends { id: string }>({
   const narrowed = !!appliedQuery && (!!appliedQuery.search || !!appliedQuery.filter?.length)
   const showEverything = () => {
     setSearchQuery("")
-    handleFilterValuesChange({})
+    changeConditions({})
     setViewResetKey((k) => k + 1)
   }
 
@@ -896,12 +896,20 @@ export function CatalogListPage<T extends { id: string }>({
   })
   const shownView = currentView(listViewsHook.views, listViewsHook.activeViewId, initialFilterValues)
   const chooseView = (id: string | null) => {
+    // Without a view the conditions are the user's own: there is nothing to leave.
+    if (id === null && !shownView) return
     listViewsHook.selectView(id)
     if (id === null) {
       handleFilterValuesChange({})
       setViewResetKey((k) => k + 1)
     }
   }
+  /** The conditions the filter panel applies: with all of them dropped the list leaves its view. */
+  const changeConditions = (next: FilterValues) => {
+    handleFilterValuesChange(next)
+    if (shownView && hasConditions(shownView.config.filters) && !hasConditions(next)) listViewsHook.selectView(null)
+  }
+  const hasViews = listViewsHook.views.length > 0
   const shouldRenderFilterSidebar = isPrefsLoaded && (fieldsMeta.length > 0 || fieldsMetaLoading)
 
   const [isSelectionPanelCollapsed, setIsSelectionPanelCollapsed] = useState(() => {
@@ -957,7 +965,7 @@ export function CatalogListPage<T extends { id: string }>({
     )
   }
   const resetFilters = error && isPrefsLoaded && !appliedQuery
-    && <Button variant="outline" size="sm" onClick={() => handleFilterValuesChange({})}>Сбросить отбор</Button>
+    && <Button variant="outline" size="sm" onClick={() => changeConditions({})}>Сбросить отбор</Button>
   const views: { mode: ListViewMode; label: string; icon: LucideIcon; offered: boolean }[] = [
     { mode: "table", label: "Показать списком", icon: Table2, offered: true },
     { mode: "kanban", label: "Показать канбаном", icon: Kanban, offered: hasKanban },
@@ -974,10 +982,10 @@ export function CatalogListPage<T extends { id: string }>({
         showSearch={!records}
         // On a phone a tap opens the row, so there is no current one to copy: the command is in its menu.
         onCopyClick={phone ? undefined : effectiveCopyClick}
-        crowded={listViewsHook.views.length > 0}
-        viewMenu={isPrefsLoaded && (
+        crowded={hasViews || hasAltViews}
+        viewMenu={(shouldRenderFilterSidebar || hasViews) && (
           <ListViewMenu
-            views={listViewsHook.views}
+            saved={listViewsHook}
             view={shownView}
             filters={initialFilterValues}
             onSelect={chooseView}
@@ -1292,19 +1300,12 @@ export function CatalogListPage<T extends { id: string }>({
             onOpenReference={openReference}
             defaultSelectedKeys={config.defaultFilterKeys}
             periodField={config.periodField}
-            onFilterValuesChange={handleFilterValuesChange}
+            onFilterValuesChange={changeConditions}
             initialFilterValues={initialFilterValues}
-            savedViews={listViewsHook.views}
-            activeViewId={shownView?.id}
-            onSaveView={listViewsHook.saveCurrentAsView}
-            onOverwriteView={listViewsHook.overwriteView}
-            onRenameView={listViewsHook.renameView}
-            onDeleteView={listViewsHook.deleteView}
-            onSetDefaultView={listViewsHook.setDefault}
             columnFilterContext={columnFilterContext}
             addFilterRef={addFilterRef}
             phoneButtonSlot={filterSlot}
-            phoneButtonIcon={listViewsHook.views.length > 0}
+            phoneButtonIcon={hasViews}
           />
         )}
       </div>

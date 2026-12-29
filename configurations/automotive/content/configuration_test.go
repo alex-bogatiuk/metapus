@@ -15,8 +15,8 @@ import (
 func TestAutomotiveKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
 	cfg := content.Automotive()
-	require.Equal(t, "20.18.0", cfg.APIVersion())
-	require.Equal(t, "20.18.0", cfg.Base().APIVersion())
+	require.Equal(t, "21.0.0", cfg.APIVersion())
+	require.Equal(t, "21.0.0", cfg.Base().APIVersion())
 	require.Equal(t, "12.5.0", cfg.BaseVersion())
 	base, ok := cfg.Base().(configuration.Versioned)
 	require.True(t, ok)

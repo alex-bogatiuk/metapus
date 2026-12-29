@@ -41,7 +41,7 @@ interface DataToolbarProps {
   onSearchChange?: (value: string) => void
   /** Ref callback for the search <input> — allows parent to focus it (e.g. Ctrl+F). */
   searchInputRef?: React.RefCallback<HTMLInputElement>
-  /** The choice of a view, right after «Создать». */
+  /** The choice of a view, the last of the buttons: its width changes with the name and moves none of them. */
   viewMenu?: React.ReactNode
   /** So many buttons that in a narrow window the search takes a line of its own, with rows ticked or not. */
   crowded?: boolean
@@ -112,7 +112,6 @@ export function DataToolbar({
             Создать
           </Button>
         )}
-        {viewMenu}
         {onCopyClick !== undefined && (
           <TooltipProvider delayDuration={300}>
             <Tooltip>
@@ -133,6 +132,7 @@ export function DataToolbar({
         )}
         {filterSlotRef && <span ref={filterSlotRef} className="contents" />}
         {extraButtons}
+        {viewMenu}
         </>}
       </div>
 

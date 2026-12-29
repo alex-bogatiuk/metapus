@@ -250,10 +250,12 @@ export const listViewsApi = {
         const generation = getSessionGeneration()
         await apiFetch<void>(`/me/list-views/${id}/default`, { method: "PUT" })
         assertCurrentSession(generation)
-        updateCachedListViews((views) => {
-            if (!views.some((view) => view.id === id)) return views
-            return views.map((view) => ({ ...view, isDefault: view.id === id }))
-        })
+        // The former default changes too, and both get new versions: they are read anew.
+        for (const [entityType, views] of listViewsValueCache.entries()) {
+            if (!views.some((view) => view.id === id)) continue
+            listViewsValueCache.delete(entityType)
+            listViewsCache.delete(entityType)
+        }
     },
 }
 

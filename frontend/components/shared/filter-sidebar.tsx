@@ -5,27 +5,8 @@ import { flushSync } from "react-dom"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Filter, FolderOpen, FileText, X, RotateCcw, Search, Bookmark, Save, MoreHorizontal, PanelRightClose, Check, Pencil, Trash2, RefreshCw, Star } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Outlet } from "@/components/ui/outlet"
@@ -35,7 +16,6 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useIsMobile } from "@/hooks/use-mobile"
 import { AccountingPeriodPicker, type DateRangeValue } from "@/components/ui/accounting-period-picker"
 import { FilterConfigDialog } from "@/components/shared/filter-config-dialog"
-import { SaveViewDialog } from "@/components/shared/save-view-dialog"
 import { FilterValueControl } from "@/components/shared/filter-value-control"
 import { ColumnFilterDialog } from "@/components/shared/column-filter-dialog"
 import {
@@ -54,12 +34,9 @@ import {
 } from "@/lib/filter-utils"
 import type { ComparisonOperator } from "@/types/common"
 import type { FilterFieldMeta, ColumnFilterCell } from "@/types/filter"
-import type { ListView, ViewVisibility } from "@/types/list-view"
 import { useShortcut } from "@/hooks/useShortcut"
 import { toast } from "sonner"
-import { useAuthStore } from "@/stores/useAuthStore"
 import { isRelativePeriod } from "@/lib/relative-period"
-import { canEditSavedView } from "@/lib/saved-view-policy"
 import { exactFilterEntryError } from "@/lib/filter-numbers"
 import { isImeComposing } from "@/lib/keyboard-utils"
 import { parseWireDate } from "@/lib/calendar-date"
@@ -91,21 +68,6 @@ interface FilterSidebarProps {
   /** Called when the user switches between sidebar tabs ("groups" | "filters" | "details"). */
   onActiveTabChange?: (tab: string) => void
 
-  // ── Saved Views ─────────────────────────────────────────────────────
-  /** Available saved views for this entity. */
-  savedViews?: ListView[]
-  /** The view the actions are for; it is chosen in the toolbar (ListViewMenu). */
-  activeViewId?: string | null
-  /** Called when the user wants to save current filters as a new view. */
-  onSaveView?: (name: string, visibility: ViewVisibility) => Promise<void>
-  /** Called when the user wants to overwrite a view with current filters. */
-  onOverwriteView?: (id: string) => Promise<void>
-  /** Called when the user renames a view. */
-  onRenameView?: (id: string, name: string) => Promise<void>
-  /** Called when the user deletes a view. */
-  onDeleteView?: (id: string) => Promise<void>
-  /** Called when the user sets a view as default. */
-  onSetDefaultView?: (id: string) => Promise<void>
   /**
    * Current list cell for Alt+F. Pass the prop (including null) on list pages
    * to enable column-context filters. Omit it on reports.
@@ -212,21 +174,11 @@ export function FilterSidebar({
   initialFilterValues,
   detailsContent,
   onActiveTabChange,
-  savedViews = [],
-  activeViewId,
-  onSaveView,
-  onOverwriteView,
-  onRenameView,
-  onDeleteView,
-  onSetDefaultView,
   columnFilterContext,
   addFilterRef,
   phoneButtonSlot,
   phoneButtonIcon = false,
 }: FilterSidebarProps) {
-  const user = useAuthStore(state => state.user)
-  const activeView = savedViews.find(view => view.id === activeViewId)
-  const canEditActiveView = canEditSavedView(activeView, user)
   const isPhone = useIsMobile()
   // On a phone the panel covers the list, so it opens only when asked and is not remembered.
   const [phoneOpen, setPhoneOpen] = useState(false)
@@ -238,10 +190,6 @@ export function FilterSidebar({
   })
   const isCollapsed = isPhone || storedCollapsed
   const [filterDialogOpen, setFilterDialogOpen] = useState(false)
-  const [saveViewDialogOpen, setSaveViewDialogOpen] = useState(false)
-  const [renamingViewId, setRenamingViewId] = useState<string | null>(null)
-  const [renameValue, setRenameValue] = useState("")
-  const [deletingViewId, setDeletingViewId] = useState<string | null>(null)
 
   // ── Filter values state (FilterEntry per key) ───────────────────────
   const [filterValues, setFilterValues] = useState<FilterValues>(() => restoreTypedFilters(initialFilterValues ?? {}, fieldsMeta))
@@ -650,152 +598,6 @@ export function FilterSidebar({
                 if (e.key === "Enter" && !isImeComposing(e)) { e.preventDefault(); applyFilters() }
               }}
             >
-              {/* ── Saved views: actions ──────────────────────────────── */}
-              {(savedViews.length > 0 || onSaveView) && (
-                <div className="flex flex-col gap-1">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" size="sm" className="h-7 self-start px-2 text-xs">
-                        <Bookmark className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                        Действия с видом
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      {onSaveView && (
-                        <DropdownMenuItem onClick={() => setSaveViewDialogOpen(true)}>
-                          <Save className="mr-2 h-3.5 w-3.5" />
-                          Сохранить как новый вид
-                        </DropdownMenuItem>
-                      )}
-                      {activeViewId && canEditActiveView && (
-                        <>
-                          {onSaveView && <DropdownMenuSeparator />}
-                          {/* On a phone the panel covers the button that names the view. */}
-                          <DropdownMenuLabel className="max-w-64 truncate text-xs text-muted-foreground">{activeView?.name}</DropdownMenuLabel>
-                          {onOverwriteView && (
-                            <DropdownMenuItem onClick={() => onOverwriteView(activeViewId)}>
-                              <RefreshCw className="mr-2 h-3.5 w-3.5" />
-                              Обновить текущий вид
-                            </DropdownMenuItem>
-                          )}
-                          {onRenameView && (
-                            <DropdownMenuItem onClick={() => {
-                              setRenamingViewId(activeViewId)
-                              setRenameValue(activeView?.name ?? "")
-                            }}>
-                              <Pencil className="mr-2 h-3.5 w-3.5" />
-                              Переименовать
-                            </DropdownMenuItem>
-                          )}
-                          {onSetDefaultView && (
-                            <DropdownMenuItem onClick={() => onSetDefaultView(activeViewId)}>
-                              <Star className="mr-2 h-3.5 w-3.5" />
-                              Сделать по умолчанию
-                            </DropdownMenuItem>
-                          )}
-                          {onDeleteView && (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                className="text-destructive focus:text-destructive"
-                                onClick={() => setDeletingViewId(activeViewId)}
-                              >
-                                <Trash2 className="mr-2 h-3.5 w-3.5" />
-                                Удалить
-                              </DropdownMenuItem>
-                            </>
-                          )}
-                        </>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  {/* Inline rename */}
-                  {renamingViewId && onRenameView && (
-                    <div
-                      className="flex items-center gap-1"
-                      onKeyDown={(e) => e.stopPropagation()}
-                    >
-                      <Input
-                        className="h-7 text-xs flex-1"
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (isImeComposing(e)) return
-                          if (e.key === "Enter" && renameValue.trim()) {
-                            e.preventDefault()
-                            onRenameView(renamingViewId, renameValue.trim())
-                            setRenamingViewId(null)
-                          }
-                          if (e.key === "Escape") setRenamingViewId(null)
-                        }}
-                        autoFocus
-                      />
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0"
-                        onClick={() => {
-                          if (renameValue.trim()) {
-                            onRenameView(renamingViewId, renameValue.trim())
-                          }
-                          setRenamingViewId(null)
-                        }}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 shrink-0 text-muted-foreground"
-                        onClick={() => setRenamingViewId(null)}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Delete view confirmation */}
-              {deletingViewId && onDeleteView && (
-                <AlertDialog open onOpenChange={(open) => { if (!open) setDeletingViewId(null) }}>
-                  <AlertDialogContent className="sm:max-w-[360px]">
-                    <AlertDialogHeader>
-                      <AlertDialogTitle className="text-sm">
-                        Удалить вид «{savedViews.find((v) => v.id === deletingViewId)?.name}»?
-                      </AlertDialogTitle>
-                      <AlertDialogDescription className="text-xs">
-                        Сохранённый набор фильтров и настроек будет удалён без возможности восстановления.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel className="h-8 text-xs">
-                        Отмена
-                      </AlertDialogCancel>
-                      <AlertDialogAction
-                        className="h-8 text-xs bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        onClick={() => {
-                          onDeleteView(deletingViewId)
-                          setDeletingViewId(null)
-                        }}
-                      >
-                        Удалить
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              )}
-
-              {/* Save view dialog */}
-              {onSaveView && (
-                <SaveViewDialog
-                  open={saveViewDialogOpen}
-                  onOpenChange={setSaveViewDialogOpen}
-                  onSave={onSaveView}
-                />
-              )}
-
               {/* Toolbar: configure + apply + reset */}
               <div className="flex items-center gap-1.5">
                 <Button
@@ -836,6 +638,7 @@ export function FilterSidebar({
                           size="icon"
                           className="h-8 w-8 shrink-0 text-muted-foreground"
                           onClick={resetAllFilters}
+                          aria-label="Сбросить все"
                         >
                           <RotateCcw className="h-3.5 w-3.5" />
                         </Button>

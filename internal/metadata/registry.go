@@ -74,21 +74,6 @@ type Presentation struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ListViewDef is a view of a list the configuration ships: a name and the
-// conditions by field (its JSON name).
-type ListViewDef struct {
-	Key     string // permanent: the browser remembers the chosen view by it
-	Name    string
-	Filters map[string]ListViewFilter
-}
-
-// ListViewFilter is one condition. Operator is "eq", "neq", or "in", "nin"
-// with a list as Value.
-type ListViewFilter struct {
-	Operator string `json:"operator"`
-	Value    any    `json:"value"`
-}
-
 // DocumentCapabilities describes which generic document operations are
 // available for an entity. A document can be metadata-driven without exposing
 // the full CRUD/posting surface.
@@ -216,9 +201,6 @@ type EntityDef struct {
 	// Attachments tells that files are kept with the object, at GET
 	// /:id/files. Field policies check them as the field AttachmentsField.
 	Attachments bool `json:"attachments,omitzero"`
-	// ListViews are the ready views of the document's list
-	// (AutoDocument.ListViews). GET /me/list-views/:entityType gives them.
-	ListViews []ListViewDef `json:"-"`
 
 	// Code is how the server fills a catalog's code (see BindCode); nil for
 	// documents.

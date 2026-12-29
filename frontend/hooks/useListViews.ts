@@ -25,7 +25,7 @@ interface UseListViewsOptions {
     getCurrentConfig?: () => ListViewConfig
 }
 
-interface UseListViewsReturn {
+export interface UseListViewsReturn {
     /** All views available for this entity type. */
     views: ListView[]
     /** Currently active view ID (null = no saved view selected). */
@@ -44,14 +44,15 @@ interface UseListViewsReturn {
     renameView: (id: string, name: string) => Promise<void>
     /** Delete a view. */
     deleteView: (id: string) => Promise<void>
-    /** Mark a view as default for this entity. */
-    setDefault: (id: string) => Promise<void>
+    /** Open the list with a view, or no longer. */
+    setDefault: (id: string, isDefault: boolean) => Promise<void>
 }
 
 // ── Hook ────────────────────────────────────────────────────────────────
 
 function getDefaultView(views: ListView[]): ListView | undefined {
-    return views.find((view) => view.isDefault)
+    // One's own goes before the one shared with everybody.
+    return views.find((view) => view.isDefault && view.visibility === "personal") ?? views.find((view) => view.isDefault)
 }
 
 const activeViewKeys = new Map<string, TabStateKey<string | null>>()
@@ -188,10 +189,10 @@ export function useListViews(options: UseListViewsOptions): UseListViewsReturn {
             setViews((prev) => [...prev, created])
             setActiveViewId(created.id)
             setCachedActiveViewId(created.id)
-            toast.success(`Вид «${name}» сохранён`)
+            toast.success(`Отбор «${name}» сохранён`)
         } catch (err) {
             console.error("Failed to save list view:", err)
-            toast.error("Не удалось сохранить вид")
+            toast.error("Не удалось сохранить отбор")
             throw err
         }
     }, [entityType, setCachedActiveViewId])
@@ -213,10 +214,10 @@ export function useListViews(options: UseListViewsOptions): UseListViewsReturn {
                 version: existing.version,
             })
             setViews((prev) => prev.map((v) => v.id === id ? updated : v))
-            toast.success(`Вид «${existing.name}» обновлён`)
+            toast.success(`Отбор «${existing.name}» обновлён`)
         } catch (err) {
             console.error("Failed to overwrite list view:", err)
-            toast.error("Не удалось обновить вид")
+            toast.error("Не удалось обновить отбор")
             throw err
         }
     }, [views])
@@ -235,10 +236,10 @@ export function useListViews(options: UseListViewsOptions): UseListViewsReturn {
                 version: existing.version,
             })
             setViews((prev) => prev.map((v) => v.id === id ? updated : v))
-            toast.success(`Вид переименован: «${name}»`)
+            toast.success(`Отбор переименован: «${name}»`)
         } catch (err) {
             console.error("Failed to rename list view:", err)
-            toast.error("Не удалось переименовать вид")
+            toast.error("Не удалось переименовать отбор")
             throw err
         }
     }, [views])
@@ -253,30 +254,38 @@ export function useListViews(options: UseListViewsOptions): UseListViewsReturn {
                 setActiveViewId(null)
                 setCachedActiveViewId(null)
             }
-            toast.success(`Вид «${existing?.name ?? ""}» удалён`)
+            toast.success(`Отбор «${existing?.name ?? ""}» удалён`)
         } catch (err) {
             console.error("Failed to delete list view:", err)
-            toast.error("Не удалось удалить вид")
+            toast.error("Не удалось удалить отбор")
             throw err
         }
     }, [activeViewId, views, setCachedActiveViewId])
 
     // ── Set default ──────────────────────────────────────────────────
-    const setDefault = useCallback(async (id: string) => {
+    const setDefault = useCallback(async (id: string, isDefault: boolean) => {
         const target = views.find((v) => v.id === id)
+        if (!target) return
         try {
-            await api.listViews.setDefault(id)
-            setViews((prev) => prev.map((v) => ({
-                ...v,
-                isDefault: v.id === id,
-            })))
-            toast.success(`Вид «${target?.name ?? ""}» установлен по умолчанию`)
+            if (isDefault) {
+                await api.listViews.setDefault(id)
+            } else {
+                await api.listViews.update(id, {
+                    name: target.name,
+                    visibility: target.visibility,
+                    isDefault: false,
+                    config: target.config,
+                    version: target.version,
+                })
+            }
+            setViews(await api.listViews.list(entityType) ?? [])
+            toast.success(isDefault ? `Список будет открываться с отбором «${target.name}»` : `Отбор «${target.name}» больше не открывается по умолчанию`)
         } catch (err) {
             console.error("Failed to set default list view:", err)
-            toast.error("Не удалось установить вид по умолчанию")
+            toast.error("Не удалось изменить отбор по умолчанию")
             throw err
         }
-    }, [views])
+    }, [entityType, views])
 
     return {
         views,

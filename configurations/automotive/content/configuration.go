@@ -39,7 +39,7 @@ type automotive struct{}
 func (automotive) Name() string { return Name }
 
 // APIVersion declares the platform SDK version used by Automotive.
-func (automotive) APIVersion() string { return "20.18.0" }
+func (automotive) APIVersion() string { return "21.0.0" }
 
 func (automotive) Base() configuration.Configuration { return trade.Trade() }
 

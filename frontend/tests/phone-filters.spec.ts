@@ -169,7 +169,7 @@ test("on a computer the panel folds from its edge and stays as it was left", asy
   // From the keyboard the same button shows on focus.
   await page.mouse.move(0, 0)
   await expect(fold).toHaveCSS("opacity", "0")
-  await page.getByRole("button", { name: "Действия с видом" }).focus()
+  await page.getByRole("button", { name: "Добавить фильтр" }).focus()
   for (let i = 0; i < 6 && !(await fold.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Shift+Tab")
   await expect(fold).toBeFocused()
   await expect(fold).toHaveCSS("opacity", "1")
@@ -207,7 +207,7 @@ test("a button in the corner of the open panel folds it, and the funnel brings i
   await expect.poll(place).toBe(top)
   const add = page.getByRole("button", { name: "Добавить фильтр" })
   const before = (await add.boundingBox())!.y
-  await page.getByRole("button", { name: "Действия с видом" }).hover()
+  await add.hover()
   await page.mouse.wheel(0, 1000)
   await expect.poll(async () => (await add.boundingBox())!.y).toBeLessThan(before)
   expect(await place()).toBe(top)

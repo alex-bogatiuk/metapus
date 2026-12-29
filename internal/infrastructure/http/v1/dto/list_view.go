@@ -37,11 +37,9 @@ type ListViewResponse struct {
 	IsDefault  bool                `json:"isDefault"`
 	SortOrder  int                 `json:"sortOrder"`
 	Config     listview.Config     `json:"config"`
-	// BuiltIn marks a view that comes with the configuration: nobody changes it.
-	BuiltIn   bool      `json:"builtIn,omitzero"`
-	Version   int       `json:"version"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Version    int                 `json:"version"`
+	CreatedAt  time.Time           `json:"createdAt"`
+	UpdatedAt  time.Time           `json:"updatedAt"`
 }
 
 // MapListViewResponse converts a domain ListView to a response DTO.
@@ -66,7 +64,6 @@ func MapListViewResponse(v *listview.ListView) *ListViewResponse {
 		IsDefault:  v.IsDefault,
 		SortOrder:  v.SortOrder,
 		Config:     cfg,
-		BuiltIn:    v.BuiltIn,
 		Version:    v.Version,
 		CreatedAt:  v.CreatedAt,
 		UpdatedAt:  v.UpdatedAt,

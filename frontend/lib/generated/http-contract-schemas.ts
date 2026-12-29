@@ -1530,7 +1530,6 @@ export const ListViewResponseSchema: z.ZodType<Wire.ListViewResponse> = z.lazy((
   "isDefault": z.boolean(),
   "sortOrder": z.number().int(),
   "config": ListviewConfigSchema,
-  "builtIn": z.boolean().optional(),
   "version": z.number().int(),
   "createdAt": z.string(),
   "updatedAt": z.string(),

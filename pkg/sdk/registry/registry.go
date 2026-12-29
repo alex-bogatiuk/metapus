@@ -115,12 +115,6 @@ type (
 	ScanMatch = v1.ScanMatch
 	// ScanCell is a value a scan puts into another column of the line.
 	ScanCell = v1.ScanCell
-	// ListView is a ready view of a document's list (AutoDocument.ListViews):
-	// a permanent key, a name and the conditions by the field's JSON name.
-	ListView = metadata.ListViewDef
-	// ListViewFilter is one condition: Operator "eq" or "neq" with a value,
-	// "in" or "nin" with a list.
-	ListViewFilter = metadata.ListViewFilter
 )
 
 // NewPickColumns declares pick columns by the exported fields of R (json name,

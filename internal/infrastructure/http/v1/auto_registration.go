@@ -231,7 +231,6 @@ type AutoDocument[T entity.DefinitionProvider, PT documentModel[T]] struct {
 	print        autoPrint[PT]
 	picks        []autoPick[PT]
 	fills        []autoFill[PT]
-	listViews    []metadata.ListViewDef
 	readOnly     bool
 	fixed        bool
 }

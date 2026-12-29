@@ -1,10 +1,8 @@
 "use client"
 
 /**
- * SaveViewDialog — minimal dialog for saving the current list state as a named view.
- *
- * Fields: name (required), visibility toggle (personal/shared).
- * Used inside FilterSidebar's saved views dropdown.
+ * SaveViewDialog — names the current list state to save it as a view («отбор»), or
+ * gives a saved one another name. A new view is also personal or shared.
  */
 
 import { useState, useCallback } from "react"
@@ -24,13 +22,15 @@ import type { ViewVisibility } from "@/types/list-view"
 import { isImeComposing } from "@/lib/keyboard-utils"
 
 interface SaveViewDialogProps {
-    open: boolean
-    onOpenChange: (open: boolean) => void
+    /** The name of the saved view to rename; without it a new one is saved. */
+    renamed?: string
+    onClose: () => void
     onSave: (name: string, visibility: ViewVisibility) => Promise<void>
+    onCloseAutoFocus?: (event: Event) => void
 }
 
-export function SaveViewDialog({ open, onOpenChange, onSave }: SaveViewDialogProps) {
-    const [name, setName] = useState("")
+export function SaveViewDialog({ renamed, onClose, onSave, onCloseAutoFocus }: SaveViewDialogProps) {
+    const [name, setName] = useState(renamed ?? "")
     const [visibility, setVisibility] = useState<ViewVisibility>("personal")
     const [saving, setSaving] = useState(false)
 
@@ -39,23 +39,21 @@ export function SaveViewDialog({ open, onOpenChange, onSave }: SaveViewDialogPro
         setSaving(true)
         try {
             await onSave(name.trim(), visibility)
-            setName("")
-            setVisibility("personal")
-            onOpenChange(false)
+            onClose()
         } catch {
             // Error is logged by the hook — dialog stays open for retry.
         } finally {
             setSaving(false)
         }
-    }, [name, visibility, onSave, onOpenChange])
+    }, [name, visibility, onSave, onClose])
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="sm:max-w-[360px]">
+        <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+            <DialogContent className="sm:max-w-[360px]" onCloseAutoFocus={onCloseAutoFocus}>
                 <DialogHeader>
-                    <DialogTitle className="text-sm">Сохранить вид</DialogTitle>
-                    <DialogDescription className="sr-only">
-                        Сохранить текущие фильтры и настройки как именованный вид
+                    <DialogTitle className="text-sm">{renamed === undefined ? "Сохранить отбор" : "Переименовать отбор"}</DialogTitle>
+                    <DialogDescription className={renamed === undefined ? "text-xs" : "sr-only"}>
+                        {renamed === undefined ? "Запомнит условия, колонки и порядок строк этого списка." : "Новое наименование отбора"}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -80,7 +78,7 @@ export function SaveViewDialog({ open, onOpenChange, onSave }: SaveViewDialogPro
                         />
                     </div>
 
-                    <div className="flex flex-col gap-1.5">
+                    {renamed === undefined && <div className="flex flex-col gap-1.5">
                         <Label className="text-xs">Доступность</Label>
                         <ToggleGroup
                             type="single"
@@ -104,14 +102,14 @@ export function SaveViewDialog({ open, onOpenChange, onSave }: SaveViewDialogPro
                                 Общий
                             </ToggleGroupItem>
                         </ToggleGroup>
-                    </div>
+                    </div>}
                 </div>
 
                 <DialogFooter>
                     <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => onOpenChange(false)}
+                        onClick={onClose}
                         disabled={saving}
                     >
                         Отмена

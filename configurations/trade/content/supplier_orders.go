@@ -51,7 +51,6 @@ func registerSupplierOrders(reg *registry.Registry) {
 		GenitivePlural: "заказов поставщикам",
 		Description:    "Что заказано у поставщиков и ещё не поступило. Строку можно купить под заказ покупателя: товар придёт в его резерв.",
 	}).FillPart("goods", "Заполнить по потребности", supplier_order.FillDemand(reader, access, settlement_parties_repo.Reader{})).
-		ListViews(supplierOrderListViews()...).
 		Print(printforms.SupplierOrder, printforms.SupplierOrderForm).
 		Configure(func(s *domain.BaseDocumentService[*supplier_order.SupplierOrder]) {
 			configureStockItems(s, func(d *supplier_order.SupplierOrder) []supplier_order.GoodsLine { return d.Goods },
@@ -133,18 +132,6 @@ func (customerOrderLocks) LockReversalResources(ctx context.Context, document id
 }
 
 var _ posting.PostingResourceLocker = customerOrderLocks{}
-
-// supplierOrderListViews are the ready views of the orders' list: one for each status.
-func supplierOrderListViews() []registry.ListView {
-	byStatus := func(key, name string, status supplier_order.Status) registry.ListView {
-		return registry.ListView{Key: key, Name: name, Filters: map[string]registry.ListViewFilter{"status": {Operator: "eq", Value: status}}}
-	}
-	return []registry.ListView{
-		byStatus("in_progress", "В работе", supplier_order.InProgress),
-		byStatus("completed", "Выполненные", supplier_order.Completed),
-		byStatus("cancelled", "Отменённые", supplier_order.Cancelled),
-	}
-}
 
 // demandAccess answers demand.Access by the request's read access. Code of the
 // server itself, with no reader in its context, may read the balances.

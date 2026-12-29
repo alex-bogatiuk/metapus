@@ -236,10 +236,10 @@ func registerUserPrefsRoutes(rg *gin.RouterGroup) {
 }
 
 // registerListViewRoutes registers saved list view (filter presets) endpoints.
-func registerListViewRoutes(rg *gin.RouterGroup, reg *metadata.Registry) {
+func registerListViewRoutes(rg *gin.RouterGroup) {
 	repo := postgres.NewListViewRepo()
 	svc := listview.NewService(repo)
-	handler := handlers.NewListViewHandler(handlers.NewBaseHandler(), svc, reg)
+	handler := handlers.NewListViewHandler(handlers.NewBaseHandler(), svc)
 	handlers.RegisterListViewRoutes(rg, handler)
 }
 

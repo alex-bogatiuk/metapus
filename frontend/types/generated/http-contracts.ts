@@ -1526,7 +1526,6 @@ export type ListViewResponse = {
   "isDefault": boolean
   "sortOrder": number
   "config": ListviewConfig
-  "builtIn"?: boolean
   "version": number
   "createdAt": string
   "updatedAt": string

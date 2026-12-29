@@ -213,7 +213,6 @@ func registerScheduling(reg *registry.Registry) *registry.AutoDocument[resource_
 		GenitivePlural: "бронирований ресурсов",
 		Description:    "Запись на один или несколько ресурсов одновременно с контролем смен, исключений, квалификаций и вместимости.",
 	}).Option(ResourceScheduling).
-		ListViews(bookingListViews()...).
 		Configure(func(s *domain.BaseDocumentService[*resource_booking.ResourceBooking]) {
 			configureSettlementHooks(s, settlement_parties_repo.Reader{})
 			ensureOption := func(ctx context.Context) error {
@@ -300,20 +299,6 @@ func registerSchedulingEnums() {
 		statuses[i] = metadata.EnumValue{Value: v.Value, Label: v.Label}
 	}
 	metadata.RegisterEnum[resource_booking.Status](statuses)
-}
-
-func bookingListViews() []registry.ListView {
-	byStatus := func(key, name string, status resource_booking.Status) registry.ListView {
-		return registry.ListView{Key: key, Name: name, Filters: map[string]registry.ListViewFilter{"status": {Operator: "eq", Value: status}}}
-	}
-	return []registry.ListView{
-		byStatus("confirmed", "Подтверждённые", resource_booking.StatusConfirmed),
-		byStatus("in_progress", "В работе", resource_booking.StatusInProgress),
-		byStatus("draft", "Черновики", resource_booking.StatusDraft),
-		byStatus("completed", "Завершённые", resource_booking.StatusCompleted),
-		byStatus("cancelled", "Отменённые", resource_booking.StatusCancelled),
-		byStatus("no_show", "Неявка", resource_booking.StatusNoShow),
-	}
 }
 
 type scheduleShiftsRegister struct {
