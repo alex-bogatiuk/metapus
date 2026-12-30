@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, ListRestart, MoreHorizontal, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
+import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ChevronDown, ChevronUp, ClipboardCopy, Columns3, CopyPlus, ListRestart, Maximize2, Minimize2, MoreHorizontal, PackagePlus, PanelRight, Plus, Search, Trash2, Undo2, X } from "lucide-react"
 import { toast } from "sonner"
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -98,6 +98,9 @@ export interface TablePartEditorProps {
     createdReference?: { token: string; line: string | null; column: string; id: string; name: string } | null
     /** Claims the created record; false when it is already in its cell. */
     onTakeCreated?: (token: string) => boolean
+    /** The part has the form to itself; its bar has a button for that when onExpandedChange is given. */
+    expanded?: boolean
+    onExpandedChange?: (expanded: boolean) => void
 }
 
 const NUMERIC = new Set(["integer", "number", "decimal", "money"])
@@ -333,7 +336,7 @@ function cellText(row: JsonObject, column: MetadataField, currency?: DocumentCur
  * Delete (Cmd+Backspace) removes the selected lines, Insert adds one, F9
  * copies the selected lines and Ctrl/Cmd+Shift+↑/↓ moves the current one.
  */
-export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, serverFill, ownerOf, onCreateReference, createdReference = null, onTakeCreated }: TablePartEditorProps) {
+export function TablePartEditor({ part, rows, writable, readOnly, disabled, hiddenColumns, bare = false, fill = false, onChange, renderInput, widthsKey, focusRequest, currencyId, currency = null, pick, serverFill, ownerOf, onCreateReference, createdReference = null, onTakeCreated, expanded = false, onExpandedChange }: TablePartEditorProps) {
     const cellMode = useTablePartCellMode()
     // The popover with the totals wraps its cell, so a click that closes it replaces the cell.
     const isDoubleClick = useSameTargetDoubleClick("data-field")
@@ -1139,6 +1142,12 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
         ? `Выделено ${targetCount} из ${rows.length}`
         : currentIndex !== -1 ? `Строка ${currentIndex + 1} из ${rows.length}` : linesLabel(rows.length)
 
+    const expandButton = onExpandedChange && (
+        <CommandButton label={expanded ? "Показать реквизиты" : "Развернуть таблицу"} disabled={false}
+            icon={expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            onClick={() => onExpandedChange(!expanded)} />
+    )
+
     // Line context menu (1C): the same commands as the bar, on a right click.
     // A line outside the selection becomes the only selected one first. With
     // inputs in the cells the menu sits on № only, so an input keeps the
@@ -1264,8 +1273,8 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             {!bare && (
                 <div className="flex items-baseline gap-2">
                     <h3 className="text-sm font-semibold">{title}</h3>
-                    {/* An editable part counts its lines in the command bar. */}
-                    {!editable && <span className="text-xs tabular-nums text-muted-foreground">{rows.length || ""}</span>}
+                    {/* A part with a bar counts its lines there. */}
+                    {!editable && !expandButton && <span className="text-xs tabular-nums text-muted-foreground">{rows.length || ""}</span>}
                 </div>
             )}
             <div
@@ -1382,6 +1391,7 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                         <span className="tabular-nums">Не заполнено: {gaps.length}</span>
                                     </button>
                                 )}
+                                {expandButton}
                                 {searchOpen ? (
                                     <div className="flex items-center gap-0.5 animate-in fade-in-0 slide-in-from-right-1 duration-150 motion-reduce:animate-none">
                                         <div className="relative">
@@ -1455,10 +1465,19 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
                                     <div className="flex items-center gap-2">
                                         <CommandButton label={history.length ? `Отменить: ${history[history.length - 1].label}` : "Отменить"}
                                             icon={<Undo2 className="h-3.5 w-3.5" />} disabled={disabled || !history.length} onClick={undo} />
+                                        {expandButton}
                                         <span className="tabular-nums">{statusText}</span>
                                     </div>
                                 </div>
                             )}
+                        </div>
+                    </TooltipProvider>
+                )}
+                {!editable && expandButton && (rows.length > 0 || expanded) && (
+                    <TooltipProvider delayDuration={400}>
+                        <div className="flex shrink-0 items-center justify-end gap-0.5 border-b bg-muted/30 px-1.5 py-1">
+                            {expandButton}
+                            <span className="whitespace-nowrap px-1.5 text-xs tabular-nums text-muted-foreground">{statusText}</span>
                         </div>
                     </TooltipProvider>
                 )}

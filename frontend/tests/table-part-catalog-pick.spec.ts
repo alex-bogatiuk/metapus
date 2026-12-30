@@ -256,6 +256,103 @@ test("the totals of a long part are on the screen without scrolling the form", a
   await expect(totals(page)).toBeInViewport({ ratio: 1 })
 })
 
+test("the lines take the whole form and give it back", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, [], false, long)
+  const number = page.getByLabel("Номер", { exact: true })
+  const row = (index: number) => page.locator(`[data-field="goods.${index}.quantity"]`)
+  const rowsShown = () => page.locator('[data-table-part="goods"] tbody tr').evaluateAll((rows) => {
+    const frame = rows[0].closest(".overflow-auto")!.getBoundingClientRect()
+    return rows.filter((line) => { const box = line.getBoundingClientRect(); return box.top >= frame.top && box.bottom <= frame.bottom }).length
+  })
+  await number.fill("РН-100")
+  const before = await rowsShown()
+  await page.getByRole("button", { name: "Развернуть таблицу" }).click()
+  await expect(number).toBeHidden()
+  expect(await rowsShown()).toBeGreaterThan(before)
+  await expect(totals(page)).toBeInViewport({ ratio: 1 })
+  // The document's own commands stay, and so does the button in the catalog.
+  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Каталог", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Показать реквизиты" })).toBeVisible()
+  await page.getByRole("button", { name: "Строки", exact: true }).click()
+
+  // Another tab and back: the lines are still alone.
+  await page.getByRole("button", { name: "Вкладка: Главное" }).click()
+  await expect(row(1)).toHaveCount(0)
+  await page.getByRole("button", { name: /^Вкладка: .*РН-/ }).click()
+  await expect(row(1)).toBeVisible()
+  await expect(number).toBeHidden()
+  await page.getByRole("button", { name: "Показать реквизиты" }).click()
+  await expect(number).toHaveValue("РН-100")
+  await expect(page.getByRole("button", { name: "Развернуть таблицу" })).toBeVisible()
+})
+
+test("the lines rise over the requisites and turn back halfway", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, [], false, long)
+  // The motion is held at a point of its way, so the test does not race it.
+  const at = (progress: number) => page.evaluate((share) => {
+    for (const motion of document.getAnimations()) {
+      if (!(motion.effect instanceof KeyframeEffect) || !motion.effect.target?.matches("[data-covered]")) continue
+      motion.pause()
+      motion.currentTime = share * Number(motion.effect.getTiming().duration)
+    }
+    const part = document.querySelector('[data-table-part="goods"]')!
+    return { top: part.getBoundingClientRect().top, totals: part.querySelector("tfoot td")!.getBoundingClientRect().bottom }
+  }, progress)
+  const press = async (name: string) => {
+    await page.evaluate((label) => {
+      document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!.click()
+      // Held as soon as it starts; the one held before is not running.
+      return new Promise<void>((resolve) => {
+        const look = () => {
+          const started = document.getAnimations().filter((motion) => motion.playState === "running"
+            && motion.effect instanceof KeyframeEffect && motion.effect.target?.matches("[data-covered]"))
+          if (!started.length) return void requestAnimationFrame(look)
+          started.forEach((motion) => motion.pause())
+          resolve()
+        }
+        look()
+      })
+    }, name)
+  }
+  const start = await at(0)
+  await press("Развернуть таблицу")
+  const first = await at(0)
+  const middle = await at(0.3)
+  expect(Math.abs(first.top - start.top)).toBeLessThan(2)
+  expect(middle.top).toBeLessThan(start.top - 10)
+  expect(Math.abs(middle.totals - start.totals)).toBeLessThan(2)
+  // Pressed again on the way: it goes back from where it is, without a jump.
+  await press("Показать реквизиты")
+  expect(Math.abs((await at(0)).top - middle.top)).toBeLessThan(2)
+  await page.evaluate(() => document.getAnimations().forEach((motion) => motion.finish()))
+  await expect.poll(async () => Math.abs((await at(0)).top - start.top)).toBeLessThan(2)
+  await expect(page.getByLabel("Номер", { exact: true })).toBeEditable()
+})
+
+test("reduced motion switches at once", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await open(page, [])
+  await page.getByRole("button", { name: "Развернуть таблицу" }).click()
+  expect(await page.evaluate(() => document.getAnimations().filter((motion) => motion.effect instanceof KeyframeEffect && motion.effect.target?.matches("[data-covered]")).length)).toBe(0)
+  await expect(page.getByLabel("Номер", { exact: true })).toBeHidden()
+})
+
+test("a requisite in error comes back when the document cannot be saved", async ({ page }) => {
+  const writes: UpdateGoodsIssueRequest[] = []
+  await open(page, writes)
+  const date = page.locator('[data-field="date"]')
+  await date.locator('[role="button"]').click()
+  await page.getByRole("button", { name: "Развернуть таблицу" }).click()
+  await expect(date).toBeHidden()
+  await page.getByRole("button", { name: "Записать", exact: true }).click()
+  await expect(page.getByText("Заполните поле «Дата»")).toBeVisible()
+  await expect(date).toBeVisible()
+  expect(writes).toHaveLength(0)
+})
+
 test("on a low screen the wheel over the lines reaches the totals", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 })
   await open(page, [])

@@ -84,6 +84,7 @@ import { useTabsStore } from "@/stores/useTabsStore"
 import { jsonObjectSchema, type JsonValue } from "@/lib/json-value"
 import { isCurrentSession, getSessionGeneration } from "@/lib/auth-scope"
 import { useCloseTab } from "@/hooks/useCloseTab"
+import { useCoverMotion } from "@/hooks/useCoverMotion"
 import { useHasTabCache, useTabState } from "@/hooks/useTabState"
 import type { DocumentCapabilities, EntityActionDef } from "@/types/metadata"
 import { buildEntityUrlByRoute } from "@/lib/entity-url"
@@ -135,6 +136,7 @@ function rescaleMoney(value: JsonValue, from: number, to: number): string {
 
 const tabStateKeys = {
   creatingDocument: createTabStateKey<boolean>("autoFormCreatingDocument"),
+  linesExpanded: createTabStateKey<boolean>("autoFormLinesExpanded"),
   "autoFormMeta": createTabStateKey<EntityMetaDef | null>("frontend/components/shared/auto-form.tsx:autoFormMeta"),
 }
 
@@ -773,6 +775,13 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const { fieldErrors, handleBlur, validateAll, clearAllErrors } = useFormValidation({ rules: nameRules })
     const [activePart, setActivePart] = useState<string | undefined>(undefined)
     const [partError, setPartError] = useState<string | null>(null)
+    // The lines have the form to themselves: the requisites and the comment are put away until asked for.
+    const [linesExpanded, storeLinesExpanded] = useTabState(tabStateKeys.linesExpanded, false)
+    const [contentRef, rememberLayout] = useCoverMotion<HTMLDivElement>(linesExpanded)
+    const setLinesExpanded = useCallback((expanded: boolean) => {
+        rememberLayout()
+        storeLinesExpanded(expanded)
+    }, [rememberLayout, storeLinesExpanded])
     // The table part cell a failed save takes the user to.
     const [lineFocus, setLineFocus] = useState<{ part: string; line: number; column: string; seq: number } | null>(null)
 
@@ -858,9 +867,10 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         if (target.field === currencyField?.name && currencyLocked) return
         if (!takeReference(tabId, createdToken) || formReadOnly) return
         rememberReference(endpoint, record)
+        setLinesExpanded(false)
         handleFieldChange(target.field, record.id)
         requestAnimationFrame(() => document.getElementById(target.field)?.focus())
-    }, [createdToken, created, loading, saving, meta, formReadOnly, currencyField, currencyLocked, tabId, handleFieldChange])
+    }, [createdToken, created, loading, saving, meta, formReadOnly, currencyField, currencyLocked, tabId, handleFieldChange, setLinesExpanded])
     const takeCreated = useCallback((token: string) => {
         const request = takeReference(tabId, token)
         if (request?.created) rememberReference(request.endpoint, request.created)
@@ -974,6 +984,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         if (formReadOnly || !meta || saving) return
         if (!validateAll(currentDraft().draft)) return
         if (moneyBlocked) {
+            // What to correct is among the requisites.
+            if (currencyError || invalidHeader.length) setLinesExpanded(false)
             toast.error(moneyBlocked)
             return
         }
@@ -1010,6 +1022,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 tabs.set(editPath, AUTO_FORM_STATE_KEY, next)
                 tabs.set(editPath, tabStateKeys["autoFormMeta"], meta)
                 moveReferenceState(tabId, editPath, referenceToken)
+                tabs.set(editPath, tabStateKeys.linesExpanded, tabs.get(tabId, tabStateKeys.linesExpanded) ?? false)
                 if (isDocument) tabs.set(editPath, pendingMoneyScale, tabs.get(tabId, pendingMoneyScale) ?? null)
                 useTabsStore.getState().openTab({ id: editPath, url: editPath, title: String(response.name ?? response.number ?? entityLabel), isDirty: next.dirty })
                 useTabsStore.getState().setTabDirty(tabId, false)
@@ -1026,6 +1039,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                 setLineFocus({ part: err.part, line: err.line, column: err.column, seq: Date.now() })
                 toast.error(err.message)
             } else {
+                // A requisite is missing or wrong: the form shows it.
+                if (err instanceof z.ZodError && !meta.tableParts?.some((part) => part.name === err.issues[0]?.path[0])) setLinesExpanded(false)
                 toast.error((err instanceof Error ? formRequestErrorMessage(meta, ticket.draft, err) : null) ?? "Не удалось сохранить данные")
             }
         } finally {
@@ -1037,6 +1052,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const postCurrentDocument = async (closeAfter: boolean, changes?: JsonObject) => {
         if (!isDocument || isNew || !meta) return
         if (moneyBlocked) {
+            // What to correct is among the requisites.
+            if (currencyError || invalidHeader.length) setLinesExpanded(false)
             toast.error(moneyBlocked)
             return
         }
@@ -1397,6 +1414,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     }
 
     const activeTablePart = tableParts.find((tp) => tp.name === activeTab)
+    // «Сведения» has no lines, so the form shows it with the requisites.
+    const linesOnly = partsFill && linesExpanded && !!activeTablePart
     const activeContent = !!activeTablePart && !!partContent(activeTablePart)
 
     const renderTablePart = (tp: (typeof tableParts)[number], bare: boolean) => (
@@ -1416,6 +1435,8 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     hiddenColumns={hiddenColumns[tp.name]}
                     bare={bare}
                     fill={partsFill}
+                    expanded={linesOnly}
+                    onExpandedChange={partsFill ? setLinesExpanded : undefined}
                     onChange={(rows) => handleFieldChange(tp.name, rows)}
                     renderInput={(column, value, onChange) => fieldToInput(column, value, (_, next) => onChange(next), saving, false)}
                     widthsKey={`${entityName}.${tp.name}`}
@@ -1528,7 +1549,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
     const totalsHint = isNew ? "Рассчитается при записи" : "Пересчитается при записи"
     // What closes a document with lines: the comment and, under the lines' own totals, what it comes to.
     const closingRow = (wideFields || layout.totals.length > 0) && (
-        <div className="flex shrink-0 flex-col gap-x-8 gap-y-3 md:flex-row md:items-end">
+        <div className={cn("flex shrink-0 flex-col gap-x-8 gap-y-3 md:flex-row md:items-end", linesOnly && "hidden")} data-covered>
             {wideFields}
             {layout.totals.length > 0 && (
                 <div className="flex flex-wrap justify-end gap-x-8 gap-y-3 text-right md:ml-auto" data-form-zone="totals">
@@ -1640,8 +1661,9 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             <ScrollArea className={cn("flex-1 [&_[data-radix-scroll-area-viewport]>div]:!min-w-0", partsFill
                 ? "[&_[data-radix-scroll-area-viewport]>div]:!flex [&_[data-radix-scroll-area-viewport]>div]:!min-h-full [&_[data-radix-scroll-area-viewport]>div]:!flex-col"
                 : "[&_[data-radix-scroll-area-viewport]>div]:!block")}>
-                <div className={partsFill ? "flex flex-1 flex-col gap-4 px-6 py-4" : "p-6"}>
-                    <div className={partsFill ? "max-w-6xl space-y-4 [container-type:inline-size]" : "max-w-3xl space-y-6"}>
+                <div ref={contentRef} className={partsFill ? "flex flex-1 flex-col gap-4 px-6 py-4" : "p-6"}>
+                    {/* Hidden, not unmounted: a field keeps what is typed in it. */}
+                    <div className={partsFill ? cn("max-w-6xl space-y-4 [container-type:inline-size]", linesOnly && "hidden") : "max-w-3xl space-y-6"} data-covered>
                         {hasReasonedActions && formData.status === "pending_approval" && customFormActions.some((action) => !actionAvailability?.[action.key]?.allowed) && <Alert>
                             <AlertTitle>Ограничения принятия решения</AlertTitle>
                             <AlertDescription>{customFormActions.filter((action) => !actionAvailability?.[action.key]?.allowed).map((action) => <p key={action.key}>{action.label}: {decisionUnavailableReason(actionAvailability?.[action.key])}</p>)}</AlertDescription>
@@ -1730,7 +1752,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
                     {/* Entity-specific extensions (e.g. API keys, user access).
                         Rendered inside ScrollArea so they scroll with the form. */}
                     {appendContent && (
-                        <div className="mt-6 pb-8">
+                        <div className={cn("mt-6 pb-8", linesOnly && "hidden")} data-covered>
                             {appendContent}
                         </div>
                     )}
