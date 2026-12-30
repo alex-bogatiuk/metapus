@@ -40,7 +40,7 @@ func (Orders) Closed(ctx context.Context, orders []id.ID) (map[id.ID]bool, error
 // InTurn reads what a receipt takes from the orders, the oldest first.
 func (Orders) InTurn(ctx context.Context, orders []id.ID) ([]*supplier_order.SupplierOrder, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
-		SELECT d.id, d.currency_id, d.vat_mode, l.code, l.item_id, l.quantity, l.price, l.amount, l.vat_rate_id, l.customer_order_id
+		SELECT d.id, d.currency_id, d.vat_mode, l.code, l.item_id, l.characteristic_id, l.quantity, l.price, l.amount, l.vat_rate_id, l.customer_order_id
 		FROM doc_supplier_orders d JOIN doc_supplier_orders__goods l ON l.document_id = d.id
 		WHERE d.id = ANY($1) ORDER BY d.date, d.number, d.id, l.line_no`, orders)
 	if err != nil {
@@ -51,7 +51,7 @@ func (Orders) InTurn(ctx context.Context, orders []id.ID) ([]*supplier_order.Sup
 	for rows.Next() {
 		var order supplier_order.SupplierOrder
 		var line supplier_order.GoodsLine
-		if err := rows.Scan(&order.ID, &order.CurrencyID, &order.VATMode, &line.Code, &line.ItemID, &line.Quantity, &line.Price, &line.Amount, &line.VATRateID, &line.CustomerOrderID); err != nil {
+		if err := rows.Scan(&order.ID, &order.CurrencyID, &order.VATMode, &line.Code, &line.ItemID, &line.CharacteristicID, &line.Quantity, &line.Price, &line.Amount, &line.VATRateID, &line.CustomerOrderID); err != nil {
 			return nil, fmt.Errorf("read supplier orders in turn: %w", err)
 		}
 		if last := len(inTurn) - 1; last < 0 || inTurn[last].ID != order.ID {

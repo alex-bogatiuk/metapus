@@ -37,6 +37,9 @@ CREATE TABLE doc_workshop_issues__goods (
  line_no INT NOT NULL,
  work_order_line INT NOT NULL CHECK (work_order_line > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  bin_id UUID REFERENCES cat_storage_bins(id)
 );
@@ -75,6 +78,9 @@ CREATE TABLE doc_workshop_returns__goods (
  line_no INT NOT NULL,
  work_order_line INT NOT NULL CHECK (work_order_line > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  bin_id UUID REFERENCES cat_storage_bins(id)
 );
@@ -96,6 +102,8 @@ CREATE TABLE reg_work_in_progress_movements (
  work_order_id UUID NOT NULL REFERENCES doc_work_orders(id),
  line_code TEXT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID NOT NULL,
+ series_id UUID NOT NULL,
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  customer_order_id UUID NOT NULL,
  work_code TEXT NOT NULL,
@@ -103,9 +111,11 @@ CREATE TABLE reg_work_in_progress_movements (
 );
 COMMENT ON TABLE reg_work_in_progress_movements IS 'Детали в цехе — выдано (приход), возвращено и израсходовано (расход)';
 CREATE INDEX idx_reg_work_in_progress_movements_recorder ON reg_work_in_progress_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_work_in_progress_movements_dimensions ON reg_work_in_progress_movements (organization_id, work_order_id, line_code, item_id, warehouse_id, customer_order_id, period);
+CREATE INDEX idx_reg_work_in_progress_movements_dimensions ON reg_work_in_progress_movements (organization_id, work_order_id, line_code, item_id, characteristic_id, series_id, warehouse_id, customer_order_id, period);
 CREATE INDEX idx_reg_work_in_progress_movements_period ON reg_work_in_progress_movements (period, line_id);
 CREATE INDEX idx_reg_work_in_progress_movements_work_order ON reg_work_in_progress_movements (work_order_id, recorder_id);
+CREATE INDEX idx_reg_work_in_progress_movements_series ON reg_work_in_progress_movements (series_id, period)
+ WHERE series_id <> '00000000-0000-0000-0000-000000000000';
 CREATE TRIGGER trg_reg_work_in_progress_immutable BEFORE UPDATE ON reg_work_in_progress_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -114,22 +124,26 @@ CREATE TABLE reg_work_in_progress_balances (
  work_order_id UUID NOT NULL REFERENCES doc_work_orders(id),
  line_code TEXT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID NOT NULL,
+ series_id UUID NOT NULL,
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  customer_order_id UUID NOT NULL,
  quantity BIGINT NOT NULL DEFAULT 0,
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, work_order_id, line_code, item_id, warehouse_id, customer_order_id)
+ PRIMARY KEY (organization_id, work_order_id, line_code, item_id, characteristic_id, series_id, warehouse_id, customer_order_id)
 );
 COMMENT ON TABLE reg_work_in_progress_balances IS 'Детали в цехе — остатки, ведутся триггерами движений';
 CREATE INDEX idx_reg_work_in_progress_balances_work_order ON reg_work_in_progress_balances (work_order_id);
+CREATE INDEX idx_reg_work_in_progress_balances_series ON reg_work_in_progress_balances (series_id)
+ WHERE series_id <> '00000000-0000-0000-0000-000000000000' AND quantity <> 0;
 CREATE TRIGGER trg_reg_work_in_progress_balances_insert
     AFTER INSERT ON reg_work_in_progress_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_work_in_progress_balances', 'organization_id,work_order_id,line_code,item_id,warehouse_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_work_in_progress_balances', 'organization_id,work_order_id,line_code,item_id,characteristic_id,series_id,warehouse_id,customer_order_id', 'quantity');
 CREATE TRIGGER trg_reg_work_in_progress_balances_delete
     AFTER DELETE ON reg_work_in_progress_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_work_in_progress_balances', 'organization_id,work_order_id,line_code,item_id,warehouse_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_work_in_progress_balances', 'organization_id,work_order_id,line_code,item_id,characteristic_id,series_id,warehouse_id,customer_order_id', 'quantity');
 -- +goose StatementEnd
 
 -- +goose Down

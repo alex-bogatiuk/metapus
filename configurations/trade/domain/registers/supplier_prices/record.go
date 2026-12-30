@@ -17,8 +17,8 @@ type Record struct {
 	ItemID     id.ID            `db:"item_id" json:"itemId" meta:"label:Товар,ref:item" register:"dimension"`
 	Unit       string           `db:"unit" json:"unit" meta:"label:Единица товара" register:"dimension"`
 	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
-	ValidUntil types.Date       `db:"valid_until" json:"validUntil" meta:"label:Действует по" register:"resource"`
-	Price      types.MinorUnits `db:"price" json:"price" meta:"label:Цена за единицу" register:"resource,currency=currency_id"`
+	ValidUntil types.Date       `db:"valid_until" json:"validUntil" binding:"required" meta:"label:Действует по" register:"resource"`
+	Price      types.MinorUnits `db:"price" json:"price" binding:"required" meta:"label:Цена за единицу" register:"resource,currency=currency_id"`
 	WithoutVAT bool             `db:"without_vat" json:"withoutVat" meta:"label:Без НДС" register:"resource"`
 }
 

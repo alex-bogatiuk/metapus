@@ -128,7 +128,11 @@ func (Writer) Referenced(ctx context.Context, rate id.ID) (bool, error) {
 		    OR EXISTS (SELECT 1 FROM doc_work_orders__works WHERE vat_rate_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_work_orders__goods WHERE vat_rate_id = $1)
 		    OR EXISTS (SELECT 1 FROM doc_goods_issues__goods WHERE vat_rate_id = $1)
-		    OR EXISTS (SELECT 1 FROM doc_goods_receipts__goods WHERE vat_rate_id = $1)`, rate).Scan(&used)
+		    OR EXISTS (SELECT 1 FROM doc_goods_receipts__goods WHERE vat_rate_id = $1)
+		    OR EXISTS (SELECT 1 FROM doc_sales_returns__goods WHERE vat_rate_id = $1)
+		    OR EXISTS (SELECT 1 FROM doc_purchase_returns__goods WHERE vat_rate_id = $1)
+		    OR EXISTS (SELECT 1 FROM doc_sales_corrections__goods WHERE $1 IN (vat_rate_id, old_vat_rate_id))
+		    OR EXISTS (SELECT 1 FROM doc_purchase_corrections__goods WHERE $1 IN (vat_rate_id, old_vat_rate_id))`, rate).Scan(&used)
 	if err != nil {
 		return false, fmt.Errorf("check VAT rate references: %w", err)
 	}

@@ -281,7 +281,7 @@ func serveTradeDocumentsAs(t *testing.T, db *sdktest.Tenant, user context.Contex
 				forms.Register(document.EntityDefinition().Key, form)
 			}
 		}
-		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "supplier_order" || key == "goods_receipt" || key == "bin_transfer" || key == workshop_issue.Definition.Key || key == workshop_return.Definition.Key || key == "resource_booking" {
+		if key := document.EntityDefinition().Key; key == customer_order.Definition.Key || key == goods_issue.Definition.Key || key == work_order.Definition.Key || key == "repair_request" || key == "vehicle_inspection" || key == "cash_receipt" || key == "payment_invoice" || key == "bank_receipt" || key == "money_transfer" || key == "sales_return" || key == "sales_correction" || key == "tax_invoice" || key == "tax_correction" || key == "supplier_order" || key == "goods_receipt" || key == "bin_transfer" || key == workshop_issue.Definition.Key || key == workshop_return.Definition.Key || key == "resource_booking" {
 			sdktest.RegisterDocumentRoutes(router.Group("/document/"+document.RoutePrefix()),
 				document.Build(v1.DocumentDeps{PrintRenderer: renderer, PrintRegistry: forms, PolicyEngine: policies, BaseHandler: handlers.NewBaseHandler(), Numerator: pgnumerator.New(), EventWriter: postgres.NewEventLogRepo(), PostingEngine: engine, MovementProviders: providers, MovementRefResolver: sdktest.NewRefResolverRepo(metaReg)}),
 				document.Permission(), document.(v1.DocumentCapabilitiesProvider).DocumentCapabilities())

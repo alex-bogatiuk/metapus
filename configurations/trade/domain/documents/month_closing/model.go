@@ -16,6 +16,13 @@
 // it was given in and keeps that cost in the workshop, over any number of
 // months, until it is returned or the work order consumes it (workshop.go).
 //
+// A return of goods undoes what it is a return of (adjustments.go). What a
+// customer gives back in a later month comes at the cost its sale had, and what
+// goes back to a supplier leaves at the cost it came at; within one month either
+// just takes the sale or the receipt back. A corrected price of
+// an earlier receipt changes the cost of what is left of it, and for what has
+// left since, the cost of the sales, the works and the write-offs that took it.
+//
 // The closing is calculated when it is posted, from the registers as they
 // are then: its movements are a function of the month's documents, and
 // reposting it recalculates the month. The documents that move goods are in
@@ -57,6 +64,9 @@ const (
 	// CodeStockShort: more has left a warehouse than the stock's cost covers,
 	// because an earlier month with stock is not closed.
 	CodeStockShort = "MONTH_CLOSING_STOCK_SHORT"
+	// CodeOriginOpen: the month returns or corrects goods of an earlier month
+	// that is not closed, so what they cost is not known.
+	CodeOriginOpen = "MONTH_CLOSING_ORIGIN_OPEN"
 )
 
 // MonthClosing closes the month of its date for its organization.
@@ -135,7 +145,7 @@ func (e *MonthClosing) RegisterMovements(ctx context.Context, out *accumulation.
 	if err := e.refuseClosedMonth(ctx, from, to, own); err != nil {
 		return err
 	}
-	m := newMonth(e, to.Add(-time.Microsecond))
+	m := newMonth(e, from, to.Add(-time.Microsecond), loc)
 	if err := m.read(ctx, from, to, own); err != nil {
 		return err
 	}

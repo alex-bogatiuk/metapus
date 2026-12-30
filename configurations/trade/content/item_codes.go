@@ -8,9 +8,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/analog_group"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_barcode"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_characteristic"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_package"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_group"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/packaging"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/item_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/item_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/packaging_repo"
@@ -56,7 +58,7 @@ func registerItemCodes(reg *registry.Registry) {
 		GenitivePlural: "штрихкодов",
 		Description:    "Коды, по которым сканер находит товар. У товара их может быть несколько, в том числе на упаковках.",
 	}).Configure(func(s *domain.CatalogService[*item_barcode.ItemBarcode]) {
-		hook := item_barcode.BeforeSave(item_repo.Reader{}, packaging_repo.Reader{})
+		hook := item_barcode.BeforeSave(item_repo.Reader{}, packaging_repo.Reader{}, analytics_repo.BarcodeCharacteristicReader{})
 		s.Hooks().OnBeforeCreate(hook)
 		s.Hooks().OnBeforeUpdate(hook)
 	}))
@@ -107,11 +109,14 @@ func scanBarcodes(ctx context.Context, reads *readaccess.Service, code string) (
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
-	var barcodes, packages []id.ID
+	var barcodes, packages, chars []id.ID
 	for _, barcode := range found {
 		barcodes = append(barcodes, barcode.ID)
 		if barcode.PackageID != nil {
 			packages = append(packages, *barcode.PackageID)
+		}
+		if barcode.CharacteristicID != nil {
+			chars = append(chars, *barcode.CharacteristicID)
 		}
 	}
 	readable, err := readableIDs(ctx, reads, item_barcode.Definition.Key, barcodes)
@@ -130,22 +135,52 @@ func scanBarcodes(ctx context.Context, reads *readaccess.Service, code string) (
 			}
 		}
 	}
+	charFieldAllowed, err := readAllowed(reads.RequireFields(ctx, item_barcode.Definition.Key, "characteristic_id"))
+	if err != nil {
+		return nil, err
+	}
+	var readableChars []id.ID
+	if charFieldAllowed && len(chars) > 0 {
+		allowed, err := readAllowed(reads.RequireFields(ctx, item_characteristic.Definition.Key, "name", "owner_id"))
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			if readableChars, err = readableIDs(ctx, reads, item_characteristic.Definition.Key, chars); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var matches []registry.ScanMatch
 	for _, barcode := range found {
 		if !slices.Contains(readable, barcode.ID) {
 			continue
 		}
 		match := registry.ScanMatch{ItemID: barcode.ItemID}
+		if barcode.CharacteristicID != nil && charFieldAllowed {
+			if !slices.Contains(readableChars, *barcode.CharacteristicID) {
+				continue
+			}
+			match.Cells = append(match.Cells, registry.ScanCell{
+				Column: "characteristicId", Value: barcode.CharacteristicID.String(), Name: barcode.CharacteristicName,
+			})
+			match.Note = barcode.CharacteristicName
+		}
 		if barcode.PackageID != nil {
 			if !slices.Contains(packs, *barcode.PackageID) {
 				continue
 			}
-			match.Quantity, match.Note = barcode.Ratio, barcode.PackageName
-			match.Cells = []registry.ScanCell{
-				{Column: "packageId", Value: barcode.PackageID.String(), Name: barcode.PackageName},
-				{Column: "packages", Value: types.Quantity(types.QuantityScale).String()},
-				{Column: "packageRatio", Value: barcode.Ratio.String()},
+			match.Quantity = barcode.Ratio
+			if match.Note != "" {
+				match.Note += " · " + barcode.PackageName
+			} else {
+				match.Note = barcode.PackageName
 			}
+			match.Cells = append(match.Cells,
+				registry.ScanCell{Column: "packageId", Value: barcode.PackageID.String(), Name: barcode.PackageName},
+				registry.ScanCell{Column: "packages", Value: types.Quantity(types.QuantityScale).String()},
+				registry.ScanCell{Column: "packageRatio", Value: barcode.Ratio.String()},
+			)
 		}
 		matches = append(matches, match)
 	}

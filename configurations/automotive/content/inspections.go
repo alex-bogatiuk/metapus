@@ -250,7 +250,7 @@ type revisionView struct {
 
 func registerInspectionRevisions(reg *registry.Registry, docs *registry.AutoDocument[inspection.VehicleInspection, *inspection.VehicleInspection], store inspection_repo.Store, forms printforms.Inspection) {
 	reg.RegisterProcessing(registry.Processing[revisionRequest]{
-		Key: _revisions, Label: "Подписанные редакции акта осмотра", Subsystem: "Продажи", Description: "Каждая редакция печатается такой, какой её подписали.",
+		Key: _revisions, Label: "Подписанные редакции акта осмотра", Subsystem: "Продажи", Option: AutoService.Key(), Description: "Каждая редакция печатается такой, какой её подписали.",
 		Commands: []processing.Command[revisionRequest]{
 			{Key: "list", Label: "Показать редакции", Preview: func(ctx context.Context, p revisionRequest) (processing.Result, error) {
 				act, err := docs.ReadForProcessing(ctx, _revisions, p.InspectionID, false)

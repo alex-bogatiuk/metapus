@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/customer_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/selection"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/service_analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/parts_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
@@ -41,14 +42,23 @@ var CustomerOrderGoodsExtension = registry.ExtendPart[customer_order.CustomerOrd
 var CustomerOrderRecommendations = registry.AddPart[customer_order.CustomerOrder, customer_order_automotive.Recommendation](Name, "recommendations", "Рекомендации").NoCopy()
 
 func register(reg *registry.Registry) {
+	registerOpening(reg)
 	registry.ReplacePoint(reg, trade.LinePrices, func(next pricing.LinePricer) pricing.LinePricer { return partPrices{next} })
 	registry.ReplacePoint(reg, trade.IssueCheck, func(next trade.IssueValidator) trade.IssueValidator { return issueCheck{next} })
 	registerPriceLists(reg)
-	registerVehicles(reg)
+	reminderEngine := NewReminderEngine(
+		registry.HoldOption(reg, AutoService),
+		registry.HoldOption(reg, trade.ResourceScheduling),
+	)
+	vehicles := registerVehicles(reg, reminderEngine)
 	registerPartRules(reg)
 	registerOrderDesk(reg)
 	reg.RegisterInformation(markupEditor{selection.Matrix})
-	visitRead, repairDocs := registerAutoService(reg)
+	reg.RegisterSettings(service_analytics.Settings)
+	visitRead, repairDocs := registerAutoService(reg, reminderEngine)
+	registerDossier(reg, vehicles, repairDocs)
+	registerReminders(reg, vehicles, reminderEngine)
+	registerAnalyticsReports(reg)
 	registerDesk(reg, visitRead)
 	registerWorkSubstitute(reg, visitRead, repairDocs)
 	registerRoles(reg)

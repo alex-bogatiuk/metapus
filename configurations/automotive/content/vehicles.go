@@ -1,6 +1,8 @@
 package content
 
 import (
+	"context"
+
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle_make"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/domain/catalogs/vehicle_model"
@@ -10,7 +12,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
-func registerVehicles(reg *registry.Registry) {
+func registerVehicles(reg *registry.Registry, reminders *ReminderEngine) *registry.AutoCatalog[vehicle.Vehicle, *vehicle.Vehicle] {
 	reg.RegisterCatalog(registry.Catalog[vehicle_make.VehicleMake](registry.Presentation{
 		Singular: "Марка автомобиля", Plural: "Марки автомобилей", NewLabel: "Новая марка", Genitive: "марку автомобиля",
 		GenitivePlural: "марок автомобилей",
@@ -34,7 +36,18 @@ func registerVehicles(reg *registry.Registry) {
 		hook := vehicle.BeforeSave(vehicle_repo.Reader{})
 		s.Hooks().OnBeforeCreate(hook)
 		s.Hooks().OnBeforeUpdate(hook)
+		if reminders != nil {
+			syncCar := func(ctx context.Context, car *vehicle.Vehicle) error {
+				return reminders.SyncVehicle(ctx, car.ID, true, car.ProprietorID)
+			}
+			s.Hooks().On(domain.TransactionCreate, syncCar)
+			s.Hooks().On(domain.TransactionUpdate, syncCar)
+			s.Hooks().On(domain.TransactionSetDeletionMark, syncCar)
+			s.Hooks().On(domain.TransactionClearDeletionMark, syncCar)
+			s.Hooks().On(domain.TransactionDelete, syncCar)
+		}
 	})
 	configureVehicleHistoryAndSearch(reg, vehicles)
 	reg.RegisterCatalog(vehicles)
+	return vehicles
 }

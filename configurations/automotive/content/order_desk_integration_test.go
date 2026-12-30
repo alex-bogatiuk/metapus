@@ -374,4 +374,19 @@ func TestOrderDeskEndToEnd(t *testing.T) {
 	binAfter := send(t, storekeeper, 200, "GET", "/catalog/storage-bins/"+binPickup, nil)
 	require.Equal(t, "pickup", binAfter["zone"])
 	require.Equal(t, "BIN-P01", binAfter["barcode"])
+
+	// A posted customer order still in status 'open' has no register movements yet
+	// and must not appear as "shipped" when includeClosed is enabled.
+	var openState string
+	require.NoError(t, f.db.Pool.QueryRow(f.db.AdminContext(), `SELECT id::text FROM cat_customer_order_states WHERE status='open' ORDER BY code LIMIT 1`).Scan(&openState))
+	openOrderID := send(t, manager, 201, "POST", _orders, fields{
+		"number": "ЗП-OPEN-1", "postImmediately": true,
+		"date": "2026-12-28T13:00:00Z", "organizationId": w.organization, "warehouseId": wh,
+		"customerId": w.customer, "currencyId": w.currency, "stateId": openState,
+		"goods": []fields{{"itemId": itemOrig, "quantity": 1, "price": "15000"}},
+	})["id"].(string)
+	closedBoard := send(t, manager, 200, "POST", _deskBoard, fields{"includeClosed": true})["data"].(fields)
+	for _, raw := range closedBoard["rows"].([]any) {
+		require.NotEqual(t, openOrderID, raw.(fields)["customerOrderId"], "open order must not appear as shipped on order_desk")
+	}
 }

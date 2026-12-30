@@ -7,6 +7,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -33,6 +34,8 @@ type pileKey struct {
 type pile struct {
 	pileKey
 	opening batch
+	// revalued is what the new prices of earlier receipts add to the opening.
+	revalued types.MinorUnits
 	// issued, returned and consumed are the movements in the order of their dates.
 	issued, returned, consumed []passage
 	earlier                    batch          // returned of what earlier months gave
@@ -64,13 +67,13 @@ type use struct {
 	workLine
 }
 
-func (m *month) pile(warehouse, item, order id.ID, line string) *pile {
-	key := pileKey{stockKey{warehouse, item}, order, line}
+func (m *month) pile(warehouse, item, char, order id.ID, line string) *pile {
+	key := pileKey{stockKey{warehouse, item, char}, order, line}
 	p, ok := m.piles[key]
 	if !ok {
 		p = &pile{pileKey: key}
 		m.piles[key] = p
-		s := m.stock(warehouse, item)
+		s := m.stock(warehouse, item, char)
 		s.piles = append(s.piles, p)
 	}
 	return p
@@ -84,7 +87,7 @@ func (m *month) readWorkshop(ctx context.Context, from, to time.Time, own accumu
 		return err
 	}
 	for _, w := range movements {
-		p, moved := m.pile(w.WarehouseID, w.ItemID, w.WorkOrderID, w.LineCode), passage{at: w.Period, quantity: w.Quantity, workCode: w.WorkCode}
+		p, moved := m.pile(w.WarehouseID, w.ItemID, w.CharacteristicID, w.WorkOrderID, w.LineCode), passage{at: w.Period, quantity: w.Quantity, workCode: w.WorkCode}
 		switch {
 		case w.RecordType == entity.RecordTypeReceipt:
 			p.issued = append(p.issued, moved)
@@ -142,12 +145,22 @@ func (m *month) settleReturns(ctx context.Context) error {
 func (m *month) writePile(out *accumulation.Movements, p *pile, kept, again types.MinorUnits) error {
 	row := func(at time.Time, operation inventory_cost.Operation, b batch) (inWorkshop, inWarehouse inventory_cost.Movement) {
 		inWarehouse = inventory_cost.Movement{
-			MovementBase: entity.MovementBase{Period: at}, OrganizationID: *m.closing.OrganizationID, WarehouseID: p.warehouse, ItemID: p.item,
+			MovementBase: entity.MovementBase{Period: at}, OrganizationID: *m.closing.OrganizationID,
+			WarehouseID: p.warehouse, ItemID: p.item, CharacteristicID: p.char,
 			CurrencyID: m.closing.CurrencyID, Operation: operation, Quantity: b.quantity, Amount: b.cost,
 		}
 		inWorkshop = inWarehouse
 		inWorkshop.WorkOrderID, inWorkshop.LineCode = p.order, p.line
 		return inWorkshop, inWarehouse
+	}
+	if p.revalued != 0 {
+		inWorkshop, _ := row(m.at, "", batch{cost: max(p.revalued, -p.revalued)})
+		inWorkshop.Period = m.from
+		if p.revalued.IsPositive() {
+			inventory_cost.Register.Receipt(out, inWorkshop)
+		} else {
+			inventory_cost.Register.Expense(out, inWorkshop)
+		}
 	}
 	left := p.opening
 	given := batch{total(p.issued), kept + again}
@@ -185,11 +198,11 @@ func (m *month) writePile(out *accumulation.Movements, p *pile, kept, again type
 		inWorkshop, _ := row(c.at, inventory_cost.Consumption, part)
 		inventory_cost.Register.Expense(out, inWorkshop)
 		to := m.goods[p.order]
-		to.item = p.item
+		to.item, to.char = p.item, p.char
 		if c.workCode != "" {
 			to = m.works[workLine{p.order, c.workCode}]
 		}
-		m.charge(out, p.stockKey, to, part.cost)
+		m.charge(out, p.stockKey, to, part.cost, sales.CostSold)
 	}
 	return nil
 }

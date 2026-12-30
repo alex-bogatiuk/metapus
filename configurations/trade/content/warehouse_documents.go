@@ -5,6 +5,8 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_characteristic"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_series"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_count"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/stock_surplus"
@@ -14,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/stock_count_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
@@ -31,7 +34,7 @@ var stockCounts = stock_count_repo.Repo{WriteOffs: stock_write_off.Definition, S
 // registerWarehouseDocuments declares what happens to goods between buying
 // and selling them: transfers, write-offs, surpluses and the stock count the
 // last two are entered on the basis of.
-func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled) {
+func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled, analyticsOpts analyticsOptions) {
 	reg.RegisterAccumulation(stock_operations.Register)
 	reg.RegisterDocument(stockTransferRegistration{registry.Document[stock_transfer.StockTransfer](registry.Presentation{
 		Singular: "Перемещение товаров", Plural: "Перемещения товаров", NewLabel: "Новое перемещение товаров", Genitive: "перемещение товаров",
@@ -43,6 +46,7 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_transfers__goods", "from_bin_id", "to_bin_id"), binsEnabled)
+		configureAnalytics(s, analytics_repo.StoredIn("doc_stock_transfers__goods", true, true), analyticsOpts)
 	})})
 	reg.RegisterDocument(stockWriteOffRegistration{registry.Document[stock_write_off.StockWriteOff](registry.Presentation{
 		Singular: "Списание товаров", Plural: "Списания товаров", NewLabel: "Новое списание товаров", Genitive: "списание товаров",
@@ -54,6 +58,7 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_write_offs__goods", "bin_id"), binsEnabled)
+		configureAnalytics(s, analytics_repo.StoredIn("doc_stock_write_offs__goods", true, true), analyticsOpts)
 	})})
 	reg.RegisterDocument(stockSurplusRegistration{registry.Document[stock_surplus.StockSurplus](registry.Presentation{
 		Singular: "Оприходование товаров", Plural: "Оприходования товаров", NewLabel: "Новое оприходование товаров", Genitive: "оприходование товаров",
@@ -67,19 +72,22 @@ func registerWarehouseDocuments(reg *registry.Registry, binsEnabled bins.Enabled
 		s.GetHooks().OnBeforeCreate(stock_surplus.Complete)
 		s.GetHooks().OnBeforeUpdate(stock_surplus.Complete)
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_surpluses__goods", "bin_id"), binsEnabled)
+		configureAnalytics(s, analytics_repo.StoredIn("doc_stock_surpluses__goods", true, true), analyticsOpts)
+		configureSeriesOrigins(s, "doc_stock_surpluses__goods")
 	})})
 	access := stockCountAccess{}
 	reg.RegisterDocument(registry.Document[stock_count.StockCount](registry.Presentation{
 		Singular: "Инвентаризация", Plural: "Инвентаризации", NewLabel: "Новая инвентаризация", Genitive: "инвентаризацию",
 		GenitivePlural: "инвентаризаций",
 		Description:    "Сверка учётных остатков склада с фактическими. Остатки она не меняет: на её основании вводят списание недостачи и оприходование излишков.",
-	}).FillPart("goods", "Заполнить по остаткам", stock_count.Fill(access, settlement_parties_repo.Reader{}, binsEnabled)).
+	}).FillPart("goods", "Заполнить по остаткам", stock_count.Fill(access, settlement_parties_repo.Reader{}, binsEnabled, analyticsOpts.charEnabled, analyticsOpts.seriesEnabled)).
 		Print(printforms.StockCount, printforms.StockCountForm).Configure(func(s *domain.BaseDocumentService[*stock_count.StockCount]) {
 		configureStockItems(s, func(d *stock_count.StockCount) []stock_count.GoodsLine { return d.Goods },
 			func(l *stock_count.GoodsLine) id.ID { return l.ItemID })
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureBins(s, storage_bin_repo.StoredIn("doc_stock_counts__goods", "bin_id"), binsEnabled)
-		hook := stock_count.BeforeSave(binsEnabled)
+		configureAnalytics(s, analytics_repo.StoredIn("doc_stock_counts__goods", true, true), analyticsOpts)
+		hook := stock_count.BeforeSave(binsEnabled, analyticsOpts.charEnabled, analyticsOpts.seriesEnabled)
 		s.GetHooks().OnBeforeCreate(hook)
 		s.GetHooks().OnBeforeUpdate(hook)
 	}))
@@ -130,6 +138,14 @@ func (stockCountAccess) Items(ctx context.Context, items []id.ID) (map[id.ID]str
 	return readableNames(ctx, item.Definition.Key, items)
 }
 
+func (stockCountAccess) Characteristics(ctx context.Context, ids []id.ID) (map[id.ID]string, error) {
+	return readableNames(ctx, item_characteristic.Definition.Key, ids)
+}
+
+func (stockCountAccess) Series(ctx context.Context, ids []id.ID) (map[id.ID]string, error) {
+	return readableNames(ctx, item_series.Definition.Key, ids)
+}
+
 func (stockCountAccess) Bins(ctx context.Context, places []id.ID) (map[id.ID]string, error) {
 	return readableNames(ctx, storage_bin.Definition.Key, places)
 }
@@ -168,7 +184,8 @@ type stockTransferRegistration struct {
 func (stockTransferRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"from_warehouse_id", "to_warehouse_id"}, "to_warehouse_id": {"to_warehouse_id"},
-		"item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.from_bin_id", "goods.to_bin_id"},
+		"item_id": {"goods.item_id"}, "characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
+		"quantity": {"goods.quantity"}, "bin_id": {"goods.from_bin_id", "goods.to_bin_id"},
 		"currency_id": {"currency_id"}, "customer_order_id": {}, "work_order_id": {}, "work_code": {}, "kind": {}, "cost": {},
 	}
 }
@@ -180,7 +197,8 @@ type stockWriteOffRegistration struct {
 func (stockWriteOffRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"warehouse_id"}, "to_warehouse_id": {},
-		"item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
+		"item_id": {"goods.item_id"}, "characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
+		"quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
 		"currency_id": {"currency_id"}, "customer_order_id": {}, "work_order_id": {}, "work_code": {}, "kind": {}, "cost": {},
 	}
 }
@@ -192,7 +210,8 @@ type stockSurplusRegistration struct {
 func (stockSurplusRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"warehouse_id"}, "to_warehouse_id": {},
-		"item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
+		"item_id": {"goods.item_id"}, "characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
+		"quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
 		"currency_id": {"currency_id"}, "customer_order_id": {}, "work_order_id": {}, "work_code": {}, "kind": {}, "cost": {"goods.amount", "goods.price", "total_amount"},
 	}
 }

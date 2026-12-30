@@ -145,7 +145,7 @@ func CustomerOrderIDs(ctx context.Context, f BoardFilter) ([]id.ID, error) {
 		WHERE o.posted = TRUE
 		  AND o.deletion_mark = FALSE
 		  AND o.work_order_id IS NULL
-		  AND ($1::bool OR o.status = 'in_progress')
+		  AND (o.status = 'in_progress' OR ($1::bool AND o.status = 'completed'))
 		  AND ($2::uuid IS NULL OR o.organization_id = $2)
 		  AND ($3::uuid IS NULL OR o.warehouse_id = $3)
 		  AND ($4::uuid IS NULL OR o.customer_id = $4)

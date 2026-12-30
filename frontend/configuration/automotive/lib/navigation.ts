@@ -1,5 +1,5 @@
 /** The add-on's part of the navigation. */
-import { CalendarClock, PackageSearch, Percent, ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
+import { BarChart3, BellRing, CalendarClock, Clock, FolderOpen, PackageSearch, Percent, ClipboardCheck, ClipboardList, ListChecks, MessageSquareText, MessageSquareX, BadgeCheck, Building2, ClipboardPen, Factory, Repeat2, UserX, Warehouse, Wrench, Car, CarFront, FileDown, History, ListTree, Settings2, SpellCheck } from "lucide-react"
 import { registerIcons } from "@/lib/entity-icon"
 import { registerRouteEntities } from "@/lib/entity-url"
 import { registerNavigation, type NavigationContribution } from "@/lib/navigation"
@@ -11,6 +11,12 @@ export const automotiveNavigation: NavigationContribution = {
     {
       section: "Продажи",
       groups: [
+        {
+          label: "Клиенты",
+          items: [
+            { entityKey: "processing:client_dossier", fallback: "Досье клиента" },
+          ],
+        },
         {
           label: "Запчасти",
           items: [
@@ -26,6 +32,7 @@ export const automotiveNavigation: NavigationContribution = {
           label: "Приёмка",
           items: [
             { entityKey: "processing:service_appointments", fallback: "Запись в сервис", option: "auto_service" },
+            { entityKey: "processing:service_reminders", fallback: "Напоминания сервиса", option: "auto_service" },
             { entityKey: "repair_request", fallback: "Заявки на ремонт", option: "auto_service" },
             { entityKey: "vehicle_inspection", fallback: "Акты осмотра", option: "auto_service" },
             { entityKey: "express_visit", fallback: "Экспресс-заезд", url: "/documents/work-orders/new?draft=express", option: "auto_service", permission: "document:work_order:create" },
@@ -51,6 +58,16 @@ export const automotiveNavigation: NavigationContribution = {
           ],
         },
         {
+          label: "Отчёты",
+          items: [
+            { entityKey: "report-automotive-service-conversion", fallback: "Конверсия автосервиса", url: "/reports/automotive-service-conversion", permission: "report:automotive-service-conversion:read", option: "auto_service" },
+            { entityKey: "report-automotive-repeat-clients", fallback: "Повторные клиенты СТО", url: "/reports/automotive-repeat-clients", permission: "report:automotive-repeat-clients:read", option: "auto_service" },
+            { entityKey: "report-automotive-lost-clients", fallback: "Потерянные клиенты СТО", url: "/reports/automotive-lost-clients", permission: "report:automotive-lost-clients:read", option: "auto_service" },
+            { entityKey: "report-automotive-refusal-reasons", fallback: "Причины отказов СТО", url: "/reports/automotive-refusal-reasons", permission: "report:automotive-refusal-reasons:read", option: "auto_service" },
+            { entityKey: "report-automotive-time-in-states", fallback: "Время в состояниях СТО", url: "/reports/automotive-time-in-states", permission: "report:automotive-time-in-states:read", option: "auto_service" },
+          ],
+        },
+        {
           label: "Автомобили",
           items: [
             { entityKey: "vehicle", fallback: "Автомобили" },
@@ -65,7 +82,7 @@ export const automotiveNavigation: NavigationContribution = {
     {
       section: "Закупки и склад",
       groups: [
-        { label: "Документы", items: [{ entityKey: "price_list_load", fallback: "Загрузки прайс-листов" }] },
+        { label: "Документы", items: [{ entityKey: "container_opening", fallback: "Вскрытия тары", create: true }, { entityKey: "price_list_load", fallback: "Загрузки прайс-листов" }] },
         { label: "Действия", items: [{ entityKey: "processing:load_price_list", fallback: "Загрузка прайсов поставщиков" }, { entityKey: "processing:load_part_rules", fallback: "Загрузка кроссов и применяемости" }] },
         // Synonyms are a section of their brand's card.
         { label: "Справочники", items: [{ entityKey: "part_brand", fallback: "Бренды запчастей" }] },
@@ -73,7 +90,14 @@ export const automotiveNavigation: NavigationContribution = {
     },
   ],
   commands: [
-    { id: "nav:service-appointments", label: "Запись в сервис", url: "/processings/service_appointments", keywords: "запись сервис посты оборудование календарь приёмка перенос отмена неявка appointments", section: "navigate", option: "auto_service", permission: "processing:service_appointments:run" },
+    { id: "nav:client-dossier", label: "Досье клиента и автомобиля", url: "/processings/client_dossier", keywords: "досье клиент автомобиль доверенные лица документы оборудование следующее то история работ поиск vin госномер dossier", section: "navigate", permission: "processing:client_dossier:run" },
+    { id: "nav:service-appointments", label: "Запись в сервис", url: "/processings/service_appointments", keywords: "запись сервис подбор механики монитор цеха обеспеченность посты оборудование календарь приёмка перенос отмена неявка appointments", section: "navigate", option: "auto_service", permission: "processing:service_appointments:run" },
+    { id: "nav:service-reminders", label: "Напоминания сервиса", url: "/processings/service_reminders", keywords: "напоминания визит то отложенные работы рассылка согласия smtp очередь журнал reminders", section: "navigate", option: "auto_service", permission: "processing:service_reminders:run" },
+    { id: "nav:report-automotive-conversion", label: "Конверсия автосервиса", url: "/reports/automotive-service-conversion", keywords: "отчёт воронка конверсия обращения заявки записи визиты ремонты сто", section: "navigate", option: "auto_service", permission: "report:automotive-service-conversion:read" },
+    { id: "nav:report-automotive-repeat", label: "Повторные клиенты СТО", url: "/reports/automotive-repeat-clients", keywords: "отчёт повторные клиенты визиты интервалы возвраты сто", section: "navigate", option: "auto_service", permission: "report:automotive-repeat-clients:read" },
+    { id: "nav:report-automotive-lost", label: "Потерянные клиенты СТО", url: "/reports/automotive-lost-clients", keywords: "отчёт потерянные клиенты отток порог дней последний визит сто", section: "navigate", option: "auto_service", permission: "report:automotive-lost-clients:read" },
+    { id: "nav:report-automotive-refusals", label: "Причины отказов СТО", url: "/reports/automotive-refusal-reasons", keywords: "отчёт причины отказов отмены неявки сметы рекомендации сто", section: "navigate", option: "auto_service", permission: "report:automotive-refusal-reasons:read" },
+    { id: "nav:report-automotive-states", label: "Время в состояниях СТО", url: "/reports/automotive-time-in-states", keywords: "отчёт время длительность состояния этапы заказ-наряд заявка запись сто", section: "navigate", option: "auto_service", permission: "report:automotive-time-in-states:read" },
     { id: "nav:order-desk", label: "Стол заказов", url: "/processings/order_desk", keywords: "стол заказов отказ перезаказ замена готовность этикетка выдача", section: "navigate", permission: "processing:order_desk:run" },
     { id: "nav:part-markups", label: "Матрица наценок на запчасти", url: "/registers/part_markups", keywords: "цена наценка округление", section: "navigate", permission: "register:part_markups:read" },
     { id: "nav:part-crosses", label: "Кроссы артикулов", url: "/registers/part_crosses", keywords: "артикул замена бренд аналог", section: "navigate", permission: "register:part_crosses:read" },
@@ -107,7 +131,14 @@ export const automotiveNavigation: NavigationContribution = {
 export function registerAutomotiveNavigation(): void {
   registerIcons({
     entities: {
+      "processing:client_dossier": FolderOpen,
       "processing:service_appointments": CalendarClock,
+      "processing:service_reminders": BellRing,
+      "report-automotive-service-conversion": BarChart3,
+      "report-automotive-repeat-clients": Repeat2,
+      "report-automotive-lost-clients": UserX,
+      "report-automotive-refusal-reasons": MessageSquareX,
+      "report-automotive-time-in-states": Clock,
       "processing:part_pick": PackageSearch, "processing:order_desk": ClipboardList, order_line_statuses: History, part_markups: Percent, part_crosses: ListTree, part_fitments: ListChecks,
       work_class: Wrench,
       work_norms: History,
@@ -119,10 +150,20 @@ export function registerAutomotiveNavigation(): void {
       part_brand: BadgeCheck, part_brand_synonym: SpellCheck, price_list_load: FileDown,
       vehicle: Car, vehicle_history: History, vehicle_make: CarFront, vehicle_model: ListTree, vehicle_trim: Settings2,
     },
-    pages: { "/processings/service_appointments": CalendarClock },
+    pages: {
+      "/processings/service_appointments": CalendarClock,
+      "/processings/service_reminders": BellRing,
+      "/processings/client_dossier": FolderOpen,
+      "/reports/automotive-service-conversion": BarChart3,
+      "/reports/automotive-repeat-clients": Repeat2,
+      "/reports/automotive-lost-clients": UserX,
+      "/reports/automotive-refusal-reasons": MessageSquareX,
+      "/reports/automotive-time-in-states": Clock,
+    },
   })
 
   registerRouteEntities({
+    "container-openings": "container_opening",
     "work-packages": "work_package",
     "work-classes": "work_class",
     "part-brands": "part_brand", "part-brand-synonyms": "part_brand_synonym", "price-list-loads": "price_list_load",
@@ -167,6 +208,12 @@ export function registerAutomotiveNavigation(): void {
       "part-brand-synonym": "Синонимы брендов",
       "price-list-loads": "Загрузки прайс-листов",
       "price-list-load": "Загрузки прайс-листов",
+      "service_reminders": "Напоминания сервиса",
+      "automotive-service-conversion": "Конверсия автосервиса",
+      "automotive-repeat-clients": "Повторные клиенты СТО",
+      "automotive-lost-clients": "Потерянные клиенты СТО",
+      "automotive-refusal-reasons": "Причины отказов СТО",
+      "automotive-time-in-states": "Время в состояниях СТО",
     },
   })
 

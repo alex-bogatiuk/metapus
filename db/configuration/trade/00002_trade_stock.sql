@@ -30,6 +30,7 @@ CREATE TABLE doc_customer_orders (
  state_id UUID REFERENCES cat_customer_order_states(id),
  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'completed', 'cancelled')),
  total_amount BIGINT NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
+ released_reserves JSONB NOT NULL DEFAULT '[]',
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -66,6 +67,8 @@ CREATE TABLE doc_customer_orders__goods (
  line_no INT NOT NULL,
  code INT NOT NULL CHECK (code > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
  item_kind TEXT NOT NULL DEFAULT 'goods' CHECK (item_kind IN ('goods', 'service', 'work')),
  unit TEXT NOT NULL DEFAULT '',
  time_norm BIGINT NOT NULL DEFAULT 0 CHECK (time_norm >= 0),
@@ -148,6 +151,7 @@ CREATE TABLE doc_supplier_orders__goods (
  line_no INT NOT NULL,
  code INT NOT NULL CHECK (code > 0),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  package_id UUID REFERENCES cat_item_packages(id),
  packages BIGINT NOT NULL DEFAULT 0 CHECK (packages >= 0),
@@ -217,6 +221,9 @@ CREATE TABLE doc_goods_receipts__goods (
  document_id UUID NOT NULL REFERENCES doc_goods_receipts(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  package_id UUID REFERENCES cat_item_packages(id),
  packages BIGINT NOT NULL DEFAULT 0 CHECK (packages >= 0),
@@ -238,6 +245,7 @@ CREATE INDEX idx_doc_goods_receipts__goods_package ON doc_goods_receipts__goods 
 CREATE INDEX idx_doc_goods_receipts__goods_document ON doc_goods_receipts__goods (document_id, line_no);
 CREATE INDEX idx_doc_goods_receipts__goods_order ON doc_goods_receipts__goods (customer_order_id) WHERE customer_order_id IS NOT NULL;
 CREATE INDEX idx_doc_goods_receipts__goods_supplier_order ON doc_goods_receipts__goods (supplier_order_id) WHERE supplier_order_id IS NOT NULL;
+CREATE INDEX idx_doc_goods_receipts__goods_series ON doc_goods_receipts__goods (series_id) WHERE series_id IS NOT NULL;
 
 -- Table part prepayment: the advances that pay the receipt, an empty order
 -- being the advance without an order.
@@ -268,16 +276,21 @@ CREATE TABLE reg_stock_movements (
  organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  warehouse_id      UUID        NOT NULL REFERENCES cat_warehouses(id),
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID        NOT NULL,
+ series_id         UUID        NOT NULL,
  customer_order_id UUID        NOT NULL,
  quantity          BIGINT      NOT NULL CHECK (quantity > 0)
 );
-COMMENT ON TABLE reg_stock_movements IS 'Запасы — движения свободного остатка (нулевой заказ) и резервов под заказы';
+COMMENT ON TABLE reg_stock_movements IS 'Запасы — движения свободного остатка (нулевой заказ) и резервов под заказы, с опциональными характеристиками и сериями';
 CREATE INDEX idx_reg_stock_movements_recorder ON reg_stock_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_stock_movements_dimensions ON reg_stock_movements (organization_id, warehouse_id, item_id, customer_order_id, period);
+CREATE INDEX idx_reg_stock_movements_dimensions ON reg_stock_movements (organization_id, warehouse_id, item_id, characteristic_id, series_id, customer_order_id, period);
 CREATE INDEX idx_reg_stock_movements_period ON reg_stock_movements (period, line_id);
 -- What made the reserve of an order.
-CREATE INDEX idx_reg_stock_movements_order ON reg_stock_movements (customer_order_id, item_id)
+CREATE INDEX idx_reg_stock_movements_order ON reg_stock_movements (customer_order_id, item_id, characteristic_id)
  WHERE customer_order_id <> '00000000-0000-0000-0000-000000000000';
+-- Fast batch traceability by series.
+CREATE INDEX idx_reg_stock_movements_series ON reg_stock_movements (series_id, period)
+ WHERE series_id <> '00000000-0000-0000-0000-000000000000';
 CREATE TRIGGER trg_reg_stock_immutable BEFORE UPDATE ON reg_stock_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -285,20 +298,24 @@ CREATE TABLE reg_stock_balances (
  organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  warehouse_id      UUID        NOT NULL REFERENCES cat_warehouses(id),
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID        NOT NULL,
+ series_id         UUID        NOT NULL,
  customer_order_id UUID        NOT NULL,
  quantity          BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, warehouse_id, item_id, customer_order_id)
+ PRIMARY KEY (organization_id, warehouse_id, item_id, characteristic_id, series_id, customer_order_id)
 );
 COMMENT ON TABLE reg_stock_balances IS 'Запасы — свободный остаток и резервы, ведутся триггерами движений';
+CREATE INDEX idx_reg_stock_balances_series ON reg_stock_balances (series_id)
+ WHERE series_id <> '00000000-0000-0000-0000-000000000000' AND quantity <> 0;
 CREATE TRIGGER trg_reg_stock_balances_insert
     AFTER INSERT ON reg_stock_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'organization_id,warehouse_id,item_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'organization_id,warehouse_id,item_id,characteristic_id,series_id,customer_order_id', 'quantity');
 CREATE TRIGGER trg_reg_stock_balances_delete
     AFTER DELETE ON reg_stock_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'organization_id,warehouse_id,item_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_stock_balances', 'organization_id,warehouse_id,item_id,characteristic_id,series_id,customer_order_id', 'quantity');
 
 -- Historical checkpoints of stock balances, independent of the current
 -- balance table. The platform worker publishes complete UTC month boundaries.
@@ -310,9 +327,11 @@ CREATE TABLE reg_stock_month_totals (
  organization_id UUID NOT NULL,
  warehouse_id UUID NOT NULL,
  item_id UUID NOT NULL,
+ characteristic_id UUID NOT NULL,
+ series_id UUID NOT NULL,
  customer_order_id UUID NOT NULL,
  quantity NUMERIC NOT NULL,
- PRIMARY KEY (_boundary, organization_id, warehouse_id, item_id, customer_order_id)
+ PRIMARY KEY (_boundary, organization_id, warehouse_id, item_id, characteristic_id, series_id, customer_order_id)
 );
 CREATE TABLE reg_stock_month_dirty (_boundary DATE NOT NULL);
 CREATE INDEX idx_reg_stock_month_dirty_boundary ON reg_stock_month_dirty (_boundary);
@@ -337,12 +356,13 @@ CREATE TABLE reg_customer_orders_movements (
  customer_order_id UUID        NOT NULL,
  order_line        TEXT        NOT NULL,
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID        NOT NULL,
  organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  quantity          BIGINT      NOT NULL CHECK (quantity > 0)
 );
 COMMENT ON TABLE reg_customer_orders_movements IS 'Заказы покупателей — заказано (приход) и отгружено (расход)';
 CREATE INDEX idx_reg_customer_orders_movements_recorder ON reg_customer_orders_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_customer_orders_movements_dimensions ON reg_customer_orders_movements (customer_order_id, order_line, item_id, organization_id, period);
+CREATE INDEX idx_reg_customer_orders_movements_dimensions ON reg_customer_orders_movements (customer_order_id, order_line, item_id, characteristic_id, organization_id, period);
 CREATE INDEX idx_reg_customer_orders_movements_period ON reg_customer_orders_movements (period, line_id);
 CREATE TRIGGER trg_reg_customer_orders_immutable BEFORE UPDATE ON reg_customer_orders_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
@@ -351,20 +371,21 @@ CREATE TABLE reg_customer_orders_balances (
  customer_order_id UUID        NOT NULL,
  order_line        TEXT        NOT NULL,
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID        NOT NULL,
  organization_id   UUID        NOT NULL REFERENCES cat_organizations(id),
  quantity          BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (customer_order_id, order_line, item_id, organization_id)
+ PRIMARY KEY (customer_order_id, order_line, item_id, characteristic_id, organization_id)
 );
 COMMENT ON TABLE reg_customer_orders_balances IS 'Заказы покупателей — остаток к отгрузке, ведётся триггерами движений';
 CREATE TRIGGER trg_reg_customer_orders_balances_insert
     AFTER INSERT ON reg_customer_orders_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,order_line,item_id,organization_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,order_line,item_id,characteristic_id,organization_id', 'quantity');
 CREATE TRIGGER trg_reg_customer_orders_balances_delete
     AFTER DELETE ON reg_customer_orders_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,order_line,item_id,organization_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_customer_orders_balances', 'customer_order_id,order_line,item_id,characteristic_id,organization_id', 'quantity');
 
 CREATE TABLE reg_supplier_orders_movements (
  line_id           UUID        PRIMARY KEY,
@@ -380,12 +401,13 @@ CREATE TABLE reg_supplier_orders_movements (
  supplier_order_id UUID        NOT NULL,
  order_line        TEXT        NOT NULL,
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID        NOT NULL,
  customer_order_id UUID        NOT NULL,
  quantity          BIGINT      NOT NULL CHECK (quantity > 0)
 );
 COMMENT ON TABLE reg_supplier_orders_movements IS 'Заказы поставщикам — заказано (приход) и поступило (расход); нулевой заказ покупателя означает закупку на склад';
 CREATE INDEX idx_reg_supplier_orders_movements_recorder ON reg_supplier_orders_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_supplier_orders_movements_dimensions ON reg_supplier_orders_movements (organization_id, supplier_id, warehouse_id, supplier_order_id, order_line, item_id, customer_order_id, period);
+CREATE INDEX idx_reg_supplier_orders_movements_dimensions ON reg_supplier_orders_movements (organization_id, supplier_id, warehouse_id, supplier_order_id, order_line, item_id, characteristic_id, customer_order_id, period);
 CREATE INDEX idx_reg_supplier_orders_movements_period ON reg_supplier_orders_movements (period, line_id);
 CREATE TRIGGER trg_reg_supplier_orders_immutable BEFORE UPDATE ON reg_supplier_orders_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
@@ -397,10 +419,11 @@ CREATE TABLE reg_supplier_orders_balances (
  supplier_order_id UUID        NOT NULL,
  order_line        TEXT        NOT NULL,
  item_id           UUID        NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID        NOT NULL,
  customer_order_id UUID        NOT NULL,
  quantity          BIGINT      NOT NULL DEFAULT 0,
  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, supplier_id, warehouse_id, supplier_order_id, order_line, item_id, customer_order_id)
+ PRIMARY KEY (organization_id, supplier_id, warehouse_id, supplier_order_id, order_line, item_id, characteristic_id, customer_order_id)
 );
 COMMENT ON TABLE reg_supplier_orders_balances IS 'Заказы поставщикам — что ещё едет, ведётся триггерами движений';
 CREATE INDEX idx_reg_supplier_orders_balances_order ON reg_supplier_orders_balances (supplier_order_id);
@@ -408,11 +431,11 @@ CREATE INDEX idx_reg_supplier_orders_balances_customer_order ON reg_supplier_ord
 CREATE TRIGGER trg_reg_supplier_orders_balances_insert
     AFTER INSERT ON reg_supplier_orders_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_orders_balances', 'organization_id,supplier_id,warehouse_id,supplier_order_id,order_line,item_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_orders_balances', 'organization_id,supplier_id,warehouse_id,supplier_order_id,order_line,item_id,characteristic_id,customer_order_id', 'quantity');
 CREATE TRIGGER trg_reg_supplier_orders_balances_delete
     AFTER DELETE ON reg_supplier_orders_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_orders_balances', 'organization_id,supplier_id,warehouse_id,supplier_order_id,order_line,item_id,customer_order_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_supplier_orders_balances', 'organization_id,supplier_id,warehouse_id,supplier_order_id,order_line,item_id,characteristic_id,customer_order_id', 'quantity');
 
 CREATE TABLE reg_supplier_settlements_movements (
  line_id           UUID        PRIMARY KEY,

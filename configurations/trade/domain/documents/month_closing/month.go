@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_characteristic"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/costing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
@@ -21,8 +22,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
-// stockKey is an item at a warehouse.
-type stockKey struct{ warehouse, item id.ID }
+// itemKey is an item and its optional characteristic.
+type itemKey struct{ item, char id.ID }
+
+// stockKey is an item (with optional characteristic) at a warehouse.
+type stockKey struct{ warehouse, item, char id.ID }
 
 // batch is a quantity with its cost.
 type batch struct {
@@ -57,7 +61,7 @@ type workLine struct {
 
 type sale struct {
 	workLine
-	customer, item id.ID
+	customer, item, char id.ID
 }
 
 // stock is what the month does to an item at a warehouse.
@@ -65,11 +69,20 @@ type stock struct {
 	opening, bought, found batch
 	// received and sent are the transfers from and to other warehouses.
 	received, sent batch
-	// returned came back from the workshop, given in earlier months. piles are
-	// what the workshop has and had of the stock.
-	returned   batch
-	piles      []*pile
-	writtenOff types.Quantity
+	// returned came back from the workshop, given in earlier months.
+	// salesReturned came back from customer returns of earlier months.
+	returned      batch
+	salesReturned batch
+	piles         []*pile
+	writtenOff    types.Quantity
+	// back is what went back to the suppliers out of the opening, outgoing what
+	// the opening did not cover: it leaves with all the month disposed of.
+	back     batch
+	outgoing []supplierReturn
+	// undone are the returns of what the month itself sold here or bought.
+	undone map[stock_operations.Kind]batch
+	// revalued is what the new prices of earlier receipts add to the opening.
+	revalued types.MinorUnits
 	// A sale takes either the goods sold or the materials of a work.
 	sold         map[sale]types.Quantity
 	destinations []sale
@@ -86,15 +99,18 @@ func (s *stock) deliver(to sale, quantity types.Quantity) {
 // outside the warehouses.
 func (s *stock) came() batch {
 	came := s.opening
-	for _, b := range []batch{s.bought, s.found, s.returned} {
+	for _, b := range []batch{s.bought, s.found, s.returned, s.salesReturned} {
 		came.add(b.quantity, b.cost)
 	}
 	return came
 }
 
-// disposed is what was sold and written off.
+// disposed is what was sold, written off and given back to suppliers.
 func (s *stock) disposed() types.Quantity {
 	disposed := s.writtenOff
+	for _, r := range s.outgoing {
+		disposed += r.quantity
+	}
 	for _, quantity := range s.sold {
 		disposed += quantity
 	}
@@ -115,6 +131,8 @@ func (s *stock) gone() types.Quantity {
 type month struct {
 	closing *MonthClosing
 	at      time.Time
+	from    time.Time
+	loc     *time.Location
 	stocks  map[stockKey]*stock
 	order   []stockKey
 	piles   map[pileKey]*pile
@@ -123,23 +141,32 @@ type month struct {
 	used  map[use]types.Quantity
 	goods map[id.ID]sale
 	works map[workLine]sale
-	// transfers are the month's transfers by item, in the order first moved.
-	transfers map[id.ID][]costing.Transfer
-	moved     []id.ID
+	// transfers are the month's transfers by item and characteristic, in the order first moved.
+	transfers map[itemKey][]costing.Transfer
+	moved     []itemKey
+	sent      map[route]types.Quantity
+	routes    []route
+	// returns are the customers' returns, revaluations the new prices of
+	// receipts and origins what they are of (adjustments.go).
+	returns      []customerReturn
+	elsewhere    map[route][]customerReturn
+	revaluations []revaluation
+	operations   []stock_operations.Movement // the costs of what went back to suppliers
+	origins      map[entity.TypedRef]*origin
 }
 
-func newMonth(closing *MonthClosing, at time.Time) *month {
+func newMonth(closing *MonthClosing, from, at time.Time, loc *time.Location) *month {
 	return &month{
-		closing: closing, at: at, stocks: map[stockKey]*stock{}, piles: map[pileKey]*pile{},
+		closing: closing, from: from, at: at, loc: loc, sent: map[route]types.Quantity{}, elsewhere: map[route][]customerReturn{}, origins: map[entity.TypedRef]*origin{}, stocks: map[stockKey]*stock{}, piles: map[pileKey]*pile{},
 		used: map[use]types.Quantity{}, goods: map[id.ID]sale{}, works: map[workLine]sale{},
 	}
 }
 
-func (m *month) stock(warehouse, item id.ID) *stock {
-	key := stockKey{warehouse, item}
+func (m *month) stock(warehouse, item, char id.ID) *stock {
+	key := stockKey{warehouse, item, char}
 	s, ok := m.stocks[key]
 	if !ok {
-		s = &stock{sold: map[sale]types.Quantity{}}
+		s = &stock{sold: map[sale]types.Quantity{}, undone: map[stock_operations.Kind]batch{}}
 		m.stocks[key] = s
 		m.order = append(m.order, key)
 	}
@@ -159,10 +186,10 @@ func (m *month) read(ctx context.Context, from, to time.Time, own accumulation.F
 			return apperror.NewBusinessRule(CodeOtherCurrency, "Себестоимость запасов на начало месяца ведётся в другой валюте учёта")
 		}
 		if b.InWorkshop() {
-			m.pile(b.WarehouseID, b.ItemID, b.WorkOrderID, b.LineCode).opening.add(b.Quantity, b.Amount)
+			m.pile(b.WarehouseID, b.ItemID, b.CharacteristicID, b.WorkOrderID, b.LineCode).opening.add(b.Quantity, b.Amount)
 			continue
 		}
-		m.stock(b.WarehouseID, b.ItemID).opening.add(b.Quantity, b.Amount)
+		m.stock(b.WarehouseID, b.ItemID, b.CharacteristicID).opening.add(b.Quantity, b.Amount)
 	}
 	if err := m.readWorkshop(ctx, from, to, own); err != nil {
 		return err
@@ -171,29 +198,49 @@ func (m *month) read(ctx context.Context, from, to time.Time, own accumulation.F
 	if err != nil {
 		return err
 	}
+	adjusted := false
 	for _, p := range bought {
 		if p.CurrencyID != currency {
 			return apperror.NewBusinessRule(CodeOtherCurrency, "В месяце есть поступления в другой валюте: себестоимость считается в одной валюте учёта")
 		}
-		m.stock(p.WarehouseID, p.ItemID).bought.add(p.Quantity, p.Amount)
+		if !p.SourceDocument.IsZero() {
+			adjusted = true
+			continue
+		}
+		m.stock(p.WarehouseID, p.ItemID, p.CharacteristicID).bought.add(p.Quantity, p.Amount)
+	}
+	if adjusted {
+		if err := m.readSupplierAdjustments(ctx, from, to, own); err != nil {
+			return err
+		}
 	}
 	sold, err := sales.Register.Turnovers(ctx, from, to, own)
 	if err != nil {
 		return err
 	}
+	returned := false
 	for _, s := range sold {
-		if !s.Quantity.IsPositive() {
+		if s.Quantity.IsZero() {
 			continue // cost-only rows from the previous closing
 		}
-		to := sale{workLine{s.WorkOrderID, s.WorkCode}, s.CustomerID, s.ItemID}
+		to := sale{workLine{s.WorkOrderID, s.WorkCode}, s.CustomerID, s.ItemID, s.CharacteristicID}
+		if s.Quantity.IsNegative() {
+			returned = returned || !id.IsNil(s.WarehouseID)
+			continue
+		}
 		if !id.IsNil(s.WarehouseID) {
-			from := use{stockKey{s.WarehouseID, s.ItemID}, to.workLine}
+			from := use{stockKey{s.WarehouseID, s.ItemID, s.CharacteristicID}, to.workLine}
 			if beside := m.besideWorkshop(from, s.Quantity); beside.IsPositive() {
-				m.stock(s.WarehouseID, s.ItemID).deliver(to, beside)
+				m.stock(s.WarehouseID, s.ItemID, s.CharacteristicID).deliver(to, beside)
 			}
 			m.goods[s.WorkOrderID] = to
 		} else if s.WorkCode != "" {
 			m.works[to.workLine] = to
+		}
+	}
+	if returned {
+		if err := m.readCustomerReturns(ctx, from, to, own); err != nil {
+			return err
 		}
 	}
 	operations, err := stock_operations.Register.Turnovers(ctx, from, to, own)
@@ -206,9 +253,6 @@ func (m *month) read(ctx context.Context, from, to time.Time, own accumulation.F
 // readOperations sorts out the warehouse documents of the month. The rows may
 // also hold the cost an earlier posting of the closing wrote: it is not read.
 func (m *month) readOperations(operations []stock_operations.Movement) error {
-	type route struct{ from, to, item id.ID }
-	sent := map[route]types.Quantity{}
-	var routes []route
 	for _, o := range operations {
 		if !o.Quantity.IsPositive() {
 			continue
@@ -218,7 +262,7 @@ func (m *month) readOperations(operations []stock_operations.Movement) error {
 			if o.CurrencyID != m.closing.CurrencyID {
 				return apperror.NewBusinessRule(CodeOtherCurrency, "В месяце есть оприходования в другой валюте: себестоимость считается в одной валюте учёта")
 			}
-			m.stock(o.WarehouseID, o.ItemID).found.add(o.Quantity, o.Cost)
+			m.stock(o.WarehouseID, o.ItemID, o.CharacteristicID).found.add(o.Quantity, o.Cost)
 		case stock_operations.Consumption:
 			if o.CurrencyID != m.closing.CurrencyID {
 				return apperror.NewBusinessRule(CodeOtherCurrency, "У материалов заказ-наряда другая валюта учёта")
@@ -228,53 +272,61 @@ func (m *month) readOperations(operations []stock_operations.Movement) error {
 			if !ok {
 				return apperror.NewValidation("Проверьте движения заказ-наряда. Для расхода материала нет реализации работы в этом месяце")
 			}
-			if beside := m.besideWorkshop(use{stockKey{o.WarehouseID, o.ItemID}, work}, o.Quantity); beside.IsPositive() {
-				m.stock(o.WarehouseID, o.ItemID).deliver(to, beside)
+			if beside := m.besideWorkshop(use{stockKey{o.WarehouseID, o.ItemID, o.CharacteristicID}, work}, o.Quantity); beside.IsPositive() {
+				m.stock(o.WarehouseID, o.ItemID, o.CharacteristicID).deliver(to, beside)
 			}
 		case stock_operations.WriteOff:
-			m.stock(o.WarehouseID, o.ItemID).writtenOff += o.Quantity
+			m.stock(o.WarehouseID, o.ItemID, o.CharacteristicID).writtenOff += o.Quantity
 		case stock_operations.Transfer:
-			m.stock(o.WarehouseID, o.ItemID)
-			m.stock(o.ToWarehouseID, o.ItemID)
-			r := route{o.WarehouseID, o.ToWarehouseID, o.ItemID}
-			if _, ok := sent[r]; !ok {
-				routes = append(routes, r)
-			}
-			sent[r] += o.Quantity
+			m.send(route{o.WarehouseID, o.ToWarehouseID, o.ItemID, o.CharacteristicID}, o.Quantity)
 		}
 	}
-	m.transfers = map[id.ID][]costing.Transfer{}
-	for _, r := range routes {
-		if _, ok := m.transfers[r.item]; !ok {
-			m.moved = append(m.moved, r.item)
+	m.transfers = map[itemKey][]costing.Transfer{}
+	for _, r := range m.routes {
+		ik := itemKey{r.item, r.char}
+		if _, ok := m.transfers[ik]; !ok {
+			m.moved = append(m.moved, ik)
 		}
-		m.transfers[r.item] = append(m.transfers[r.item], costing.Transfer{From: r.from, To: r.to, Quantity: sent[r]})
+		m.transfers[ik] = append(m.transfers[ik], costing.Transfer{From: r.from, To: r.to, Quantity: m.sent[r]})
 	}
 	return nil
 }
 
-// costTransfers finds what the transfers of each item cost.
+// route is a way goods moved between warehouses in the month.
+type route struct{ from, to, item, char id.ID }
+
+func (m *month) send(r route, quantity types.Quantity) {
+	m.stock(r.from, r.item, r.char)
+	m.stock(r.to, r.item, r.char)
+	if _, ok := m.sent[r]; !ok {
+		m.routes = append(m.routes, r)
+	}
+	m.sent[r] += quantity
+}
+
+// costTransfers finds what the transfers of each item and characteristic cost.
 func (m *month) costTransfers(ctx context.Context) error {
-	places := map[id.ID][]costing.Stock{}
+	places := map[itemKey][]costing.Stock{}
 	for _, key := range m.order {
-		if len(m.transfers[key.item]) == 0 {
+		ik := itemKey{key.item, key.char}
+		if len(m.transfers[ik]) == 0 {
 			continue
 		}
 		s := m.stocks[key]
 		came := s.came()
-		places[key.item] = append(places[key.item], costing.Stock{Warehouse: key.warehouse, Quantity: came.quantity, Cost: came.cost, Gone: s.gone()})
+		places[ik] = append(places[ik], costing.Stock{Warehouse: key.warehouse, Quantity: came.quantity, Cost: came.cost, Gone: s.gone()})
 	}
 	for _, moved := range m.moved {
 		transfers := m.transfers[moved]
 		if err := costing.CostTransfers(places[moved], transfers); err != nil {
 			if short, ok := errors.AsType[*costing.ShortError](err); ok {
-				return stockShort(ctx, stockKey{short.Warehouse, moved})
+				return stockShort(ctx, stockKey{short.Warehouse, moved.item, moved.char})
 			}
 			return fmt.Errorf("cost of the month's transfers: %w", err)
 		}
 		for _, t := range transfers {
-			m.stock(t.From, moved).sent.add(t.Quantity, t.Cost)
-			m.stock(t.To, moved).received.add(t.Quantity, t.Cost)
+			m.stock(t.From, moved.item, moved.char).sent.add(t.Quantity, t.Cost)
+			m.stock(t.To, moved.item, moved.char).received.add(t.Quantity, t.Cost)
 		}
 	}
 	return nil
@@ -291,21 +343,39 @@ func (m *month) write(ctx context.Context, out *accumulation.Movements) error {
 	}
 	for _, moved := range m.moved {
 		for _, t := range m.transfers[moved] {
-			m.writeOperation(out, stock_operations.Movement{Kind: stock_operations.Transfer, WarehouseID: t.From, ToWarehouseID: t.To, ItemID: moved, Cost: t.Cost})
+			left := batch{t.Quantity, t.Cost}
+			if err := m.writeElsewhere(out, route{t.From, t.To, moved.item, moved.char}, &left); err != nil {
+				return err
+			}
+			m.writeOperation(out, stock_operations.Movement{
+				Kind: stock_operations.Transfer, WarehouseID: t.From, ToWarehouseID: t.To,
+				ItemID: moved.item, CharacteristicID: moved.char, Cost: left.cost,
+			})
 		}
 	}
-	return nil
+	m.writeReturns(out)
+	return m.writeRevaluations(out)
 }
 
 func (m *month) writeStock(ctx context.Context, out *accumulation.Movements, key stockKey) error {
 	s := m.stocks[key]
 	movement := func(b batch) inventory_cost.Movement {
 		return inventory_cost.Movement{
-			MovementBase: entity.MovementBase{Period: m.at}, OrganizationID: *m.closing.OrganizationID, WarehouseID: key.warehouse, ItemID: key.item,
+			MovementBase: entity.MovementBase{Period: m.at}, OrganizationID: *m.closing.OrganizationID,
+			WarehouseID: key.warehouse, ItemID: key.item, CharacteristicID: key.char,
 			CurrencyID: m.closing.CurrencyID, Quantity: b.quantity, Amount: b.cost,
 		}
 	}
-	for _, came := range []batch{s.bought, s.found, s.received} {
+	switch {
+	case s.revalued.IsPositive():
+		inventory_cost.Register.Receipt(out, movement(batch{cost: s.revalued}))
+	case s.revalued.IsNegative():
+		inventory_cost.Register.Expense(out, movement(batch{cost: -s.revalued}))
+	}
+	if s.back != (batch{}) {
+		inventory_cost.Register.Expense(out, movement(s.back))
+	}
+	for _, came := range []batch{s.bought, s.found, s.received, s.salesReturned} {
 		if came != (batch{}) {
 			inventory_cost.Register.Receipt(out, movement(came))
 		}
@@ -331,7 +401,27 @@ func (m *month) writeStock(ctx context.Context, out *accumulation.Movements, key
 			return fmt.Errorf("cost of a customer's sales: %w", err)
 		}
 		disposed.cost += part.cost
-		m.charge(out, key, to, part.cost)
+		m.charge(out, key, to, part.cost, sales.CostSold)
+	}
+	for _, r := range s.outgoing {
+		part, err := gone.take(r.quantity)
+		if err != nil {
+			return fmt.Errorf("cost of the returns to suppliers: %w", err)
+		}
+		disposed.cost += part.cost
+		m.revaluations = append(m.revaluations, revaluation{key: key, cost: part.cost - r.cost, takers: r.takers})
+	}
+	for _, kind := range _adjusted {
+		undone := s.undone[kind]
+		if kind == stock_operations.SalesReturn || kind == stock_operations.SalesCorrection {
+			// The month sold them and took them back: the sale costs less by the average.
+			if undone.quantity.IsPositive() && had.quantity.IsPositive() {
+				if undone.cost, err = proportion.Of(had.cost, undone.quantity, had.quantity); err != nil {
+					return fmt.Errorf("cost of the customers' returns: %w", err)
+				}
+			}
+		}
+		m.writeOperation(out, stock_operations.Movement{Kind: kind, WarehouseID: key.warehouse, ItemID: key.item, CharacteristicID: key.char, Cost: undone.cost})
 	}
 	if !s.writtenOff.IsZero() {
 		part, err := gone.take(s.writtenOff)
@@ -339,7 +429,7 @@ func (m *month) writeStock(ctx context.Context, out *accumulation.Movements, key
 			return fmt.Errorf("cost of the write-offs: %w", err)
 		}
 		disposed.cost += part.cost
-		m.writeOperation(out, stock_operations.Movement{Kind: stock_operations.WriteOff, WarehouseID: key.warehouse, ItemID: key.item, Cost: part.cost})
+		m.writeOperation(out, stock_operations.Movement{Kind: stock_operations.WriteOff, WarehouseID: key.warehouse, ItemID: key.item, CharacteristicID: key.char, Cost: part.cost})
 	}
 	if !disposed.quantity.IsZero() {
 		inventory_cost.Register.Expense(out, movement(disposed))
@@ -367,7 +457,7 @@ func (m *month) writeStock(ctx context.Context, out *accumulation.Movements, key
 
 // charge gives a sale the cost of the goods it took: those sold, or the
 // materials of a work.
-func (m *month) charge(out *accumulation.Movements, key stockKey, to sale, cost types.MinorUnits) {
+func (m *month) charge(out *accumulation.Movements, key stockKey, to sale, cost types.MinorUnits, kind sales.CostKind) {
 	if cost == 0 {
 		return
 	}
@@ -376,13 +466,14 @@ func (m *month) charge(out *accumulation.Movements, key stockKey, to sale, cost 
 		// The warehouse operation names the material. The cost in sales
 		// follows the work, which itself has no stock or warehouse.
 		m.writeOperation(out, stock_operations.Movement{
-			Kind: stock_operations.Consumption, WarehouseID: key.warehouse, ItemID: key.item, WorkOrderID: to.order, WorkCode: to.code, Cost: cost,
+			Kind: stock_operations.Consumption, WarehouseID: key.warehouse, ItemID: key.item, CharacteristicID: key.char, WorkOrderID: to.order, WorkCode: to.code, Cost: cost,
 		})
 		warehouseID = id.Nil()
 	}
 	sales.Register.Turnover(out, sales.Movement{
-		MovementBase: entity.MovementBase{Period: m.at}, OrganizationID: *m.closing.OrganizationID, WarehouseID: warehouseID, ItemID: to.item,
-		CustomerID: to.customer, CurrencyID: m.closing.CurrencyID, WorkOrderID: to.order, WorkCode: to.code, Cost: cost,
+		MovementBase: entity.MovementBase{Period: m.at}, OrganizationID: *m.closing.OrganizationID, WarehouseID: warehouseID,
+		ItemID: to.item, CharacteristicID: to.char,
+		CustomerID: to.customer, CurrencyID: m.closing.CurrencyID, WorkOrderID: to.order, WorkCode: to.code, CostKind: kind, Cost: cost,
 	})
 }
 
@@ -396,6 +487,13 @@ func (m *month) writeOperation(out *accumulation.Movements, o stock_operations.M
 
 func (k stockKey) goods() entity.TypedRef { return entity.NewTypedRef(item.Definition.Key, k.item) }
 
+func (k stockKey) characteristic() entity.TypedRef {
+	if id.IsNil(k.char) {
+		return entity.TypedRef{}
+	}
+	return entity.NewTypedRef(item_characteristic.Definition.Key, k.char)
+}
+
 func (k stockKey) place() entity.TypedRef {
 	return entity.NewTypedRef(warehouse.Definition.Key, k.warehouse)
 }
@@ -403,7 +501,11 @@ func (k stockKey) place() entity.TypedRef {
 // names names the stock's item and warehouse and the others for a message. An
 // object the user may not read is named by its kind.
 func names(ctx context.Context, key stockKey, others ...entity.TypedRef) (func(ref entity.TypedRef, kind string) string, error) {
-	named, err := inventory_cost.Register.Present(ctx, append(others, key.goods(), key.place()))
+	refs := append(others, key.goods(), key.place())
+	if ch := key.characteristic(); !ch.IsZero() {
+		refs = append(refs, ch)
+	}
+	named, err := inventory_cost.Register.Present(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +524,15 @@ func stockShort(ctx context.Context, key stockKey) error {
 	if err != nil {
 		return err
 	}
-	return apperror.NewBusinessRule(CodeStockShort, fmt.Sprintf(
-		"Выбыло больше, чем учтено в себестоимости запасов: %s, %s. Закройте предыдущие месяцы по порядку", name(key.goods(), "номенклатура"), name(key.place(), "склад"))).
+	goodsName := name(key.goods(), "номенклатура")
+	if ch := key.characteristic(); !ch.IsZero() {
+		goodsName += ", " + name(ch, "характеристика")
+	}
+	errVal := apperror.NewBusinessRule(CodeStockShort, fmt.Sprintf(
+		"Выбыло больше, чем учтено в себестоимости запасов: %s, %s. Закройте предыдущие месяцы по порядку", goodsName, name(key.place(), "склад"))).
 		WithDetail("warehouseId", key.warehouse).WithDetail("itemId", key.item)
+	if !id.IsNil(key.char) {
+		errVal = errVal.WithDetail("characteristicId", key.char)
+	}
+	return errVal
 }

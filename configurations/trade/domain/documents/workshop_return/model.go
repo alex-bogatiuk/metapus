@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -51,9 +52,12 @@ type GoodsLine struct {
 	LineNo int   `db:"line_no" json:"lineNo" meta:"label:№"`
 	// WorkOrderLine is the code of the work order's line of goods or materials;
 	// left empty, it is found by the item when only one line has it.
-	WorkOrderLine *int           `db:"work_order_line" json:"workOrderLine,omitempty" meta:"label:Строка наряда,total:false"`
-	ItemID        id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity      types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
+	WorkOrderLine    *int           `db:"work_order_line" json:"workOrderLine,omitempty" meta:"label:Строка наряда,total:false"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID         `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID         `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	MarkingCodes     string         `db:"marking_codes" json:"markingCodes" meta:"label:Коды Data Matrix,copy:false,clearOn:itemId|characteristicId|seriesId"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
 	// BinID is the bin the goods are put into; without one they lie outside the bins.
 	BinID *id.ID `db:"bin_id" json:"binId,omitempty" meta:"label:В ячейку,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
 }
@@ -84,6 +88,24 @@ func (e *WorkshopReturn) BinPlaces() []bins.Place {
 	return places
 }
 
+// AnalyticsLines exposes lines for characteristic and series validation.
+func (e *WorkshopReturn) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines[i] = analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  true,
+			CheckSerialQty: true,
+		}
+	}
+	return lines
+}
+
 // Operation implements workshop.Document.
 func (e *WorkshopReturn) Operation() workshop.Operation {
 	op := workshop.Operation{
@@ -92,7 +114,11 @@ func (e *WorkshopReturn) Operation() workshop.Operation {
 	}
 	for i := range e.Goods {
 		l := &e.Goods[i]
-		op.Lines[i] = workshop.Line{LineNo: l.LineNo, Code: &l.WorkOrderLine, ItemID: l.ItemID, Quantity: l.Quantity, BinID: l.BinID}
+		op.Lines[i] = workshop.Line{
+			LineNo: l.LineNo, Code: &l.WorkOrderLine, ItemID: l.ItemID,
+			CharacteristicID: l.CharacteristicID, SeriesID: l.SeriesID,
+			Quantity: l.Quantity, BinID: l.BinID,
+		}
 	}
 	return op
 }
@@ -110,7 +136,11 @@ func (e *WorkshopReturn) Draft() workshop.Draft {
 	return workshop.Draft{WorkOrder: e.WorkOrderID, Warehouse: &e.WarehouseID, Organization: &e.OrganizationID, Fill: func(lines []workshop.Filled) {
 		e.Goods = make([]GoodsLine, len(lines))
 		for i, l := range lines {
-			e.Goods[i] = GoodsLine{LineID: id.New(), LineNo: i + 1, WorkOrderLine: new(l.Code), ItemID: l.ItemID, Quantity: l.Quantity, BinID: l.BinID}
+			e.Goods[i] = GoodsLine{
+				LineID: id.New(), LineNo: i + 1, WorkOrderLine: new(l.Code), ItemID: l.ItemID,
+				CharacteristicID: analytics.CopyPtr(l.CharacteristicID), SeriesID: analytics.CopyPtr(l.SeriesID),
+				Quantity: l.Quantity, BinID: l.BinID,
+			}
 		}
 	}}
 }

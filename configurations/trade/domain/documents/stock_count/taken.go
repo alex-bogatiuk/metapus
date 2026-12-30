@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
@@ -62,7 +63,10 @@ func CheckTaking(ctx context.Context, counts Counts, access Access, doc Taker) e
 	if count.WarehouseID != taking.Warehouse || count.OrganizationID == nil || *count.OrganizationID != taking.Organization {
 		return apperror.NewBusinessRule(CodeTaken, "Организация и склад должны быть такими же, как в инвентаризации. Исправьте их или очистите поле «Основание»")
 	}
-	left := amounts{places: map[Place]types.Quantity{}, items: map[id.ID]types.Quantity{}, byBins: count.ByBins}
+	left := amounts{
+		places: map[Place]types.Quantity{}, items: map[id.ID]types.Quantity{},
+		byBins: count.ByBins, byChars: count.ByCharacteristics, bySeries: count.BySeries,
+	}
 	for _, line := range count.Goods {
 		if quantity := line.found(taking.Side); quantity.IsPositive() {
 			left.add(line.place(), quantity)
@@ -76,9 +80,17 @@ func CheckTaking(ctx context.Context, counts Counts, access Access, doc Taker) e
 	for place, quantity := range posted {
 		left.add(place, -quantity)
 	}
-	taken := amounts{places: map[Place]types.Quantity{}, items: map[id.ID]types.Quantity{}, byBins: count.ByBins}
+	taken := amounts{
+		places: map[Place]types.Quantity{}, items: map[id.ID]types.Quantity{},
+		byBins: count.ByBins, byChars: count.ByCharacteristics, bySeries: count.BySeries,
+	}
 	for _, line := range taking.Lines {
-		taken.add(Place{line.ItemID, bin_stock.BinOf(line.BinID)}, line.Quantity)
+		taken.add(Place{
+			Item:           line.ItemID,
+			Characteristic: analytics.RefOf(line.CharacteristicID),
+			Series:         analytics.RefOf(line.SeriesID),
+			Bin:            bin_stock.BinOf(line.BinID),
+		}, line.Quantity)
 	}
 	var excess []Rest
 	for _, place := range taken.order {
@@ -87,7 +99,13 @@ func CheckTaking(ctx context.Context, counts Counts, access Access, doc Taker) e
 		_, counted := found[place]
 		switch anywhere := place.Bin == bin_stock.Outside() && !counted; {
 		case !anywhere && taken.places[place] > left.places[place]:
-			excess = append(excess, Rest{ItemID: place.Item, BinID: &place.Bin, Quantity: min(left.places[place], left.items[place.Item])})
+			excess = append(excess, Rest{
+				ItemID:           place.Item,
+				CharacteristicID: analytics.PtrOf(place.Characteristic),
+				SeriesID:         analytics.PtrOf(place.Series),
+				BinID:            &place.Bin,
+				Quantity:         min(left.places[place], left.items[place.Item]),
+			})
 		case taken.items[place.Item] > left.items[place.Item]:
 			excess = append(excess, Rest{ItemID: place.Item, BinID: new(bin_stock.Outside()), Quantity: left.items[place.Item]})
 			taken.items[place.Item] = 0 // named once
@@ -99,18 +117,25 @@ func CheckTaking(ctx context.Context, counts Counts, access Access, doc Taker) e
 	return tooMuch(ctx, taking.Side, excess, access)
 }
 
-// amounts are quantities by place and by item. Without byBins every place is
-// the whole warehouse.
+// amounts are quantities by place and by item. Disabled dimensions fold to zero.
 type amounts struct {
-	places map[Place]types.Quantity
-	items  map[id.ID]types.Quantity
-	order  []Place // of places, as they were first added
-	byBins bool
+	places   map[Place]types.Quantity
+	items    map[id.ID]types.Quantity
+	order    []Place // of places, as they were first added
+	byBins   bool
+	byChars  bool
+	bySeries bool
 }
 
 func (a *amounts) add(place Place, quantity types.Quantity) {
 	if !a.byBins {
 		place.Bin = bin_stock.Outside()
+	}
+	if !a.byChars {
+		place.Characteristic = id.Nil()
+	}
+	if !a.bySeries {
+		place.Series = id.Nil()
 	}
 	if _, ok := a.places[place]; !ok {
 		a.order = append(a.order, place)

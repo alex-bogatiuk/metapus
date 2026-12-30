@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
@@ -14,10 +15,12 @@ import (
 
 // Filled is a line of goods a fill offers.
 type Filled struct {
-	Code     int
-	ItemID   id.ID
-	Quantity types.Quantity
-	BinID    *id.ID
+	Code             int
+	ItemID           id.ID
+	CharacteristicID *id.ID
+	SeriesID         *id.ID
+	Quantity         types.Quantity
+	BinID            *id.ID
 }
 
 // Draft is what a fill completes. Warehouse points at the document's field: an
@@ -64,7 +67,7 @@ func FillIssue(reader Reader, access Access) Filler {
 			if !q.IsPositive() {
 				continue
 			}
-			line := Filled{Code: needed.Code, ItemID: needed.ItemID, Quantity: q}
+			line := Filled{Code: needed.Code, ItemID: needed.ItemID, CharacteristicID: analytics.CopyPtr(needed.CharacteristicID), Quantity: q}
 			if *draft.Warehouse == need.WarehouseID {
 				line.BinID = needed.BinID
 			}
@@ -128,11 +131,19 @@ func FillReturn(reader Reader, access Access) Filler {
 			if err != nil {
 				return err
 			}
-			if last := len(lines) - 1; last >= 0 && lines[last].Code == code {
+			if last := len(lines) - 1; last >= 0 && lines[last].Code == code &&
+				analytics.RefOf(lines[last].CharacteristicID) == m.CharacteristicID &&
+				analytics.RefOf(lines[last].SeriesID) == m.SeriesID {
 				lines[last].Quantity += m.Quantity
 				continue
 			}
-			lines = append(lines, Filled{Code: code, ItemID: m.ItemID, Quantity: m.Quantity})
+			lines = append(lines, Filled{
+				Code:             code,
+				ItemID:           m.ItemID,
+				CharacteristicID: analytics.PtrOf(m.CharacteristicID),
+				SeriesID:         analytics.PtrOf(m.SeriesID),
+				Quantity:         m.Quantity,
+			})
 		}
 		if len(lines) == 0 {
 			return apperror.NewBusinessRule(CodeOverReturned, "С этого склада по наряду ничего не выдавали. Выберите склад, с которого выдали детали")

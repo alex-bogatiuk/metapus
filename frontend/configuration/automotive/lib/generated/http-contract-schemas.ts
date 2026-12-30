@@ -7,6 +7,81 @@ import { quantityInputSchema } from "@/lib/quantity"
 import type * as Wire from "@/configuration/automotive/types/generated/http-contracts"
 import * as Platform from "@/lib/generated/http-contract-schemas"
 
+export const ContainerOpeningCursorResponseSchema: z.ZodType<Wire.ContainerOpeningCursorResponse> = z.lazy(() => z.object({
+  "items": z.array(ContainerOpeningListRowSchema),
+  "nextCursor": z.string().optional(),
+  "prevCursor": z.string().optional(),
+  "hasMore": z.boolean(),
+  "hasPrev": z.boolean(),
+  "targetIndex": z.number().int().optional(),
+  "totalCount": z.number().int().nullable(),
+}))
+
+export const ContainerOpeningListRowSchema: z.ZodType<Wire.ContainerOpeningListRow> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string().optional(),
+  "date": z.string().optional(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string().optional(),
+  "binId": z.string().optional(),
+  "itemId": z.string().optional(),
+  "characteristicId": z.string().optional(),
+  "seriesId": z.string().optional(),
+  "markingCodes": z.string().optional(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "characteristic": Platform.PostgresRefDisplaySchema.optional(),
+  "series": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const ContainerOpeningResponseSchema: z.ZodType<Wire.ContainerOpeningResponse> = z.lazy(() => z.object({
+  "id": z.string(),
+  "version": z.number().int(),
+  "deletionMark": z.boolean(),
+  "posted": z.boolean(),
+  "postedVersion": z.number().int(),
+  "number": z.string(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string().optional(),
+  "warehouseId": z.string(),
+  "binId": z.string().optional(),
+  "itemId": z.string(),
+  "characteristicId": z.string().optional(),
+  "seriesId": z.string().optional(),
+  "markingCodes": z.string(),
+  "organization": Platform.PostgresRefDisplaySchema.optional(),
+  "warehouse": Platform.PostgresRefDisplaySchema.optional(),
+  "bin": Platform.PostgresRefDisplaySchema.optional(),
+  "item": Platform.PostgresRefDisplaySchema.optional(),
+  "characteristic": Platform.PostgresRefDisplaySchema.optional(),
+  "series": Platform.PostgresRefDisplaySchema.optional(),
+}))
+
+export const CreateContainerOpeningRequestSchema: z.ZodType<Wire.CreateContainerOpeningRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string(),
+  "warehouseId": z.string(),
+  "binId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "characteristicId": z.string().nullable().optional(),
+  "seriesId": z.string().nullable().optional(),
+  "markingCodes": z.string(),
+  "postImmediately": z.boolean().optional(),
+}))
+
 export const CreateDepartmentRequestSchema: z.ZodType<Wire.CreateDepartmentRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
   "name": z.string(),
@@ -140,6 +215,10 @@ export const CreateVehicleRequestSchema: z.ZodType<Wire.CreateVehicleRequest> = 
   "bodyNumber": z.string().optional(),
   "chassisNumber": z.string().optional(),
   "engineNumber": z.string().optional(),
+  "warrantyUntil": z.string().nullable().optional(),
+  "nextServiceDate": z.string().nullable().optional(),
+  "nextServiceMileage": z.number().int().optional(),
+  "nextServiceNote": z.string().optional(),
 }))
 
 export const CreateVehicleTrimRequestSchema: z.ZodType<Wire.CreateVehicleTrimRequest> = z.lazy(() => z.strictObject({
@@ -704,6 +783,8 @@ export const ResourceAutomotiveResponseSchema: z.ZodType<Wire.ResourceAutomotive
 }))
 
 export const ResourceBookingAutomotiveListRowSchema: z.ZodType<Wire.ResourceBookingAutomotiveListRow> = z.lazy(() => z.object({
+  "specialization": Platform.PostgresRefDisplaySchema.optional(),
+  "specializationId": z.string().optional(),
   "clientName": z.string().optional(),
   "phone": z.string().optional(),
   "model": z.string().optional(),
@@ -728,6 +809,8 @@ export const ResourceBookingAutomotiveRequestSchema: z.ZodType<Wire.ResourceBook
 }))
 
 export const ResourceBookingAutomotiveResponseSchema: z.ZodType<Wire.ResourceBookingAutomotiveResponse> = z.lazy(() => z.object({
+  "specialization": Platform.PostgresRefDisplaySchema.optional(),
+  "specializationId": z.string().optional(),
   "clientName": z.string(),
   "phone": z.string(),
   "model": z.string(),
@@ -803,6 +886,21 @@ export const SupplierOrderGoodsLineAutomotiveResponseSchema: z.ZodType<Wire.Supp
 }))
 
 export const TypedRefSchema: z.ZodType<Wire.TypedRef> = z.lazy(() => z.object({refType:z.string().min(1),refId:z.guid().refine(value => value !== "00000000-0000-0000-0000-000000000000")}))
+
+export const UpdateContainerOpeningRequestSchema: z.ZodType<Wire.UpdateContainerOpeningRequest> = z.lazy(() => z.strictObject({
+  "number": z.string().optional(),
+  "date": z.string(),
+  "description": z.string().optional(),
+  "attributes": z.record(z.string(), jsonValueSchema).optional(),
+  "organizationId": z.string(),
+  "warehouseId": z.string(),
+  "binId": z.string().nullable().optional(),
+  "itemId": z.string(),
+  "characteristicId": z.string().nullable().optional(),
+  "seriesId": z.string().nullable().optional(),
+  "markingCodes": z.string(),
+  "version": z.number().int(),
+}))
 
 export const UpdateDepartmentRequestSchema: z.ZodType<Wire.UpdateDepartmentRequest> = z.lazy(() => z.strictObject({
   "code": z.string().optional(),
@@ -947,6 +1045,10 @@ export const UpdateVehicleRequestSchema: z.ZodType<Wire.UpdateVehicleRequest> = 
   "bodyNumber": z.string().optional(),
   "chassisNumber": z.string().optional(),
   "engineNumber": z.string().optional(),
+  "warrantyUntil": z.string().nullable().optional(),
+  "nextServiceDate": z.string().nullable().optional(),
+  "nextServiceMileage": z.number().int().optional(),
+  "nextServiceNote": z.string().optional(),
   "version": z.number().int(),
 }))
 
@@ -1162,6 +1264,10 @@ export const VehicleListRowSchema: z.ZodType<Wire.VehicleListRow> = z.lazy(() =>
   "bodyNumber": z.string().optional(),
   "chassisNumber": z.string().optional(),
   "engineNumber": z.string().optional(),
+  "warrantyUntil": z.string().optional(),
+  "nextServiceDate": z.string().optional(),
+  "nextServiceMileage": z.number().int().optional(),
+  "nextServiceNote": z.string().optional(),
   "proprietor": Platform.PostgresRefDisplaySchema.optional(),
   "make": Platform.PostgresRefDisplaySchema.optional(),
   "model": Platform.PostgresRefDisplaySchema.optional(),
@@ -1251,6 +1357,10 @@ export const VehicleResponseSchema: z.ZodType<Wire.VehicleResponse> = z.lazy(() 
   "bodyNumber": z.string(),
   "chassisNumber": z.string(),
   "engineNumber": z.string(),
+  "warrantyUntil": z.string().optional(),
+  "nextServiceDate": z.string().optional(),
+  "nextServiceMileage": z.number().int(),
+  "nextServiceNote": z.string(),
   "proprietor": Platform.PostgresRefDisplaySchema.optional(),
   "make": Platform.PostgresRefDisplaySchema.optional(),
   "model": Platform.PostgresRefDisplaySchema.optional(),

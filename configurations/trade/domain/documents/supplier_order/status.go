@@ -3,6 +3,7 @@ package supplier_order
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/line_codes"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -33,8 +34,8 @@ func BeforeSave(codes line_codes.Source) func(context.Context, *SupplierOrder) e
 
 // awaitedLine is what the register awaits by within an order.
 type awaitedLine struct {
-	line        string
-	item, order id.ID
+	line              string
+	item, char, order id.ID
 }
 
 // ApplyStatus works out from the register how much of each line a closed order
@@ -56,7 +57,7 @@ func ApplyStatus(ctx context.Context, order *SupplierOrder) error {
 		return err
 	}
 	for _, b := range balances {
-		left[awaitedLine{b.OrderLine, b.ItemID, b.CustomerOrderID}] += b.Quantity
+		left[awaitedLine{b.OrderLine, b.ItemID, b.CharacteristicID, b.CustomerOrderID}] += b.Quantity
 	}
 	own, err := supplier_orders.Register.Movements(ctx, order.ID)
 	if err != nil {
@@ -67,12 +68,12 @@ func ApplyStatus(ctx context.Context, order *SupplierOrder) error {
 		if m.RecordType == entity.RecordTypeExpense {
 			quantity = -quantity
 		}
-		left[awaitedLine{m.OrderLine, m.ItemID, m.CustomerOrderID}] -= quantity
+		left[awaitedLine{m.OrderLine, m.ItemID, m.CharacteristicID, m.CustomerOrderID}] -= quantity
 	}
 	for i := range order.Goods {
 		line := &order.Goods[i]
 		awaited := line.Awaited()
-		rest := awaited + left[awaitedLine{supplier_orders.Line(line.Code), line.ItemID, supplier_orders.OrderOf(line.CustomerOrderID)}]
+		rest := awaited + left[awaitedLine{supplier_orders.Line(line.Code), line.ItemID, analytics.RefOf(line.CharacteristicID), supplier_orders.OrderOf(line.CustomerOrderID)}]
 		line.Cancelled = max(min(rest, awaited), 0)
 	}
 	return nil

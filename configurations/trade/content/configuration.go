@@ -17,8 +17,10 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/retailcloud"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/configuration"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/contracts"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/integrations"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -28,7 +30,7 @@ import (
 const Name = "trade"
 
 // Version is the version of the configuration add-ons are built for.
-const Version = "12.5.0"
+const Version = "14.1.0"
 
 // Trade returns the base configuration «Торговля и сервис».
 func Trade() configuration.Configuration { return trade{} }
@@ -41,11 +43,13 @@ func (trade) Name() string { return Name }
 func (trade) Version() string { return Version }
 
 // APIVersion declares the platform SDK version used by Trade.
-func (trade) APIVersion() string { return "21.0.0" }
+func (trade) APIVersion() string { return "21.7.0" }
 
 func (trade) Register(reg *registry.Registry) { register(reg) }
 
-func (trade) RouteContracts() []contracts.Bundle { return nil }
+func (trade) RouteContracts() []contracts.Bundle {
+	return []contracts.Bundle{{Routes: []contracts.RouteContract{{Scope: "api", Method: "POST", Path: retailcloud.NotificationPath}}}}
+}
 
 func (trade) Migrations() fs.FS {
 	migrations, err := configuration.EmbeddedMigrations(Name)
@@ -55,13 +59,13 @@ func (trade) Migrations() fs.FS {
 	return migrations
 }
 
-func (trade) IntegrationCatalog() *integrations.Catalog { return nil }
+func (trade) IntegrationCatalog() *integrations.Catalog { return retailcloud.Catalog() }
 
 func (trade) PoolConsumers() []integrations.PoolConsumer { return nil }
 
 // Server installs the settlement checks used when a stored document is posted.
 func (trade) Server(context.Context, configuration.ServerEnv) (configuration.Server, error) {
-	return configuration.Server{PostingModules: []posting.Module{settlementPosting{}}}, nil
+	return configuration.Server{RouteModules: []v1.RouteModule{retailcloud.Notifications{}}, PostingModules: []posting.Module{settlementPosting{}}}, nil
 }
 
 func (trade) Worker(context.Context, configuration.WorkerEnv) (configuration.Worker, error) {

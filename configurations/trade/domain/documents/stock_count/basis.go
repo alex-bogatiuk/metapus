@@ -3,6 +3,7 @@ package stock_count
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -25,9 +26,11 @@ type Entered func(ctx context.Context, count id.ID) (map[Place]types.Quantity, e
 
 // Rest is a quantity of a count no document has been entered for.
 type Rest struct {
-	ItemID   id.ID
-	BinID    *id.ID
-	Quantity types.Quantity
+	ItemID           id.ID
+	CharacteristicID *id.ID
+	SeriesID         *id.ID
+	BinID            *id.ID
+	Quantity         types.Quantity
 }
 
 // found is what the line differs by on one side, negative on the other.
@@ -58,17 +61,32 @@ func (e *StockCount) Rest(ctx context.Context, access Access, entered Entered, s
 	if err != nil {
 		return nil, err
 	}
-	if !e.ByBins {
-		whole := make(map[Place]types.Quantity, len(taken))
+	if !e.ByBins || !e.ByCharacteristics || !e.BySeries {
+		folded := make(map[Place]types.Quantity, len(taken))
 		for place, quantity := range taken {
-			whole[Place{place.Item, bin_stock.Outside()}] += quantity
+			if !e.ByBins {
+				place.Bin = bin_stock.Outside()
+			}
+			if !e.ByCharacteristics {
+				place.Characteristic = id.Nil()
+			}
+			if !e.BySeries {
+				place.Series = id.Nil()
+			}
+			folded[place] += quantity
 		}
-		taken = whole
+		taken = folded
 	}
 	var rest []Rest
 	for _, line := range e.Goods {
 		if quantity := line.found(side) - taken[line.place()]; quantity.IsPositive() {
-			rest = append(rest, Rest{ItemID: line.ItemID, BinID: line.BinID, Quantity: quantity})
+			rest = append(rest, Rest{
+				ItemID:           line.ItemID,
+				CharacteristicID: analytics.CopyPtr(line.CharacteristicID),
+				SeriesID:         analytics.CopyPtr(line.SeriesID),
+				BinID:            analytics.CopyPtr(line.BinID),
+				Quantity:         quantity,
+			})
 		}
 	}
 	return rest, nil

@@ -24,7 +24,7 @@ const quantity = z.number()
 const place = z.object({ id: z.string(), name: z.string() })
 const stateSchema = z.enum(["issued", "ready", "partly", "elsewhere", "coming", "lacking"])
 const lineSchema = z.object({
-  code: z.number(), work: z.number().optional(), item: z.string(),
+  code: z.number(), work: z.number().optional(), item: z.string(), characteristic: z.string().optional(),
   required: quantity, inWorkshop: quantity, reserved: quantity, coming: quantity, free: quantity, lacking: quantity,
   unordered: quantity, unplaced: quantity, available: quantity, state: stateSchema, label: z.string(),
 })
@@ -32,7 +32,7 @@ const statusSchema = z.object({
   active: z.boolean(), workshop: z.boolean(), issuable: z.boolean(), reason: z.string().optional(),
   warehouse: place.optional(), warehouses: z.array(place),
   order: z.object({ id: z.string(), name: z.string(), url: z.string(), moves: z.boolean() }).optional(),
-  lines: z.array(lineSchema), surplus: z.array(z.object({ item: z.string(), reserved: quantity, coming: quantity })),
+  lines: z.array(lineSchema), surplus: z.array(z.object({ item: z.string(), characteristic: z.string().optional(), reserved: quantity, coming: quantity })),
 })
 const sourceSchema = z.object({
   quantity, total: quantity,
@@ -228,7 +228,11 @@ export function SupplyPanel({ id }: { id: string }) {
                       className="flex min-h-6 items-center gap-1 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
                       onClick={() => toggle(line.code)}>
                       {open ? <ChevronDown aria-hidden className="size-4 shrink-0" /> : <ChevronRight aria-hidden className="size-4 shrink-0" />}
-                      <span>{name}{line.work !== undefined && <span className="text-muted-foreground"> · работа {line.work}</span>}</span>
+                      <span>
+                        {name}
+                        {line.characteristic && <span className="text-muted-foreground"> · {line.characteristic}</span>}
+                        {line.work !== undefined && <span className="text-muted-foreground"> · работа {line.work}</span>}
+                      </span>
                     </button>
                   </TableCell>
                   <TableCell><Badge variant={tones[line.state]} className="whitespace-nowrap">{line.label}</Badge></TableCell>
@@ -250,7 +254,8 @@ export function SupplyPanel({ id }: { id: string }) {
           <ul>
             {data.surplus.map((rest, index) => (
               <li key={index} className="tabular-nums">
-                {rest.item || "Недоступная номенклатура"}: {[rest.reserved > 0 && `в резерве ${amount(rest.reserved)}`, rest.coming > 0 && `едет ${amount(rest.coming)}`].filter(Boolean).join(", ")}
+                {rest.item || "Недоступная номенклатура"}
+                {rest.characteristic ? ` · ${rest.characteristic}` : ""}: {[rest.reserved > 0 && `в резерве ${amount(rest.reserved)}`, rest.coming > 0 && `едет ${amount(rest.coming)}`].filter(Boolean).join(", ")}
               </li>
             ))}
           </ul>

@@ -7,6 +7,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/storage_bin"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/bin_transfer"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
@@ -21,7 +22,7 @@ var StorageBins = registry.NewOption(storage_bin.Option, "Складские я�
 
 // registerBins declares the storage bins and returns what tells the invoices
 // whether they are enabled.
-func registerBins(reg *registry.Registry) bins.Enabled {
+func registerBins(reg *registry.Registry, analyticsOpts analyticsOptions) bins.Enabled {
 	registry.DeclareOption(reg, StorageBins)
 	enabled := registry.HoldOption(reg, StorageBins)
 	reg.RegisterCatalog(registry.Catalog[storage_bin.StorageBin](registry.Presentation{
@@ -32,7 +33,7 @@ func registerBins(reg *registry.Registry) bins.Enabled {
 		s.Hooks().OnBeforeUpdate(storage_bin.BeforeUpdate(storage_bin_repo.Writer{}))
 	}))
 	reg.RegisterAccumulation(bin_stock.Register)
-	bin_stock.Register.Control(bins.Control(enabled))
+	bin_stock.Register.Control(composeControl(bins.Control(enabled), binStockAnalyticsControl(analyticsOpts)))
 	reg.RegisterDocument(binTransferRegistration{registry.Document[bin_transfer.BinTransfer](registry.Presentation{
 		Singular: "Перемещение по ячейкам", Plural: "Перемещения по ячейкам", NewLabel: "Новое перемещение по ячейкам", Genitive: "перемещение по ячейкам",
 		GenitivePlural: "перемещений по ячейкам",
@@ -45,6 +46,7 @@ func registerBins(reg *registry.Registry) bins.Enabled {
 		// never takes them away.
 		always := func(context.Context) (bool, error) { return true, nil }
 		configureBins(s, storage_bin_repo.StoredIn("doc_bin_transfers__goods", "from_bin_id", "to_bin_id"), always)
+		configureAnalytics(s, analytics_repo.StoredIn("doc_bin_transfers__goods", true, true), analyticsOpts)
 	})})
 	return enabled
 }
@@ -70,6 +72,7 @@ type binTransferRegistration struct {
 func (binTransferRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"},
+		"characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
 		"bin_id": {"goods.from_bin_id", "goods.to_bin_id"}, "quantity": {"goods.quantity"},
 	}
 }

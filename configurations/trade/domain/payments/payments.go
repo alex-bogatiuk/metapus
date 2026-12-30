@@ -27,6 +27,7 @@ const (
 const (
 	CashDesk    = "CashDesk"
 	BankAccount = "BankAccount"
+	PosRegister = "PosRegister"
 )
 
 // Separate enum types let metadata offer only operations of the right direction.

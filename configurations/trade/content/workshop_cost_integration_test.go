@@ -30,6 +30,7 @@ import (
 	workshops "github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/posting"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
@@ -688,6 +689,122 @@ func TestWorkshopReportsWithoutTheAccountingCurrency(t *testing.T) {
 	for _, key := range []string{content.WorkshopCostReport, content.WorkshopReconciliationReport} {
 		require.Len(t, reportItems(t, callReport(t, f.router, f.roleUser(t, registry.RoleAccountant), http.MethodPost, "/reports/"+key, fields{}, 200)), 1, "with the columns shown at first")
 	}
+}
+
+// TestWorkshopReconciliationDrillDown verifies that trade-workshop-reconciliation
+// exposes drill-down metadata and explains both individual rows and grand totals
+// down to source movements and recorder documents.
+func TestWorkshopReconciliationDrillDown(t *testing.T) {
+	f := newWorkshop(t)
+	f.bought(t, day(12, 1), f.warehouse, 10, 100)
+
+	// One work order takes 3 units directly from the warehouse (before workshop_stock),
+	// and another consumes 2 units through workshop stock.
+	directJob := f.repair(t, "ЗН-СВ-2", []fields{f.line(3, "price", "400")}, []fields{})
+	f.setWorkshop(t, true)
+	wipJob := f.repair(t, "ЗН-СВ-1", []fields{f.line(2, "price", "400")}, []fields{})
+	wipJob.moveAt(t, workshop_issue.Definition, day(12, 5), f.warehouse, wipJob.part("goods", 0, 2))
+	directJob.closeAt(t, day(12, 10))
+	wipJob.closeAt(t, day(12, 12))
+
+	f.closeMonth(t, 12)
+
+	accountant := f.roleUser(t, registry.RoleAccountant)
+	decodeObj := func(raw []byte) map[string]any {
+		t.Helper()
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(raw, &out), string(raw))
+		return out
+	}
+	meta := decodeObj(callReport(t, f.router, accountant, http.MethodGet, "/reports/"+content.WorkshopReconciliationReport+"/metadata", nil, 200))
+	drillMeta, ok := meta["drillDown"].(map[string]any)
+	require.True(t, ok, "reconciliation metadata must declare drillDown")
+	require.Contains(t, drillMeta["columns"], "written_off")
+	require.Contains(t, drillMeta["columns"], "consumed")
+	require.Contains(t, drillMeta["columns"], "sales_cost")
+	require.Contains(t, drillMeta["columns"], "consumed_cost")
+	require.Contains(t, drillMeta["columns"], "direct_cost")
+
+	query := fields{
+		"filters": fields{"from_date": "2026-12-01", "to_date": "2026-12-31"},
+		"select": []string{
+			"month", "work_order_id.number", "work_order_id", "organization_id.name", "organization_id",
+			"written_off", "consumed", "direct", "sales_cost", "consumed_cost", "direct_cost", "difference",
+		},
+	}
+	report := callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport, query, 200)
+	rows := reportItems(t, report)
+	require.Len(t, rows, 2)
+
+	// Row-level drill-down for written_off and sales_cost.
+	first := rows[0]
+	rowPin := fields{
+		"month":           first["month"],
+		"work_order_id":   first["work_order_id"],
+		"organization_id": first["organization_id"],
+		"currency_id":     first["currency_id"],
+	}
+	rowDrillRaw := callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":  query,
+		"column": "written_off",
+		"row":    rowPin,
+	}, 200)
+	rowDrill := decodeObj(rowDrillRaw)
+	require.Equal(t, first["written_off"], rowDrill["total"])
+	rowItems := reportItems(t, rowDrillRaw)
+	require.NotEmpty(t, rowItems)
+	require.NotNil(t, rowItems[0]["recorderDisplay"], "drill-down row must resolve recorder document presentation")
+
+	// Grand-total ("ИТОГО") aggregate drill-down across all work orders for quantity and money columns.
+	totalQtyRaw := callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":     query,
+		"column":    "written_off",
+		"row":       fields{},
+		"aggregate": true,
+	}, 200)
+	require.Equal(t, "5", decodeObj(totalQtyRaw)["total"])
+	require.NotEmpty(t, reportItems(t, totalQtyRaw))
+
+	totalConsumed := decodeObj(callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":     query,
+		"column":    "consumed",
+		"row":       fields{},
+		"aggregate": true,
+	}, 200))
+	require.Equal(t, "2", totalConsumed["total"])
+
+	totalDirect := decodeObj(callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":     query,
+		"column":    "direct",
+		"row":       fields{},
+		"aggregate": true,
+	}, 200))
+	require.Equal(t, "3", totalDirect["total"])
+
+	totalSalesCost := decodeObj(callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":     query,
+		"column":    "sales_cost",
+		"row":       fields{"currency_id": first["currency_id"]},
+		"aggregate": true,
+	}, 200))
+	require.Equal(t, "500", totalSalesCost["total"])
+
+	totalDirectCost := decodeObj(callReport(t, f.router, accountant, http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":     query,
+		"column":    "direct_cost",
+		"row":       fields{"currency_id": first["currency_id"]},
+		"aggregate": true,
+	}, 200))
+	require.Equal(t, "300", totalDirectCost["total"])
+
+	// Unauthorized role receives localized 403 error, never raw English "insufficient permissions".
+	denied := decodeObj(callReport(t, f.router, f.roleUser(t, registry.RoleManager), http.MethodPost, "/reports/"+content.WorkshopReconciliationReport+"/drilldown", fields{
+		"query":     query,
+		"column":    "written_off",
+		"row":       fields{},
+		"aggregate": true,
+	}, 403))
+	require.NotContains(t, fmt.Sprint(denied["message"]), "insufficient")
 }
 
 func (f *workshop) reconciliation(t *testing.T, from, to string) []map[string]any {

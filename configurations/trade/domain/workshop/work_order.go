@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
@@ -140,8 +141,13 @@ func issued(ctx context.Context, workOrder id.ID) ([]work_in_progress.Movement, 
 		rows = append(rows, m)
 	}
 	slices.SortFunc(rows, func(a, b work_in_progress.Movement) int {
-		return cmp.Or(cmp.Compare(codes[a.LineCode], codes[b.LineCode]), cmp.Compare(a.WarehouseID.String(), b.WarehouseID.String()),
-			cmp.Compare(a.CustomerOrderID.String(), b.CustomerOrderID.String()))
+		return cmp.Or(
+			cmp.Compare(codes[a.LineCode], codes[b.LineCode]),
+			cmp.Compare(a.WarehouseID.String(), b.WarehouseID.String()),
+			cmp.Compare(a.CharacteristicID.String(), b.CharacteristicID.String()),
+			cmp.Compare(a.SeriesID.String(), b.SeriesID.String()),
+			cmp.Compare(a.CustomerOrderID.String(), b.CustomerOrderID.String()),
+		)
 	})
 	return rows, nil
 }
@@ -165,14 +171,14 @@ func checkLines(ctx context.Context, reader Reader, doc *work_order.WorkOrder, h
 	}
 	var lost []work_in_progress.Movement
 	for _, m := range has {
-		if line, ok := lines[m.LineCode]; !ok || line.ItemID != m.ItemID || line.Quantity < given[m.LineCode] {
+		if line, ok := lines[m.LineCode]; !ok || line.ItemID != m.ItemID || analytics.RefOf(line.CharacteristicID) != m.CharacteristicID || line.Quantity < given[m.LineCode] {
 			lost = append(lost, m)
 		}
 	}
 	if len(lost) == 0 {
 		return nil
 	}
-	return hasGoods(ctx, reader, doc.ID, lost, "Строку нельзя удалить, заменить в ней номенклатуру или оставить меньше выданного. Сначала оформите «Возврат из цеха»")
+	return hasGoods(ctx, reader, doc.ID, lost, "Строку нельзя удалить, заменить в ней номенклатуру или характеристику, либо оставить меньше выданного. Сначала оформите «Возврат из цеха»")
 }
 
 // hasGoods names the goods the workshop has and the issues that gave them.

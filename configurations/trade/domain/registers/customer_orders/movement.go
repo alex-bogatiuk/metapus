@@ -22,10 +22,11 @@ type Movement struct {
 
 	CustomerOrderID id.ID `db:"customer_order_id" json:"customerOrderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension"`
 	// OrderLine is the code of the order's line (Line).
-	OrderLine      string         `db:"order_line" json:"orderLine" meta:"label:Строка заказа" register:"dimension"`
-	ItemID         id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	OrganizationID id.ID          `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	Quantity       types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	OrderLine        string         `db:"order_line" json:"orderLine" meta:"label:Строка заказа" register:"dimension"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID          `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
+	OrganizationID   id.ID          `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 }
 
 // Register is the customer orders register (reg_customer_orders_movements,

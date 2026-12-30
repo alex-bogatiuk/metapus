@@ -18,11 +18,13 @@ import (
 type Movement struct {
 	entity.MovementBase
 
-	OrganizationID  id.ID          `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	WarehouseID     id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	ItemID          id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	CustomerOrderID id.ID          `db:"customer_order_id" json:"customerOrderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension,optional"`
-	Quantity        types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	OrganizationID   id.ID          `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	WarehouseID      id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID          `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
+	SeriesID         id.ID          `db:"series_id" json:"seriesId" meta:"label:Серия / партия,ref:item_series,option:item_series" register:"dimension,optional"`
+	CustomerOrderID  id.ID          `db:"customer_order_id" json:"customerOrderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension,optional"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 }
 
 // Register is the stock register (reg_stock_movements, reg_stock_balances).

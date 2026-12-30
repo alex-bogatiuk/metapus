@@ -60,8 +60,8 @@ func TestMechanicExecution(t *testing.T) {
 	require.Equal(t, "finished", out["data"].(map[string]any)["tasks"].([]any)[0].(map[string]any)["state"])
 }
 
-// A manually scheduled appointment can already be checked end to end.
-// Automatic selection of employees and bays belongs to A13.
+// Keep the manual booking flow covered independently of the automatic
+// assignments exercised by TestAppointmentWorkshopCycle.
 func TestExecutionServiceDay(t *testing.T) {
 	s := openServiceDay(t)
 	s.option("resource_scheduling", true)

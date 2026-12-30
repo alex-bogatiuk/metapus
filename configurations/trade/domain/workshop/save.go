@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -80,10 +81,11 @@ func checkPerson(ctx context.Context, reader Reader, doc, stored Document) error
 func pickLines(need *work_supply.Need, op Operation, may bool) error {
 	known := byCode(need.Lines)
 	for _, line := range op.Lines {
+		lineChar := analytics.RefOf(line.CharacteristicID)
 		if *line.Code == nil && may {
 			var fits []int
 			for _, needed := range need.Lines {
-				if needed.ItemID == line.ItemID {
+				if needed.ItemID == line.ItemID && analytics.RefOf(needed.CharacteristicID) == lineChar {
 					fits = append(fits, needed.Code)
 				}
 			}
@@ -96,8 +98,13 @@ func pickLines(need *work_supply.Need, op Operation, may bool) error {
 		}
 		// A line that has left the work order stays in an old document: whatever
 		// it gave was returned before.
-		if needed, ok := known[**line.Code]; ok && needed.ItemID != line.ItemID {
-			return anotherItem(line)
+		if needed, ok := known[**line.Code]; ok {
+			if needed.ItemID != line.ItemID {
+				return anotherItem(line)
+			}
+			if analytics.RefOf(needed.CharacteristicID) != lineChar {
+				return anotherCharacteristic(line)
+			}
 		}
 	}
 	return nil
@@ -119,4 +126,9 @@ func noCode(line Line) error {
 func anotherItem(line Line) error {
 	return apperror.NewValidation(fmt.Sprintf("Строка %d: в строке наряда %d другая номенклатура", line.LineNo, **line.Code)).
 		WithDetail("field", fmt.Sprintf("goods[%d].itemId", line.LineNo-1))
+}
+
+func anotherCharacteristic(line Line) error {
+	return apperror.NewValidation(fmt.Sprintf("Строка %d: в строке наряда %d другая характеристика", line.LineNo, **line.Code)).
+		WithDetail("field", fmt.Sprintf("goods[%d].characteristicId", line.LineNo-1))
 }

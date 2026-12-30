@@ -25,20 +25,20 @@ import (
 // _maxVisits bounds the visits of one day list.
 const _maxVisits = 500
 
-// Resource is a bay or a piece of equipment the service books.
+// Resource is a service resource and its place.
 type Resource struct {
-	ID   id.ID
-	Kind resource.Kind
+	ID         id.ID
+	EmployeeID *id.ID
+	Kind       resource.Kind
 	workshop_place.Place
 }
 
-// Resources are the active bays and equipment (resources of the kinds
-// workplace and equipment), of the department and the workshop when given.
+// Resources includes employees assigned to a service workshop.
 func Resources(ctx context.Context, department, workshop *id.ID) ([]Resource, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
- SELECT r.id, r.kind, a.department_id, a.workshop_id, a.service_bay_id
+ SELECT r.id, r.kind, r.employee_id, a.department_id, a.workshop_id, a.service_bay_id
  FROM cat_resources r LEFT JOIN cat_resources__automotive a ON a.id = r.id
- WHERE NOT r.deletion_mark AND NOT r.is_folder AND r.active AND r.kind IN ('workplace', 'equipment')
+ WHERE NOT r.deletion_mark AND NOT r.is_folder AND r.active AND (r.kind IN ('workplace', 'equipment') OR (r.kind='employee' AND a.workshop_id IS NOT NULL AND r.employee_id IS NOT NULL))
  AND ($1::uuid IS NULL OR a.department_id = $1) AND ($2::uuid IS NULL OR a.workshop_id = $2)
  ORDER BY r.kind DESC, r.name, r.id`, department, workshop)
 	if err != nil {
@@ -48,7 +48,7 @@ func Resources(ctx context.Context, department, workshop *id.ID) ([]Resource, er
 	out := make([]Resource, 0, 16)
 	for rows.Next() {
 		var r Resource
-		if err := rows.Scan(&r.ID, &r.Kind, &r.DepartmentID, &r.WorkshopID, &r.ServiceBayID); err != nil {
+		if err := rows.Scan(&r.ID, &r.Kind, &r.EmployeeID, &r.DepartmentID, &r.WorkshopID, &r.ServiceBayID); err != nil {
 			return nil, fmt.Errorf("scan service resource: %w", err)
 		}
 		out = append(out, r)
@@ -158,6 +158,8 @@ func RequestBooked(ctx context.Context, request id.ID) (string, bool, error) {
 // Line is a resource and the time a visit holds it.
 type Line struct {
 	LineID, ResourceID id.ID
+	QualificationID    *id.ID
+	Kind               resource.Kind
 	StartsAt, EndsAt   time.Time
 	Units              int
 }
@@ -190,7 +192,7 @@ func Visits(ctx context.Context, resources []id.ID, from, to time.Time) ([]Visit
 	rows, err := q.Query(ctx, `
  SELECT b.id, b.number, b.version, b.posted, b.status, b.starts_at, b.ends_at, b.subject, b.cancel_reason,
  b.organization_id, b.customer_id, b.work_order_id,
- COALESCE(a.client_name, ''), COALESCE(a.phone, ''), COALESCE(a.model, ''), a.vehicle_id, a.vehicle_model_id, COALESCE(a.repair_request_type, ''), a.repair_request_id, a.advisor_id
+ COALESCE(a.client_name, ''), COALESCE(a.phone, ''), COALESCE(a.model, ''), a.vehicle_id, a.vehicle_model_id, COALESCE(a.repair_request_type, ''), a.repair_request_id, a.advisor_id, a.specialization_id
  FROM doc_resource_bookings b LEFT JOIN doc_resource_bookings__automotive a ON a.id = b.id
  WHERE NOT b.deletion_mark AND EXISTS (SELECT 1 FROM doc_resource_bookings__allocations l
  WHERE l.document_id = b.id AND l.resource_id = ANY($1) AND l.starts_at < $3 AND l.ends_at > $2)
@@ -207,7 +209,7 @@ func Visits(ctx context.Context, resources []id.ID, from, to time.Time) ([]Visit
 		var reqID *id.ID
 		if err := rows.Scan(&v.BookingID, &v.Number, &v.Version, &v.Posted, &v.Status, &v.StartsAt, &v.EndsAt, &v.Subject, &v.CancelReason,
 			&v.OrganizationID, &v.CustomerID, &v.WorkOrderID,
-			&v.ClientName, &v.Phone, &v.Model, &v.VehicleID, &v.VehicleModelID, &reqType, &reqID, &v.AdvisorID); err != nil {
+			&v.ClientName, &v.Phone, &v.Model, &v.VehicleID, &v.VehicleModelID, &reqType, &reqID, &v.AdvisorID, &v.SpecializationID); err != nil {
 			return nil, fmt.Errorf("scan visit: %w", err)
 		}
 		if reqType != "" && reqID != nil {
@@ -226,8 +228,8 @@ func Visits(ctx context.Context, resources []id.ID, from, to time.Time) ([]Visit
 	for i, v := range visits {
 		ids[i] = v.BookingID
 	}
-	lines, err := q.Query(ctx, `SELECT document_id, line_id, resource_id, starts_at, ends_at, units
- FROM doc_resource_bookings__allocations WHERE document_id = ANY($1) ORDER BY document_id, line_no`, ids)
+	lines, err := q.Query(ctx, `SELECT document_id, line_id, resource_id, starts_at, ends_at, units, qualification_id, r.kind
+ FROM doc_resource_bookings__allocations JOIN cat_resources r ON r.id=resource_id WHERE document_id = ANY($1) ORDER BY document_id, line_no`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("visit lines: %w", err)
 	}
@@ -235,7 +237,7 @@ func Visits(ctx context.Context, resources []id.ID, from, to time.Time) ([]Visit
 	for lines.Next() {
 		var doc id.ID
 		var l Line
-		if err := lines.Scan(&doc, &l.LineID, &l.ResourceID, &l.StartsAt, &l.EndsAt, &l.Units); err != nil {
+		if err := lines.Scan(&doc, &l.LineID, &l.ResourceID, &l.StartsAt, &l.EndsAt, &l.Units, &l.QualificationID, &l.Kind); err != nil {
 			return nil, fmt.Errorf("scan visit line: %w", err)
 		}
 		v := &visits[index[doc]]
@@ -278,7 +280,7 @@ func CanDisableService(ctx context.Context) error {
 	err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, `
  SELECT EXISTS (SELECT 1 FROM doc_resource_bookings b JOIN doc_resource_bookings__automotive a ON a.id = b.id
  WHERE b.posted AND NOT b.deletion_mark AND b.status IN ('confirmed', 'in_progress')
- AND (a.phone <> '' OR a.model <> '' OR a.client_name <> '' OR num_nonnulls(a.vehicle_id, a.vehicle_model_id, a.repair_request_id, a.advisor_id) > 0))`).Scan(&active)
+ AND (a.phone <> '' OR a.model <> '' OR a.client_name <> '' OR num_nonnulls(a.vehicle_id, a.vehicle_model_id, a.repair_request_id, a.advisor_id, a.specialization_id) > 0))`).Scan(&active)
 	if err != nil {
 		return fmt.Errorf("check booked visits: %w", err)
 	}
@@ -286,4 +288,93 @@ func CanDisableService(ctx context.Context) error {
 		return apperror.NewBusinessRule("AUTO_ACTIVE_APPOINTMENTS", "Сначала завершите, отмените или отметьте неявкой записи в автосервис")
 	}
 	return nil
+}
+
+// MatchesPlan runs before the base replaces its lines. A change through the
+// general booking editor must not split an automatically selected team.
+func MatchesPlan(ctx context.Context, b *resource_booking.ResourceBooking) (bool, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+SELECT resource_id, qualification_id, starts_at, ends_at, units
+FROM doc_resource_bookings__allocations
+WHERE document_id = $1 ORDER BY line_no`, b.ID)
+	if err != nil {
+		return false, fmt.Errorf("read planned visit: %w", err)
+	}
+	defer rows.Close()
+	i := 0
+	for rows.Next() {
+		if i >= len(b.Allocations) {
+			return false, nil
+		}
+		var old Line
+		if err := rows.Scan(&old.ResourceID, &old.QualificationID, &old.StartsAt, &old.EndsAt, &old.Units); err != nil {
+			return false, fmt.Errorf("read planned allocation: %w", err)
+		}
+		line := b.Allocations[i]
+		if old.ResourceID != line.ResourceID || old.QualificationID == nil || line.QualificationID == nil || *old.QualificationID != *line.QualificationID ||
+			!old.StartsAt.Equal(line.StartsAt) || !old.EndsAt.Equal(line.EndsAt) || old.Units != line.Units {
+			return false, nil
+		}
+		i++
+	}
+	return i == len(b.Allocations), rows.Err()
+}
+
+// ExpressWorkOrder is a posted work order on the shop floor without an active
+// posted resource booking.
+type ExpressWorkOrder struct {
+	WorkOrderID    id.ID
+	Number         string
+	Version        int
+	Date           time.Time
+	Status         string
+	OrganizationID *id.ID
+	CustomerID     id.ID
+	VehicleID      *id.ID
+	AdvisorID      *id.ID
+	DepartmentID   *id.ID
+	WorkshopID     *id.ID
+	ServiceBayID   *id.ID
+	PromisedAt     *time.Time
+}
+
+// ExpressWorkOrders returns posted shop-floor work orders (in_progress before
+// the end of the day, or completed within [from, to)) that are not linked to
+// an active posted booking, filtered by optional department and workshop.
+func ExpressWorkOrders(ctx context.Context, from, to time.Time, department, workshop *id.ID) ([]ExpressWorkOrder, error) {
+	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
+ SELECT w.id, w.number, w.version, w.date, w.status, w.organization_id, w.customer_id,
+        a.vehicle_id, a.advisor_id, a.department_id, a.workshop_id, a.service_bay_id, a.promised_at
+ FROM doc_work_orders w
+ LEFT JOIN doc_work_orders__automotive a ON a.id = w.id
+ WHERE w.posted AND NOT w.deletion_mark
+   AND (
+     (w.status = 'in_progress' AND w.date < $2)
+     OR (w.status = 'completed' AND COALESCE(w.completed_at, w.date) >= $1 AND COALESCE(w.completed_at, w.date) < $2)
+   )
+   AND ($3::uuid IS NULL OR a.department_id = $3)
+   AND ($4::uuid IS NULL OR a.workshop_id = $4)
+   AND NOT EXISTS (
+     SELECT 1 FROM doc_resource_bookings b
+     WHERE b.work_order_id = w.id AND NOT b.deletion_mark AND b.posted
+       AND b.status IN ('confirmed', 'in_progress', 'completed')
+   )
+ ORDER BY w.date DESC, w.number, w.id
+ LIMIT $5`, from, to, department, workshop, _maxVisits)
+	if err != nil {
+		return nil, fmt.Errorf("express work orders: %w", err)
+	}
+	defer rows.Close()
+	out := make([]ExpressWorkOrder, 0, 16)
+	for rows.Next() {
+		var o ExpressWorkOrder
+		if err := rows.Scan(
+			&o.WorkOrderID, &o.Number, &o.Version, &o.Date, &o.Status, &o.OrganizationID, &o.CustomerID,
+			&o.VehicleID, &o.AdvisorID, &o.DepartmentID, &o.WorkshopID, &o.ServiceBayID, &o.PromisedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan express work order: %w", err)
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }

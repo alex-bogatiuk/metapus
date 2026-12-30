@@ -37,6 +37,9 @@ CREATE TABLE doc_stock_transfers__goods (
  document_id UUID NOT NULL REFERENCES doc_stock_transfers(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  from_bin_id UUID REFERENCES cat_storage_bins(id),
  to_bin_id UUID REFERENCES cat_storage_bins(id)
@@ -76,6 +79,9 @@ CREATE TABLE doc_stock_write_offs__goods (
  document_id UUID NOT NULL REFERENCES doc_stock_write_offs(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  bin_id UUID REFERENCES cat_storage_bins(id)
 );
@@ -115,12 +121,16 @@ CREATE TABLE doc_stock_surpluses__goods (
  document_id UUID NOT NULL REFERENCES doc_stock_surpluses(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  price BIGINT NOT NULL DEFAULT 0 CHECK (price >= 0),
  amount BIGINT NOT NULL DEFAULT 0 CHECK (amount >= 0),
  bin_id UUID REFERENCES cat_storage_bins(id)
 );
 CREATE INDEX idx_doc_stock_surpluses__goods_document ON doc_stock_surpluses__goods (document_id, line_no);
+CREATE INDEX idx_doc_stock_surpluses__goods_series ON doc_stock_surpluses__goods (series_id) WHERE series_id IS NOT NULL;
 
 CREATE TABLE doc_stock_counts (
  id UUID PRIMARY KEY,
@@ -132,6 +142,8 @@ CREATE TABLE doc_stock_counts (
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  by_bins BOOLEAN NOT NULL DEFAULT FALSE,
+ by_characteristics BOOLEAN NOT NULL DEFAULT FALSE,
+ by_series BOOLEAN NOT NULL DEFAULT FALSE,
  created_by UUID,
  updated_by UUID,
  deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
@@ -152,6 +164,8 @@ CREATE TABLE doc_stock_counts__goods (
  document_id UUID NOT NULL REFERENCES doc_stock_counts(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
  bin_id UUID REFERENCES cat_storage_bins(id),
  book BIGINT NOT NULL,
  actual BIGINT CHECK (actual >= 0),
@@ -172,19 +186,21 @@ CREATE TABLE reg_stock_operations_movements (
  record_type      TEXT        NOT NULL CHECK (record_type IN ('receipt', 'expense')),
  created_at       TIMESTAMPTZ NOT NULL,
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
- kind TEXT NOT NULL CHECK (kind IN ('transfer', 'write_off', 'surplus', 'consumption')),
+ kind TEXT NOT NULL CHECK (kind IN ('transfer', 'write_off', 'surplus', 'consumption',
+  'sales_return', 'purchase_return', 'sales_correction', 'purchase_correction')),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  to_warehouse_id UUID NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID NOT NULL,
  work_order_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
  work_code TEXT NOT NULL DEFAULT '',
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
  quantity BIGINT NOT NULL CHECK (quantity >= 0),
- cost BIGINT NOT NULL CHECK (cost >= 0)
+ cost BIGINT NOT NULL -- below zero when a cheaper receipt lowers what has already left
 );
-COMMENT ON TABLE reg_stock_operations_movements IS 'Складские операции — обороты перемещений, списаний, оприходований и расхода материалов на работы';
+COMMENT ON TABLE reg_stock_operations_movements IS 'Складские операции — обороты перемещений, списаний, оприходований, расхода материалов на работы, возвратов и корректировок накладных';
 CREATE INDEX idx_reg_stock_operations_movements_recorder ON reg_stock_operations_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_stock_operations_movements_dimensions ON reg_stock_operations_movements (organization_id, kind, warehouse_id, to_warehouse_id, item_id, currency_id, period);
+CREATE INDEX idx_reg_stock_operations_movements_dimensions ON reg_stock_operations_movements (organization_id, kind, warehouse_id, to_warehouse_id, item_id, characteristic_id, currency_id, period);
 CREATE INDEX idx_reg_stock_operations_movements_period ON reg_stock_operations_movements (period, line_id);
 CREATE TRIGGER trg_reg_stock_operations_immutable BEFORE UPDATE ON reg_stock_operations_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();

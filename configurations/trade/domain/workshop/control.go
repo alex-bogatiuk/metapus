@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/work_in_progress"
@@ -82,8 +83,8 @@ func checkLeft(ctx context.Context, reader Reader, workOrder id.ID) error {
 		if err != nil {
 			return err
 		}
-		if line, ok := needed[code]; !ok || line.ItemID != m.ItemID {
-			return apperror.NewBusinessRule(CodeOverIssued, fmt.Sprintf("В заказ-наряде нет строки с кодом %d и этой номенклатурой", code))
+		if line, ok := needed[code]; !ok || line.ItemID != m.ItemID || analytics.RefOf(line.CharacteristicID) != m.CharacteristicID {
+			return apperror.NewBusinessRule(CodeOverIssued, fmt.Sprintf("В заказ-наряде нет строки с кодом %d и этой номенклатурой и характеристикой", code))
 		}
 		given[code] += m.Quantity
 	}
@@ -135,13 +136,14 @@ func checkDays(ctx context.Context, workOrder id.ID) error {
 		return err
 	}
 	type goods struct {
-		line            string
-		item, warehouse id.ID
+		line                  string
+		item, char, series    id.ID
+		warehouse             id.ID
 	}
 	type turn struct{ given, taken types.Quantity }
 	has := map[goods]turn{}
 	for i, m := range moved {
-		key := goods{m.LineCode, m.ItemID, m.WarehouseID}
+		key := goods{m.LineCode, m.ItemID, m.CharacteristicID, m.SeriesID, m.WarehouseID}
 		t := has[key]
 		if m.RecordType == entity.RecordTypeReceipt {
 			t.given += m.Quantity
@@ -154,7 +156,13 @@ func checkDays(ctx context.Context, workOrder id.ID) error {
 			continue // the day is not over
 		}
 		for _, key := range slices.SortedFunc(maps.Keys(has), func(a, b goods) int {
-			return cmp.Or(cmp.Compare(a.line, b.line), cmp.Compare(a.warehouse.String(), b.warehouse.String()), cmp.Compare(a.item.String(), b.item.String()))
+			return cmp.Or(
+				cmp.Compare(a.line, b.line),
+				cmp.Compare(a.warehouse.String(), b.warehouse.String()),
+				cmp.Compare(a.item.String(), b.item.String()),
+				cmp.Compare(a.char.String(), b.char.String()),
+				cmp.Compare(a.series.String(), b.series.String()),
+			)
 		}) {
 			t := has[key]
 			if t.taken <= t.given {

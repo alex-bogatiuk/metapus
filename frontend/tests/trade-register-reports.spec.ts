@@ -484,3 +484,21 @@ test("a variant saved on the current month opens on the month of the day, anothe
   expect(created[2].config).not.toHaveProperty("period")
   expect(created[2].config).toMatchObject({ filters: { from_date: "2026-02-01", to_date: "2026-02-28" } })
 })
+
+test("clicking a footer total cell opens aggregate drill-down to documents", async ({ page }) => {
+  const { queries, drills } = await setupDrillDown(page, offset => ({
+    columns: movementColumns,
+    items: Array.from({ length: Math.min(200, 250 - offset) }, (_, i) => movement(offset + i + 1)),
+    totalItems: 250,
+    total: "15",
+    version: "1",
+  }))
+  const footer = page.getByRole("row").filter({ hasText: "ИТОГО" })
+  await footer.getByRole("button", { name: /^Расшифровать ИТОГО — Количество: приход: 15/ }).click()
+  const sheet = page.getByRole("dialog", { name: "Количество: приход" })
+  await expect(sheet).toBeVisible()
+  await expect(sheet).toContainText("ИТОГО")
+  await expect(sheet.getByText("Итого: 15")).toBeVisible()
+  await expect(sheet.getByRole("link", { name: "Поступление товаров ПТ-1" }).first()).toHaveAttribute("href", `/documents/goods-receipts/${ids.adjustment}`)
+  expect(drills).toEqual([{ query: queries[0], column: "quantity_receipt", row: {}, aggregate: true, offset: 0 }])
+})

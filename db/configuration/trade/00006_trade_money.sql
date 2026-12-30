@@ -125,6 +125,7 @@ CREATE TABLE cat_bank_accounts (
  is_folder BOOLEAN NOT NULL DEFAULT FALSE,
  owner_id UUID NOT NULL REFERENCES cat_organizations(id),
  currency_id UUID NOT NULL REFERENCES cat_currencies(id),
+ sbp_account_id UUID UNIQUE REFERENCES cat_integration_accounts(id),
  account_number TEXT NOT NULL,
  bic TEXT,
  bank_name TEXT,

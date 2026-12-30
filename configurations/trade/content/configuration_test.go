@@ -14,8 +14,8 @@ import (
 func TestTradeKeepsTheConfigurationContract(t *testing.T) {
 	t.Parallel()
 	cfg := content.Trade()
-	require.Equal(t, "21.0.0", cfg.APIVersion())
-	require.Equal(t, "12.5.0", cfg.(configuration.Versioned).Version())
+	require.Equal(t, "21.7.0", cfg.APIVersion())
+	require.Equal(t, "14.1.0", cfg.(configuration.Versioned).Version())
 	sdktest.Check(t, cfg)
 }
 
@@ -31,12 +31,32 @@ func TestVATRateOfALineFollowsItsItem(t *testing.T) {
 				refs[column.ReferenceType] = column
 			}
 			item, rate := refs["item"], refs["vat_rate"]
-			if item.Name == "" || rate.Name == "" {
-				continue
+			if item.Name == "" || rate.Name == "" || rate.ReadOnly {
+				continue // a return's rate is always its invoice's
 			}
 			checked = append(checked, def.Key)
 			require.Contains(t, rate.ClearOn, item.Name, "%s.%s: добавьте ставке clearOn:%s", def.Key, part.Name, item.Name)
 		}
 	}
 	require.Subset(t, checked, []string{"customer_order", "goods_issue", "goods_receipt"})
+}
+
+func TestOrganizationTradeDefaultClosingFunctionIsEnum(t *testing.T) {
+	reg := sdktest.BuildReadRegistry(sdktest.Compose(content.Trade()))
+	org, ok := reg.Get("organization")
+	require.True(t, ok)
+	var field metadata.FieldDef
+	for _, f := range org.Fields {
+		if f.Name == "defaultClosingFunction" {
+			field = f
+			break
+		}
+	}
+	require.Equal(t, "defaultClosingFunction", field.Name)
+	require.Equal(t, metadata.TypeEnum, field.Type)
+	values := make([]string, 0, len(field.EnumValues))
+	for _, ev := range field.EnumValues {
+		values = append(values, ev.Value)
+	}
+	require.Equal(t, []string{"sf", "upd_1", "upd_2"}, values)
 }

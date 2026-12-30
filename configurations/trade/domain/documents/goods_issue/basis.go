@@ -1,9 +1,12 @@
 package goods_issue
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
@@ -84,7 +87,10 @@ func mayReadLines(ctx context.Context, readers LineReaders, order *customer_orde
 }
 
 // unshipped are the lines of an issue that ships everything the order still
-// awaits: none unless the order is in progress.
+// awaits: none unless the order is in progress. When specific batches are
+// already reserved for this order in stock, each reserved batch produces its
+// own line; any remaining unreserved quantity stays without a pre-selected
+// batch so the user explicitly picks free batches.
 func unshipped(ctx context.Context, order *customer_order.CustomerOrder) ([]GoodsLine, error) {
 	awaited, err := customer_orders.Register.Balances(ctx, accumulation.Filter{"customer_order_id": order.ID})
 	if err != nil {
@@ -92,15 +98,32 @@ func unshipped(ctx context.Context, order *customer_order.CustomerOrder) ([]Good
 	}
 	left := map[orderLine]types.Quantity{}
 	for _, b := range awaited {
-		left[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
+		left[orderLine{b.OrderLine, b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{"organization_id": *order.OrganizationID, "warehouse_id": order.Warehouse(), "customer_order_id": order.ID})
 	if err != nil {
 		return nil, err
 	}
-	reserve := map[id.ID]types.Quantity{}
+	type itemChar struct {
+		item id.ID
+		char id.ID
+	}
+	type reservedBatch struct {
+		series id.ID
+		qty    types.Quantity
+	}
+	byItemChar := map[itemChar][]reservedBatch{}
 	for _, b := range reserved {
-		reserve[b.ItemID] += b.Quantity
+		if !b.Quantity.IsPositive() {
+			continue
+		}
+		ic := itemChar{b.ItemID, b.CharacteristicID}
+		byItemChar[ic] = append(byItemChar[ic], reservedBatch{series: b.SeriesID, qty: b.Quantity})
+	}
+	for ic := range byItemChar {
+		slices.SortFunc(byItemChar[ic], func(a, b reservedBatch) int {
+			return cmp.Compare(a.series.String(), b.series.String())
+		})
 	}
 
 	var lines []GoodsLine
@@ -108,12 +131,11 @@ func unshipped(ctx context.Context, order *customer_order.CustomerOrder) ([]Good
 		if order.Status != order_state.InProgress {
 			break
 		}
-		quantity := min(line.Quantity, left[orderLine{customer_orders.Line(line.Code), line.ItemID}])
+		charID := analytics.RefOf(line.CharacteristicID)
+		quantity := min(line.Quantity, left[orderLine{customer_orders.Line(line.Code), line.ItemID, charID}])
 		if !quantity.IsPositive() {
 			continue
 		}
-		fromReserve := max(min(quantity, reserve[line.ItemID]), 0)
-		reserve[line.ItemID] -= fromReserve
 		amount, err := pricing.RestAmount(line.Price, line.Amount, line.Quantity, quantity)
 		if err != nil {
 			return nil, apperror.NewInternal(fmt.Errorf("amount left of order line %d: %w", line.Code, err))
@@ -123,17 +145,85 @@ func unshipped(ctx context.Context, order *customer_order.CustomerOrder) ([]Good
 		if err != nil {
 			return nil, apperror.NewInternal(fmt.Errorf("tax left of order line %d: %w", line.Code, err))
 		}
-		total := amount
-		if order.VATMode == vat.OnTop {
-			total += tax
+
+		type slicePart struct {
+			series  *id.ID
+			qty     types.Quantity
+			reserve types.Quantity
 		}
-		lines = append(lines, GoodsLine{
-			LineID: id.New(), LineNo: len(lines) + 1, ItemID: line.ItemID,
-			ItemKind: line.ItemKind, Unit: line.Unit, TimeNorm: line.TimeNorm, Tariff: line.Tariff,
-			Quantity: quantity, Reserve: fromReserve, Price: line.Price, Amount: amount,
-			VATRateID: copyReference(line.VATRateID), VATAmount: tax, Total: total,
-			OrderLine: new(line.Code),
-		})
+		var parts []slicePart
+		ic := itemChar{line.ItemID, charID}
+		batches := byItemChar[ic]
+		remQty := quantity
+
+		if line.SeriesID != nil {
+			// Order line already named a specific series: take reserve of that exact series first.
+			var fromRes types.Quantity
+			for i := range batches {
+				if batches[i].series == *line.SeriesID && batches[i].qty.IsPositive() {
+					take := min(remQty, batches[i].qty)
+					batches[i].qty -= take
+					fromRes += take
+				}
+			}
+			parts = append(parts, slicePart{series: analytics.CopyPtr(line.SeriesID), qty: quantity, reserve: fromRes})
+		} else {
+			// Consume reserved batches (deterministic order). If multiple reserved batches
+			// exist with non-nil series, emit one line per reserved batch.
+			for i := range batches {
+				if !remQty.IsPositive() {
+					break
+				}
+				if !batches[i].qty.IsPositive() {
+					continue
+				}
+				take := min(remQty, batches[i].qty)
+				batches[i].qty -= take
+				remQty -= take
+				if !id.IsNil(batches[i].series) {
+					parts = append(parts, slicePart{series: analytics.PtrOf(batches[i].series), qty: take, reserve: take})
+				} else {
+					// Non-series reserve: combine with any unreserved remainder into one line.
+					parts = append(parts, slicePart{series: nil, qty: take + remQty, reserve: take})
+					remQty = 0
+				}
+			}
+			if remQty.IsPositive() {
+				parts = append(parts, slicePart{series: nil, qty: remQty, reserve: 0})
+			}
+		}
+		byItemChar[ic] = batches
+
+		remAmt, remTax := amount, tax
+		for idx, p := range parts {
+			var pAmt, pTax types.MinorUnits
+			if idx == len(parts)-1 {
+				pAmt, pTax = remAmt, remTax
+			} else {
+				if pAmt, err = proportion.Of(amount, p.qty, quantity); err != nil {
+					return nil, apperror.NewInternal(fmt.Errorf("split issue amount line %d: %w", line.Code, err))
+				}
+				if pTax, err = proportion.Of(tax, p.qty, quantity); err != nil {
+					return nil, apperror.NewInternal(fmt.Errorf("split issue tax line %d: %w", line.Code, err))
+				}
+				remAmt -= pAmt
+				remTax -= pTax
+			}
+			pTotal := pAmt
+			if order.VATMode == vat.OnTop {
+				pTotal += pTax
+			}
+			lines = append(lines, GoodsLine{
+				LineID: id.New(), LineNo: len(lines) + 1,
+				ItemID:           line.ItemID,
+				CharacteristicID: analytics.CopyPtr(line.CharacteristicID),
+				SeriesID:         p.series,
+				ItemKind:         line.ItemKind, Unit: line.Unit, TimeNorm: line.TimeNorm, Tariff: line.Tariff,
+				Quantity: p.qty, Reserve: p.reserve, Price: line.Price, Amount: pAmt,
+				VATRateID: copyReference(line.VATRateID), VATAmount: pTax, Total: pTotal,
+				OrderLine: new(line.Code),
+			})
+		}
 	}
 	return lines, nil
 }

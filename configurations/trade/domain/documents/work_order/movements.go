@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/proportion"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
@@ -115,19 +116,32 @@ func (e *WorkOrder) RegisterMovements(_ context.Context, out *accumulation.Movem
 				return apperror.NewInternal(fmt.Errorf("work order %s: supplied goods name no order line", e.ID))
 			}
 			customer_orders.Register.Expense(out, customer_orders.Movement{
-				OrganizationID: org, CustomerOrderID: *e.SupplyOrderID, OrderLine: customer_orders.Line(**l.OrderLine), ItemID: l.ItemID, Quantity: *l.Supplied,
+				OrganizationID: org, CustomerOrderID: *e.SupplyOrderID, OrderLine: customer_orders.Line(**l.OrderLine),
+				ItemID: l.ItemID, CharacteristicID: analytics.RefOf(l.CharacteristicID), Quantity: *l.Supplied,
 			})
 		}
 		if l.Reserve.IsPositive() {
 			if e.SupplyOrderID == nil {
 				return apperror.NewInternal(fmt.Errorf("work order %s: a reserve names no order", e.ID))
 			}
-			stock.Register.Expense(out, stock.Movement{OrganizationID: org, WarehouseID: warehouse, ItemID: l.ItemID, CustomerOrderID: *e.SupplyOrderID, Quantity: *l.Reserve})
+			stock.Register.Expense(out, stock.Movement{
+				OrganizationID: org, WarehouseID: warehouse, ItemID: l.ItemID,
+				CharacteristicID: analytics.RefOf(l.CharacteristicID), SeriesID: analytics.RefOf(l.SeriesID),
+				CustomerOrderID: *e.SupplyOrderID, Quantity: *l.Reserve,
+			})
 		}
 		if free := l.Quantity - *l.Reserve; free.IsPositive() {
-			stock.Register.Expense(out, stock.Movement{OrganizationID: org, WarehouseID: warehouse, ItemID: l.ItemID, CustomerOrderID: stock.Free(), Quantity: free})
+			stock.Register.Expense(out, stock.Movement{
+				OrganizationID: org, WarehouseID: warehouse, ItemID: l.ItemID,
+				CharacteristicID: analytics.RefOf(l.CharacteristicID), SeriesID: analytics.RefOf(l.SeriesID),
+				CustomerOrderID: stock.Free(), Quantity: free,
+			})
 		}
-		bin_stock.Register.Expense(out, bin_stock.Movement{OrganizationID: org, WarehouseID: warehouse, ItemID: l.ItemID, BinID: bin_stock.BinOf(l.BinID), Quantity: l.Quantity})
+		bin_stock.Register.Expense(out, bin_stock.Movement{
+			OrganizationID: org, WarehouseID: warehouse, ItemID: l.ItemID,
+			CharacteristicID: analytics.RefOf(l.CharacteristicID), SeriesID: analytics.RefOf(l.SeriesID),
+			BinID: bin_stock.BinOf(l.BinID), Quantity: l.Quantity,
+		})
 	}
 	for _, l := range e.Works {
 		sales.Register.Turnover(out, sales.Movement{
@@ -139,7 +153,8 @@ func (e *WorkOrder) RegisterMovements(_ context.Context, out *accumulation.Movem
 		quantity, revenue, tax := l.Quantity, l.Total-l.VATAmount, l.VATAmount
 		for _, p := range parts[i] {
 			m := sales.Movement{
-				OrganizationID: org, WorkOrderID: e.ID, WarehouseID: p.warehouse, ItemID: l.ItemID, CustomerID: e.CustomerID, CurrencyID: e.CurrencyID,
+				OrganizationID: org, WorkOrderID: e.ID, WarehouseID: p.warehouse, ItemID: l.ItemID,
+				CharacteristicID: analytics.RefOf(l.CharacteristicID), CustomerID: e.CustomerID, CurrencyID: e.CurrencyID,
 				Quantity: p.quantity,
 			}
 			// The last part takes what is left, so the parts add up to the line.
@@ -159,7 +174,7 @@ func (e *WorkOrder) RegisterMovements(_ context.Context, out *accumulation.Movem
 		for _, p := range parts[len(e.Goods)+i] {
 			stock_operations.Register.Turnover(out, stock_operations.Movement{
 				OrganizationID: org, Kind: stock_operations.Consumption, WorkOrderID: e.ID, WorkCode: strconv.Itoa(l.WorkCode),
-				WarehouseID: p.warehouse, ItemID: l.ItemID, CurrencyID: *e.CostCurrencyID, Quantity: p.quantity,
+				WarehouseID: p.warehouse, ItemID: l.ItemID, CharacteristicID: analytics.RefOf(l.CharacteristicID), CurrencyID: *e.CostCurrencyID, Quantity: p.quantity,
 			})
 		}
 	}

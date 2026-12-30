@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
@@ -91,9 +92,10 @@ func (s Service) Trace(ctx context.Context, workOrder id.ID, code int) (*Trace, 
 			issued = append(issued, moving(m.MovementBase, m.WarehouseID, m.Quantity))
 		}
 	}
+	lineChar := analytics.RefOf(line.CharacteristicID)
 	for _, m := range got.has.Stock {
 		switch {
-		case m.ItemID != line.ItemID:
+		case m.ItemID != line.ItemID || m.CharacteristicID != lineChar:
 		case m.CustomerOrderID == stock.Free():
 			free = append(free, part{warehouse: m.WarehouseID, quantity: m.Quantity})
 		default:
@@ -102,7 +104,7 @@ func (s Service) Trace(ctx context.Context, workOrder id.ID, code int) (*Trace, 
 	}
 	if len(held) > 0 {
 		moved, err := stock.Register.MovementsBetween(ctx, time.Time{}, time.Time{},
-			accumulation.Filter{"organization_id": got.need.OrganizationID, "item_id": line.ItemID, "customer_order_id": got.order.ID})
+			accumulation.Filter{"organization_id": got.need.OrganizationID, "item_id": line.ItemID, "characteristic_id": lineChar, "customer_order_id": got.order.ID})
 		if err != nil {
 			return nil, err
 		}
@@ -111,7 +113,7 @@ func (s Service) Trace(ctx context.Context, workOrder id.ID, code int) (*Trace, 
 		}
 	}
 	for _, m := range got.has.Placed {
-		if m.ItemID == line.ItemID {
+		if m.ItemID == line.ItemID && m.CharacteristicID == lineChar {
 			coming = append(coming, part{document: entity.NewTypedRef(supplier_order.Definition.Key, m.SupplierOrderID), warehouse: m.WarehouseID, quantity: m.Quantity})
 		}
 	}

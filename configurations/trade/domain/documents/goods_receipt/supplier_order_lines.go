@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -30,6 +31,7 @@ type LineReaders interface {
 type orderedLine struct {
 	code     int
 	item     id.ID
+	char     id.ID
 	customer *id.ID
 	left     types.Quantity
 }
@@ -87,8 +89,9 @@ func PickSupplierOrderLines(readers LineReaders, supply demand.Reader) func(cont
 func pickLines(lines []*GoodsLine, ordered []*orderedLine) []*GoodsLine {
 	var empty, picked []*GoodsLine
 	for _, line := range lines {
+		charID := analytics.RefOf(line.CharacteristicID)
 		at := slices.IndexFunc(ordered, func(o *orderedLine) bool {
-			return line.SupplierOrderLine != nil && o.code == *line.SupplierOrderLine && o.item == line.ItemID
+			return line.SupplierOrderLine != nil && o.code == *line.SupplierOrderLine && o.item == line.ItemID && o.char == charID
 		})
 		if at < 0 {
 			line.SupplierOrderLine, line.PlacedOrderID = nil, nil
@@ -99,9 +102,10 @@ func pickLines(lines []*GoodsLine, ordered []*orderedLine) []*GoodsLine {
 		ordered[at].left -= line.Quantity
 	}
 	for _, line := range empty {
+		charID := analytics.RefOf(line.CharacteristicID)
 		var found *orderedLine
 		for _, o := range ordered {
-			if o.item != line.ItemID || o.left < line.Quantity {
+			if o.item != line.ItemID || o.char != charID || o.left < line.Quantity {
 				continue
 			}
 			same := line.CustomerOrderID != nil && o.customer != nil && *o.customer == *line.CustomerOrderID
@@ -136,7 +140,7 @@ func orderedLines(ctx context.Context, order, receipt id.ID) ([]*orderedLine, er
 		if err != nil {
 			return nil, apperror.NewInternal(fmt.Errorf("order line %q of the supplier orders register: %w", m.OrderLine, err))
 		}
-		line := &orderedLine{code: code, item: m.ItemID}
+		line := &orderedLine{code: code, item: m.ItemID, char: m.CharacteristicID}
 		if m.CustomerOrderID != supplier_orders.ForStock() {
 			line.customer = new(m.CustomerOrderID)
 		}
@@ -175,7 +179,7 @@ func (e *GoodsReceipt) reservePicked(ctx context.Context, reader demand.Reader, 
 		return err
 	}
 	for _, line := range picked {
-		key := demand.Key{Order: *line.PlacedOrderID, Item: line.ItemID}
+		key := demand.Key{Order: *line.PlacedOrderID, Item: line.ItemID, Characteristic: analytics.RefOf(line.CharacteristicID)}
 		if s := supply[key]; s.Unreserved() >= line.Quantity {
 			line.CustomerOrderID = line.PlacedOrderID
 			s.Reserved += line.Quantity

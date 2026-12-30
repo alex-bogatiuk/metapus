@@ -3,6 +3,7 @@ package work_supply
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
@@ -101,10 +102,16 @@ func fill(ctx context.Context, access Access, need *Need, order *customer_order.
 	order.Goods = make([]customer_order.GoodsLine, 0, len(need.Lines))
 	for _, needed := range need.Lines {
 		line := customer_order.GoodsLine{
-			LineID: id.New(), LineNo: len(order.Goods) + 1, ItemID: needed.ItemID, ItemKind: item.Goods, Quantity: needed.Quantity - needed.Issued, WorkOrderLine: new(needed.Code),
+			LineID:           id.New(),
+			LineNo:           len(order.Goods) + 1,
+			ItemID:           needed.ItemID,
+			CharacteristicID: analytics.CopyPtr(needed.CharacteristicID),
+			ItemKind:         item.Goods,
+			Quantity:         needed.Quantity - needed.Issued,
+			WorkOrderLine:    new(needed.Code),
 		}
 		stored, ok := kept[needed.Code]
-		if ok = ok && stored.ItemID == needed.ItemID; ok {
+		if ok = ok && stored.ItemID == needed.ItemID && same(stored.CharacteristicID, needed.CharacteristicID); ok {
 			line.Quantity += stored.Fulfilled // the line stays as big as what it has given
 			line.LineID, line.Code, line.Reserve = stored.LineID, stored.Code, min(stored.Reserve, line.Quantity)
 		}
@@ -112,8 +119,9 @@ func fill(ctx context.Context, access Access, need *Need, order *customer_order.
 			continue
 		}
 		if !ok {
-			line.Reserve = max(0, min(line.Quantity, free[needed.ItemID]))
-			free[needed.ItemID] -= line.Reserve
+			k := ItemKey{needed.ItemID, analytics.RefOf(needed.CharacteristicID)}
+			line.Reserve = max(0, min(line.Quantity, free[k]))
+			free[k] -= line.Reserve
 		}
 		order.Goods = append(order.Goods, line)
 	}
@@ -124,9 +132,10 @@ func fill(ctx context.Context, access Access, need *Need, order *customer_order.
 }
 
 // freeStock is what new lines can reserve at once: nothing for a user who may
-// not see the stock or without a warehouse.
-func freeStock(ctx context.Context, access Access, need *Need, order *customer_order.CustomerOrder) (map[id.ID]types.Quantity, error) {
-	free := map[id.ID]types.Quantity{}
+// not see the stock or without a warehouse. Series-tracked balances are not
+// auto-reserved without an explicit batch choice.
+func freeStock(ctx context.Context, access Access, need *Need, order *customer_order.CustomerOrder) (map[ItemKey]types.Quantity, error) {
+	free := map[ItemKey]types.Quantity{}
 	if id.IsNil(order.Warehouse()) || !access.MayReadStock(ctx, need.OrganizationID) {
 		return free, nil
 	}
@@ -141,7 +150,10 @@ func freeStock(ctx context.Context, access Access, need *Need, order *customer_o
 		return nil, err
 	}
 	for _, b := range balances {
-		free[b.ItemID] += b.Quantity
+		if !id.IsNil(b.SeriesID) {
+			continue
+		}
+		free[ItemKey{b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 	return free, nil
 }

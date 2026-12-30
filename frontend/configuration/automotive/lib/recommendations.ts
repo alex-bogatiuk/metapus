@@ -15,6 +15,7 @@ const recommendation = z.object({
   itemId: z.string().uuid().optional(), item: z.string().default(""), description: z.string().default(""),
   quantity: z.number(), done: z.number(), urgent: z.boolean(), since: z.string(), source: link, document: link.optional(),
   refusalReason: z.string().default(""), comment: z.string().default(""), taken: z.boolean(), offerable: z.boolean(),
+  remindOn: z.string().nullable().optional(),
 })
 const list = z.object({ rows: z.array(recommendation), more: z.boolean(), carKnown: z.boolean() })
 const history = z.object({ rows: z.array(z.object({

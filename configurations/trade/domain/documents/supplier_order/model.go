@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/packaging"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
@@ -92,9 +93,10 @@ type GoodsLine struct {
 	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
 	LineNo int   `db:"line_no" json:"lineNo" meta:"label:№"`
 	// Code names the line for its receipts for as long as it exists (line_codes).
-	Code     int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"`
-	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество,recalc:packages*packageRatio,recalcOn:packages|packageRatio"`
+	Code             int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID         `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество,recalc:packages*packageRatio,recalcOn:packages|packageRatio"`
 	// PackageID, Packages and PackageRatio are how the quantity was entered:
 	// so many packages of so many units (packaging.Fill). Quantity stays in
 	// the item's unit.
@@ -207,6 +209,22 @@ func (e *SupplierOrder) CanPost(ctx context.Context) error {
 	return e.Validate(ctx)
 }
 
+// AnalyticsLines exposes line characteristics for validation (series are
+// assigned later when the supplier delivers the batch).
+func (e *SupplierOrder) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines[i] = analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+		}
+	}
+	return lines
+}
+
 // RegisterMovements awaits every line less what was refused and cancelled.
 func (e *SupplierOrder) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if err := settlement_parties.ValidateOrganizationReference(e.OrganizationID); err != nil {
@@ -216,7 +234,8 @@ func (e *SupplierOrder) RegisterMovements(_ context.Context, out *accumulation.M
 		if awaited := line.Awaited(); awaited.IsPositive() {
 			supplier_orders.Register.Receipt(out, supplier_orders.Movement{
 				OrganizationID: *e.OrganizationID, SupplierID: e.SupplierID, WarehouseID: e.WarehouseID,
-				SupplierOrderID: e.ID, OrderLine: supplier_orders.Line(line.Code), ItemID: line.ItemID,
+				SupplierOrderID: e.ID, OrderLine: supplier_orders.Line(line.Code),
+				ItemID: line.ItemID, CharacteristicID: analytics.RefOf(line.CharacteristicID),
 				CustomerOrderID: supplier_orders.OrderOf(line.CustomerOrderID), Quantity: awaited,
 			})
 		}
@@ -229,7 +248,7 @@ func (e *SupplierOrder) Supplies() (id.ID, map[demand.Key]demand.Supply) {
 	supplies := map[demand.Key]demand.Supply{}
 	for _, line := range e.Goods {
 		if line.CustomerOrderID != nil {
-			key := demand.Key{Order: *line.CustomerOrderID, Item: line.ItemID}
+			key := demand.Key{Order: *line.CustomerOrderID, Item: line.ItemID, Characteristic: analytics.RefOf(line.CharacteristicID)}
 			s := supplies[key]
 			s.Placed += line.Awaited()
 			supplies[key] = s
@@ -242,4 +261,5 @@ var (
 	_ accumulation.Source         = (*SupplierOrder)(nil)
 	_ settlement_parties.Document = (*SupplierOrder)(nil)
 	_ demand.Supplier             = (*SupplierOrder)(nil)
+	_ analytics.Document          = (*SupplierOrder)(nil)
 )

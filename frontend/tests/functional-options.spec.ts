@@ -101,10 +101,10 @@ const invoiceList: CryptoInvoiceCursorResponse = { items: [invoice], totalCount:
 const currencyName = (page: Page) => page.locator('[data-field="name"] input')
 
 async function fixture(page: Page, config: {
-  entities?: EntityFixture[]; options?: OptionResponse[]; admin?: boolean; hold?: string;
+  entities?: EntityFixture[]; options?: OptionResponse[]; admin?: boolean; mfaEnabled?: boolean; hold?: string;
   permissions?: string[]; invoiceOptionField?: boolean;
 } = {}) {
-  const user = { ...erpUser, isAdmin: config.admin ?? true }
+  const user = { ...erpUser, isAdmin: config.admin ?? true, mfaEnabled: config.mfaEnabled ?? erpUser.mfaEnabled }
   await installSession(page, user)
   await page.addInitScript(({ currencies, counterparties, id, now }) => {
     localStorage.setItem("metapus-recent", JSON.stringify({ state: { items: [
@@ -168,6 +168,27 @@ async function fixture(page: Page, config: {
       challenges.push(request.postDataJSON())
       confirmed = true
       return json(route, { expiresAt: "2099-01-01T00:00:00Z" })
+    }
+    if (path === "/auth/mfa/enroll/start-session") {
+      return json(route, {
+        challengeId: "20000000-0000-4000-8000-000000000001",
+        otpauthUrl: "otpauth://totp/Metapus:test?secret=JBSWY3DPEHPK3PXP&issuer=Metapus",
+        manualSecret: "JBSWY3DPEHPK3PXP",
+        qrCodeDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        expiresAt: "2099-01-01T00:00:00Z",
+      })
+    }
+    if (path === "/auth/mfa/enroll/confirm") {
+      const enrolledUser = { ...user, mfaEnabled: true, mfaPending: false }
+      return json(route, {
+        user: enrolledUser,
+        tokens: {
+          accessToken: "e2e-access-token-mfa",
+          expiresAt: "2099-01-01T00:00:00Z",
+          tokenType: "Bearer",
+          cacheScope: { tenantId: "e2e-tenant", principalId: enrolledUser.id, sessionId: "10000000-0000-4000-8000-000000000099", userVersion: "1", policyVersion: "1" },
+        },
+      })
     }
     if (path === "/auth/me/permissions") return json(route, { items: config.permissions ?? ["catalog:currency:read", "catalog:counterparty:read"] })
     if (path === "/settings") return json(route, settings)
@@ -645,6 +666,33 @@ test("step-up cancellation leaves settings unchanged and confirmation applies th
   await expect(delivery).toBeEnabled()
   expect(server.challenges).toEqual([{ actionCode: "system.options.update", password: "test-password", code: "123456" }])
   expect(server.mutations).toEqual(Array(3).fill({ path: "/options/fleet", enabled: true }))
+})
+
+test("step-up immediately offers MFA enrollment when the signed-in user has not enrolled MFA", async ({ page }) => {
+  const server = await fixture(page, { options: [fleet, service], mfaEnabled: false })
+  server.requireStepUp()
+  await page.goto(settingsHref)
+  const parent = page.getByRole("switch", { name: fleet.label, includeHidden: true })
+  await parent.click()
+
+  const enrollDialog = page.getByRole("dialog", { name: "Настройка MFA" })
+  await expect(enrollDialog).toBeVisible()
+  await expect(enrollDialog.getByRole("button", { name: "Настроить MFA" })).toBeVisible()
+  await expect(enrollDialog.getByLabel("Код TOTP")).toHaveCount(0)
+
+  await enrollDialog.getByRole("button", { name: "Настроить MFA" }).click()
+  await expect(enrollDialog.getByText("JBSWY3DPEHPK3PXP")).toBeVisible()
+  await enrollDialog.getByLabel("Код TOTP").fill("111111")
+  await enrollDialog.getByRole("button", { name: "Подключить" }).click()
+
+  const confirmDialog = page.getByRole("dialog", { name: "Подтверждение действия" })
+  await expect(confirmDialog).toBeVisible()
+  await confirmDialog.getByLabel("Пароль").fill("test-password")
+  await confirmDialog.getByLabel("Код TOTP").fill("222222")
+  await confirmDialog.getByRole("button", { name: "Подтвердить" }).click()
+  await expect(confirmDialog).toBeHidden()
+  await expect(parent).toBeChecked()
+  expect(server.challenges).toEqual([{ actionCode: "system.options.update", password: "test-password", code: "222222" }])
 })
 
 test("settings hide the section for an empty answer and show retry for an error", async ({ page }) => {

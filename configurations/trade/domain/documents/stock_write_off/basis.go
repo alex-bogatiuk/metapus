@@ -22,7 +22,11 @@ func FromStockCount(access stock_count.Access, entered stock_count.Entered) func
 		doc.Date, doc.WarehouseID, doc.OrganizationID = count.Date, count.WarehouseID, new(*count.OrganizationID)
 		doc.Goods = make([]GoodsLine, len(rest))
 		for i, r := range rest {
-			doc.Goods[i] = GoodsLine{LineID: id.New(), LineNo: i + 1, ItemID: r.ItemID, BinID: r.BinID, Quantity: r.Quantity}
+			doc.Goods[i] = GoodsLine{
+				LineID: id.New(), LineNo: i + 1,
+				ItemID: r.ItemID, CharacteristicID: r.CharacteristicID, SeriesID: r.SeriesID,
+				BinID: r.BinID, Quantity: r.Quantity,
+			}
 		}
 		return nil
 	}

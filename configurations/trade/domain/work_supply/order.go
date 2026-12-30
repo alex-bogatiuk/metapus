@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
@@ -96,6 +97,8 @@ func CheckOrder(ctx context.Context, reader Reader, order *customer_order.Custom
 			return refuse("workOrderLine", fmt.Sprintf("в заказ-наряде нет товара или материала с кодом строки %d", *line.WorkOrderLine))
 		case needed.ItemID != line.ItemID:
 			return refuse("itemId", fmt.Sprintf("в строке наряда %d другая номенклатура", needed.Code))
+		case !same(needed.CharacteristicID, line.CharacteristicID):
+			return refuse("characteristicId", fmt.Sprintf("в строке наряда %d другая характеристика", needed.Code))
 		case line.Quantity > needed.Quantity:
 			return refuse("quantity", fmt.Sprintf("количество больше, чем в строке наряда %d", needed.Code))
 		case line.Quantity-fulfilled[line.Code]+needed.Issued > needed.Quantity:
@@ -133,17 +136,17 @@ func checkNoMore(ctx context.Context, order *customer_order.CustomerOrder) error
 		return err
 	}
 	type key struct {
-		line string
-		item id.ID
+		line       string
+		item, char id.ID
 	}
 	demanded := map[key]types.Quantity{}
 	for _, m := range movements {
 		if m.RecordType == entity.RecordTypeReceipt {
-			demanded[key{m.OrderLine, m.ItemID}] += m.Quantity
+			demanded[key{m.OrderLine, m.ItemID, m.CharacteristicID}] += m.Quantity
 		}
 	}
 	for _, line := range order.Goods {
-		if line.Quantity > demanded[key{customer_orders.Line(line.Code), line.ItemID}] {
+		if line.Quantity > demanded[key{customer_orders.Line(line.Code), line.ItemID, analytics.RefOf(line.CharacteristicID)}] {
 			return apperror.NewBusinessRule(CodeSupplied, "Заказ-наряд уже закрыт, отменён или помечен на удаление: товары ему больше не нужны. Завершите или отмените этот заказ")
 		}
 	}
@@ -167,7 +170,7 @@ func pickLines(need *Need, order *customer_order.CustomerOrder) {
 		}
 		var fits, whole []int
 		for _, needed := range need.Lines {
-			if needed.ItemID != line.ItemID || taken[needed.Code] {
+			if needed.ItemID != line.ItemID || !same(needed.CharacteristicID, line.CharacteristicID) || taken[needed.Code] {
 				continue
 			}
 			fits = append(fits, needed.Code)

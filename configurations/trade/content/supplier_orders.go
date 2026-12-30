@@ -17,6 +17,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
@@ -41,10 +42,10 @@ var receiptSources = goods_receipt.Sources{
 
 // registerSupplierOrders declares what is ordered from suppliers, for the
 // stock or for the customer orders that lack it.
-func registerSupplierOrders(reg *registry.Registry) {
+func registerSupplierOrders(reg *registry.Registry, analyticsOpts analyticsOptions) {
 	registerSupplierPrices(reg)
 	reg.RegisterAccumulation(supplier_orders.Register)
-	supplier_orders.Register.Control(supplier_order.ControlAwaited(supplier_order_repo.Orders{}))
+	supplier_orders.Register.Control(composeControl(supplier_order.ControlAwaited(supplier_order_repo.Orders{}), supplierOrdersAnalyticsControl(analyticsOpts)))
 	reader, access := demand_repo.Reader{}, demandAccess{}
 	reg.RegisterDocument(supplierOrderRegistration{registry.Document[supplier_order.SupplierOrder](registry.Presentation{
 		Singular: "Заказ поставщику", Plural: "Заказы поставщикам", NewLabel: "Новый заказ поставщику", Genitive: "заказ поставщику",
@@ -73,6 +74,7 @@ func registerSupplierOrders(reg *registry.Registry) {
 			hook := supplier_order.BeforeSave(line_code_repo.SupplierOrders)
 			s.GetHooks().OnBeforeCreate(hook)
 			s.GetHooks().OnBeforeUpdate(hook)
+			configureAnalytics(s, analytics_repo.StoredIn("doc_supplier_orders__goods", true, false), analyticsOpts)
 		})})
 	reg.RegisterBasis(registry.Basis("Приходная накладная", goods_receipt.FromSupplierOrder(receiptSources)))
 }
@@ -223,7 +225,8 @@ type supplierOrderRegistration struct {
 func (supplierOrderRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "supplier_id": {"supplier_id"}, "warehouse_id": {"warehouse_id"}, "order_line": {"goods.code"},
-		"item_id": {"goods.item_id"}, "customer_order_id": {"goods.customer_order_id"}, "quantity": {"goods.quantity", "goods.refused", "goods.cancelled"},
+		"item_id": {"goods.item_id"}, "characteristic_id": {"goods.characteristic_id"},
+		"customer_order_id": {"goods.customer_order_id"}, "quantity": {"goods.quantity", "goods.refused", "goods.cancelled"},
 	}
 }
 

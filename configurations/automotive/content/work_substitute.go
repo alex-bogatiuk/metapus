@@ -86,6 +86,7 @@ func registerWorkSubstitute(
 		Key:       _workSubstitute,
 		Label:     "Замена запчасти в ремонте",
 		Subsystem: "Продажи",
+		Option:    trade.WorkOrders.Key(),
 		Description: "Оцените, что нужно вернуть из цеха, перераспределить по обеспечению и закупке и пересогласовать с клиентом, " +
 			"затем выполните согласованную замену атомарно по всей цепочке от заказа поставщику до заказ-наряда.",
 		Commands: []processing.Command[workSubstituteParams]{

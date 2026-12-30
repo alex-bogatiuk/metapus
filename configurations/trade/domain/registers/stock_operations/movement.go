@@ -27,6 +27,13 @@ const (
 	Surplus Kind = "surplus"
 	// Consumption is material included in the price of a work order operation.
 	Consumption Kind = "consumption"
+	// SalesReturn put goods a customer gave back into WarehouseID and
+	// PurchaseReturn gave them back to the supplier. A correction of an invoice's
+	// quantity does the same with goods that never left or never came.
+	SalesReturn        Kind = "sales_return"
+	PurchaseReturn     Kind = "purchase_return"
+	SalesCorrection    Kind = "sales_correction"
+	PurchaseCorrection Kind = "purchase_correction"
 )
 
 // Movement is one line of a warehouse document, or the cost of a month's
@@ -34,12 +41,13 @@ const (
 type Movement struct {
 	entity.MovementBase
 
-	OrganizationID id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	Kind           Kind             `db:"kind" json:"kind" meta:"label:Операция" register:"dimension"`
-	WarehouseID    id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	ToWarehouseID  id.ID            `db:"to_warehouse_id" json:"toWarehouseId" meta:"label:Склад-получатель,ref:warehouse" register:"dimension,optional"`
-	ItemID         id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	CurrencyID     id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта учёта,ref:currency" register:"dimension"`
+	OrganizationID   id.ID            `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	Kind             Kind             `db:"kind" json:"kind" meta:"label:Операция" register:"dimension"`
+	WarehouseID      id.ID            `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	ToWarehouseID    id.ID            `db:"to_warehouse_id" json:"toWarehouseId" meta:"label:Склад-получатель,ref:warehouse" register:"dimension,optional"`
+	ItemID           id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID            `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
+	CurrencyID       id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта учёта,ref:currency" register:"dimension"`
 	WorkOrderID    id.ID            `db:"work_order_id" json:"workOrderId" meta:"label:Заказ-наряд,ref:work_order,option:work_orders" register:"dimension,optional"`
 	WorkCode       string           `db:"work_code" json:"workCode" meta:"label:Код работы,option:work_orders" register:"dimension,optional"`
 	Quantity       types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`

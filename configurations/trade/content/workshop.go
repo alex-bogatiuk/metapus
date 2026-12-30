@@ -10,6 +10,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/storage_bin_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/workshop_repo"
@@ -26,10 +27,10 @@ var WorkshopStock = registry.NewOption(work_in_progress.Option, "Цеховой 
 
 // registerWorkshop declares what the workshop has of the goods of work orders
 // and the documents that move them.
-func registerWorkshop(reg *registry.Registry, enabled workshop.Enabled, binsEnabled bins.Enabled) {
+func registerWorkshop(reg *registry.Registry, enabled workshop.Enabled, binsEnabled bins.Enabled, analyticsOpts analyticsOptions) {
 	reader, access := workshop_repo.Reader{}, workshopAccess{}
 	reg.RegisterAccumulation(work_in_progress.Register)
-	work_in_progress.Register.Control(workshop.Control(reader, enabled))
+	work_in_progress.Register.Control(composeControl(workshop.Control(reader, enabled), workshopAnalyticsControl(analyticsOpts)))
 	issue, giveBack := workshop.FillIssue(reader, access), workshop.FillReturn(reader, access)
 	reg.RegisterDocument(workshopIssueRegistration{registry.Document[workshop_issue.WorkshopIssue](registry.Presentation{
 		Singular: "Выдача в цех", Plural: "Выдачи в цех", NewLabel: "Новая выдача в цех", Genitive: "выдачу в цех", GenitivePlural: "выдач в цех",
@@ -42,6 +43,7 @@ func registerWorkshop(reg *registry.Registry, enabled workshop.Enabled, binsEnab
 				func(l *workshop_issue.GoodsLine) id.ID { return l.ItemID })
 			configureWorkshop(s, reader, access)
 			configureBins(s, storage_bin_repo.StoredIn("doc_workshop_issues__goods", "bin_id"), binsEnabled)
+			configureAnalytics(s, analytics_repo.StoredIn("doc_workshop_issues__goods", true, true), analyticsOpts)
 		})})
 	reg.RegisterDocument(workshopReturnRegistration{registry.Document[workshop_return.WorkshopReturn](registry.Presentation{
 		Singular: "Возврат из цеха", Plural: "Возвраты из цеха", NewLabel: "Новый возврат из цеха", Genitive: "возврат из цеха", GenitivePlural: "возвратов из цеха",
@@ -54,6 +56,7 @@ func registerWorkshop(reg *registry.Registry, enabled workshop.Enabled, binsEnab
 				func(l *workshop_return.GoodsLine) id.ID { return l.ItemID })
 			configureWorkshop(s, reader, access)
 			configureBins(s, storage_bin_repo.StoredIn("doc_workshop_returns__goods", "bin_id"), binsEnabled)
+			configureAnalytics(s, analytics_repo.StoredIn("doc_workshop_returns__goods", true, true), analyticsOpts)
 		})})
 	drafts := registry.DeclarePoint[workshop.DraftCompleter](reg, WorkshopDrafts, workshop.Performer{}).Get
 	reg.RegisterBasis(registry.Basis("Выдача в цех", workshop.FromWorkOrder[*workshop_issue.WorkshopIssue](issue, drafts)))
@@ -107,7 +110,9 @@ func (workshopReturnRegistration) MovementSources() map[string][]string { return
 func workshopSources() map[string][]string {
 	return map[string][]string{
 		"organization_id": {"organization_id"}, "work_order_id": {"work_order_id"}, "warehouse_id": {"warehouse_id"},
-		"line_code": {"goods.work_order_line"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
+		"line_code": {"goods.work_order_line"}, "item_id": {"goods.item_id"},
+		"characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
+		"quantity": {"goods.quantity"}, "bin_id": {"goods.bin_id"},
 		"customer_order_id": {}, "order_line": {}, "work_code": {},
 	}
 }

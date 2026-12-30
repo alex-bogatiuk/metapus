@@ -12,8 +12,10 @@ package customer_order
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
@@ -24,6 +26,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/json"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registers/accumulation"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
@@ -76,7 +79,60 @@ type CustomerOrder struct {
 	Status order_state.Status `db:"status" json:"status" meta:"label:Статус,readOnly:true,copy:false"`
 	// TotalAmount is what is owed for the document: the sum of the lines' Total.
 	TotalAmount types.MinorUnits `db:"total_amount" json:"totalAmount" meta:"label:Сумма,readOnly:true"`
-	Goods       []GoodsLine      `db:"-" json:"goods" meta:"label:Товары и услуги"`
+	// ReleasedReserves records exact (item, characteristic, series) reserves
+	// returned to free stock when the order closes (populated by ApplyState).
+	ReleasedReserves ReleasedReserves `db:"released_reserves" json:"-"`
+	Goods            []GoodsLine      `db:"-" json:"goods" meta:"label:Товары и услуги"`
+}
+
+// ReleasedReserve is one stock tuple returned to free stock on order close.
+type ReleasedReserve struct {
+	ItemID           id.ID          `json:"itemId"`
+	CharacteristicID id.ID          `json:"characteristicId"`
+	SeriesID         id.ID          `json:"seriesId"`
+	Quantity         types.Quantity `json:"quantity"`
+}
+
+// ReleasedReserves persists a slice of ReleasedReserve in a JSONB column.
+type ReleasedReserves []ReleasedReserve
+
+// Value implements driver.Valuer.
+func (r ReleasedReserves) Value() (driver.Value, error) {
+	if len(r) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
+}
+
+// Scan implements sql.Scanner.
+func (r *ReleasedReserves) Scan(src any) error {
+	if src == nil {
+		*r = nil
+		return nil
+	}
+	var raw []byte
+	switch v := src.(type) {
+	case []byte:
+		raw = v
+	case string:
+		raw = []byte(v)
+	default:
+		return fmt.Errorf("scan released_reserves: unsupported type %T", src)
+	}
+	if len(raw) == 0 {
+		*r = nil
+		return nil
+	}
+	var out []ReleasedReserve
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("unmarshal released_reserves: %w", err)
+	}
+	*r = out
+	return nil
 }
 
 // GoodsLine is a row of the goods table part (doc_customer_orders__goods).
@@ -89,6 +145,11 @@ type GoodsLine struct {
 	// one sequence of the tenant, so a code names a line of one order only.
 	Code   int   `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"`
 	ItemID id.ID `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	// CharacteristicID is the variant ordered (optional when option is OFF).
+	CharacteristicID *id.ID `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	// SeriesID is optional on a customer order: required only when Reserve > 0 for
+	// a series-tracked item; otherwise the concrete batch is chosen at receipt/issue.
+	SeriesID *id.ID `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
 	// These values come from the catalog on selection and survive later edits.
 	ItemKind item.Kind        `db:"item_kind" json:"itemKind" meta:"label:Вид,readOnly:true,copy:false"`
 	Unit     string           `db:"unit" json:"unit" meta:"label:Ед.,readOnly:true,copy:false"`
@@ -236,10 +297,30 @@ func (e *CustomerOrder) CanPost(ctx context.Context) error {
 	return e.Validate(ctx)
 }
 
+// AnalyticsLines exposes characteristic and series fields for validation.
+// SeriesID is required only when reserving from warehouse stock (Reserve > 0).
+func (e *CustomerOrder) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines[i] = analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			ItemKind:       l.ItemKind,
+			Quantity:       l.Reserve,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  l.Reserve.IsPositive(),
+			CheckSerialQty: l.Reserve.IsPositive(),
+		}
+	}
+	return lines
+}
+
 // RegisterMovements moves nothing for an open order. An order in progress
 // or closed awaits its lines less what was cancelled and moves its reserve
 // from the free stock to the order; a closed one moves what it released
-// back.
+// back, preserving exact (item, characteristic, series) tuples.
 func (e *CustomerOrder) RegisterMovements(_ context.Context, out *accumulation.Movements) error {
 	if !e.Status.Moves() {
 		return nil
@@ -248,28 +329,50 @@ func (e *CustomerOrder) RegisterMovements(_ context.Context, out *accumulation.M
 		return err
 	}
 	for _, line := range e.Goods {
+		charID := analytics.RefOf(line.CharacteristicID)
+		seriesID := analytics.RefOf(line.SeriesID)
 		if awaited := line.Quantity - line.Cancelled; awaited.IsPositive() {
 			customer_orders.Register.Receipt(out, customer_orders.Movement{
 				OrganizationID: *e.OrganizationID, CustomerOrderID: e.ID, OrderLine: customer_orders.Line(line.Code),
-				ItemID: line.ItemID, Quantity: awaited,
+				ItemID: line.ItemID, CharacteristicID: charID, Quantity: awaited,
 			})
 		}
-		e.moveStock(out, line.ItemID, stock.Free(), e.ID, line.Reserve)
-		e.moveStock(out, line.ItemID, e.ID, stock.Free(), line.Released)
+		e.moveStock(out, line.ItemID, charID, seriesID, stock.Free(), e.ID, line.Reserve)
+	}
+	if e.Status.Closed() {
+		if len(e.ReleasedReserves) > 0 {
+			for _, rel := range e.ReleasedReserves {
+				e.moveStock(out, rel.ItemID, rel.CharacteristicID, rel.SeriesID, e.ID, stock.Free(), rel.Quantity)
+			}
+		} else {
+			// Fallback when a test constructs a closed order directly with line.Released.
+			for _, line := range e.Goods {
+				e.moveStock(out, line.ItemID, analytics.RefOf(line.CharacteristicID), analytics.RefOf(line.SeriesID), e.ID, stock.Free(), line.Released)
+			}
+		}
 	}
 	return nil
 }
 
-// moveStock moves quantity of the item from one order's stock to another's.
-func (e *CustomerOrder) moveStock(out *accumulation.Movements, item, from, to id.ID, quantity types.Quantity) {
+// moveStock moves quantity of the (item, characteristic, series) from one order's stock to another's.
+func (e *CustomerOrder) moveStock(out *accumulation.Movements, itemID, charID, seriesID, from, to id.ID, quantity types.Quantity) {
 	if !quantity.IsPositive() {
 		return
 	}
-	stock.Register.Expense(out, stock.Movement{OrganizationID: *e.OrganizationID, WarehouseID: e.Warehouse(), ItemID: item, CustomerOrderID: from, Quantity: quantity})
-	stock.Register.Receipt(out, stock.Movement{OrganizationID: *e.OrganizationID, WarehouseID: e.Warehouse(), ItemID: item, CustomerOrderID: to, Quantity: quantity})
+	stock.Register.Expense(out, stock.Movement{
+		OrganizationID: *e.OrganizationID, WarehouseID: e.Warehouse(),
+		ItemID: itemID, CharacteristicID: charID, SeriesID: seriesID,
+		CustomerOrderID: from, Quantity: quantity,
+	})
+	stock.Register.Receipt(out, stock.Movement{
+		OrganizationID: *e.OrganizationID, WarehouseID: e.Warehouse(),
+		ItemID: itemID, CharacteristicID: charID, SeriesID: seriesID,
+		CustomerOrderID: to, Quantity: quantity,
+	})
 }
 
 var (
 	_ accumulation.Source         = (*CustomerOrder)(nil)
 	_ settlement_parties.Document = (*CustomerOrder)(nil)
+	_ analytics.Document          = (*CustomerOrder)(nil)
 )

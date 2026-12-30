@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
@@ -82,9 +83,12 @@ type PrepaymentLine struct {
 
 // GoodsLine is a row of the goods table part (doc_goods_issues__goods).
 type GoodsLine struct {
-	LineID id.ID `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo int   `db:"line_no" json:"lineNo" meta:"label:№"`
-	ItemID id.ID `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	LineID           id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo           int    `db:"line_no" json:"lineNo" meta:"label:№"`
+	ItemID           id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	MarkingCodes     string `db:"marking_codes" json:"markingCodes" meta:"label:Коды Data Matrix,copy:false,clearOn:itemId|characteristicId|seriesId"`
 	// These values come from the catalog on selection and survive later edits.
 	ItemKind item.Kind        `db:"item_kind" json:"itemKind" meta:"label:Вид,readOnly:true,copy:false"`
 	Unit     string           `db:"unit" json:"unit" meta:"label:Ед.,readOnly:true,copy:false"`
@@ -224,6 +228,25 @@ func (e *GoodsIssue) BinPlaces() []bins.Place {
 	return places
 }
 
+// AnalyticsLines exposes line characteristics and series for validation.
+func (e *GoodsIssue) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines[i] = analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			ItemKind:       l.ItemKind,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  true,
+			CheckSerialQty: true,
+		}
+	}
+	return lines
+}
+
 func (e *GoodsIssue) Validate(ctx context.Context) error {
 	if err := e.Document.Validate(ctx); err != nil {
 		return err
@@ -289,6 +312,8 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 		if amount.IsNegative() {
 			return apperror.NewValidation("Сумма накладной превышает допустимое значение")
 		}
+		charID := analytics.RefOf(line.CharacteristicID)
+		seriesID := analytics.RefOf(line.SeriesID)
 		warehouse := id.Nil()
 		if pricing.Stocked(line.ItemKind) {
 			warehouse = e.Warehouse()
@@ -298,26 +323,34 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 			}
 			if reserve.IsPositive() {
 				stock.Register.Expense(out, stock.Movement{
-					OrganizationID: *e.OrganizationID, WarehouseID: warehouse, ItemID: line.ItemID, CustomerOrderID: order, Quantity: reserve,
+					OrganizationID: *e.OrganizationID, WarehouseID: warehouse,
+					ItemID: line.ItemID, CharacteristicID: charID, SeriesID: seriesID,
+					CustomerOrderID: order, Quantity: reserve,
 				})
 			}
 			if free := line.Quantity - reserve; free.IsPositive() {
 				stock.Register.Expense(out, stock.Movement{
-					OrganizationID: *e.OrganizationID, WarehouseID: warehouse, ItemID: line.ItemID, CustomerOrderID: stock.Free(), Quantity: free,
+					OrganizationID: *e.OrganizationID, WarehouseID: warehouse,
+					ItemID: line.ItemID, CharacteristicID: charID, SeriesID: seriesID,
+					CustomerOrderID: stock.Free(), Quantity: free,
 				})
 			}
 			bin_stock.Register.Expense(out, bin_stock.Movement{
-				OrganizationID: *e.OrganizationID, WarehouseID: warehouse, ItemID: line.ItemID, BinID: bin_stock.BinOf(line.BinID), Quantity: line.Quantity,
+				OrganizationID: *e.OrganizationID, WarehouseID: warehouse,
+				ItemID: line.ItemID, CharacteristicID: charID, SeriesID: seriesID,
+				BinID: bin_stock.BinOf(line.BinID), Quantity: line.Quantity,
 			})
 		}
 		if order != stock.Free() {
 			customer_orders.Register.Expense(out, customer_orders.Movement{
 				OrganizationID: *e.OrganizationID, CustomerOrderID: order, OrderLine: customer_orders.Line(*line.OrderLine),
-				ItemID: line.ItemID, Quantity: line.Quantity,
+				ItemID: line.ItemID, CharacteristicID: charID, Quantity: line.Quantity,
 			})
 		}
 		sales.Register.Turnover(out, sales.Movement{
-			OrganizationID: *e.OrganizationID, WarehouseID: warehouse, ItemID: line.ItemID, CustomerID: e.CustomerID, CurrencyID: e.CurrencyID,
+			OrganizationID: *e.OrganizationID, WarehouseID: warehouse,
+			ItemID: line.ItemID, CharacteristicID: charID,
+			CustomerID: e.CustomerID, CurrencyID: e.CurrencyID,
 			Quantity: line.Quantity, Revenue: line.Total - line.VATAmount, VATAmount: line.VATAmount,
 		})
 	}
@@ -343,5 +376,6 @@ func (e *GoodsIssue) RegisterMovements(_ context.Context, out *accumulation.Move
 var (
 	_ accumulation.Source         = (*GoodsIssue)(nil)
 	_ bins.Document               = (*GoodsIssue)(nil)
+	_ analytics.Document          = (*GoodsIssue)(nil)
 	_ settlement_parties.Document = (*GoodsIssue)(nil)
 )

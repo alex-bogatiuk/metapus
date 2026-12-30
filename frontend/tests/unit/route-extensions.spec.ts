@@ -35,7 +35,7 @@ test("the add-on's fields join the base's create and update requests", () => {
 
 test("the response carries the add-on's fields", () => {
   const read = findHTTPContract("api", "GET", "/catalog/items/0196")!
-  const item = { id: "0196", version: 1, deletionMark: false, code: "IT-1", name: "Фильтр", isFolder: false, attributes: {}, article: "W 712/75", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false }
+  const item = { id: "0196", version: 1, deletionMark: false, code: "IT-1", name: "Фильтр", isFolder: false, attributes: {}, article: "W 712/75", manufacturer: "", unit: "шт", okeiCode: "", kind: "goods", timeNorm: 0, hourly: false, unmarkedRetail: false, useCharacteristics: false, useSeries: false, serialNumbers: false, markingGroup: "", gtin: "", markingCapacity: 0 }
   expect(() => read.response!.parse({ ...item, brandId, normalizedArticle: "W71275" })).not.toThrow()
   expect(() => read.response!.parse(item)).toThrow()
 })
@@ -80,7 +80,7 @@ test("document row contracts merge the base fields, writable extension fields an
   const path = "/document/customer-order"
   const contract = findHTTPContract("api", "POST", path)!
   expect(contract.requestParts?.goods).toEqual([
-    "lineId", "itemId", "tariff", "quantity", "reserve", "price", "amount", "vatRateId", "workOrderLine", "requestedArticle", "fitmentChecked",
+    "lineId", "itemId", "characteristicId", "seriesId", "tariff", "quantity", "reserve", "price", "amount", "vatRateId", "workOrderLine", "requestedArticle", "fitmentChecked",
   ])
   expect(formRequestParts("POST", path).goods).toEqual(contract.requestParts?.goods)
 

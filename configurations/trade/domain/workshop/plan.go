@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -33,14 +34,35 @@ type Plan struct {
 	stock   []stock.Movement
 }
 
-// source is the goods of a line that came under an order, or beside any.
-type source struct {
+// codeSeries identifies a work order line and one series/batch of it.
+type codeSeries struct {
+	code   int
+	series id.ID
+}
+
+// codeOrder identifies a work order line and one supplying customer order.
+type codeOrder struct {
 	code  int
 	order id.ID
 }
 
-// held is a quantity of an item an order holds in the stock.
-type held struct{ order, item id.ID }
+// source is the goods of a line and series that came under an order, or beside any.
+type source struct {
+	code   int
+	series id.ID
+	order  id.ID
+}
+
+// stockTuple identifies an item, characteristic and series in warehouse stock.
+type stockTuple struct {
+	item, char, series id.ID
+}
+
+// held is a quantity of an item/characteristic/series an order holds in the stock.
+type held struct {
+	order              id.ID
+	item, char, series id.ID
+}
 
 // Prepare locks the work order and the order that supplies it and gives the
 // document its plan. It writes nothing.
@@ -103,7 +125,13 @@ func Move(op Operation, plan *Plan, out *accumulation.Movements) error {
 	}
 	for _, line := range op.Lines {
 		inBins(out, bin_stock.Movement{
-			OrganizationID: **op.Organization, WarehouseID: op.Warehouse, ItemID: line.ItemID, BinID: bin_stock.BinOf(line.BinID), Quantity: line.Quantity,
+			OrganizationID:   **op.Organization,
+			WarehouseID:      op.Warehouse,
+			ItemID:           line.ItemID,
+			CharacteristicID: analytics.RefOf(line.CharacteristicID),
+			SeriesID:         analytics.RefOf(line.SeriesID),
+			BinID:            bin_stock.BinOf(line.BinID),
+			Quantity:         line.Quantity,
 		})
 	}
 	return nil
@@ -116,12 +144,14 @@ type planner struct {
 	need   *work_supply.Need
 	reader Reader
 
-	asked map[int]types.Quantity // by the work order's line
-	items map[int]id.ID
+	asked     map[codeSeries]types.Quantity // by work order line + series
+	askedCode map[int]types.Quantity        // total by work order line
+	items     map[int]id.ID
+	chars     map[int]id.ID
 
 	movements  []work_in_progress.Movement // the document's own
 	own        map[source]types.Quantity
-	ownAwaited map[source]types.Quantity
+	ownAwaited map[codeOrder]types.Quantity
 	ownHeld    map[held]types.Quantity
 	// dropped is what the document moved at another warehouse and moves no more:
 	// the registers still count it.
@@ -132,23 +162,35 @@ type planner struct {
 
 	live     *work_supply.Order // the order that supplies the work order now
 	awaited  map[int]types.Quantity
-	reserved map[id.ID]types.Quantity // of live, in the document's warehouse
+	reserved map[stockTuple]types.Quantity // of live, in the document's warehouse
 
 	lines map[id.ID]map[int]work_supply.OrderLine // of an order, by the work order's line
 }
 
 func (p *planner) read(ctx context.Context) error {
-	p.asked, p.items = map[int]types.Quantity{}, map[int]id.ID{}
+	p.asked = map[codeSeries]types.Quantity{}
+	p.askedCode = map[int]types.Quantity{}
+	p.items = map[int]id.ID{}
+	p.chars = map[int]id.ID{}
 	for _, line := range p.op.Lines {
 		if *line.Code == nil {
 			return noCode(line)
 		}
 		code := **line.Code
-		if known, ok := p.items[code]; ok && known != line.ItemID {
-			return anotherItem(line)
+		charID := analytics.RefOf(line.CharacteristicID)
+		seriesID := analytics.RefOf(line.SeriesID)
+		if known, ok := p.items[code]; ok {
+			if known != line.ItemID {
+				return anotherItem(line)
+			}
+			if p.chars[code] != charID {
+				return anotherCharacteristic(line)
+			}
 		}
-		p.asked[code] += line.Quantity
+		p.asked[codeSeries{code, seriesID}] += line.Quantity
+		p.askedCode[code] += line.Quantity
 		p.items[code] = line.ItemID
+		p.chars[code] = charID
 	}
 	balances, err := work_in_progress.Register.Balances(ctx, accumulation.Filter{"work_order_id": *p.op.WorkOrder})
 	if err != nil {
@@ -161,11 +203,16 @@ func (p *planner) read(ctx context.Context) error {
 			return err
 		}
 		p.workshop[code] += b.Quantity
-		if known, asked := p.items[code]; asked && known != b.ItemID {
-			return apperror.NewValidation(fmt.Sprintf("В строке наряда %d другая номенклатура", code))
+		if known, asked := p.items[code]; asked {
+			if known != b.ItemID {
+				return apperror.NewValidation(fmt.Sprintf("В строке наряда %d другая номенклатура", code))
+			}
+			if p.chars[code] != b.CharacteristicID {
+				return apperror.NewValidation(fmt.Sprintf("В строке наряда %d другая характеристика", code))
+			}
 		}
 		if b.WarehouseID == p.op.Warehouse {
-			p.here[source{code, b.CustomerOrderID}] += b.Quantity
+			p.here[source{code, b.SeriesID, b.CustomerOrderID}] += b.Quantity
 		}
 	}
 	if err := p.readOwn(ctx); err != nil {
@@ -181,7 +228,7 @@ func (p *planner) readOwn(ctx context.Context) error {
 	if p.movements, err = work_in_progress.Register.Movements(ctx, p.op.Document); err != nil {
 		return err
 	}
-	p.own, p.ownAwaited, p.ownHeld = map[source]types.Quantity{}, map[source]types.Quantity{}, map[held]types.Quantity{}
+	p.own, p.ownAwaited, p.ownHeld = map[source]types.Quantity{}, map[codeOrder]types.Quantity{}, map[held]types.Quantity{}
 	p.dropped, p.droppedAwaited = map[int]types.Quantity{}, map[int]types.Quantity{}
 	moved := false
 	for _, m := range p.movements {
@@ -194,7 +241,7 @@ func (p *planner) readOwn(ctx context.Context) error {
 			p.dropped[code] += m.Quantity
 			continue
 		}
-		p.own[source{code, m.CustomerOrderID}] += m.Quantity
+		p.own[source{code, m.SeriesID, m.CustomerOrderID}] += m.Quantity
 	}
 	awaited, err := customer_orders.Register.Movements(ctx, p.op.Document)
 	if err != nil {
@@ -212,7 +259,7 @@ func (p *planner) readOwn(ctx context.Context) error {
 			if moved {
 				p.droppedAwaited[code] += m.Quantity
 			} else {
-				p.ownAwaited[source{code, m.CustomerOrderID}] += m.Quantity
+				p.ownAwaited[codeOrder{code, m.CustomerOrderID}] += m.Quantity
 			}
 		}
 	}
@@ -222,14 +269,14 @@ func (p *planner) readOwn(ctx context.Context) error {
 	}
 	for _, m := range taken {
 		if m.WarehouseID == p.op.Warehouse && m.CustomerOrderID != stock.Free() {
-			p.ownHeld[held{m.CustomerOrderID, m.ItemID}] += m.Quantity
+			p.ownHeld[held{m.CustomerOrderID, m.ItemID, m.CharacteristicID, m.SeriesID}] += m.Quantity
 		}
 	}
 	return nil
 }
 
 func (p *planner) readOrder(ctx context.Context) error {
-	p.awaited, p.reserved = map[int]types.Quantity{}, map[id.ID]types.Quantity{}
+	p.awaited, p.reserved = map[int]types.Quantity{}, map[stockTuple]types.Quantity{}
 	order, err := p.reader.Order(ctx, *p.op.WorkOrder)
 	if err != nil || order == nil || !order.Moves {
 		return err
@@ -248,7 +295,7 @@ func (p *planner) readOrder(ctx context.Context) error {
 		return err
 	}
 	for _, b := range reserved {
-		p.reserved[b.ItemID] += b.Quantity
+		p.reserved[stockTuple{b.ItemID, b.CharacteristicID, b.SeriesID}] += b.Quantity
 	}
 	return nil
 }
@@ -275,26 +322,23 @@ func (p *planner) unchanged() bool {
 	if len(p.movements) == 0 {
 		return false
 	}
-	moved := map[int]types.Quantity{}
+	moved := map[codeSeries]types.Quantity{}
 	for _, m := range p.movements {
 		code, err := codeOf(m)
-		if err != nil || m.WorkOrderID != *p.op.WorkOrder || m.WarehouseID != p.op.Warehouse || p.items[code] != m.ItemID ||
+		if err != nil || m.WorkOrderID != *p.op.WorkOrder || m.WarehouseID != p.op.Warehouse ||
+			p.items[code] != m.ItemID || p.chars[code] != m.CharacteristicID ||
 			!m.Period.Truncate(time.Microsecond).Equal(p.op.Date.Truncate(time.Microsecond)) {
 			return false
 		}
-		moved[code] += m.Quantity
+		moved[codeSeries{code, m.SeriesID}] += m.Quantity
 	}
 	return maps.Equal(moved, p.asked)
 }
 
-// ownOf are the sources of the line the document has moved already: what is
-// beside any order first, then the orders by their IDs.
-func (p *planner) ownOf(code int) []source { return sourcesOf(p.own, code) }
-
-func sourcesOf(quantities map[source]types.Quantity, code int) []source {
+func sourcesOf(quantities map[source]types.Quantity, cs codeSeries) []source {
 	var found []source
 	for s, q := range quantities {
-		if s.code == code && q.IsPositive() {
+		if s.code == cs.code && s.series == cs.series && q.IsPositive() {
 			found = append(found, s)
 		}
 	}
@@ -302,52 +346,109 @@ func sourcesOf(quantities map[source]types.Quantity, code int) []source {
 	return found
 }
 
-// issue takes the goods of each line first from the reserve of the supplying
-// order, then from the free stock for what nobody has ordered, then from the
-// free stock instead of what the order awaits. A document that gives less than
-// before gives back what was beside the order first.
+func sortedCodeSeries(m map[codeSeries]types.Quantity) []codeSeries {
+	keys := make([]codeSeries, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b codeSeries) int {
+		return cmp.Or(cmp.Compare(a.code, b.code), cmp.Compare(a.series.String(), b.series.String()))
+	})
+	return keys
+}
+
+// issue takes the goods of each line/series first from what the document
+// already moved, then from the reserve of the supplying order (matching the
+// exact characteristic and series), then from the free stock for what nobody
+// has ordered, then from the free stock instead of what the order awaits.
 func (p *planner) issue(ctx context.Context) (*Plan, error) {
 	if err := p.checkNeed(ctx); err != nil {
 		return nil, err
 	}
 	given := map[source]types.Quantity{}
 	extra := map[held]types.Quantity{} // from the reserve, over what is kept
-	for _, code := range sortedCodes(p.asked) {
-		left, item := p.asked[code], p.items[code]
-		var before types.Quantity
-		own := p.ownOf(code)
+	leftMap := map[codeSeries]types.Quantity{}
+	keptTotal := map[int]types.Quantity{}
+	keptLive := map[int]types.Quantity{}
+
+	keys := sortedCodeSeries(p.asked)
+	for _, cs := range keys {
+		left := p.asked[cs]
+		own := sourcesOf(p.own, cs)
 		slices.Reverse(own) // the orders keep theirs, what was beside them goes first
 		for _, s := range own {
-			before += p.own[s]
 			keep := min(left, p.own[s])
-			given[s] += keep
-			left -= keep
+			if keep.IsPositive() {
+				given[s] += keep
+				keptTotal[cs.code] += keep
+				if p.live != nil && s.order == p.live.ID {
+					keptLive[cs.code] += keep
+				}
+				left -= keep
+			}
 		}
-		if !left.IsPositive() {
-			continue
+		if left.IsPositive() {
+			leftMap[cs] = left
 		}
-		var under types.Quantity
-		awaited := p.awaited[code]
-		if p.live != nil {
-			awaited += p.droppedAwaited[code]
-			under = max(0, min(left, awaited, p.reserved[item]))
-			p.reserved[item] -= under
-			extra[held{p.live.ID, item}] += under
+	}
+
+	// Any previous movement of this document that is not kept (because its
+	// series was changed or reduced) frees room and awaited quantity on repost.
+	ownCodeTotal := map[int]types.Quantity{}
+	ownCodeLive := map[int]types.Quantity{}
+	for s, q := range p.own {
+		ownCodeTotal[s.code] += q
+		if p.live != nil && s.order == p.live.ID {
+			ownCodeLive[s.code] += q
 		}
-		left -= under
+	}
+	awaitedLeft := map[int]types.Quantity{}
+	besideLeft := map[int]types.Quantity{}
+	for code := range p.askedCode {
+		freed := max(0, ownCodeTotal[code]-keptTotal[code])
+		freedAwaited := max(0, ownCodeLive[code]-keptLive[code])
+		aw := p.awaited[code] + p.droppedAwaited[code] + freedAwaited
+		if p.live == nil {
+			aw = 0
+		}
+		awaitedLeft[code] = aw
 		required := types.Quantity(0)
 		if line, ok := p.line(code); ok {
 			required = line.Quantity
 		}
-		beside := max(0, min(left, required-(p.workshop[code]-p.dropped[code])-awaited))
-		if instead := min(left-beside, awaited-under); instead.IsPositive() {
-			under += instead
-			left -= instead
+		besideLeft[code] = max(0, required-(p.workshop[code]-p.dropped[code]-freed)-aw)
+	}
+
+	for _, cs := range keys {
+		left := leftMap[cs]
+		if !left.IsPositive() {
+			continue
+		}
+		code, itemID, charID := cs.code, p.items[cs.code], p.chars[cs.code]
+		tuple := stockTuple{itemID, charID, cs.series}
+		var under types.Quantity
+		if p.live != nil && awaitedLeft[code].IsPositive() {
+			under = max(0, min(left, awaitedLeft[code], p.reserved[tuple]))
+			p.reserved[tuple] -= under
+			awaitedLeft[code] -= under
+			extra[held{p.live.ID, itemID, charID, cs.series}] += under
+			left -= under
+		}
+		beside := max(0, min(left, besideLeft[code]))
+		besideLeft[code] -= beside
+		if p.live != nil {
+			if instead := min(left-beside, awaitedLeft[code]); instead.IsPositive() {
+				under += instead
+				awaitedLeft[code] -= instead
+				left -= instead
+			}
 		}
 		if p.live != nil && under.IsPositive() {
-			given[source{code, p.live.ID}] += under
+			given[source{code, cs.series, p.live.ID}] += under
 		}
-		given[source{code, work_in_progress.Beside()}] += left
+		if left.IsPositive() {
+			given[source{code, cs.series, work_in_progress.Beside()}] += left
+		}
 	}
 	awaited := map[source]types.Quantity{}
 	for s, q := range given {
@@ -358,35 +459,47 @@ func (p *planner) issue(ctx context.Context) (*Plan, error) {
 	return p.plan(ctx, given, awaited, extra)
 }
 
-// takeBack returns the goods of each line in the opposite order: first what
-// came beside the order, then what came under it, which the order holds and
-// awaits again. An order that supplies the work order no more gets nothing back.
+// takeBack returns the goods of each line/series in the opposite order: first
+// what came beside the order, then what came under it, which the order holds
+// and awaits again. An order that supplies the work order no more gets nothing back.
 func (p *planner) takeBack(ctx context.Context) (*Plan, error) {
 	given, awaited := map[source]types.Quantity{}, map[source]types.Quantity{}
 	extra := map[held]types.Quantity{}
-	var lacking []int
-	for _, code := range sortedCodes(p.asked) {
-		left := p.asked[code]
-		for _, s := range p.ownOf(code) {
+	ownAwaitedLeft := maps.Clone(p.ownAwaited)
+	var lacking []codeSeries
+	for _, cs := range sortedCodeSeries(p.asked) {
+		left := p.asked[cs]
+		for _, s := range sourcesOf(p.own, cs) {
 			keep := min(left, p.own[s])
+			if !keep.IsPositive() {
+				continue
+			}
 			given[s] += keep
-			awaited[s] = min(keep, p.ownAwaited[s])
+			co := codeOrder{s.code, s.order}
+			aw := min(keep, ownAwaitedLeft[co])
+			ownAwaitedLeft[co] -= aw
+			if aw.IsPositive() {
+				awaited[s] += aw
+			}
 			left -= keep
 		}
-		for _, s := range sourcesOf(p.here, code) {
+		for _, s := range sourcesOf(p.here, cs) {
 			take := min(left, p.here[s])
+			if !take.IsPositive() {
+				continue
+			}
 			given[s] += take
 			left -= take
 			if p.live == nil || s.order != p.live.ID {
 				continue
 			}
-			if _, ok := p.lines[s.order][code]; ok && take.IsPositive() {
+			if _, ok := p.lines[s.order][cs.code]; ok {
 				awaited[s] += take
-				extra[held{s.order, p.items[code]}] += take
+				extra[held{s.order, p.items[cs.code], p.chars[cs.code], cs.series}] += take
 			}
 		}
 		if left.IsPositive() {
-			lacking = append(lacking, code)
+			lacking = append(lacking, cs)
 		}
 	}
 	if len(lacking) > 0 {
@@ -395,69 +508,106 @@ func (p *planner) takeBack(ctx context.Context) (*Plan, error) {
 	return p.plan(ctx, given, awaited, extra)
 }
 
-// plan turns the goods by their sources into movements. The reserve is held by
-// item, so of what is kept it keeps as much as the lines together leave.
+// plan turns the goods by their sources into movements.
 func (p *planner) plan(ctx context.Context, given, awaited map[source]types.Quantity, extra map[held]types.Quantity) (*Plan, error) {
 	organization, workOrder := p.need.OrganizationID, *p.op.WorkOrder
 	plan := &Plan{}
 	order := func(a, b source) int {
-		return cmp.Or(cmp.Compare(a.code, b.code), cmp.Compare(a.order.String(), b.order.String()))
+		return cmp.Or(cmp.Compare(a.code, b.code), cmp.Compare(a.series.String(), b.series.String()), cmp.Compare(a.order.String(), b.order.String()))
 	}
-	total := map[id.ID]types.Quantity{}
+	total := map[stockTuple]types.Quantity{}
 	for _, s := range slices.SortedFunc(maps.Keys(given), order) {
 		if !given[s].IsPositive() {
 			continue
 		}
+		itemID, charID := p.items[s.code], p.chars[s.code]
 		plan.parts = append(plan.parts, work_in_progress.Movement{
-			OrganizationID: organization, WorkOrderID: workOrder, LineCode: work_in_progress.Line(s.code), ItemID: p.items[s.code],
-			WarehouseID: p.op.Warehouse, CustomerOrderID: s.order, Quantity: given[s],
+			OrganizationID:   organization,
+			WorkOrderID:      workOrder,
+			LineCode:         work_in_progress.Line(s.code),
+			ItemID:           itemID,
+			CharacteristicID: charID,
+			SeriesID:         s.series,
+			WarehouseID:      p.op.Warehouse,
+			CustomerOrderID:  s.order,
+			Quantity:         given[s],
 		})
-		total[p.items[s.code]] += given[s]
+		total[stockTuple{itemID, charID, s.series}] += given[s]
 	}
-	now, before := map[held]types.Quantity{}, map[held]types.Quantity{}
+
+	awaitedByOrder := map[codeOrder]types.Quantity{}
+	now := map[held]types.Quantity{}
 	for _, s := range slices.SortedFunc(maps.Keys(awaited), order) {
 		if !awaited[s].IsPositive() {
 			continue
 		}
-		lines, err := p.orderLines(ctx, s.order)
+		awaitedByOrder[codeOrder{s.code, s.order}] += awaited[s]
+		now[held{s.order, p.items[s.code], p.chars[s.code], s.series}] += awaited[s]
+	}
+	byCodeOrder := func(a, b codeOrder) int {
+		return cmp.Or(cmp.Compare(a.code, b.code), cmp.Compare(a.order.String(), b.order.String()))
+	}
+	for _, co := range slices.SortedFunc(maps.Keys(awaitedByOrder), byCodeOrder) {
+		lines, err := p.orderLines(ctx, co.order)
 		if err != nil {
 			return nil, err
 		}
-		line, ok := lines[s.code]
+		line, ok := lines[co.code]
 		if !ok {
-			return nil, apperror.NewInternal(fmt.Errorf("customer order %s has no line for line %d of work order %s", s.order, s.code, workOrder))
+			return nil, apperror.NewInternal(fmt.Errorf("customer order %s has no line for line %d of work order %s", co.order, co.code, workOrder))
 		}
 		plan.awaited = append(plan.awaited, customer_orders.Movement{
-			OrganizationID: organization, CustomerOrderID: s.order, OrderLine: customer_orders.Line(line.Code), ItemID: p.items[s.code], Quantity: awaited[s],
+			OrganizationID:   organization,
+			CustomerOrderID:  co.order,
+			OrderLine:        customer_orders.Line(line.Code),
+			ItemID:           p.items[co.code],
+			CharacteristicID: p.chars[co.code],
+			Quantity:         awaitedByOrder[co],
 		})
-		now[held{s.order, p.items[s.code]}] += awaited[s]
 	}
-	for s, q := range p.ownAwaited {
-		if item, ok := p.items[s.code]; ok {
-			before[held{s.order, item}] += q
-		}
-	}
+
 	byHeld := func(a, b held) int {
-		return cmp.Or(cmp.Compare(a.item.String(), b.item.String()), cmp.Compare(a.order.String(), b.order.String()))
+		return cmp.Or(
+			cmp.Compare(a.item.String(), b.item.String()),
+			cmp.Compare(a.char.String(), b.char.String()),
+			cmp.Compare(a.series.String(), b.series.String()),
+			cmp.Compare(a.order.String(), b.order.String()),
+		)
 	}
 	for _, h := range slices.SortedFunc(maps.Keys(now), byHeld) {
-		kept := p.ownHeld[h]
-		if now[h] < before[h] {
-			kept = min(kept, now[h])
-		}
+		kept := min(p.ownHeld[h], now[h])
 		reserve := min(now[h], kept+extra[h])
 		if !reserve.IsPositive() {
 			continue
 		}
 		plan.stock = append(plan.stock, stock.Movement{
-			OrganizationID: organization, WarehouseID: p.op.Warehouse, ItemID: h.item, CustomerOrderID: h.order, Quantity: reserve,
+			OrganizationID:   organization,
+			WarehouseID:      p.op.Warehouse,
+			ItemID:           h.item,
+			CharacteristicID: h.char,
+			SeriesID:         h.series,
+			CustomerOrderID:  h.order,
+			Quantity:         reserve,
 		})
-		total[h.item] -= reserve
+		total[stockTuple{h.item, h.char, h.series}] -= reserve
 	}
-	for _, item := range slices.SortedFunc(maps.Keys(total), func(a, b id.ID) int { return cmp.Compare(a.String(), b.String()) }) {
-		if total[item].IsPositive() {
+	byTuple := func(a, b stockTuple) int {
+		return cmp.Or(
+			cmp.Compare(a.item.String(), b.item.String()),
+			cmp.Compare(a.char.String(), b.char.String()),
+			cmp.Compare(a.series.String(), b.series.String()),
+		)
+	}
+	for _, t := range slices.SortedFunc(maps.Keys(total), byTuple) {
+		if total[t].IsPositive() {
 			plan.stock = append(plan.stock, stock.Movement{
-				OrganizationID: organization, WarehouseID: p.op.Warehouse, ItemID: item, CustomerOrderID: stock.Free(), Quantity: total[item],
+				OrganizationID:   organization,
+				WarehouseID:      p.op.Warehouse,
+				ItemID:           t.item,
+				CharacteristicID: t.char,
+				SeriesID:         t.series,
+				CustomerOrderID:  stock.Free(),
+				Quantity:         total[t],
 			})
 		}
 	}
@@ -493,12 +643,15 @@ func (p *planner) checkNeed(ctx context.Context) error {
 		return err
 	}
 	var over []string
-	for _, code := range sortedCodes(p.asked) {
+	for _, code := range sortedCodes(p.askedCode) {
 		line, ok := p.line(code)
 		has := p.workshop[code] - own[code]
-		if has+p.asked[code] <= line.Quantity {
+		if has+p.askedCode[code] <= line.Quantity {
 			if ok && line.ItemID != p.items[code] {
 				return apperror.NewBusinessRule(CodeOverIssued, fmt.Sprintf("В строке наряда %d другая номенклатура", code))
+			}
+			if ok && analytics.RefOf(line.CharacteristicID) != p.chars[code] {
+				return apperror.NewBusinessRule(CodeOverIssued, fmt.Sprintf("В строке наряда %d другая характеристика", code))
 			}
 			continue
 		}
@@ -516,10 +669,10 @@ func (p *planner) checkNeed(ctx context.Context) error {
 
 // overReturned names what the workshop has of the lines and what has been
 // returned already.
-func (p *planner) overReturned(ctx context.Context, lacking []int) error {
+func (p *planner) overReturned(ctx context.Context, lacking []codeSeries) error {
 	items, codes := make([]id.ID, len(lacking)), make([]string, len(lacking))
-	for i, code := range lacking {
-		items[i], codes[i] = p.items[code], work_in_progress.Line(code)
+	for i, cs := range lacking {
+		items[i], codes[i] = p.items[cs.code], work_in_progress.Line(cs.code)
 	}
 	name, err := itemNames(ctx, items)
 	if err != nil {
@@ -527,21 +680,21 @@ func (p *planner) overReturned(ctx context.Context, lacking []int) error {
 	}
 	short := make([]string, len(lacking))
 	elsewhere := false
-	for i, code := range lacking {
+	for i, cs := range lacking {
 		var here types.Quantity
-		for _, s := range sourcesOf(p.here, code) {
+		for _, s := range sourcesOf(p.here, cs) {
 			here += p.here[s]
 		}
-		elsewhere = elsewhere || p.workshop[code] > here
+		elsewhere = elsewhere || p.workshop[cs.code] > here
 		var own types.Quantity
-		for _, s := range p.ownOf(code) {
+		for _, s := range sourcesOf(p.own, cs) {
 			own += p.own[s]
 		}
-		short[i] = fmt.Sprintf("строка наряда %d%s — возвращается %s, а в цехе с этого склада %s", code, name(p.items[code]), quantity(p.asked[code]), quantity(here+own))
+		short[i] = fmt.Sprintf("строка наряда %d%s — возвращается %s, а в цехе с этого склада %s", cs.code, name(p.items[cs.code]), quantity(p.asked[cs]), quantity(here+own))
 	}
 	message := "Возвращается больше, чем выдано: " + listed(short)
 	if elsewhere {
-		message += ". Остальное выдали с другого склада: верните его отдельным документом на тот склад"
+		message += ". Остальное выдали с другого склада или по другой серии: проверьте склад и партию"
 	}
 	movers, err := p.reader.Movers(ctx, *p.op.WorkOrder, true, codes)
 	if err != nil {

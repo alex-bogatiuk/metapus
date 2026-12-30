@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/supplier_orders"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -49,17 +50,25 @@ func ReadHoldings(ctx context.Context, need *Need, order *Order) (Holdings, erro
 	return has, err
 }
 
-// Of tells how much of an item is free and how much the order holds, in one
-// warehouse or, without it, in all.
-func (h Holdings) Of(warehouse *id.ID) (free, reserved map[id.ID]types.Quantity) {
-	free, reserved = map[id.ID]types.Quantity{}, map[id.ID]types.Quantity{}
+// ItemKey identifies an item and its optional characteristic for supply
+// spread and surplus calculations.
+type ItemKey struct {
+	ItemID           id.ID
+	CharacteristicID id.ID
+}
+
+// Of tells how much of an item (and characteristic) is free and how much the
+// order holds, in one warehouse or, without it, in all.
+func (h Holdings) Of(warehouse *id.ID) (free, reserved map[ItemKey]types.Quantity) {
+	free, reserved = map[ItemKey]types.Quantity{}, map[ItemKey]types.Quantity{}
 	for _, m := range h.Stock {
+		k := ItemKey{m.ItemID, m.CharacteristicID}
 		switch {
 		case warehouse != nil && m.WarehouseID != *warehouse:
 		case m.CustomerOrderID == stock.Free():
-			free[m.ItemID] += m.Quantity
+			free[k] += m.Quantity
 		default:
-			reserved[m.ItemID] += m.Quantity
+			reserved[k] += m.Quantity
 		}
 	}
 	return free, reserved
@@ -88,6 +97,7 @@ type Supplied struct {
 // Surplus is what the order holds of an item and no line needs.
 type Surplus struct {
 	ItemID           id.ID
+	CharacteristicID *id.ID
 	Reserved, Placed types.Quantity
 }
 
@@ -107,41 +117,46 @@ func Spread(need *Need, order *Order, has Holdings) ([]Supplied, []Surplus) {
 		}
 	}
 	free, reserved := has.Of(nil)
-	placed := map[id.ID]types.Quantity{}
+	placed := map[ItemKey]types.Quantity{}
 	for _, m := range has.Placed {
-		placed[m.ItemID] += m.Quantity
+		placed[ItemKey{m.ItemID, m.CharacteristicID}] += m.Quantity
 	}
 	queue := byCodes(lines)
 	for _, line := range queue {
+		k := ItemKey{line.ItemID, analytics.RefOf(line.CharacteristicID)}
 		waits := min(line.Left, awaited[line.Code])
 		line.Unordered = line.Left - waits
-		line.Reserved = share(reserved, line.ItemID, waits)
-		line.Placed = share(placed, line.ItemID, waits-line.Reserved)
+		line.Reserved = share(reserved, k, waits)
+		line.Placed = share(placed, k, waits-line.Reserved)
 		line.Unplaced = waits - line.Reserved - line.Placed
 	}
 	for _, line := range queue {
-		line.Free = share(free, line.ItemID, line.Left-line.Reserved-line.Placed)
+		k := ItemKey{line.ItemID, analytics.RefOf(line.CharacteristicID)}
+		line.Free = share(free, k, line.Left-line.Reserved-line.Placed)
 		line.Lacking = line.Left - line.Reserved - line.Placed - line.Free
 	}
 	for _, line := range queue {
-		line.Free += share(free, line.ItemID, line.Placed)
+		k := ItemKey{line.ItemID, analytics.RefOf(line.CharacteristicID)}
+		line.Free += share(free, k, line.Placed)
 	}
 	return lines, surplus(reserved, placed)
 }
 
-func surplus(reserved, placed map[id.ID]types.Quantity) []Surplus {
+func surplus(reserved, placed map[ItemKey]types.Quantity) []Surplus {
 	var rest []Surplus
-	for item, q := range reserved {
-		if q.IsPositive() || placed[item].IsPositive() {
-			rest = append(rest, Surplus{item, max(0, q), max(0, placed[item])})
+	for k, q := range reserved {
+		if q.IsPositive() || placed[k].IsPositive() {
+			rest = append(rest, Surplus{ItemID: k.ItemID, CharacteristicID: analytics.PtrOf(k.CharacteristicID), Reserved: max(0, q), Placed: max(0, placed[k])})
 		}
 	}
-	for item, q := range placed {
-		if _, known := reserved[item]; !known && q.IsPositive() {
-			rest = append(rest, Surplus{ItemID: item, Placed: q})
+	for k, q := range placed {
+		if _, known := reserved[k]; !known && q.IsPositive() {
+			rest = append(rest, Surplus{ItemID: k.ItemID, CharacteristicID: analytics.PtrOf(k.CharacteristicID), Placed: q})
 		}
 	}
-	slices.SortFunc(rest, func(a, b Surplus) int { return cmp.Compare(a.ItemID.String(), b.ItemID.String()) })
+	slices.SortFunc(rest, func(a, b Surplus) int {
+		return cmp.Or(cmp.Compare(a.ItemID.String(), b.ItemID.String()), cmp.Compare(analytics.RefOf(a.CharacteristicID).String(), analytics.RefOf(b.CharacteristicID).String()))
+	})
 	return rest
 }
 
@@ -153,13 +168,16 @@ func From(lines []Supplied, has Holdings, warehouse id.ID) []types.Quantity {
 	given := make(map[int]types.Quantity, len(lines))
 	queue := byCodes(slices.Clone(lines))
 	for _, line := range queue {
-		given[line.Code] = share(reserved, line.ItemID, line.Reserved)
+		k := ItemKey{line.ItemID, analytics.RefOf(line.CharacteristicID)}
+		given[line.Code] = share(reserved, k, line.Reserved)
 	}
 	for _, line := range queue {
-		given[line.Code] += share(free, line.ItemID, min(line.Free, line.Left-given[line.Code]))
+		k := ItemKey{line.ItemID, analytics.RefOf(line.CharacteristicID)}
+		given[line.Code] += share(free, k, min(line.Free, line.Left-given[line.Code]))
 	}
 	for _, line := range queue {
-		given[line.Code] += share(free, line.ItemID, line.Left-given[line.Code])
+		k := ItemKey{line.ItemID, analytics.RefOf(line.CharacteristicID)}
+		given[line.Code] += share(free, k, line.Left-given[line.Code])
 	}
 	quantities := make([]types.Quantity, len(lines))
 	for i, line := range lines {
@@ -178,8 +196,8 @@ func byCodes(lines []Supplied) []*Supplied {
 }
 
 // share gives at most what is asked of an item and leaves the rest.
-func share(has map[id.ID]types.Quantity, item id.ID, asked types.Quantity) types.Quantity {
-	given := max(0, min(asked, has[item]))
-	has[item] -= given
+func share(has map[ItemKey]types.Quantity, key ItemKey, asked types.Quantity) types.Quantity {
+	given := max(0, min(asked, has[key]))
+	has[key] -= given
 	return given
 }

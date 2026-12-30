@@ -6,6 +6,7 @@ import type { VehicleResponse } from "@/configuration/automotive/types/generated
 const car: VehicleResponse = {
   id: ids.address, code: "V-1", version: 1, deletionMark: false, name: "Гольф", plate: "Р123АТ", vin: "",
   mileage: 30400, proprietorId: ids.merchant, year: 2018, color: "", bodyNumber: "", chassisNumber: "", engineNumber: "",
+  nextServiceMileage: 0, nextServiceNote: "",
 }
 const express = "01960000-0000-7000-8000-000000000201"
 const working = "01960000-0000-7000-8000-000000000102"

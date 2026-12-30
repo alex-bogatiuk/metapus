@@ -33,9 +33,11 @@ type Movement struct {
 	OrganizationID id.ID `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
 	WorkOrderID    id.ID `db:"work_order_id" json:"workOrderId" meta:"label:Заказ-наряд,ref:work_order" register:"dimension"`
 	// LineCode is the code of the work order's line of goods or materials (Line).
-	LineCode    string `db:"line_code" json:"lineCode" meta:"label:Строка наряда" register:"dimension"`
-	ItemID      id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	WarehouseID id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад выдачи,ref:warehouse" register:"dimension"`
+	LineCode         string `db:"line_code" json:"lineCode" meta:"label:Строка наряда" register:"dimension"`
+	ItemID           id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID  `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
+	SeriesID         id.ID  `db:"series_id" json:"seriesId" meta:"label:Серия / партия,ref:item_series,option:item_series" register:"dimension,optional"`
+	WarehouseID      id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад выдачи,ref:warehouse" register:"dimension"`
 	// CustomerOrderID is the order that supplied the goods, Beside when none did.
 	CustomerOrderID id.ID `db:"customer_order_id" json:"customerOrderId" meta:"label:Обеспечивающий заказ,ref:customer_order" register:"dimension,optional"`
 	// WorkCode is the work a material is consumed by, empty for goods sold and for

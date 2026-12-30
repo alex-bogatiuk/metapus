@@ -298,7 +298,7 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
       const parsed = createIssueResultSchema.parse(res.result?.data)
       toast.success(res.result?.message ?? `Создана расходная накладная № ${parsed.number}`)
       setIssuePlan(null)
-      router.push(`/documents/goods-issue/${parsed.goodsIssueId}`)
+      router.push(`/documents/goods-issues/${parsed.goodsIssueId}`)
     } catch (err) {
       showApiError(err instanceof Error ? err : null, "Не удалось создать расходную накладную")
     } finally {
@@ -464,7 +464,7 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
                   <TableCell className="max-w-60 whitespace-normal align-top">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Link
-                        href={`/documents/customer-order/${row.customerOrderId}`}
+                        href={`/documents/customer-orders/${row.customerOrderId}`}
                         className="whitespace-nowrap font-medium underline underline-offset-4"
                       >
                         {row.customerOrderNumber}
@@ -515,7 +515,7 @@ export function OrderDeskPage({ values }: ProcessingFormProps) {
                           <div key={`${alloc.supplierOrderId}:${alloc.supplierLineCode}`} className="rounded border p-1.5 text-xs">
                             <div className="flex flex-wrap items-center gap-1">
                               <Link
-                                href={`/documents/supplier-order/${alloc.supplierOrderId}`}
+                                href={`/documents/supplier-orders/${alloc.supplierOrderId}`}
                                 className="font-medium underline underline-offset-2"
                               >
                                 {alloc.supplierOrderNumber}

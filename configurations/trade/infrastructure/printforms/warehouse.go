@@ -49,9 +49,10 @@ var WorkshopReturnForm = printing.PrintFormDef{
 // cost is known only when the month is closed.
 func StockTransfer(ctx context.Context, doc *stock_transfer.StockTransfer, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	from, to, quantity := make([]*id.ID, len(doc.Goods)), make([]*id.ID, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
+	chars, series := make([]*id.ID, len(doc.Goods)), make([]*id.ID, len(doc.Goods))
 	items := make([]id.ID, len(doc.Goods))
 	for i, l := range doc.Goods {
-		items[i], from[i], to[i], quantity[i] = l.ItemID, l.FromBinID, l.ToBinID, &l.Quantity
+		items[i], chars[i], series[i], from[i], to[i], quantity[i] = l.ItemID, l.CharacteristicID, l.SeriesID, l.FromBinID, l.ToBinID, &l.Quantity
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: StockTransferForm.Label, number: doc.Number, date: doc.Date,
@@ -59,63 +60,74 @@ func StockTransfer(ctx context.Context, doc *stock_transfer.StockTransfer, polic
 			{{"Организация", "organization_id", "cat_organizations", doc.OrganizationID}},
 			{{"Склад-отправитель", "from_warehouse_id", "cat_warehouses", &doc.FromWarehouseID}, {"Склад-получатель", "to_warehouse_id", "cat_warehouses", &doc.ToWarehouseID}},
 		},
-		items:      items,
-		bins:       []sheetBins{{"Из ячейки", "from_bin_id", from}, {"В ячейку", "to_bin_id", to}},
-		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
-		signatures: []string{"Отпустил", "Получил"},
+		items:           items,
+		characteristics: chars,
+		series:          series,
+		bins:            []sheetBins{{"Из ячейки", "from_bin_id", from}, {"В ячейку", "to_bin_id", to}},
+		quantities:      []sheetQuantities{{"Количество", "quantity", quantity}},
+		signatures:      []string{"Отпустил", "Получил"},
 	})
 }
 
 // StockWriteOff fills the write-off's form.
 func StockWriteOff(ctx context.Context, doc *stock_write_off.StockWriteOff, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	places, quantity := make([]*id.ID, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
+	chars, series := make([]*id.ID, len(doc.Goods)), make([]*id.ID, len(doc.Goods))
 	items := make([]id.ID, len(doc.Goods))
 	for i, l := range doc.Goods {
-		items[i], places[i], quantity[i] = l.ItemID, l.BinID, &l.Quantity
+		items[i], chars[i], series[i], places[i], quantity[i] = l.ItemID, l.CharacteristicID, l.SeriesID, l.BinID, &l.Quantity
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: StockWriteOffForm.Label, number: doc.Number, date: doc.Date, reason: doc.Description,
 		header: [][]sheetReference{
 			{{"Организация", "organization_id", "cat_organizations", doc.OrganizationID}, {"Склад", "warehouse_id", "cat_warehouses", &doc.WarehouseID}},
 		},
-		items:      items,
-		bins:       []sheetBins{{"Ячейка", "bin_id", places}},
-		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
-		signatures: []string{"Материально ответственный", "Утвердил"},
+		items:           items,
+		characteristics: chars,
+		series:          series,
+		bins:            []sheetBins{{"Ячейка", "bin_id", places}},
+		quantities:      []sheetQuantities{{"Количество", "quantity", quantity}},
+		signatures:      []string{"Материально ответственный", "Утвердил"},
 	})
 }
 
 // WorkshopIssue fills the issue's form.
 func WorkshopIssue(ctx context.Context, doc *workshop_issue.WorkshopIssue, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	places, quantity := make([]*id.ID, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
+	chars, series := make([]*id.ID, len(doc.Goods)), make([]*id.ID, len(doc.Goods))
 	items := make([]id.ID, len(doc.Goods))
 	for i, l := range doc.Goods {
-		items[i], places[i], quantity[i] = l.ItemID, l.BinID, &l.Quantity
+		items[i], chars[i], series[i], places[i], quantity[i] = l.ItemID, l.CharacteristicID, l.SeriesID, l.BinID, &l.Quantity
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: WorkshopIssueForm.Label, number: doc.Number, date: doc.Date,
-		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID, sheetReference{"Получил", "recipient_id", "cat_employees", doc.RecipientID}),
-		items:      items,
-		bins:       []sheetBins{{"Из ячейки", "bin_id", places}},
-		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
-		signatures: []string{"Отпустил", "Получил"},
+		header:          workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID, sheetReference{"Получил", "recipient_id", "cat_employees", doc.RecipientID}),
+		items:           items,
+		characteristics: chars,
+		series:          series,
+		bins:            []sheetBins{{"Из ячейки", "bin_id", places}},
+		quantities:      []sheetQuantities{{"Количество", "quantity", quantity}},
+		signatures:      []string{"Отпустил", "Получил"},
 	})
 }
 
 // WorkshopReturn fills the return's form.
 func WorkshopReturn(ctx context.Context, doc *workshop_return.WorkshopReturn, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	places, quantity := make([]*id.ID, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
+	chars, series := make([]*id.ID, len(doc.Goods)), make([]*id.ID, len(doc.Goods))
 	items := make([]id.ID, len(doc.Goods))
 	for i, l := range doc.Goods {
-		items[i], places[i], quantity[i] = l.ItemID, l.BinID, &l.Quantity
+		items[i], chars[i], series[i], places[i], quantity[i] = l.ItemID, l.CharacteristicID, l.SeriesID, l.BinID, &l.Quantity
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: WorkshopReturnForm.Label, number: doc.Number, date: doc.Date,
-		header:     workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID, sheetReference{"Сдал", "returned_by_id", "cat_employees", doc.ReturnedByID}),
-		items:      items,
-		bins:       []sheetBins{{"В ячейку", "bin_id", places}},
-		quantities: []sheetQuantities{{"Количество", "quantity", quantity}},
-		signatures: []string{"Сдал", "Принял"},
+		header:          workshopHeader(doc.OrganizationID, doc.WorkOrderID, &doc.WarehouseID, sheetReference{"Сдал", "returned_by_id", "cat_employees", doc.ReturnedByID}),
+		items:           items,
+		characteristics: chars,
+		series:          series,
+		bins:            []sheetBins{{"В ячейку", "bin_id", places}},
+		quantities:      []sheetQuantities{{"Количество", "quantity", quantity}},
+		signatures:      []string{"Сдал", "Принял"},
 	})
 }
 
@@ -129,19 +141,22 @@ func workshopHeader(organization, workOrder, warehouse *id.ID, person sheetRefer
 // StockCount fills the count sheet.
 func StockCount(ctx context.Context, doc *stock_count.StockCount, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	places, items := make([]*id.ID, len(doc.Goods)), make([]id.ID, len(doc.Goods))
+	chars, series := make([]*id.ID, len(doc.Goods)), make([]*id.ID, len(doc.Goods))
 	book, actual, difference := make([]*types.Quantity, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods)), make([]*types.Quantity, len(doc.Goods))
 	for i, l := range doc.Goods {
-		items[i], places[i], book[i], actual[i], difference[i] = l.ItemID, l.BinID, &l.Book, l.Actual, l.Difference
+		items[i], chars[i], series[i], places[i], book[i], actual[i], difference[i] = l.ItemID, l.CharacteristicID, l.SeriesID, l.BinID, &l.Book, l.Actual, l.Difference
 	}
 	return fillSheet(ctx, policy, sheet{
 		title: StockCountForm.Label, number: doc.Number, date: doc.Date,
 		header: [][]sheetReference{
 			{{"Организация", "organization_id", "cat_organizations", doc.OrganizationID}, {"Склад", "warehouse_id", "cat_warehouses", &doc.WarehouseID}},
 		},
-		items:      items,
-		bins:       []sheetBins{{"Ячейка", "bin_id", places}},
-		quantities: []sheetQuantities{{"По учёту", "book", book}, {"Факт", "actual", actual}, {"Отклонение", "difference", difference}},
-		signatures: []string{"Считал", "Проверил"},
+		items:           items,
+		characteristics: chars,
+		series:          series,
+		bins:            []sheetBins{{"Ячейка", "bin_id", places}},
+		quantities:      []sheetQuantities{{"По учёту", "book", book}, {"Факт", "actual", actual}, {"Отклонение", "difference", difference}},
+		signatures:      []string{"Считал", "Проверил"},
 	})
 }
 
@@ -152,6 +167,8 @@ type sheet struct {
 	date                  time.Time
 	header                [][]sheetReference
 	items                 []id.ID
+	characteristics       []*id.ID
+	series                []*id.ID
 	bins                  []sheetBins
 	quantities            []sheetQuantities
 	signatures            []string
@@ -194,6 +211,18 @@ func fillSheet(ctx context.Context, policy *security.FieldPolicy, s sheet) (*pri
 	}
 	for i := range s.items {
 		add("cat_items", lineVisible("item_id"), &s.items[i])
+	}
+	showChar := lineVisible("characteristic_id") && hasAnyPtr(s.characteristics)
+	if showChar {
+		for _, ref := range s.characteristics {
+			add("cat_item_characteristics", true, ref)
+		}
+	}
+	showSeries := lineVisible("series_id") && hasAnyPtr(s.series)
+	if showSeries {
+		for _, ref := range s.series {
+			add("cat_item_series", true, ref)
+		}
 	}
 	var bins []sheetBins
 	for _, column := range s.bins {
@@ -243,6 +272,12 @@ func fillSheet(ctx context.Context, policy *security.FieldPolicy, s sheet) (*pri
 	}
 
 	columns := []printing.PrintColumn{{Label: "№"}, {Label: "Номенклатура"}}
+	if showChar {
+		columns = append(columns, printing.PrintColumn{Label: "Характеристика"})
+	}
+	if showSeries {
+		columns = append(columns, printing.PrintColumn{Label: "Серия (партия)"})
+	}
 	for _, column := range bins {
 		columns = append(columns, printing.PrintColumn{Label: column.label})
 	}
@@ -252,6 +287,12 @@ func fillSheet(ctx context.Context, policy *security.FieldPolicy, s sheet) (*pri
 	rows := make([]printing.PrintTableRow, len(s.items))
 	for i := range s.items {
 		values := []string{strconv.Itoa(i + 1), name(lineVisible("item_id"), &s.items[i])}
+		if showChar {
+			values = append(values, name(true, s.characteristics[i]))
+		}
+		if showSeries {
+			values = append(values, name(true, s.series[i]))
+		}
 		for _, column := range bins {
 			values = append(values, name(lineVisible(column.column), column.refs[i]))
 		}
@@ -274,4 +315,13 @@ func fillSheet(ctx context.Context, policy *security.FieldPolicy, s sheet) (*pri
 			SignatureBlock: printing.HorizontalSignatures(s.signatures...),
 		},
 	}, nil
+}
+
+func hasAnyPtr(refs []*id.ID) bool {
+	for _, r := range refs {
+		if r != nil && !id.IsNil(*r) {
+			return true
+		}
+	}
+	return false
 }

@@ -20,11 +20,13 @@ import (
 type Movement struct {
 	entity.MovementBase
 
-	OrganizationID id.ID          `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	WarehouseID    id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	ItemID         id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	BinID          id.ID          `db:"bin_id" json:"binId" meta:"label:Ячейка,ref:storage_bin" register:"dimension,optional"`
-	Quantity       types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
+	OrganizationID   id.ID          `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	WarehouseID      id.ID          `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID          `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
+	SeriesID         id.ID          `db:"series_id" json:"seriesId" meta:"label:Серия / партия,ref:item_series,option:item_series" register:"dimension,optional"`
+	BinID            id.ID          `db:"bin_id" json:"binId" meta:"label:Ячейка,ref:storage_bin" register:"dimension,optional"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`
 }
 
 // Register is the register (reg_bin_stock_movements, reg_bin_stock_balances).

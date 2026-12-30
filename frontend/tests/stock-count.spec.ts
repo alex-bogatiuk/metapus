@@ -16,7 +16,7 @@ const line = (lineId: string, itemId: string, name: string, book: number, actual
 })
 const count: StockCountResponse = {
   id: ids.outflow, number: "ИН-001", date: "2026-12-20T10:00:00Z", description: "", posted: false, postedVersion: 0, deletionMark: false, version: 3,
-  warehouseId: ids.address, byBins: false, goods: [line(ids.token, ids.token, "Масло 5W-30", 10, 7)],
+  warehouseId: ids.address, byBins: false, byCharacteristics: false, bySeries: false, goods: [line(ids.token, ids.token, "Масло 5W-30", 10, 7)],
 }
 const quantity = { type: "number", valueScale: 10000 } as const
 const meta: EntityMetadataResponse = {

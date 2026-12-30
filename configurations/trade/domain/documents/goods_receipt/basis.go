@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
@@ -33,7 +34,11 @@ func ForCustomerOrder(reader demand.Reader, access demand.Access) func(context.C
 		receipt.WarehouseID, receipt.CurrencyID, receipt.OrganizationID = order.Warehouse(), order.CurrencyID, new(*order.OrganizationID)
 		for i, line := range lines {
 			receipt.Goods = append(receipt.Goods, GoodsLine{
-				LineID: id.New(), LineNo: i + 1, ItemID: line.Item, Quantity: line.Quantity, CustomerOrderID: &order.ID,
+				LineID: id.New(), LineNo: i + 1,
+				ItemID:           line.Item,
+				CharacteristicID: analytics.PtrOf(line.Characteristic),
+				Quantity:         line.Quantity,
+				CustomerOrderID:  &order.ID,
 			})
 		}
 		return nil
@@ -163,11 +168,12 @@ func (e *GoodsReceipt) bring(ctx context.Context, from Sources, orders []*suppli
 		order id.ID
 		line  string
 		item  id.ID
+		char  id.ID
 	}
 	left := map[orderLine]types.Quantity{}
 	var customers []id.ID
 	for _, b := range awaited {
-		left[orderLine{b.SupplierOrderID, b.OrderLine, b.ItemID}] += b.Quantity
+		left[orderLine{b.SupplierOrderID, b.OrderLine, b.ItemID, b.CharacteristicID}] += b.Quantity
 		if b.CustomerOrderID != supplier_orders.ForStock() {
 			customers = append(customers, b.CustomerOrderID)
 		}
@@ -188,11 +194,18 @@ func (e *GoodsReceipt) bring(ctx context.Context, from Sources, orders []*suppli
 	for _, order := range orders {
 		priced := order.CurrencyID == e.CurrencyID && order.VATMode == e.VATMode
 		for _, line := range order.Goods {
-			quantity := left[orderLine{order.ID, supplier_orders.Line(line.Code), line.ItemID}]
+			charID := analytics.RefOf(line.CharacteristicID)
+			quantity := left[orderLine{order.ID, supplier_orders.Line(line.Code), line.ItemID, charID}]
 			if !quantity.IsPositive() {
 				continue
 			}
-			base := GoodsLine{ItemID: line.ItemID, SupplierOrderID: &order.ID, SupplierOrderLine: new(line.Code), PlacedOrderID: line.CustomerOrderID}
+			base := GoodsLine{
+				ItemID:            line.ItemID,
+				CharacteristicID:  analytics.CopyPtr(line.CharacteristicID),
+				SupplierOrderID:   &order.ID,
+				SupplierOrderLine: new(line.Code),
+				PlacedOrderID:     line.CustomerOrderID,
+			}
 			var amount types.MinorUnits
 			if priced {
 				base.Price, base.VATRateID = line.UnitPrice(), line.VATRateID
@@ -203,7 +216,7 @@ func (e *GoodsReceipt) bring(ctx context.Context, from Sources, orders []*suppli
 			}
 			var reserved types.Quantity
 			if line.CustomerOrderID != nil {
-				key := demand.Key{Order: *line.CustomerOrderID, Item: line.ItemID}
+				key := demand.Key{Order: *line.CustomerOrderID, Item: line.ItemID, Characteristic: charID}
 				supply := need[key]
 				reserved = min(quantity, supply.Unreserved())
 				supply.Reserved += reserved

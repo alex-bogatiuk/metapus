@@ -31,7 +31,8 @@ CREATE TABLE doc_resource_bookings__automotive (
  repair_request_id UUID REFERENCES doc_repair_requests(id),
  CHECK ((repair_request_type IS NULL) = (repair_request_id IS NULL)),
  CHECK (repair_request_type = 'RepairRequest'),
- advisor_id UUID REFERENCES cat_employees(id)
+ advisor_id UUID REFERENCES cat_employees(id),
+ specialization_id UUID REFERENCES cat_qualifications(id)
 );
 COMMENT ON TABLE doc_resource_bookings__automotive IS 'Запись в автосервис';
 CREATE INDEX idx_doc_resource_bookings__automotive_request ON doc_resource_bookings__automotive (repair_request_id) WHERE repair_request_id IS NOT NULL;

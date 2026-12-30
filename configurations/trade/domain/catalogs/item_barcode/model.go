@@ -27,6 +27,8 @@ const maxLength = 200
 type ItemBarcode struct {
 	entity.Catalog
 	entity.Owned
+	// CharacteristicID is the characteristic the code identifies; nil means any/no characteristic.
+	CharacteristicID *id.ID `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:ownerId,option:item_characteristics"`
 	// PackageID is the package the code is on; without one it is on the item's unit.
 	PackageID *id.ID `db:"package_id" json:"packageId,omitempty" meta:"label:Упаковка,ref:item_package,ownedBy:ownerId"`
 	// ScanKey and Format follow the name; the write hook keeps them.
@@ -46,9 +48,14 @@ func (b *ItemBarcode) Validate(ctx context.Context) error {
 	return nil
 }
 
+// CharacteristicReader checks that a barcode's characteristic belongs to its owner.
+type CharacteristicReader interface {
+	Characteristics(ctx context.Context, ids []id.ID) (map[id.ID]id.ID, error)
+}
+
 // BeforeSave keeps the key and the format of a code and checks that its
-// package is one of the item's.
-func BeforeSave(items item.Reader, packages packaging.Reader) func(context.Context, *ItemBarcode) error {
+// package and characteristic belong to the owner item.
+func BeforeSave(items item.Reader, packages packaging.Reader, chars CharacteristicReader) func(context.Context, *ItemBarcode) error {
 	return func(ctx context.Context, barcode *ItemBarcode) error {
 		barcode.Name = Clean(barcode.Name)
 		if barcode.Name == "" {
@@ -57,6 +64,18 @@ func BeforeSave(items item.Reader, packages packaging.Reader) func(context.Conte
 		barcode.ScanKey, barcode.Format = Key(barcode.Name), FormatOf(barcode.Name)
 		if err := item.CheckPosition(ctx, items, barcode.OwnerID); err != nil {
 			return err
+		}
+		if barcode.CharacteristicID != nil && id.IsNil(*barcode.CharacteristicID) {
+			barcode.CharacteristicID = nil
+		}
+		if barcode.CharacteristicID != nil && chars != nil {
+			owners, err := chars.Characteristics(ctx, []id.ID{*barcode.CharacteristicID})
+			if err != nil {
+				return err
+			}
+			if owner, ok := owners[*barcode.CharacteristicID]; !ok || owner != barcode.OwnerID {
+				return apperror.NewValidation("Выберите характеристику этой же номенклатуры").WithDetail("field", "characteristicId")
+			}
 		}
 		if barcode.PackageID == nil {
 			return nil

@@ -394,6 +394,52 @@ func TestServiceAppointments(t *testing.T) {
 		require.Equal(t, false, visitOf(s.view(s.desk, nextDay), booked["bookingId"])["normDiffers"])
 	})
 
+	t.Run("unbooked express work orders appear in day view and load monitor card", func(t *testing.T) {
+		var inProgressState string
+		require.NoError(t, s.db.Pool.QueryRow(s.db.AdminContext(), `SELECT id::text FROM cat_work_order_states WHERE status='in_progress' ORDER BY code LIMIT 1`).Scan(&inProgressState))
+		expressOrder := s.call(201, "POST", workOrders, fields{
+			"number": "ЗН-ЭКСПРЕСС-1", "date": s.at(s.day, 10, 30),
+			"organizationId": s.organization, "customerId": s.customer, "currencyId": s.currency,
+			"stateId": inProgressState,
+			"vehicleId": s.car, "advisorId": s.advisor,
+			"departmentId": s.dept, "workshopId": s.shop, "serviceBayId": s.bay1,
+			"works": []fields{{"workCode": 1, "itemId": s.work, "quantity": 1, "price": "1000"}},
+		})
+		expressID := expressOrder["id"].(string)
+		s.call(200, "POST", workOrders+"/"+expressID+"/post", nil)
+
+		view := s.view(s.desk, s.day)
+		rawExpress, ok := view["expressOrders"].([]any)
+		require.True(t, ok, "day view must include expressOrders")
+		var found fields
+		for _, item := range rawExpress {
+			row := item.(fields)
+			if row["workOrderId"] == expressID {
+				found = row
+			}
+		}
+		require.NotNil(t, found, "unbooked in_progress work order must appear in expressOrders")
+		require.Equal(t, "ЗН-ЭКСПРЕСС-1", found["number"])
+		require.EqualValues(t, 120, found["normMinutes"])
+		require.Equal(t, s.shop.String(), found["workshopId"])
+
+		// Monitor command loads card directly by workOrderId without bookingId.
+		card := send(t, s.desk, 200, "POST", _appointments+"monitor/preview", fields{
+			"workOrderId": expressID,
+			"version":     found["version"],
+		})["data"].(fields)
+		require.Equal(t, "in_progress", card["status"])
+		require.NotNil(t, card["works"])
+
+		// Filtering by another department hides the express order.
+		otherView := send(t, s.desk, 200, "POST", _appointments+"day/preview", fields{
+			"date":         s.day.Format(time.DateOnly),
+			"timeZone":     "Europe/Moscow",
+			"departmentId": id.New().String(),
+		})["data"].(fields)
+		require.Empty(t, otherView["expressOrders"])
+	})
+
 	t.Run("option disables once all visits and orders are closed and preserves history on re-enable", func(t *testing.T) {
 		for _, day := range []time.Time{s.day, s.day.AddDate(0, 0, 1)} {
 			for _, raw := range s.view(s.desk, day)["visits"].([]any) {

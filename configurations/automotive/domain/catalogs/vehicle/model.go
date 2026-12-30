@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
 var Definition = entity.Definition{
@@ -29,9 +30,13 @@ type Vehicle struct {
 	TrimID        *id.ID `db:"trim_id" json:"trimId,omitempty" meta:"label:Комплектация,ref:vehicle_trim,ownedBy:modelId"`
 	Year          int    `db:"year" json:"year" meta:"label:Год выпуска"`
 	Color         string `db:"color" json:"color" meta:"label:Цвет"`
-	BodyNumber    string `db:"body_number" json:"bodyNumber" meta:"label:Номер кузова,group:Идентификаторы"`
-	ChassisNumber string `db:"chassis_number" json:"chassisNumber" meta:"label:Номер шасси,group:Идентификаторы"`
-	EngineNumber  string `db:"engine_number" json:"engineNumber" meta:"label:Номер двигателя,group:Идентификаторы"`
+	BodyNumber         string      `db:"body_number" json:"bodyNumber" meta:"label:Номер кузова,group:Идентификаторы"`
+	ChassisNumber      string      `db:"chassis_number" json:"chassisNumber" meta:"label:Номер шасси,group:Идентификаторы"`
+	EngineNumber       string      `db:"engine_number" json:"engineNumber" meta:"label:Номер двигателя,group:Идентификаторы"`
+	WarrantyUntil      *types.Date `db:"warranty_until" json:"warrantyUntil,omitempty" meta:"label:Гарантия до,group:Обслуживание"`
+	NextServiceDate    *types.Date `db:"next_service_date" json:"nextServiceDate,omitempty" meta:"label:Дата следующего ТО,group:Обслуживание"`
+	NextServiceMileage int         `db:"next_service_mileage" json:"nextServiceMileage" meta:"label:Пробег следующего ТО (км),group:Обслуживание"`
+	NextServiceNote    string      `db:"next_service_note" json:"nextServiceNote" meta:"label:Примечание к ТО,group:Обслуживание"`
 }
 
 func (Vehicle) EntityDefinition() entity.Definition { return Definition }
@@ -40,8 +45,15 @@ func (v *Vehicle) Validate(ctx context.Context) error {
 	v.Name = strings.TrimSpace(v.Name)
 	v.VIN = NormalizeVIN(v.VIN)
 	v.Plate = NormalizePlate(v.Plate)
+	v.NextServiceNote = strings.TrimSpace(v.NextServiceNote)
 	if err := ValidateSnapshot(v.VIN, v.Mileage); err != nil {
 		return err
+	}
+	if v.NextServiceMileage < 0 {
+		return apperror.NewValidation("Пробег следующего ТО не может быть отрицательным").WithDetail("field", "nextServiceMileage")
+	}
+	if len([]rune(v.NextServiceNote)) > 500 {
+		return apperror.NewValidation("Примечание к следующему ТО слишком длинное").WithDetail("field", "nextServiceNote")
 	}
 	if v.Year < 0 || v.Year > 9999 {
 		return apperror.NewValidation("Проверьте год выпуска").WithDetail("field", "year")

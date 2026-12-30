@@ -1,0 +1,356 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  XSD schema for FNS Russia UPD / SF format v5.03 (Order No. ED-7-26/970@ of 19.12.2023,
+  as amended by No. ED-7-26/1032@ of 15.11.2024, and 2026 VAT/OGRNIP/line 5b updates:
+  Decree No. 26 of 23.01.2026, KND 1115131, ON_NSCHFDOPPR).
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+
+  <xs:simpleType name="DateRU">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(0[1-9]|[12][0-9]|3[01])\.(0[1-9]|1[0-2])\.(19|20)\d\d"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="TimeRU">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="([01][0-9]|2[0-3])\.[0-5][0-9]\.[0-5][0-9]"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="INNCompany">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\d{10}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="INNPerson">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\d{12}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="KPPType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\d{9}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="OGRNIPType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\d{15}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="OKVType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\d{3}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="OKEIType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="\d{3,4}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="VATRate2026">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="22%"/>
+      <xs:enumeration value="22/122"/>
+      <xs:enumeration value="20%"/>
+      <xs:enumeration value="20/120"/>
+      <xs:enumeration value="18%"/>
+      <xs:enumeration value="18/118"/>
+      <xs:enumeration value="10%"/>
+      <xs:enumeration value="10/110"/>
+      <xs:enumeration value="7%"/>
+      <xs:enumeration value="7/107"/>
+      <xs:enumeration value="5%"/>
+      <xs:enumeration value="5/105"/>
+      <xs:enumeration value="0%"/>
+      <xs:enumeration value="без НДС"/>
+      <xs:enumeration value="НДС исчисляется налоговым агентом"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="NonEmptyString">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="1000"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="FIOType">
+    <xs:attribute name="Фамилия" type="NonEmptyString" use="required"/>
+    <xs:attribute name="Имя" type="NonEmptyString" use="required"/>
+    <xs:attribute name="Отчество" type="NonEmptyString" use="optional"/>
+  </xs:complexType>
+
+  <xs:complexType name="ParticipantType">
+    <xs:sequence>
+      <xs:element name="ИдСв">
+        <xs:complexType>
+          <xs:choice>
+            <xs:element name="СвЮЛУч">
+              <xs:complexType>
+                <xs:attribute name="НаимОрг" type="NonEmptyString" use="required"/>
+                <xs:attribute name="ИННЮЛ" type="INNCompany" use="required"/>
+                <xs:attribute name="КПП" type="KPPType" use="optional"/>
+              </xs:complexType>
+            </xs:element>
+            <xs:element name="СвИП">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="ФИО" type="FIOType"/>
+                </xs:sequence>
+                <xs:attribute name="ИННФЛ" type="INNPerson" use="required"/>
+                <xs:attribute name="ОГРНИП" type="OGRNIPType" use="optional"/>
+                <xs:attribute name="ДатаОГРНИП" type="DateRU" use="optional"/>
+              </xs:complexType>
+            </xs:element>
+            <xs:element name="СвФЛУчаст">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="ФИО" type="FIOType"/>
+                </xs:sequence>
+                <xs:attribute name="ИННФЛ" type="INNPerson" use="optional"/>
+              </xs:complexType>
+            </xs:element>
+          </xs:choice>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="Адрес">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="АдрИнф">
+              <xs:complexType>
+                <xs:attribute name="КодСтр" type="OKVType" use="required"/>
+                <xs:attribute name="АдрТекст" type="NonEmptyString" use="required"/>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="TaxSumType">
+    <xs:choice>
+      <xs:element name="СумНал" type="xs:decimal"/>
+      <xs:element name="БезНДС" type="xs:string"/>
+    </xs:choice>
+  </xs:complexType>
+
+  <xs:element name="Файл">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="Документ">
+          <xs:complexType>
+            <xs:sequence>
+              <xs:element name="СвСчФакт">
+                <xs:complexType>
+                  <xs:sequence>
+                    <xs:element name="ИспрСчФ" minOccurs="0">
+                      <xs:complexType>
+                        <xs:attribute name="НомИспрСчФ" type="xs:positiveInteger" use="required"/>
+                        <xs:attribute name="ДатаИспрСчФ" type="DateRU" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                    <xs:element name="СвПрод" type="ParticipantType"/>
+                    <xs:element name="ГрузОт" minOccurs="0">
+                      <xs:complexType>
+                        <xs:choice>
+                          <xs:element name="ГрузОтпр" type="ParticipantType"/>
+                          <xs:element name="ОнЖе" type="xs:string"/>
+                        </xs:choice>
+                      </xs:complexType>
+                    </xs:element>
+                    <xs:element name="ГрузПолуч" type="ParticipantType" minOccurs="0"/>
+                    <xs:element name="СвПРД" minOccurs="0" maxOccurs="unbounded">
+                      <xs:complexType>
+                        <xs:attribute name="НомерПРД" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="ДатаПРД" type="DateRU" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                    <xs:element name="ДокПодтвОтгрНом" minOccurs="0" maxOccurs="unbounded">
+                      <xs:complexType>
+                        <xs:attribute name="РеквНаимДок" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="РеквНомерДок" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="РеквДатаДок" type="DateRU" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                    <xs:element name="СвПокуп" type="ParticipantType"/>
+                    <xs:element name="ДопСвФХЖ1" minOccurs="0">
+                      <xs:complexType>
+                        <xs:attribute name="НаимОКВ" type="NonEmptyString" use="optional"/>
+                        <xs:attribute name="ИдГосКон" type="NonEmptyString" use="optional"/>
+                      </xs:complexType>
+                    </xs:element>
+                    <xs:element name="СопрДокФХЖ" minOccurs="0" maxOccurs="unbounded">
+                      <xs:complexType>
+                        <xs:attribute name="РеквНаимДок" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="РеквНомерДок" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="РеквДатаДок" type="DateRU" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:sequence>
+                  <xs:attribute name="НомерДок" type="NonEmptyString" use="required"/>
+                  <xs:attribute name="ДатаДок" type="DateRU" use="required"/>
+                  <xs:attribute name="КодОКВ" type="OKVType" use="required"/>
+                </xs:complexType>
+              </xs:element>
+
+              <xs:element name="ТаблСчФакт">
+                <xs:complexType>
+                  <xs:sequence>
+                    <xs:element name="СведТов" maxOccurs="unbounded">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="Акциз">
+                            <xs:complexType>
+                              <xs:choice>
+                                <xs:element name="СумАкциз" type="xs:decimal"/>
+                                <xs:element name="БезАкциза" type="xs:string"/>
+                              </xs:choice>
+                            </xs:complexType>
+                          </xs:element>
+                          <xs:element name="СумНал" type="TaxSumType"/>
+                          <xs:element name="ДопСведТов" minOccurs="0">
+                            <xs:complexType>
+                              <xs:sequence>
+                                <xs:element name="НомСредИдентТов" minOccurs="0" maxOccurs="unbounded">
+                                  <xs:complexType>
+                                    <xs:sequence>
+                                      <xs:element name="КИЗ" type="NonEmptyString" maxOccurs="unbounded"/>
+                                    </xs:sequence>
+                                  </xs:complexType>
+                                </xs:element>
+                              </xs:sequence>
+                              <xs:attribute name="ПрТовРаб" use="optional">
+                                <xs:simpleType>
+                                  <xs:restriction base="xs:string">
+                                    <xs:enumeration value="1"/>
+                                    <xs:enumeration value="2"/>
+                                    <xs:enumeration value="3"/>
+                                    <xs:enumeration value="4"/>
+                                    <xs:enumeration value="5"/>
+                                  </xs:restriction>
+                                </xs:simpleType>
+                              </xs:attribute>
+                              <xs:attribute name="КодТов" type="NonEmptyString" use="optional"/>
+                            </xs:complexType>
+                          </xs:element>
+                        </xs:sequence>
+                        <xs:attribute name="НомСтр" type="xs:positiveInteger" use="required"/>
+                        <xs:attribute name="НаимТов" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="ОКЕИ_Тов" type="OKEIType" use="required"/>
+                        <xs:attribute name="НаимЕдИзм" type="NonEmptyString" use="optional"/>
+                        <xs:attribute name="КолТов" type="xs:decimal" use="required"/>
+                        <xs:attribute name="ЦенаТов" type="xs:decimal" use="required"/>
+                        <xs:attribute name="СтТовБезНДС" type="xs:decimal" use="required"/>
+                        <xs:attribute name="НалСт" type="VATRate2026" use="required"/>
+                        <xs:attribute name="СтТовУчНал" type="xs:decimal" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                    <xs:element name="ВсегоОпл">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="СумНалВсего" type="TaxSumType"/>
+                        </xs:sequence>
+                        <xs:attribute name="СтТовБезНДСВсего" type="xs:decimal" use="required"/>
+                        <xs:attribute name="СтТовУчНалВсего" type="xs:decimal" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:sequence>
+                </xs:complexType>
+              </xs:element>
+
+              <xs:element name="СвПродПер" minOccurs="0">
+                <xs:complexType>
+                  <xs:sequence>
+                    <xs:element name="СвПер">
+                      <xs:complexType>
+                        <xs:sequence>
+                          <xs:element name="ОснПер">
+                            <xs:complexType>
+                              <xs:attribute name="РеквНаимДок" type="NonEmptyString" use="required"/>
+                              <xs:attribute name="РеквНомерДок" type="NonEmptyString" use="required"/>
+                              <xs:attribute name="РеквДатаДок" type="DateRU" use="required"/>
+                            </xs:complexType>
+                          </xs:element>
+                          <xs:element name="СвЛицПер" minOccurs="0">
+                            <xs:complexType>
+                              <xs:sequence>
+                                <xs:element name="РабОргПрод" minOccurs="0">
+                                  <xs:complexType>
+                                    <xs:sequence>
+                                      <xs:element name="ФИО" type="FIOType"/>
+                                    </xs:sequence>
+                                    <xs:attribute name="Должность" type="NonEmptyString" use="required"/>
+                                  </xs:complexType>
+                                </xs:element>
+                              </xs:sequence>
+                            </xs:complexType>
+                          </xs:element>
+                        </xs:sequence>
+                        <xs:attribute name="СодОпер" type="NonEmptyString" use="required"/>
+                        <xs:attribute name="ДатаПер" type="DateRU" use="required"/>
+                      </xs:complexType>
+                    </xs:element>
+                  </xs:sequence>
+                </xs:complexType>
+              </xs:element>
+
+              <xs:element name="Подписант">
+                <xs:complexType>
+                  <xs:sequence>
+                    <xs:element name="ФИО" type="FIOType"/>
+                  </xs:sequence>
+                  <xs:attribute name="Должн" type="NonEmptyString" use="optional"/>
+                  <xs:attribute name="СпосПодтПолном" type="NonEmptyString" use="required"/>
+                </xs:complexType>
+              </xs:element>
+            </xs:sequence>
+            <xs:attribute name="КНД" use="required">
+              <xs:simpleType>
+                <xs:restriction base="xs:string">
+                  <xs:enumeration value="1115131"/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="Функция" use="required">
+              <xs:simpleType>
+                <xs:restriction base="xs:string">
+                  <xs:enumeration value="СЧФ"/>
+                  <xs:enumeration value="СЧФДОП"/>
+                  <xs:enumeration value="ДОП"/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:attribute>
+            <xs:attribute name="ПоФактХЖ" type="NonEmptyString" use="required"/>
+            <xs:attribute name="НаимДокОпр" type="NonEmptyString" use="required"/>
+            <xs:attribute name="ДатаИнфПр" type="DateRU" use="required"/>
+            <xs:attribute name="ВремИнфПр" type="TimeRU" use="required"/>
+            <xs:attribute name="НаимЭконСубСост" type="NonEmptyString" use="required"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name="ИдФайл" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:pattern value="ON_NSCHFDOPPR_[A-Za-z0-9\-]+_[A-Za-z0-9\-]+_\d{8}_[A-Za-z0-9\-]+_[01]_[01]_[01]_[01]_[01]"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="ВерсПрог" type="NonEmptyString" use="required"/>
+      <xs:attribute name="ВерсФорм" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="5.03"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

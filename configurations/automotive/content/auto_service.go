@@ -35,7 +35,7 @@ var WorkOrderGoodsExtension = registry.ExtendPart[work_order.WorkOrder, work_ord
 // origin line code on work-order included material lines.
 var WorkOrderMaterialsExtension = registry.ExtendPart[work_order.WorkOrder, work_order.MaterialLine, work_order_automotive.MaterialLineAutomotive](Name, "materials")
 
-func registerAutoService(reg *registry.Registry) (func(*work_order.WorkOrder) work_order_automotive.Reception, *requestDocuments) {
+func registerAutoService(reg *registry.Registry, reminders *ReminderEngine) (func(*work_order.WorkOrder) work_order_automotive.Reception, *requestDocuments) {
 	registry.DeclareOption(reg, AutoService)
 	reg.RegisterCatalog(registry.Catalog[work_class.WorkClass](registry.Presentation{
 		Singular: "Класс работ", Plural: "Классы работ", NewLabel: "Новый класс работ", Genitive: "класс работ", GenitivePlural: "классов работ", Description: "Объедините работы с общим тарифом нормо-часа.",
@@ -78,14 +78,28 @@ func registerAutoService(reg *registry.Registry) (func(*work_order.WorkOrder) wo
 	syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *work_order.WorkOrder) error) {
 		visit.On(event, sync)
 	}, work_order.Definition.Name)
+	if reminders != nil {
+		syncWO := func(ctx context.Context, o *work_order.WorkOrder) error {
+			rec := visit.Read(o)
+			return reminders.OnWorkOrderChanged(ctx, o, rec.VehicleID, rec.Mileage)
+		}
+		for _, ev := range []domain.HookEvent{
+			domain.TransactionCreate, domain.TransactionUpdate,
+			domain.TransactionPost, domain.TransactionUnpost,
+			domain.TransactionSetDeletionMark, domain.TransactionClearDeletionMark,
+			domain.TransactionDelete,
+		} {
+			visit.On(ev, syncWO)
+		}
+	}
 	reg.RegisterExtension(visit)
 	reg.RegisterExtension(WorkOrderGoodsExtension)
 	reg.RegisterExtension(WorkOrderMaterialsExtension)
 	reg.RegisterExtension(WorkOrderRecommendations)
 	registerWorkshopPlaces(reg, visit.Read)
 	registerServiceDesk(reg, visit.Read)
-	repairDocs, accept := registerRepairRequests(reg, visit.Of)
+	repairDocs, accept := registerRepairRequests(reg, visit.Of, reminders)
 	registerInspections(reg, visit.Read)
-	registerAppointments(reg, repairDocs, accept, visit.Of)
+	registerAppointments(reg, repairDocs, accept, visit.Of, reminders)
 	return visit.Read, repairDocs
 }

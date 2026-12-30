@@ -28,8 +28,9 @@ type Movement struct {
 	WarehouseID     id.ID `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
 	SupplierOrderID id.ID `db:"supplier_order_id" json:"supplierOrderId" meta:"label:Заказ поставщику,ref:supplier_order" register:"dimension"`
 	// OrderLine is the code of the supplier order's line (Line).
-	OrderLine string `db:"order_line" json:"orderLine" meta:"label:Строка заказа" register:"dimension"`
-	ItemID    id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	OrderLine        string `db:"order_line" json:"orderLine" meta:"label:Строка заказа" register:"dimension"`
+	ItemID           id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID  `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
 	// CustomerOrderID is whom the line was bought for, none for the stock.
 	CustomerOrderID id.ID          `db:"customer_order_id" json:"customerOrderId" meta:"label:Заказ покупателя,ref:customer_order" register:"dimension,optional"`
 	Quantity        types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество" register:"resource"`

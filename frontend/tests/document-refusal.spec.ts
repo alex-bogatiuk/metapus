@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { minorUnitsSchema } from "@/lib/money"
 import type { GoodsIssueResponse } from "@/configuration/trade/types/generated/http-contracts"
-import type { EntityMetadataResponse } from "@/types/generated/http-contracts"
+import type { EntityMetadataResponse, EntitySummaryResponse } from "@/types/generated/http-contracts"
 import { commonAPIResponse, erpUser, ids, installSession, json } from "./helpers"
 
 const admin = { ...erpUser, isAdmin: true }
@@ -45,4 +45,24 @@ test("a refusal to unpost a paid issue leads to the payments in the way", async 
   await notice.getByRole("link").click()
   await expect(page).toHaveURL(`/documents/cash-receipts/${ids.outflow}`, { timeout: 30_000 })
   await expect(notice).toHaveCount(0)
+})
+
+test("a saved draft hides Post and Delete actions when the user lacks post and delete permissions", async ({ page }) => {
+  await installSession(page, erpUser)
+  const draft: GoodsIssueResponse = { ...issue, posted: false, postedVersion: 0 }
+  const entityItem: EntitySummaryResponse = { ...meta, readPermission: "document:goods_issue:read" }
+  await page.route("**/api/v1/**", (call) => {
+    const { pathname } = new URL(call.request().url())
+    if (pathname === "/api/v1/auth/me/permissions") {
+      return json(call, { items: ["document:goods_issue:read", "document:goods_issue:create", "document:goods_issue:update"] })
+    }
+    if (pathname === "/api/v1/meta/entities") return json(call, [entityItem])
+    if (pathname === "/api/v1/meta/GoodsIssue" || pathname === "/api/v1/meta/goods_issue") return json(call, meta)
+    if (pathname === `${path}/${draft.id}`) return json(call, draft)
+    return json(call, commonAPIResponse(pathname, erpUser) ?? [])
+  })
+  await page.goto(`/documents/goods-issues/${draft.id}`)
+  await expect(page.getByRole("button", { name: "Записать", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Провести", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Провести и закрыть", exact: true })).toHaveCount(0)
 })

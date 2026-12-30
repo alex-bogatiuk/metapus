@@ -50,10 +50,11 @@ func (n Need) Active() bool {
 
 // NeedLine is a line of goods or materials.
 type NeedLine struct {
-	Code     int
-	ItemID   id.ID
-	Quantity types.Quantity
-	BinID    *id.ID
+	Code             int
+	ItemID           id.ID
+	CharacteristicID *id.ID
+	Quantity         types.Quantity
+	BinID            *id.ID
 	// Issued is what the workshop was given for the line and has not returned,
 	// the consumption of a closed work order included.
 	Issued types.Quantity
@@ -85,6 +86,7 @@ type OrderLine struct {
 	Code              int
 	WorkOrderLine     int
 	ItemID            id.ID
+	CharacteristicID  *id.ID
 	Quantity, Reserve types.Quantity
 	// Fulfilled is what the line awaits no more because the goods are given:
 	// issued to the workshop or consumed by a closed work order.

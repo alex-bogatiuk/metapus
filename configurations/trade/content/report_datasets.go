@@ -4,6 +4,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_settlements"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/funds"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/purchases"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/sales"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock_operations"
@@ -20,7 +22,9 @@ import (
 const (
 	StockBalancesReport          = "trade-stock-balances"
 	CustomerSettlementsReport    = "trade-customer-settlements"
+	CustomerDebtAgingReport      = "trade-customer-debt-aging"
 	SupplierSettlementsReport    = "trade-supplier-settlements"
+	SupplierDebtAgingReport      = "trade-supplier-debt-aging"
 	SalesReport                  = "trade-sales"
 	CustomerOrdersReport         = "trade-customer-orders"
 	BinStockReport               = "trade-bin-stock"
@@ -34,25 +38,33 @@ const (
 	WorkInProgressReport         = "trade-work-in-progress"
 	WorkshopCostReport           = "trade-workshop-cost"
 	WorkshopReconciliationReport = "trade-workshop-reconciliation"
+	FundsReport                  = "trade-funds"
+	RetailSalesReport            = "trade-retail-sales"
+	PurchasesReport              = "trade-purchases"
 )
 
 // reportDatasets are the configuration's reports: stock balances and
 // turnovers by warehouse, item and order; debts and advances of customers and suppliers at a date; sales
-// of a period; what of each customer order line is shipped and awaited and of
+// and purchases of a period; what of each customer order line is shipped and awaited and of
 // each supplier order line has arrived and is on the way; what customer orders
 // lack; how the goods of work orders are supplied and what of them the workshop has, at what cost, and how that cost agrees with the sales; where the stock lies; transfers, write-offs and surpluses with their cost.
 func reportDatasets() []*schema.Dataset {
 	return []*schema.Dataset{
 		registerreport.Dataset(StockBalancesReport, "Остатки и обороты запасов", stock.Register, schema.ViewBalancesAndTurnovers),
 		registerreport.Dataset(CustomerSettlementsReport, "Расчёты с покупателями", customer_settlements.Register, schema.ViewBalances),
+		customerDebtAgingReport(),
 		registerreport.Dataset(SupplierSettlementsReport, "Расчёты с поставщиками", supplier_settlements.Register, schema.ViewBalances),
+		supplierDebtAgingReport(),
 		registerreport.Dataset(SalesReport, "Продажи", sales.Register, schema.ViewTurnovers),
+		registerreport.Dataset(PurchasesReport, "Закупки", purchases.Register, schema.ViewTurnovers),
 		customerOrdersReport(),
 		supplierOrdersReport(),
 		customerDemandReport(), workOrdersReport(), workOutputReport(), pieceworkReport(), workOrderSupplyReport(), workInProgressReport(),
 		workshopCostReport(), workshopReconciliationReport(),
 		registerreport.Dataset(BinStockReport, "Запасы в ячейках", bin_stock.Register, schema.ViewBalances),
 		registerreport.Dataset(StockOperationsReport, "Складские операции", stock_operations.Register, schema.ViewTurnovers),
+		registerreport.Dataset(FundsReport, "Движение денежных средств", funds.Register, schema.ViewBalancesAndTurnovers),
+		retailSalesReport(),
 	}
 }
 
@@ -81,7 +93,7 @@ func supplierOrdersReport() *schema.Dataset {
 func customerDemandReport() *schema.Dataset {
 	awaited, reserved, placed := customer_orders.Register, stock.Register, supplier_orders.Register
 	ds := registerreport.Combined(CustomerDemandReport, "Обеспечение заказов покупателей", CustomerDemandReport,
-		[]string{"customer_order_id", "item_id", "organization_id"},
+		[]string{"customer_order_id", "item_id", "characteristic_id", "organization_id"},
 		registerreport.Sum{Name: demand_repo.ColumnAwaited, Label: "Ждёт отгрузки", Registers: []registerreport.Register{awaited}},
 		registerreport.Sum{Name: demand_repo.ColumnReserved, Label: "Зарезервировано", Registers: []registerreport.Register{reserved}},
 		registerreport.Sum{Name: demand_repo.ColumnPlaced, Label: "Едет от поставщиков", Registers: []registerreport.Register{placed}},

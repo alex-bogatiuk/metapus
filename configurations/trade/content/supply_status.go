@@ -28,6 +28,11 @@ type supplyRequest struct {
 	Code int `json:"code,omitempty" meta:"label:Код строки наряда"`
 }
 
+// OrderSupply shares the line calculation and access checks with add-ons.
+func OrderSupply(enabled workshop.Enabled) supply_status.Service {
+	return supply_status.Service{Reader: work_supply_repo.Reader{}, Access: supplyStatusAccess{}, Workshop: enabled}
+}
+
 func registerSupplyStatus(reg *registry.Registry, enabled workshop.Enabled) {
 	workOrders := registry.HoldOption(reg, WorkOrders)
 	inUse := func(ctx context.Context) error {
@@ -36,9 +41,9 @@ func registerSupplyStatus(reg *registry.Registry, enabled workshop.Enabled) {
 		}
 		return apperror.NewBusinessRule(apperror.CodeOptionDisabled, "Чтобы видеть обеспечение нарядов, включите опцию «"+WorkOrders.Label()+"»")
 	}
-	supply := supply_status.Service{Reader: work_supply_repo.Reader{}, Access: supplyStatusAccess{}, Workshop: enabled}
+	supply := OrderSupply(enabled)
 	reg.RegisterProcessing(registry.Processing[supplyRequest]{
-		Key: SupplyStatus, Label: "Наличие по заказ-наряду", Subsystem: "Закупки и склад",
+		Key: SupplyStatus, Label: "Наличие по заказ-наряду", Subsystem: "Закупки и склад", Option: WorkOrders.Key(),
 		Description: "Выберите наряд и склад: по каждой детали видно, сколько свободно, в резерве, едет, в цехе и можно ли её выдать.",
 		Commands: []processing.Command[supplyRequest]{
 			{Key: "status", Label: "Показать обеспечение", Preview: func(ctx context.Context, p supplyRequest) (processing.Result, error) {

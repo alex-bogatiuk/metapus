@@ -27,6 +27,7 @@ import {
   recommendationParams, RECOMMENDATIONS_KEY, recommendationText, useRecommendationHistory, useRecommendations,
   type Recommendation, type RecommendationLink,
 } from "../lib/recommendations"
+import { SERVICE_REMINDERS_KEY, setRecommendationRemindDate } from "../lib/service-reminders"
 
 /** The colour repeats the words of the state, it never replaces them. */
 const tones: Record<Recommendation["state"], BadgeProps["variant"]> = {
@@ -103,9 +104,12 @@ export function RecommendationList({ context, filter, onFilter, revision, pick, 
   const params = { ...filter, ...context }
   const { data, error, isValidating, mutate } = useRecommendations(params, revision)
   const [declining, setDeclining] = useState<Recommendation>()
+  const [reminding, setReminding] = useState<Recommendation>()
   const [reading, setReading] = useState<Recommendation>()
   const [busy, setBusy] = useState(false)
   const can = (command: string) => has(`processing:${RECOMMENDATIONS_KEY}:${command}`)
+  const canSetRemind = has(`processing:${SERVICE_REMINDERS_KEY}:set_recommendation_remind`)
+  const canOpenReminders = has(`processing:${SERVICE_REMINDERS_KEY}:run`)
   const cars = !context.vehicleId && !context.requestId
 
   async function act(work: () => Promise<void>, fallback: string) {
@@ -172,13 +176,27 @@ export function RecommendationList({ context, filter, onFilter, revision, pick, 
                   </TableCell>
                   <TableCell className="min-w-40">
                     <Badge variant={tones[row.state]}>{row.stateLabel}</Badge>
+                    {row.remindOn && row.state === "actual" && (
+                      <div className="mt-1 text-xs text-muted-foreground">Напомнить: {day(row.remindOn)}</div>
+                    )}
                     {row.document && <div className="mt-1 text-xs"><Go to={row.document} /></div>}
                     {(row.refusalReason || row.comment) && <div className="mt-1 text-xs text-muted-foreground">{[row.refusalReason, row.comment].filter(Boolean).join(" · ")}</div>}
                   </TableCell>
                   <TableCell className="min-w-40"><Go to={row.source} /></TableCell>
                   <TableCell>
-                    <div className="flex justify-end gap-1">
+                    <div className="flex flex-wrap justify-end gap-1">
                       <Button type="button" size="sm" variant="ghost" aria-label={"История: " + text} onClick={() => setReading(row)}>История</Button>
+                      {row.state === "actual" && canSetRemind && (
+                        <Button type="button" size="sm" variant="ghost" disabled={busy}
+                          aria-label={"Напомнить: " + text} onClick={() => setReminding(row)}>
+                          {row.remindOn ? "Дата напоминания" : "Напомнить"}
+                        </Button>
+                      )}
+                      {canOpenReminders && (
+                        <Button asChild size="sm" variant="ghost">
+                          <Link href={`/processings/${SERVICE_REMINDERS_KEY}?recommendationId=${row.id}`}>Напоминания</Link>
+                        </Button>
+                      )}
                       {row.state === "actual" && can("decline") && <Button type="button" size="sm" variant="ghost" disabled={busy}
                         aria-label={"Отказ клиента: " + text} onClick={() => setDeclining(row)}>Отказ клиента</Button>}
                       {row.state === "declined" && can("restore") && <Button type="button" size="sm" variant="ghost" disabled={busy}
@@ -193,8 +211,71 @@ export function RecommendationList({ context, filter, onFilter, revision, pick, 
       {data?.more && <p role="status" className="text-sm text-muted-foreground">Показаны не все рекомендации. Уточните отбор.</p>}
       {declining && <Refusal row={declining} busy={busy} onClose={() => setDeclining(undefined)}
         onSubmit={values => void decide("decline", { recommendationId: declining.id, ...values })} />}
+      {reminding && (
+        <RemindDateDialog
+          row={reminding}
+          busy={busy}
+          onClose={() => setReminding(undefined)}
+          onSubmit={(remindOn, note) =>
+            void act(async () => {
+              await setRecommendationRemindDate(reminding.id, remindOn, note)
+              setReminding(undefined)
+              toast.success(remindOn ? "Дата напоминания сохранена" : "Явная дата напоминания сброшена")
+              await mutate()
+            }, "Не удалось сохранить дату напоминания")
+          }
+        />
+      )}
       {reading && <History row={reading} onClose={() => setReading(undefined)} />}
     </div>
+  )
+}
+
+function RemindDateDialog({
+  row,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  row: Recommendation
+  busy: boolean
+  onClose: () => void
+  onSubmit: (remindOn: string | null, note: string) => void
+}) {
+  const [date, setDate] = useState<Date | undefined>(() => (row.remindOn ? parseWireDate(row.remindOn) : undefined))
+  const [note, setNote] = useState("")
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Дата напоминания по отложенной работе</DialogTitle>
+          <DialogDescription>
+            {recommendationText(row)}. Если дата не указана, напоминание планируется по интервалу правила.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="rec-remind-date">Напомнить с даты</Label>
+            <DatePicker id="rec-remind-date" value={date} onChange={setDate} disabled={busy} />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="rec-remind-note">Примечание</Label>
+            <Textarea id="rec-remind-note" maxLength={500} value={note} disabled={busy} onChange={e => setNote(e.target.value)} rows={2} placeholder="Например, клиент просил связаться после отпуска" />
+          </div>
+        </div>
+        <DialogFooter className="flex-wrap gap-2">
+          {row.remindOn && (
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onSubmit(null, note.trim())}>
+              Сбросить дату
+            </Button>
+          )}
+          <DialogClose asChild><Button type="button" variant="outline" disabled={busy}>Отмена</Button></DialogClose>
+          <Button type="button" disabled={busy || !date} onClick={() => onSubmit(date ? calendarDay(date) : null, note.trim())}>
+            Сохранить дату
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

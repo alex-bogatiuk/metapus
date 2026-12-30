@@ -22,6 +22,11 @@ const managerPermissions = [
   "document:work_order:create",
   "processing:service_appointments:run",
   "processing:service_appointments:book",
+  "processing:service_appointments:suggest",
+  "processing:service_appointments:confirm",
+  "processing:service_appointments:monitor",
+  "catalog:qualification:read",
+  "catalog:organization:read",
   "processing:service_appointments:reschedule",
   "processing:service_appointments:fit_norm",
   "processing:service_appointments:cancel",
@@ -44,7 +49,7 @@ const appointmentsMeta: ProcessingMetadataResponse = {
   key: "service_appointments",
   label: "Запись в сервис",
   subsystem: "Продажи",
-  description: "Занятость постов и оборудования на день, запись, перенос, отмена, неявка и переход в приёмку.",
+  description: "Подбор поста, механиков и оборудования, монитор цеха с обеспеченностью, запись по телефону и модели, из заявки, наряда или свободной ячейки, перенос, отмена, неявка и переход в приёмку.",
   url: "/processings/service_appointments",
   tableParts: [],
   permission: "processing:service_appointments:run",
@@ -53,6 +58,9 @@ const appointmentsMeta: ProcessingMetadataResponse = {
   commands: [
     { key: "day", label: "Показать день", mode: "view", preview: true, permission: "processing:service_appointments:run", sensitive: false },
     { key: "prefill", label: "Заполнить по заявке или наряду", mode: "view", preview: true, permission: "processing:service_appointments:run", sensitive: false },
+    { key: "suggest", label: "Подобрать время и ресурсы", mode: "view", preview: true, permission: "processing:service_appointments:suggest", sensitive: false },
+    { key: "confirm", label: "Подтвердить назначение", mode: "sync", preview: false, permission: "processing:service_appointments:confirm", sensitive: false },
+    { key: "monitor", label: "Монитор цеха", mode: "view", preview: true, permission: "processing:service_appointments:monitor", sensitive: false },
     { key: "book", label: "Записать", mode: "sync", preview: false, permission: "processing:service_appointments:book", sensitive: false },
     { key: "reschedule", label: "Перенести", mode: "sync", preview: false, permission: "processing:service_appointments:reschedule", sensitive: false },
     { key: "fit_norm", label: "Привести к нормативу", mode: "sync", preview: false, permission: "processing:service_appointments:fit_norm", sensitive: false },
@@ -213,6 +221,7 @@ function buildDayResponse(date: string, visits: VisitState[]) {
         number: v.number,
         version: v.version,
         posted: true,
+        planned: false, mechanics: 0, equipment: 0,
         status: v.status,
         startsAt: v.startsAt,
         endsAt: v.endsAt,
@@ -640,7 +649,183 @@ test.describe("A12: Запись в автосервис", () => {
 
     await expect(page.getByText("Подъёмник поста 1")).toBeVisible()
     await expect(page.getByText("Скрыто по правам: 1")).toBeVisible()
+    await expect(page.getByRole("radio", { name: "Монитор цеха" })).toHaveCount(0)
     await expect(page.getByRole("button", { name: "Новая запись" })).toHaveCount(0)
     await expect(page.locator("[data-resize-handle]")).toHaveCount(0)
   })
+})
+
+test("подбор, подтверждение, конфликт переноса и монитор цеха", async ({ page }) => {
+  await installSession(page, manager)
+  const date = "2026-06-02"
+  const startsAt = date + "T11:00:00Z"
+  const endsAt = date + "T12:00:00Z"
+  const skill = ids.network
+  const visit = {
+    bookingId: booking1Id, lineId: booking1LineId, resourceId: resPost1Id, version: 1,
+    number: "БР-301", workOrderId, workOrder: "ЗН-301", status: "confirmed",
+    startsAt, endsAt, normMinutes: 60, fittedMinutes: 60, bookedMinutes: 60, normDiffers: false,
+  }
+  let saved = false
+  let searches = 0
+  let confirmed: JsonObject | null = null
+  const errors: string[] = []
+  page.on("pageerror", e => errors.push(e.message))
+  page.on("console", event => {
+    if (event.type() === "error" && !event.text().includes("409")) errors.push(event.text())
+  })
+  await page.route("**/api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith("/auth/me/permissions")) return json(route, { items: managerPermissions })
+    if (path.endsWith("/options")) return json(route, ["work_orders", "auto_service", "resource_scheduling", "work_execution"].map(key => ({ key, enabled: true, label: key })))
+    if (path.endsWith("/processings/service_appointments")) return json(route, appointmentsMeta)
+    if (path.endsWith("/day/preview")) {
+      const day = buildDayResponse(date, saved ? [visit] : [])
+      return json(route, { message: "День", data: { ...day, visits: day.visits.map(v => ({
+        ...v, planned: true, specializationId: skill, mechanics: 2, equipment: 1,
+      })) } })
+    }
+    if (path.endsWith("/qualifications/lookup")) return json(route, { items: [{ id: skill, name: "Подвеска" }], hasMore: false })
+    if (path.endsWith("/organizations/lookup")) return json(route, { items: [{ id: customerId, name: "Автоцентр" }], hasMore: false })
+    if (path.endsWith("/suggest/preview")) {
+      searches++
+      return json(route, { message: "Подбор", data: {
+        durationMinutes: 60, normMinutes: 0, options: searches === 1 ? [] : [{
+          key: "chosen", intervals: [{ startsAt, endsAt, team: [
+            { kind: "workplace", name: "Пост 1", resourceId: resPost1Id, qualificationId: skill },
+            { kind: "employee", name: "Орлов", resourceId: vehicleId, qualificationId: skill },
+            { kind: "employee", name: "Петров", resourceId: customerId, qualificationId: skill },
+            { kind: "equipment", name: "Подъёмник", resourceId: resLiftId, qualificationId: skill },
+          ] }],
+        }],
+      } })
+    }
+    if (path.endsWith("/confirm/run")) {
+      if (saved) return route.fulfill({ status: 409, json: { code: "CONFLICT", message: "Условия записи изменились" } })
+      confirmed = route.request().postDataJSON() as JsonObject
+      saved = true
+      return json(route, { mode: "sync", result: { message: "Записано", data: visit } })
+    }
+    if (path.endsWith("/monitor/preview")) return json(route, { message: "Монитор", data: {
+      status: "in_progress", tracking: true, asOf: startsAt,
+      works: [{ code: 1, work: "Диагностика", performer: "Орлов", share: "50.0000", state: "idle", reason: "Нет масла", totals: { workMs: 1800000, idleMs: 60000, pauseMs: 0 } }],
+      supply: { active: true, workshop: true, lines: [{ code: 8, work: 1, item: "Масло 5W-30", required: 2, inWorkshop: 0, reserved: 1, free: 0, coming: 0, available: 1, lacking: 1, label: "Можно выдать частично", state: "partly", unordered: 1, unplaced: 0 }] },
+    } })
+    return json(route, commonAPIResponse(path, manager) ?? { items: [], total: 0 })
+  })
+  await page.goto("/processings/service_appointments?date=" + date)
+  await page.getByRole("button", { name: "Следующий день" }).click({ trial: true })
+  await page.getByRole("button", { name: "Новая запись" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByLabel("Телефон клиента").fill("89005551100")
+  await dialog.getByLabel("Марка и модель").fill("Kia")
+  await dialog.getByRole("radio", { name: "Автоподбор" }).click()
+  await dialog.locator("#plan-org").click()
+  await page.getByRole("option", { name: /Автоцентр/ }).click()
+  await dialog.locator("#plan-skill").click()
+  await page.getByRole("option", { name: /Подвеска/ }).click()
+  await dialog.getByLabel("Механиков одновременно").fill("2")
+  await dialog.getByLabel("Единиц оборудования").fill("1")
+  const find = dialog.getByRole("button", { name: "Найти варианты" })
+  await dialog.getByLabel("Дней поиска").fill("0")
+  await find.click()
+  await expect(dialog.getByText(/целое число дней/)).toBeVisible()
+  expect(searches).toBe(0)
+  await dialog.getByLabel("Дней поиска").fill("7")
+  await find.focus()
+  await page.keyboard.press("Enter")
+  await expect(dialog.getByText(/Общего времени нет/)).toBeVisible()
+  await dialog.getByLabel(/Разрешить перерывы/).click()
+  await find.click()
+  await expect(dialog.getByText(/Орлов, Петров/)).toBeVisible()
+  await expect(dialog.getByText(/На выбранное время нет общего окна/)).toBeVisible()
+  expect(confirmed).toBeNull()
+  await dialog.getByRole("button", { name: "Подтвердить запись" }).click()
+  await expect(dialog).toBeHidden()
+  expect(confirmed).toMatchObject({ proposal: "chosen", split: true, mechanics: 2, equipment: 1, specializationId: skill })
+  await page.getByRole("radio", { name: /Список на день/ }).click()
+  await page.getByRole("button", { name: "Перенести" }).click()
+  await expect(dialog.getByLabel("Механиков одновременно")).toHaveValue("2")
+  await find.click()
+  await dialog.getByRole("button", { name: "Подтвердить перенос" }).click()
+  await expect(dialog.getByText(/Условия записи изменились/)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.getByRole("radio", { name: "Монитор цеха" }).click()
+  await expect(page.getByText(/Нет масла/)).toBeVisible()
+  await expect(page.getByText(/не хватает 1/)).toBeVisible()
+  await expect(page.getByText(/простой 00:01:00/)).toBeVisible()
+  await expect(page.getByRole("link", { name: /Заказ-наряд ЗН-301/ })).toHaveAttribute("href", new RegExp(workOrderId))
+  expect(errors).toEqual([])
+})
+
+test("монитор цеха показывает незаписанные экспресс-заказ-наряды", async ({ page }) => {
+  await installSession(page, manager)
+  const testDate = "2026-06-01"
+  const expressOrderId = "01960000-0000-7000-8000-000000009901"
+  const monitorPayloads: JsonObject[] = []
+  await page.route("**/api/v1/**", async route => {
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === "/api/v1/auth/me/permissions") {
+      await json(route, { items: managerPermissions })
+      return
+    }
+    if (pathname === "/api/v1/options") {
+      await json(route, [
+        { key: "work_orders", label: "Заказ-наряды", enabled: true },
+        { key: "auto_service", label: "Автосервис", enabled: true },
+        { key: "resource_scheduling", label: "Планирование ресурсов", enabled: true },
+        { key: "work_execution", label: "Выполнение работ", enabled: true },
+      ])
+      return
+    }
+    if (pathname === "/api/v1/processings/service_appointments") {
+      await json(route, appointmentsMeta)
+      return
+    }
+    if (pathname === "/api/v1/processings/service_appointments/commands/day/preview") {
+      await json(route, {
+        message: "Запись в сервис",
+        data: {
+          ...buildDayResponse(testDate, []),
+          expressOrders: [{
+            workOrderId: expressOrderId,
+            number: "ЗН-ЭКС-42",
+            version: 3,
+            date: `${testDate}T08:15:00Z`,
+            status: "in_progress",
+            customer: "Экспресс-клиент",
+            vehicle: "Lada Vesta",
+            plate: "Е777КХ77",
+            workshop: "Слесарный цех",
+            serviceBay: "Пост 1",
+            normMinutes: 90,
+          }],
+        },
+      })
+      return
+    }
+    if (pathname === "/api/v1/processings/service_appointments/commands/monitor/preview") {
+      monitorPayloads.push(route.request().postDataJSON() as JsonObject)
+      await json(route, {
+        message: "Монитор цеха",
+        data: {
+          status: "in_progress",
+          tracking: true,
+          asOf: `${testDate}T09:00:00Z`,
+          works: [{ code: 1, work: "Замена масла", performer: "Сидоров", state: "working", since: `${testDate}T08:30:00Z`, totals: { workMs: 1800000, idleMs: 0, pauseMs: 0 } }],
+          supply: { active: false, workshop: false, lines: [] },
+        },
+      })
+      return
+    }
+    await json(route, commonAPIResponse(pathname, manager) ?? { items: [], total: 0 })
+  })
+
+  await page.goto(`/processings/service_appointments?date=${testDate}`)
+  await page.getByRole("radio", { name: "Монитор цеха" }).click()
+  await expect(page.getByText("Без записи (экспресс)")).toBeVisible()
+  await expect(page.getByText(/Е777КХ77 Lada Vesta/)).toBeVisible()
+  await expect(page.getByText(/Замена масла · Сидоров/)).toBeVisible()
+  await expect(page.getByRole("link", { name: "Заказ-наряд ЗН-ЭКС-42" })).toHaveAttribute("href", new RegExp(expressOrderId))
+  expect(monitorPayloads).toEqual([{ workOrderId: expressOrderId, version: 3 }])
 })

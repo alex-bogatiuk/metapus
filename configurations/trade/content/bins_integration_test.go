@@ -510,7 +510,9 @@ func TestBinRoles(t *testing.T) {
 			if role == content.RoleCashier {
 				reads = 403
 			}
-			callDocument(t, f.router, user, http.MethodGet, "/all/catalog/storage-bins", nil, reads)
+			// Cashier can read storage bins to pick them in retail POS/receipts,
+			// while bin transfers and the bin stock report remain restricted.
+			callDocument(t, f.router, user, http.MethodGet, "/all/catalog/storage-bins", nil, 200)
 			callDocument(t, f.router, user, http.MethodGet, documentPath(bin_transfer.Definition), nil, reads)
 			callDocument(t, f.router, user, http.MethodPost, "/reports/"+content.BinStockReport, map[string]any{}, reads)
 		})

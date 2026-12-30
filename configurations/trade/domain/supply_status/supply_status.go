@@ -15,6 +15,7 @@ import (
 	"slices"
 
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item_characteristic"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/warehouse"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/stock"
@@ -75,10 +76,11 @@ type Order struct {
 // included, Required = InWorkshop + Reserved + Coming + Free + Lacking, less what
 // both suppliers and the free stock can give.
 type Line struct {
-	Code       int            `json:"code"`
-	Work       *int           `json:"work,omitempty"` // of a material
-	Item       string         `json:"item"`           // empty when the reader may not see it
-	Required   types.Quantity `json:"required"`
+	Code           int            `json:"code"`
+	Work           *int           `json:"work,omitempty"`           // of a material
+	Item           string         `json:"item"`                     // empty when the reader may not see it
+	Characteristic string         `json:"characteristic,omitempty"` // empty when unused or unreadable
+	Required       types.Quantity `json:"required"`
 	InWorkshop types.Quantity `json:"inWorkshop"`
 	Reserved   types.Quantity `json:"reserved"`
 	Coming     types.Quantity `json:"coming"`
@@ -96,9 +98,10 @@ type Line struct {
 
 // Surplus is what the order holds and the work order does not need.
 type Surplus struct {
-	Item     string         `json:"item"`
-	Reserved types.Quantity `json:"reserved"`
-	Coming   types.Quantity `json:"coming"`
+	Item           string         `json:"item"`
+	Characteristic string         `json:"characteristic,omitempty"`
+	Reserved       types.Quantity `json:"reserved"`
+	Coming         types.Quantity `json:"coming"`
 }
 
 // Access tells what the user may see. Code of the server itself may see all.
@@ -217,20 +220,34 @@ func (s Service) Status(ctx context.Context, workOrder id.ID, chosen *id.ID) (*S
 	if status.Warehouse != nil {
 		available = work_supply.From(got.lines, got.has, status.Warehouse.ID)
 	}
-	var items []id.ID
+	var items, chars []id.ID
 	for _, l := range got.lines {
 		items = append(items, l.ItemID)
+		if l.CharacteristicID != nil {
+			chars = append(chars, *l.CharacteristicID)
+		}
 	}
 	for _, rest := range got.surplus {
 		items = append(items, rest.ItemID)
+		if rest.CharacteristicID != nil {
+			chars = append(chars, *rest.CharacteristicID)
+		}
 	}
 	names, err := s.Access.Names(ctx, item.Definition.Key, unique(items))
 	if err != nil {
 		return nil, err
 	}
+	charNames, err := s.Access.Names(ctx, item_characteristic.Definition.Key, unique(chars))
+	if err != nil {
+		return nil, err
+	}
 	for i, l := range got.lines {
+		var charName string
+		if l.CharacteristicID != nil {
+			charName = charNames[*l.CharacteristicID]
+		}
 		line := Line{
-			Code: l.Code, Work: l.Work, Item: names[l.ItemID], Required: l.Quantity, InWorkshop: l.Issued, Reserved: l.Reserved,
+			Code: l.Code, Work: l.Work, Item: names[l.ItemID], Characteristic: charName, Required: l.Quantity, InWorkshop: l.Issued, Reserved: l.Reserved,
 			Coming: l.Placed, Free: l.Free, Lacking: l.Lacking, Unordered: l.Unordered, Unplaced: l.Unplaced, Available: available[i],
 		}
 		line.State = stateOf(l, line.Available)
@@ -238,7 +255,11 @@ func (s Service) Status(ctx context.Context, workOrder id.ID, chosen *id.ID) (*S
 		status.Lines = append(status.Lines, line)
 	}
 	for _, rest := range got.surplus {
-		status.Surplus = append(status.Surplus, Surplus{Item: names[rest.ItemID], Reserved: rest.Reserved, Coming: rest.Placed})
+		var charName string
+		if rest.CharacteristicID != nil {
+			charName = charNames[*rest.CharacteristicID]
+		}
+		status.Surplus = append(status.Surplus, Surplus{Item: names[rest.ItemID], Characteristic: charName, Reserved: rest.Reserved, Coming: rest.Placed})
 	}
 	return status, nil
 }

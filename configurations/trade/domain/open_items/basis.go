@@ -9,6 +9,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_receipt"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/payments"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlements"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -156,6 +157,56 @@ func RefundOrder[T any, P Settling[T]](readers SourceReaders) func(context.Conte
 		fill(payment, keyOf(settlements.Customers, order.SettlementParties()), payments.CustomerRefund, advance)
 		return nil
 	}
+}
+
+// InvoiceDebt is what is still owed for the invoice, as it would be without the
+// document's own movements.
+func InvoiceDebt(ctx context.Context, side settlements.Side, invoice entity.TypedRef, document id.ID) (types.MinorUnits, error) {
+	position := settlements.Position{Kind: settlements.Debt, Document: invoice}
+	debt, err := left(ctx, side, position)
+	if err != nil {
+		return 0, err
+	}
+	own, err := movements(ctx, side, document)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range own {
+		if r.position == position {
+			debt -= r.amount
+		}
+	}
+	return debt, nil
+}
+
+// RefundFree fills a refund of up to amount from the advance the parties of
+// the document have without an order. fields are the document's fields the
+// draft is filled from, besides those of the settlement itself.
+func RefundFree(ctx context.Context, readers SourceReaders, side settlements.Side, document string, parties settlement_parties.Parties, amount types.MinorUnits, payment payments.Document, fields ...string) error {
+	if err := maySettle(ctx, readers, side, document, parties.OrganizationID, fields...); err != nil {
+		return err
+	}
+	key := keyOf(side, parties)
+	rows, err := balances(ctx, side, accumulation.Filter{
+		"organization_id": key.OrganizationID, "counterparty_id": key.CounterpartyID, "contract_id": key.ContractID, "currency_id": key.CurrencyID,
+		"kind": settlements.Advance, "settlement_document": entity.TypedRef{},
+	})
+	if err != nil {
+		return err
+	}
+	var advance types.MinorUnits
+	for _, r := range rows {
+		advance -= r.amount
+	}
+	if amount = min(amount, advance); amount <= 0 {
+		return apperror.NewValidation("По документу нечего возвращать деньгами: сумма ушла в уменьшение долга, уже возвращена или зачтена в другую накладную")
+	}
+	operation := payments.CustomerRefund
+	if side == settlements.Suppliers {
+		operation = payments.SupplierRefund
+	}
+	fill(payment, key, operation, amount)
+	return nil
 }
 
 func mayPrepay(ctx context.Context, readers SourceReaders, order *customer_order.CustomerOrder, fields ...string) error {

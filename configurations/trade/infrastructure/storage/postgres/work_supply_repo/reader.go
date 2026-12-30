@@ -49,10 +49,10 @@ func (Reader) workOrder(ctx context.Context, workOrder id.ID, lock string) (*wor
 				SELECT line_code, quantity FROM reg_work_in_progress_movements WHERE recorder_id = $1
 			) given GROUP BY line_code
 		)
-		SELECT need.code, need.item_id, need.quantity, need.bin_id, COALESCE(issued.quantity, 0)::bigint, need.work_code FROM (
-			SELECT 1 AS part, line_no, code, item_id, quantity, bin_id, NULL::int AS work_code FROM doc_work_orders__goods WHERE document_id = $1
+		SELECT need.code, need.item_id, need.characteristic_id, need.quantity, need.bin_id, COALESCE(issued.quantity, 0)::bigint, need.work_code FROM (
+			SELECT 1 AS part, line_no, code, item_id, characteristic_id, quantity, bin_id, NULL::int AS work_code FROM doc_work_orders__goods WHERE document_id = $1
 			UNION ALL
-			SELECT 2, line_no, code, item_id, quantity, bin_id, work_code FROM doc_work_orders__materials WHERE document_id = $1
+			SELECT 2, line_no, code, item_id, characteristic_id, quantity, bin_id, work_code FROM doc_work_orders__materials WHERE document_id = $1
 		) need LEFT JOIN issued ON issued.line_code = need.code::text ORDER BY need.part, need.line_no, need.code`, workOrder)
 	if err != nil {
 		return nil, fmt.Errorf("read what a work order needs: %w", err)
@@ -97,7 +97,7 @@ func (r Reader) order(ctx context.Context, workOrder id.ID, lock string) (*work_
 // off is what the lines are fulfilled by.
 func (Reader) OrderLines(ctx context.Context, order id.ID) ([]work_supply.OrderLine, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
-		SELECT l.line_id, l.code, l.work_order_line, l.item_id, l.quantity, l.reserve, COALESCE(done.quantity, 0)::bigint
+		SELECT l.line_id, l.code, l.work_order_line, l.item_id, l.characteristic_id, l.quantity, l.reserve, COALESCE(done.quantity, 0)::bigint
 		FROM doc_customer_orders__goods l
 		LEFT JOIN (
 			SELECT order_line, sum(CASE record_type WHEN 'expense' THEN quantity ELSE -quantity END) AS quantity

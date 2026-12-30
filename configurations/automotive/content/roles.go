@@ -30,6 +30,9 @@ import (
 const RoleMechanic = "mechanic"
 
 func registerRoles(reg *registry.Registry) {
+	for _, role := range []string{registry.RoleManager, trade.RoleStorekeeper} {
+		registry.DeclareRole(reg, registry.Role{Code: role, Grants: []string{"document:container_opening:read", "document:container_opening:create", "document:container_opening:update", "document:container_opening:post", "document:container_opening:unpost"}})
+	}
 	read := []string{
 		"processing:part_pick:run", "processing:part_pick:offers",
 		"processing:part_lookup:run", "register:part_crosses:read", "register:part_fitments:read",
@@ -61,7 +64,27 @@ func registerRoles(reg *registry.Registry) {
 			"register:maintenance_components:read", "register:maintenance_components:update",
 			"processing:repair_reception:run", "processing:repair_reception:accept",
 			"processing:vehicle_handover:run", "processing:vehicle_handover:deliver", "processing:work_sheet:run",
-		}, appointmentGrants("run", "book", "reschedule", "fit_norm", "cancel", "no_show", "receive", "estimate")),
+			"processing:" + ClientDossier + ":run",
+			"processing:" + ClientDossier + ":create_request",
+			"processing:" + ClientDossier + ":save_trustee",
+			"processing:" + ClientDossier + ":save_vehicle_document",
+			"processing:" + ClientDossier + ":save_equipment",
+			"processing:" + ClientDossier + ":set_next_service",
+			"processing:" + ServiceReminders + ":run",
+			"processing:" + ServiceReminders + ":save_rule",
+			"processing:" + ServiceReminders + ":sync",
+			"processing:" + ServiceReminders + ":complete",
+			"processing:" + ServiceReminders + ":cancel",
+			"processing:" + ServiceReminders + ":retry",
+			"processing:" + ServiceReminders + ":resolve_unknown",
+			"processing:" + ServiceReminders + ":set_recommendation_remind",
+			"processing:" + ServiceReminders + ":complete_service",
+			"report:" + ConversionReport + ":read",
+			"report:" + RepeatClientsReport + ":read",
+			"report:" + LostClientsReport + ":read",
+			"report:" + RefusalReasonsReport + ":read",
+			"report:" + TimeInStatesReport + ":read",
+		}, appointmentGrants("run", "suggest", "confirm", "monitor", "book", "reschedule", "fit_norm", "cancel", "no_show", "receive", "estimate")),
 	})
 	registry.DeclareRole(reg, registry.Role{Code: trade.RoleCashier, Grants: []string{"processing:vehicle_handover:run"}})
 	registry.DeclareRole(reg, registry.Role{
@@ -80,7 +103,11 @@ func registerRoles(reg *registry.Registry) {
 	}})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: slices.Concat(catalogRead, []string{
 		"processing:order_desk:run", "processing:work_substitute:run",
+		"processing:" + ClientDossier + ":run",
 		"document:repair_request:read", "document:vehicle_inspection:read", "processing:car_recommendations:run", "processing:estimate_versions:run", "processing:inspection_revisions:run",
+		"report:" + RepeatClientsReport + ":read",
+		"report:" + LostClientsReport + ":read",
+		"report:" + TimeInStatesReport + ":read",
 	}, appointmentGrants("run"))})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleUser, Grants: []string{part_brand.Definition.Permission() + ":read"}})
 	registry.DeclareRole(reg, registry.Role{

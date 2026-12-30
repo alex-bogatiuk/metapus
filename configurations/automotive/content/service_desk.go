@@ -82,7 +82,7 @@ func registerServiceDesk(reg *registry.Registry, visit func(*work_order.WorkOrde
 		}{strconv.FormatInt(result.Debt.MinorUnitsValue(), 10), result.HandedOverAt})
 	}
 	reg.RegisterProcessing(registry.Processing[service.Handover]{
-		Key: "vehicle_handover", Label: "Выдача автомобиля", Subsystem: "Продажи", Description: "Проверьте расчёты и подтвердите выдачу из закрытого заказ-наряда.",
+		Key: "vehicle_handover", Label: "Выдача автомобиля", Subsystem: "Продажи", Option: AutoService.Key(), Description: "Проверьте расчёты и подтвердите выдачу из закрытого заказ-наряда.",
 		Commands: []processing.Command[service.Handover]{
 			{Key: "status", Label: "Проверить расчёты", Preview: func(ctx context.Context, p service.Handover) (processing.Result, error) {
 				return handover(ctx, p, false)
@@ -93,7 +93,7 @@ func registerServiceDesk(reg *registry.Registry, visit func(*work_order.WorkOrde
 		},
 	})
 	reg.RegisterProcessing(registry.Processing[sheetRequest]{
-		Key: "work_sheet", Label: "Рабочий лист механика", Subsystem: "Продажи", Description: "Введите номер проведённого наряда, чтобы получить задание и перечень материалов.",
+		Key: "work_sheet", Label: "Рабочий лист механика", Subsystem: "Продажи", Option: AutoService.Key(), Description: "Введите номер проведённого наряда, чтобы получить задание и перечень материалов.",
 		Commands: []processing.Command[sheetRequest]{{Key: "sheet", Label: "Открыть рабочий лист", Preview: func(ctx context.Context, p sheetRequest) (processing.Result, error) {
 			number := strings.TrimSpace(p.Number)
 			key, err := store.ByNumber(ctx, number)

@@ -16,7 +16,9 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/inspection_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/recommendation_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/reminder_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
+	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
@@ -86,6 +88,8 @@ type recommendationView struct {
 	Taken bool `json:"taken"`
 	// Offerable ones can be put into a request.
 	Offerable bool `json:"offerable"`
+	// RemindOn is an optional explicit follow-up date for deferred work reminders.
+	RemindOn *types.Date `json:"remindOn,omitempty"`
 }
 
 type recommendationList struct {
@@ -127,8 +131,24 @@ func syncRecommendations[T interface {
 	GetID() id.ID
 	IsPosted() bool
 }](on func(domain.HookEvent, func(context.Context, T) error), name string) {
+	remEngine := NewReminderEngine(
+		func(ctx context.Context) (bool, error) { return optionEnabledDB(ctx, AutoService.Key()) },
+		func(ctx context.Context) (bool, error) { return optionEnabledDB(ctx, trade.ResourceScheduling.Key()) },
+	)
 	sync := func(ctx context.Context, doc T) error {
-		return recommendation_repo.Sync(ctx, entity.NewTypedRef(name, doc.GetID()))
+		if err := recommendation_repo.Sync(ctx, entity.NewTypedRef(name, doc.GetID())); err != nil {
+			return err
+		}
+		recIDs, err := reminder_repo.ListRecommendationIDsForDocument(ctx, doc.GetID())
+		if err != nil {
+			return err
+		}
+		for _, rid := range recIDs {
+			if err := remEngine.SyncRecommendation(ctx, rid); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, event := range []domain.HookEvent{domain.TransactionCreate, domain.TransactionUpdate} {
 		on(event, func(ctx context.Context, doc T) error {
@@ -144,7 +164,7 @@ func syncRecommendations[T interface {
 	}
 }
 
-func registerRecommendations(reg *registry.Registry, requests *requestDocuments) {
+func registerRecommendations(reg *registry.Registry, requests *requestDocuments, reminders *ReminderEngine) {
 	registerChoices(recommendation.States)
 	registerChoices(recommendation.Selections)
 	registerChoices(recommendation.Origins)
@@ -179,11 +199,16 @@ func registerRecommendations(reg *registry.Registry, requests *requestDocuments)
 			if err := recommendation_repo.Decide(ctx, entry.ID, state, reason, strings.TrimSpace(p.Comment)); err != nil {
 				return processing.Result{}, err
 			}
+			if reminders != nil {
+				if err := reminders.SyncRecommendation(ctx, entry.ID); err != nil {
+					return processing.Result{}, err
+				}
+			}
 			return processing.Result{Message: message}, nil
 		}
 	}
 	reg.RegisterProcessing(registry.Processing[recommendationRequest]{
-		Key: _recommendations, Label: "Рекомендации автомобилям", Subsystem: "Продажи",
+		Key: _recommendations, Label: "Рекомендации автомобилям", Subsystem: "Продажи", Option: AutoService.Key(),
 		Description: "Что предложить клиенту: работы из заказов, осмотров и отложенных смет. Состояние меняется само вслед за документами.",
 		Commands: []processing.Command[recommendationRequest]{
 			{Key: "list", Label: "Показать", Preview: func(ctx context.Context, p recommendationRequest) (processing.Result, error) {
@@ -268,10 +293,18 @@ func (d recommendationDesk) list(ctx context.Context, p recommendationRequest) (
 	if err != nil {
 		return result, err
 	}
+	recIDs := make([]id.ID, len(found))
+	for i, e := range found {
+		recIDs[i] = e.ID
+	}
+	remindDates, err := reminder_repo.RecommendationRemindDates(ctx, recIDs)
+	if err != nil {
+		return result, err
+	}
 	for _, e := range found {
 		_, has := taken[e.ID]
 		view := recommendationView{ID: e.ID, State: e.State, StateLabel: recommendation.States.Label(e.State), Description: e.Description, Quantity: e.Quantity, Done: e.DoneQuantity,
-			Urgent: e.Urgent, Since: e.Since, Source: links.of(e.Source), RefusalReason: names[e.RefusalReasonID], Comment: e.Comment, Taken: has, Offerable: e.State.Offerable()}
+			Urgent: e.Urgent, Since: e.Since, Source: links.of(e.Source), RefusalReason: names[e.RefusalReasonID], Comment: e.Comment, Taken: has, Offerable: e.State.Offerable(), RemindOn: remindDates[e.ID]}
 		if !id.IsNil(e.ItemID) {
 			view.ItemID, view.Item = &e.ItemID, names[e.ItemID]
 		}

@@ -264,7 +264,7 @@ func registerScheduling(reg *registry.Registry) *registry.AutoDocument[resource_
 	}
 
 	reg.RegisterProcessing(registry.Processing[resourceScheduleParams]{
-		Key: ResourceSchedule, Label: "Расписание и бронирование ресурсов", Subsystem: "Продажи",
+		Key: ResourceSchedule, Label: "Расписание и бронирование ресурсов", Subsystem: "Продажи", Option: ResourceScheduling.Key(),
 		Description: "Доступность ресурсов с учётом смен, перерывов, исключений, квалификаций и часовых поясов; одновременное бронирование нескольких ресурсов и безопасный перенос.",
 		Commands: []processing.Command[resourceScheduleParams]{
 			{Key: "availability", Label: "Показать доступность", Preview: svc.availability},
@@ -706,6 +706,9 @@ func ResourceAvailability(ctx context.Context, p AvailabilityQuery) (Availabilit
 				cp := sc
 				schedPtr = &cp
 				schedTZ = sc.TimeZone
+			} else {
+				// A removed schedule is not round-the-clock availability.
+				continue
 			}
 		}
 		resLoc, err := scheduling.ResolveLocation(c.TimeZone, schedTZ, tenantLoc)

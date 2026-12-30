@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -35,20 +36,23 @@ type StockCount struct {
 	entity.Document
 	OrganizationID *id.ID `db:"organization_id" json:"organizationId,omitempty" meta:"label:Организация,ref:organization"`
 	WarehouseID    id.ID  `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" binding:"required"`
-	// ByBins tells a count of each bin from one of the whole warehouse. It is
-	// what the option was when the count was saved, so a count made before the
-	// bins were enabled still says what it said.
-	ByBins bool        `db:"by_bins" json:"byBins" meta:"label:По ячейкам,readOnly:true,copy:false,option:storage_bins"`
-	Goods  []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
+	// ByBins, ByCharacteristics and BySeries snapshot which options were active
+	// when the count was saved, so an older count keeps its own granularity.
+	ByBins            bool        `db:"by_bins" json:"byBins" meta:"label:По ячейкам,readOnly:true,copy:false,option:storage_bins"`
+	ByCharacteristics bool        `db:"by_characteristics" json:"byCharacteristics" meta:"label:По характеристикам,readOnly:true,copy:false,option:item_characteristics"`
+	BySeries          bool        `db:"by_series" json:"bySeries" meta:"label:По сериям,readOnly:true,copy:false,option:item_series"`
+	Goods             []GoodsLine `db:"-" json:"goods" meta:"label:Товары"`
 }
 
 // GoodsLine is a row of the goods table part (doc_stock_counts__goods): an
-// item, in a bin when the count is by bins.
+// item, optionally broken down by characteristic, series and bin.
 type GoodsLine struct {
-	LineID id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo int    `db:"line_no" json:"lineNo" meta:"label:№"`
-	ItemID id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	BinID  *id.ID `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
+	LineID           id.ID  `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo           int    `db:"line_no" json:"lineNo" meta:"label:№"`
+	ItemID           id.ID  `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	BinID            *id.ID `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
 	// Book is the quantity by the books just before the document's date. The
 	// server writes it each time the document is saved.
 	Book types.Quantity `db:"book" json:"book" meta:"label:По учёту,readOnly:true,copy:false"`
@@ -81,6 +85,28 @@ func (e *StockCount) BinPlaces() []bins.Place {
 		places[i] = bins.Place{LineNo: e.Goods[i].LineNo, Warehouse: e.WarehouseID, Bin: &e.Goods[i].BinID}
 	}
 	return places
+}
+
+// AnalyticsLines exposes line characteristics and series for validation.
+func (e *StockCount) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		var qty types.Quantity
+		if l.Actual != nil {
+			qty = *l.Actual
+		}
+		lines[i] = analytics.Line{
+			LineNo:               l.LineNo,
+			ItemID:               l.ItemID,
+			Quantity:             qty,
+			Characteristic:       &l.CharacteristicID,
+			Series:               &l.SeriesID,
+			RequireSeries:        true,
+			AllowZeroOrOneSerial: l.Actual != nil,
+		}
+	}
+	return lines
 }
 
 func (e *StockCount) Validate(ctx context.Context) error {
@@ -128,12 +154,20 @@ func (e *StockCount) CanPost(ctx context.Context) error {
 	return e.Validate(ctx)
 }
 
-// Place is an item where it is counted: in a bin, or outside the bins.
-type Place struct{ Item, Bin id.ID }
+// Place is an item where it is counted: with optional characteristic, series and bin.
+type Place struct{ Item, Characteristic, Series, Bin id.ID }
 
-func (l GoodsLine) place() Place { return Place{l.ItemID, bin_stock.BinOf(l.BinID)} }
+func (l GoodsLine) place() Place {
+	return Place{
+		Item:           l.ItemID,
+		Characteristic: analytics.RefOf(l.CharacteristicID),
+		Series:         analytics.RefOf(l.SeriesID),
+		Bin:            bin_stock.BinOf(l.BinID),
+	}
+}
 
 var (
 	_ bins.Document                                  = (*StockCount)(nil)
+	_ analytics.Document                             = (*StockCount)(nil)
 	_ settlement_parties.DefaultOrganizationDocument = (*StockCount)(nil)
 )

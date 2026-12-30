@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -16,6 +17,7 @@ import (
 type orderLine struct {
 	line string
 	item id.ID
+	char id.ID
 }
 
 // PickOrderLines runs before the issue is saved. A line names the order line
@@ -103,14 +105,15 @@ func pickOrderLines(ctx context.Context, readers LineReaders, stored StoredLines
 	}
 	for _, line := range issue.Goods {
 		if line.OrderLine != nil {
-			left[orderLine{customer_orders.Line(*line.OrderLine), line.ItemID}] -= line.Quantity
+			left[orderLine{customer_orders.Line(*line.OrderLine), line.ItemID, analytics.RefOf(line.CharacteristicID)}] -= line.Quantity
 		}
 	}
 	for _, i := range open {
 		line := &issue.Goods[i]
+		charID := analytics.RefOf(line.CharacteristicID)
 		var fits, whole []orderLine
 		for at, quantity := range left {
-			if at.item != line.ItemID || !quantity.IsPositive() {
+			if at.item != line.ItemID || at.char != charID || !quantity.IsPositive() {
 				continue
 			}
 			fits = append(fits, at)
@@ -165,11 +168,11 @@ func awaitedByLine(ctx context.Context, issue *GoodsIssue) (map[orderLine]types.
 	}
 	left := map[orderLine]types.Quantity{}
 	for _, b := range awaited {
-		left[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
+		left[orderLine{b.OrderLine, b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 	for _, m := range own {
 		if m.CustomerOrderID == *issue.CustomerOrderID && m.OrganizationID == *issue.OrganizationID {
-			left[orderLine{m.OrderLine, m.ItemID}] += m.Quantity
+			left[orderLine{m.OrderLine, m.ItemID, m.CharacteristicID}] += m.Quantity
 		}
 	}
 	return left, nil

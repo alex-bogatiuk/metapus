@@ -21,13 +21,14 @@ import (
 // visit may be booked with the phone and the model told by the client, before
 // the client's and the car's cards exist.
 type Visit struct {
-	ClientName     string          `db:"client_name" json:"clientName" meta:"label:Имя клиента,option:auto_service" binding:"omitempty,max=200"`
-	Phone          string          `db:"phone" json:"phone" meta:"label:Телефон,option:auto_service" binding:"omitempty,max=50"`
-	Model          string          `db:"model" json:"model" meta:"label:Марка и модель,option:auto_service" binding:"omitempty,max=200"`
-	VehicleID      *id.ID          `db:"vehicle_id" json:"vehicleId,omitempty" meta:"label:Автомобиль,ref:vehicle,option:auto_service"`
-	VehicleModelID *id.ID          `db:"vehicle_model_id" json:"vehicleModelId,omitempty" meta:"label:Модель для подбора,ref:vehicle_model,option:auto_service"`
-	RepairRequest  entity.TypedRef `db:"repair_request" json:"repairRequest" meta:"label:Заявка на ремонт,refs:repair_request,copy:false,option:auto_service"`
-	AdvisorID      *id.ID          `db:"advisor_id" json:"advisorId,omitempty" meta:"label:Мастер-приёмщик,ref:employee,option:auto_service"`
+	SpecializationID *id.ID          `db:"specialization_id" json:"specializationId,omitempty" meta:"label:Специализация подбора,ref:qualification,readOnly:true,copy:false,option:auto_service"`
+	ClientName       string          `db:"client_name" json:"clientName" meta:"label:Имя клиента,option:auto_service" binding:"omitempty,max=200"`
+	Phone            string          `db:"phone" json:"phone" meta:"label:Телефон,option:auto_service" binding:"omitempty,max=50"`
+	Model            string          `db:"model" json:"model" meta:"label:Марка и модель,option:auto_service" binding:"omitempty,max=200"`
+	VehicleID        *id.ID          `db:"vehicle_id" json:"vehicleId,omitempty" meta:"label:Автомобиль,ref:vehicle,option:auto_service"`
+	VehicleModelID   *id.ID          `db:"vehicle_model_id" json:"vehicleModelId,omitempty" meta:"label:Модель для подбора,ref:vehicle_model,option:auto_service"`
+	RepairRequest    entity.TypedRef `db:"repair_request" json:"repairRequest" meta:"label:Заявка на ремонт,refs:repair_request,copy:false,option:auto_service"`
+	AdvisorID        *id.ID          `db:"advisor_id" json:"advisorId,omitempty" meta:"label:Мастер-приёмщик,ref:employee,option:auto_service"`
 }
 
 // RepairRequestID returns the linked repair request ID, or nil when unset.

@@ -4,6 +4,81 @@ import type { JsonValue } from "@/lib/json-value"
 import type { MinorUnits } from "@/lib/money"
 import type * as Platform from "@/types/generated/http-contracts"
 
+export type ContainerOpeningCursorResponse = {
+  "items": Array<ContainerOpeningListRow>
+  "nextCursor"?: string
+  "prevCursor"?: string
+  "hasMore": boolean
+  "hasPrev": boolean
+  "targetIndex"?: number
+  "totalCount": number | null
+}
+
+export type ContainerOpeningListRow = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number"?: string
+  "date"?: string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "warehouseId"?: string
+  "binId"?: string
+  "itemId"?: string
+  "characteristicId"?: string
+  "seriesId"?: string
+  "markingCodes"?: string
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+  "item"?: Platform.PostgresRefDisplay
+  "characteristic"?: Platform.PostgresRefDisplay
+  "series"?: Platform.PostgresRefDisplay
+}
+
+export type ContainerOpeningResponse = {
+  "id": string
+  "version": number
+  "deletionMark": boolean
+  "posted": boolean
+  "postedVersion": number
+  "number": string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId"?: string
+  "warehouseId": string
+  "binId"?: string
+  "itemId": string
+  "characteristicId"?: string
+  "seriesId"?: string
+  "markingCodes": string
+  "organization"?: Platform.PostgresRefDisplay
+  "warehouse"?: Platform.PostgresRefDisplay
+  "bin"?: Platform.PostgresRefDisplay
+  "item"?: Platform.PostgresRefDisplay
+  "characteristic"?: Platform.PostgresRefDisplay
+  "series"?: Platform.PostgresRefDisplay
+}
+
+export type CreateContainerOpeningRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId": string
+  "warehouseId": string
+  "binId"?: string | null
+  "itemId": string
+  "characteristicId"?: string | null
+  "seriesId"?: string | null
+  "markingCodes": string
+  "postImmediately"?: boolean
+}
+
 export type CreateDepartmentRequest = {
   "code"?: string
   "name": string
@@ -137,6 +212,10 @@ export type CreateVehicleRequest = {
   "bodyNumber"?: string
   "chassisNumber"?: string
   "engineNumber"?: string
+  "warrantyUntil"?: string | null
+  "nextServiceDate"?: string | null
+  "nextServiceMileage"?: number
+  "nextServiceNote"?: string
 }
 
 export type CreateVehicleTrimRequest = {
@@ -701,6 +780,8 @@ export type ResourceAutomotiveResponse = {
 }
 
 export type ResourceBookingAutomotiveListRow = {
+  "specialization"?: Platform.PostgresRefDisplay
+  "specializationId"?: string
   "clientName"?: string
   "phone"?: string
   "model"?: string
@@ -725,6 +806,8 @@ export type ResourceBookingAutomotiveRequest = {
 }
 
 export type ResourceBookingAutomotiveResponse = {
+  "specialization"?: Platform.PostgresRefDisplay
+  "specializationId"?: string
   "clientName": string
   "phone": string
   "model": string
@@ -800,6 +883,21 @@ export type SupplierOrderGoodsLineAutomotiveResponse = {
 }
 
 export type TypedRef = { "refType": string, "refId": string }
+
+export type UpdateContainerOpeningRequest = {
+  "number"?: string
+  "date": string
+  "description"?: string
+  "attributes"?: Record<string, JsonValue>
+  "organizationId": string
+  "warehouseId": string
+  "binId"?: string | null
+  "itemId": string
+  "characteristicId"?: string | null
+  "seriesId"?: string | null
+  "markingCodes": string
+  "version": number
+}
 
 export type UpdateDepartmentRequest = {
   "code"?: string
@@ -944,6 +1042,10 @@ export type UpdateVehicleRequest = {
   "bodyNumber"?: string
   "chassisNumber"?: string
   "engineNumber"?: string
+  "warrantyUntil"?: string | null
+  "nextServiceDate"?: string | null
+  "nextServiceMileage"?: number
+  "nextServiceNote"?: string
   "version": number
 }
 
@@ -1159,6 +1261,10 @@ export type VehicleListRow = {
   "bodyNumber"?: string
   "chassisNumber"?: string
   "engineNumber"?: string
+  "warrantyUntil"?: string
+  "nextServiceDate"?: string
+  "nextServiceMileage"?: number
+  "nextServiceNote"?: string
   "proprietor"?: Platform.PostgresRefDisplay
   "make"?: Platform.PostgresRefDisplay
   "model"?: Platform.PostgresRefDisplay
@@ -1248,6 +1354,10 @@ export type VehicleResponse = {
   "bodyNumber": string
   "chassisNumber": string
   "engineNumber": string
+  "warrantyUntil"?: string
+  "nextServiceDate"?: string
+  "nextServiceMileage": number
+  "nextServiceNote": string
   "proprietor"?: Platform.PostgresRefDisplay
   "make"?: Platform.PostgresRefDisplay
   "model"?: Platform.PostgresRefDisplay

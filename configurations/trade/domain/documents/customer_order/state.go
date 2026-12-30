@@ -1,11 +1,13 @@
 package customer_order
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/price_type"
@@ -240,6 +242,7 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 		return err
 	}
 	order.Status = status
+	order.ReleasedReserves = nil
 	for i := range order.Goods {
 		order.Goods[i].Cancelled, order.Goods[i].Released = 0, 0
 	}
@@ -251,7 +254,7 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 	}
 
 	// What the order's current posting adds: awaited per line, and the
-	// order's own reserve less what it released per item.
+	// order's own reserve less what it released per (item, characteristic, series).
 	ownAwaited, ownReserve, err := order.ownMovements(ctx)
 	if err != nil {
 		return err
@@ -267,29 +270,59 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 	// Left over once the order is reposted with nothing cancelled or
 	// released: the balance now, less the current posting, plus the new one.
 	cancel := map[orderLine]types.Quantity{}
-	release := map[id.ID]types.Quantity{}
+	release := map[stockTuple]types.Quantity{}
 	for _, b := range awaited {
-		cancel[orderLine{b.OrderLine, b.ItemID}] += b.Quantity
+		cancel[orderLine{b.OrderLine, b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 	for _, b := range reserved {
-		release[b.ItemID] += b.Quantity
+		release[stockTuple{b.ItemID, b.CharacteristicID, b.SeriesID}] += b.Quantity
 	}
 	for line, q := range ownAwaited {
 		cancel[line] -= q
 	}
-	for item, q := range ownReserve {
-		release[item] -= q
+	for key, q := range ownReserve {
+		release[key] -= q
 	}
 	for _, line := range order.Goods {
 		cancel[lineOf(line)] += line.Quantity
-		release[line.ItemID] += line.Reserve
+		release[stockTuple{line.ItemID, analytics.RefOf(line.CharacteristicID), analytics.RefOf(line.SeriesID)}] += line.Reserve
 	}
+
+	// Persist exact per-(item, char, series) released reserves deterministically,
+	// and roll up the total released per (item, char) onto line.Released for display.
+	type itemChar struct {
+		item id.ID
+		char id.ID
+	}
+	releasedByLine := map[itemChar]types.Quantity{}
+	var releasedList []ReleasedReserve
+	for key, qty := range release {
+		if !qty.IsPositive() {
+			continue
+		}
+		releasedList = append(releasedList, ReleasedReserve{
+			ItemID:           key.item,
+			CharacteristicID: key.char,
+			SeriesID:         key.series,
+			Quantity:         qty,
+		})
+		releasedByLine[itemChar{key.item, key.char}] += qty
+	}
+	slices.SortFunc(releasedList, func(a, b ReleasedReserve) int {
+		return cmp.Or(
+			cmp.Compare(a.ItemID.String(), b.ItemID.String()),
+			cmp.Compare(a.CharacteristicID.String(), b.CharacteristicID.String()),
+			cmp.Compare(a.SeriesID.String(), b.SeriesID.String()),
+		)
+	})
+	order.ReleasedReserves = releasedList
 
 	for i := range order.Goods {
 		line := &order.Goods[i]
 		line.Cancelled = max(min(cancel[lineOf(*line)], line.Quantity), 0)
-		line.Released = max(release[line.ItemID], 0)
-		release[line.ItemID] = 0
+		ic := itemChar{line.ItemID, analytics.RefOf(line.CharacteristicID)}
+		line.Released = max(releasedByLine[ic], 0)
+		releasedByLine[ic] = 0
 	}
 	return nil
 }
@@ -298,22 +331,30 @@ func ApplyState(ctx context.Context, statuses order_state.Statuses, order *Custo
 type orderLine struct {
 	line string
 	item id.ID
+	char id.ID
+}
+
+// stockTuple is the exact physical stock key reserved for an order.
+type stockTuple struct {
+	item   id.ID
+	char   id.ID
+	series id.ID
 }
 
 func lineOf(line GoodsLine) orderLine {
-	return orderLine{customer_orders.Line(line.Code), line.ItemID}
+	return orderLine{customer_orders.Line(line.Code), line.ItemID, analytics.RefOf(line.CharacteristicID)}
 }
 
 // ownMovements sums what the order's posted movements add to what it awaits,
-// per line, and to its reserve, per item.
-func (e *CustomerOrder) ownMovements(ctx context.Context) (awaited map[orderLine]types.Quantity, reserve map[id.ID]types.Quantity, err error) {
-	awaited, reserve = map[orderLine]types.Quantity{}, map[id.ID]types.Quantity{}
+// per line, and to its reserve, per (item, characteristic, series).
+func (e *CustomerOrder) ownMovements(ctx context.Context) (awaited map[orderLine]types.Quantity, reserve map[stockTuple]types.Quantity, err error) {
+	awaited, reserve = map[orderLine]types.Quantity{}, map[stockTuple]types.Quantity{}
 	orders, err := customer_orders.Register.Movements(ctx, e.ID)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, m := range orders {
-		awaited[orderLine{m.OrderLine, m.ItemID}] += signed(m.RecordType, m.Quantity)
+		awaited[orderLine{m.OrderLine, m.ItemID, m.CharacteristicID}] += signed(m.RecordType, m.Quantity)
 	}
 	moves, err := stock.Register.Movements(ctx, e.ID)
 	if err != nil {
@@ -321,7 +362,7 @@ func (e *CustomerOrder) ownMovements(ctx context.Context) (awaited map[orderLine
 	}
 	for _, m := range moves {
 		if m.CustomerOrderID == e.ID {
-			reserve[m.ItemID] += signed(m.RecordType, m.Quantity)
+			reserve[stockTuple{m.ItemID, m.CharacteristicID, m.SeriesID}] += signed(m.RecordType, m.Quantity)
 		}
 	}
 	return awaited, reserve, nil

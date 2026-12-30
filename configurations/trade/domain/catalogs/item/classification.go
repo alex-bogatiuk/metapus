@@ -20,10 +20,15 @@ const (
 
 // Classification is the catalog data a document needs when selecting items.
 type Classification struct {
-	Kind     Kind
-	Unit     string
-	TimeNorm types.Quantity
-	Hourly   bool
+	MarkingGroup, GTIN, OKEICode string
+	MarkingCapacity              types.Quantity
+	Kind                         Kind
+	Unit                         string
+	TimeNorm                     types.Quantity
+	Hourly                       bool
+	UseCharacteristics           bool
+	UseSeries                    bool
+	SerialNumbers                bool
 }
 
 // Reader looks up the positions of one document in a single batch.
@@ -92,28 +97,73 @@ func CheckGoods(ctx context.Context, reader Reader, ids []id.ID) error {
 // used in stock documents or prices.
 const CodeClassificationLocked = "TRADE_ITEM_CLASSIFICATION_LOCKED"
 
-// Writer serializes reclassification with documents taking a snapshot.
+// CodeAnalyticsPolicyLocked prevents switching characteristic or series flags
+// while the item holds non-zero balances or open order commitments.
+const CodeAnalyticsPolicyLocked = "TRADE_ITEM_ANALYTICS_POLICY_LOCKED"
+
+// Writer serializes reclassification and tracking-policy edits with documents
+// taking a snapshot.
 type Writer interface {
 	Lock(ctx context.Context, key id.ID) (Classification, error)
 	Referenced(ctx context.Context, key id.ID) (bool, error)
+	HasCharacteristicBalances(ctx context.Context, key id.ID) (bool, error)
+	HasSeriesBalances(ctx context.Context, key id.ID) (bool, error)
 }
 
-// BeforeUpdate preserves the unit of pricing (piece vs standard hour) and
-// whether a document line belongs to stock. The default time norm can change.
+// BeforeUpdate preserves the unit of pricing (piece vs standard hour),
+// whether a document line belongs to stock, and characteristic/series policies
+// while the item has active balances or open orders.
 func BeforeUpdate(writer Writer) func(context.Context, *Item) error {
 	return func(ctx context.Context, current *Item) error {
 		stored, err := writer.Lock(ctx, current.ID)
-		if err != nil || (stored.Kind == current.Kind && stored.Hourly == current.Hourly) {
+		if err != nil {
 			return err
 		}
-		used, err := writer.Referenced(ctx, current.ID)
-		if err != nil || !used {
-			return err
+		if stored.MarkingGroup != current.MarkingGroup || stored.GTIN != current.GTIN || stored.MarkingCapacity != current.MarkingCapacity ||
+			(stored.MarkingGroup != "" && (stored.Unit != current.Unit || stored.OKEICode != current.OKEICode || stored.SerialNumbers != current.SerialNumbers || stored.UseSeries != current.UseSeries || stored.UseCharacteristics != current.UseCharacteristics)) {
+			used, err := writer.Referenced(ctx, current.ID)
+			if err != nil {
+				return err
+			}
+			if used {
+				return apperror.NewBusinessRule(CodeClassificationLocked, "Для изменения маркировки используемого товара создайте новую карточку")
+			}
 		}
-		field := "kind"
-		if stored.Kind == current.Kind {
-			field = "hourly"
+		if stored.Kind != current.Kind || stored.Hourly != current.Hourly {
+			used, err := writer.Referenced(ctx, current.ID)
+			if err != nil {
+				return err
+			}
+			if used {
+				field := "kind"
+				if stored.Kind == current.Kind {
+					field = "hourly"
+				}
+				return apperror.NewBusinessRule(CodeClassificationLocked, "Позиция уже используется в документах. Для смены вида или способа расчёта цены создайте новую позицию").WithDetail("field", field)
+			}
 		}
-		return apperror.NewBusinessRule(CodeClassificationLocked, "Позиция уже используется в документах. Для смены вида или способа расчёта цены создайте новую позицию").WithDetail("field", field)
+		if stored.UseCharacteristics != current.UseCharacteristics {
+			busy, err := writer.HasCharacteristicBalances(ctx, current.ID)
+			if err != nil {
+				return err
+			}
+			if busy {
+				return apperror.NewBusinessRule(CodeAnalyticsPolicyLocked, "Нельзя изменить учёт по характеристикам, пока по товару есть остатки на складах, в цехе или открытые заказы").WithDetail("field", "useCharacteristics")
+			}
+		}
+		if stored.UseSeries != current.UseSeries || stored.SerialNumbers != current.SerialNumbers {
+			busy, err := writer.HasSeriesBalances(ctx, current.ID)
+			if err != nil {
+				return err
+			}
+			if busy {
+				field := "useSeries"
+				if stored.UseSeries == current.UseSeries {
+					field = "serialNumbers"
+				}
+				return apperror.NewBusinessRule(CodeAnalyticsPolicyLocked, "Нельзя изменить настройки учёта по сериям и серийным номерам, пока по товару есть остатки на складах или в цехе").WithDetail("field", field)
+			}
+		}
+		return nil
 	}
 }

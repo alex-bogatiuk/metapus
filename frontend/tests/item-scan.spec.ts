@@ -21,7 +21,7 @@ const capabilities: MetadataDocumentCapabilities = {
 const receipt: GoodsReceiptResponse = {
   id: ids.outflow, number: "ПН-1", date: "2026-12-20T10:00:00Z", description: "", posted: false, postedVersion: 0, deletionMark: false, version: 3, basis: null,
   supplierId: ids.merchant, warehouseId: ids.address, currencyId: ids.adjustment, vatMode: "none", inputVat: "cost", allocationMode: "auto", totalAmount: money("10000"), prepayment: [],
-  goods: [{ lineId: "l1", lineNo: 1, itemId: oil.id, item: { id: oil.id, name: oil.name }, quantity: 1, packages: 0, packageRatio: 0,
+  goods: [{ markingCodes: "", lineId: "l1", lineNo: 1, itemId: oil.id, item: { id: oil.id, name: oil.name }, quantity: 1, packages: 0, packageRatio: 0,
     price: money("10000"), amount: money("10000"), vatAmount: money("0"), total: money("10000") }],
 }
 const receiptMeta: EntityMetadataResponse = {
@@ -30,6 +30,7 @@ const receiptMeta: EntityMetadataResponse = {
   fields: [{ name: "number", type: "string", label: "Номер" }, { name: "date", type: "datetime", label: "Дата" }, { name: "description", type: "string", label: "Комментарий" }],
   tableParts: [{ name: "goods", label: "Товары", columns: [
     { name: "itemId", type: "reference", referenceType: "item", label: "Номенклатура", required: true },
+    { name: "markingCodes", type: "string", label: "Коды Data Matrix", noCopy: true },
     { name: "quantity", ...quantity, label: "Количество", recalc: "packages*packageRatio", recalcOn: ["packages", "packageRatio"] },
     { name: "packageId", type: "reference", referenceType: "item_package", label: "Упаковка", ownerField: "itemId" },
     { name: "packages", ...quantity, label: "Упаковок", recalc: "quantity/packageRatio", recalcOn: ["quantity", "packageRatio"], clearOn: ["packageId"], noCopy: true },
@@ -242,4 +243,19 @@ test("labels are filled with what the receipt accepted", async ({ page }) => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Заполнить", exact: true }).click()
   await expect(label(0)).toHaveValue("3")
   expect(filled[1]).toMatchObject({ receipts: [{ receiptId: receipt.id }] })
+})
+
+test("Data Matrix stays in the selected row without a barcode lookup or a quantity change", async ({ page }) => {
+  const { scanned } = await open(page)
+  const code = "0104601234567893215AbC123456789\x1d93abcd"
+  const quantityCell = input(page, 0, "quantity")
+  await quantityCell.focus()
+  await scan(page, code)
+  await expect(input(page, 0, "markingCodes")).toHaveValue(code)
+  await quantityCell.focus()
+  await scan(page, code)
+  await expect(page.getByText("Этот код уже есть в документе")).toBeVisible()
+  await expect(input(page, 0, "markingCodes")).toHaveValue(code)
+  await expect(quantityCell).toHaveValue("1")
+  expect(scanned).toEqual([])
 })

@@ -21,6 +21,7 @@ var Definition = entity.Definition{
 type BankAccount struct {
 	entity.Catalog
 	entity.Owned
+	SBPAccountID         *id.ID  `db:"sbp_account_id" json:"sbpAccountId,omitempty" meta:"label:СБП (Т-Банк DEMO),ref:integration_account,copy:false"`
 	CurrencyID           id.ID   `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" binding:"required"`
 	AccountNumber        string  `db:"account_number" json:"accountNumber" meta:"label:Номер счёта" binding:"required"`
 	BIC                  *string `db:"bic" json:"bic,omitempty" meta:"label:БИК"`

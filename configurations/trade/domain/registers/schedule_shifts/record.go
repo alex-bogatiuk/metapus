@@ -24,8 +24,8 @@ type Record struct {
 	ScheduleID id.ID  `db:"schedule_id" json:"scheduleId" meta:"label:График смен,ref:work_schedule" register:"dimension"`
 	DayOfCycle string `db:"day_of_cycle" json:"dayOfCycle" meta:"label:День цикла (1..N)" register:"dimension"`
 	ShiftNo    string `db:"shift_no" json:"shiftNo" meta:"label:Номер смены" register:"dimension"`
-	StartTime  string `db:"start_time" json:"startTime" meta:"label:Начало (ЧЧ:ММ)" register:"resource"`
-	EndTime    string `db:"end_time" json:"endTime" meta:"label:Окончание (ЧЧ:ММ)" register:"resource"`
+	StartTime  string `db:"start_time" json:"startTime" binding:"required" meta:"label:Начало (ЧЧ:ММ)" register:"resource"`
+	EndTime    string `db:"end_time" json:"endTime" binding:"required" meta:"label:Окончание (ЧЧ:ММ)" register:"resource"`
 	BreakStart string `db:"break_start" json:"breakStart" meta:"label:Перерыв с (ЧЧ:ММ)" register:"resource"`
 	BreakEnd   string `db:"break_end" json:"breakEnd" meta:"label:Перерыв по (ЧЧ:ММ)" register:"resource"`
 }

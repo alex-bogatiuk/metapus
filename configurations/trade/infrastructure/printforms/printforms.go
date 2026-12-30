@@ -50,7 +50,7 @@ var SupplierOrderForm = printing.PrintFormDef{
 func GoodsIssue(ctx context.Context, doc *goods_issue.GoodsIssue, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
-		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
+		lines[i] = line{item: l.ItemID, characteristic: l.CharacteristicID, series: l.SeriesID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
 	}
 	return fill(ctx, policy, header{
 		title: GoodsIssueForm.Label, number: doc.Number, date: doc.Date,
@@ -67,7 +67,7 @@ func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, polic
 	}
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
-		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
+		lines[i] = line{item: l.ItemID, characteristic: l.CharacteristicID, series: l.SeriesID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
 	}
 	return fill(ctx, policy, header{
 		title: CustomerOrderForm.Label, number: doc.Number, date: doc.Date,
@@ -82,7 +82,7 @@ func CustomerOrder(ctx context.Context, doc *customer_order.CustomerOrder, polic
 func SupplierOrder(ctx context.Context, doc *supplier_order.SupplierOrder, policy *security.FieldPolicy) (*printing.PrintData, error) {
 	lines := make([]line, len(doc.Goods))
 	for i, l := range doc.Goods {
-		lines[i] = line{item: l.ItemID, quantity: l.Quantity, price: l.UnitPrice(), unpriced: l.Price == nil, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
+		lines[i] = line{item: l.ItemID, characteristic: l.CharacteristicID, quantity: l.Quantity, price: l.UnitPrice(), unpriced: l.Price == nil, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total}
 	}
 	return fill(ctx, policy, header{
 		title: SupplierOrderForm.Label, number: doc.Number, date: doc.Date,
@@ -112,7 +112,7 @@ func workForm(ctx context.Context, doc *work_order.WorkOrder, policy *security.F
 		lines = append(lines, line{prefix: "Работа · ", item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total})
 	}
 	for _, l := range doc.Goods {
-		lines = append(lines, line{prefix: "Товар · ", item: l.ItemID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total})
+		lines = append(lines, line{prefix: "Товар · ", item: l.ItemID, characteristic: l.CharacteristicID, series: l.SeriesID, quantity: l.Quantity, price: l.Price, amount: l.Amount, rate: l.VATRateID, vat: l.VATAmount, total: l.Total})
 	}
 	return fill(ctx, policy, header{workOrder: true, title: title, number: doc.Number, date: doc.Date, organization: doc.OrganizationID, customer: &doc.CustomerID, payer: doc.PayerID, contract: doc.ContractID, warehouse: doc.WarehouseID, currency: doc.CurrencyID, mode: doc.VATMode, total: doc.TotalAmount, signatures: signatures}, lines)
 }
@@ -129,16 +129,22 @@ type header struct {
 	mode                                    vat.Mode
 	total                                   types.MinorUnits
 	signatures                              []string
+	invoice                                 invoice // the one a return or a correction changes
+	totalLabel                              string  // «Итого» when empty
 }
 
 type line struct {
-	prefix        string
-	item          id.ID
-	quantity      types.Quantity
-	price, amount types.MinorUnits
-	unpriced      bool
-	rate          *id.ID
-	vat, total    types.MinorUnits
+	number         int  // the row's own when zero
+	before         bool // what a correction changed: not part of the tax
+	prefix         string
+	item           id.ID
+	characteristic *id.ID
+	series         *id.ID
+	quantity       types.Quantity
+	price, amount  types.MinorUnits
+	unpriced       bool
+	rate           *id.ID
+	vat, total     types.MinorUnits
 }
 
 func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []line) (*printing.PrintData, error) {
@@ -150,8 +156,13 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 	lineVisible := func(column string) bool {
 		return policy == nil || policy.IsTablePartFieldAllowed("goods", column) && (!h.workOrder || policy.IsTablePartFieldAllowed("works", column))
 	}
+	goodsOnlyVisible := func(column string) bool {
+		return policy == nil || policy.IsTablePartFieldAllowed("goods", column)
+	}
+	showChar := goodsOnlyVisible("characteristic_id") && hasRef(lines, func(l line) *id.ID { return l.characteristic })
+	showSeries := goodsOnlyVisible("series_id") && hasRef(lines, func(l line) *id.ID { return l.series })
 
-	names, err := referenceNames(ctx, reads, visible, h, lines, lineVisible)
+	names, err := referenceNames(ctx, reads, visible, h, lines, lineVisible, showChar, showSeries)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +215,9 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 	if h.payer != nil && !id.IsNil(*h.payer) {
 		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "Плательщик", Value: ref("payer_id", h.payer)}})
 	}
+	if h.invoice.id != nil {
+		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "По накладной", Value: ref(h.invoice.column, h.invoice.id)}})
+	}
 	if h.expected != nil {
 		headerRows = append(headerRows, []printing.PrintHeaderField{{Label: "Ожидаемая дата", Value: text(visible("expected_date"), h.expected.Format("02.01.2006"))}})
 	}
@@ -214,8 +228,15 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 	amounts := lineVisible("amount") && lineVisible("total")
 	taxed := h.mode != vat.None && h.mode != "" || !visible("vat_mode")
 	columns := []printing.PrintColumn{
-		{Label: "№"}, {Label: "Номенклатура"}, {Label: "Количество", Number: true}, {Label: "Цена", Number: true}, {Label: "Сумма", Number: true},
+		{Label: "№"}, {Label: "Номенклатура"},
 	}
+	if showChar {
+		columns = append(columns, printing.PrintColumn{Label: "Характеристика"})
+	}
+	if showSeries {
+		columns = append(columns, printing.PrintColumn{Label: "Серия (партия)"})
+	}
+	columns = append(columns, printing.PrintColumn{Label: "Количество", Number: true}, printing.PrintColumn{Label: "Цена", Number: true}, printing.PrintColumn{Label: "Сумма", Number: true})
 	if taxed {
 		columns = append(columns, printing.PrintColumn{Label: "Ставка НДС"}, printing.PrintColumn{Label: "НДС", Number: true}, printing.PrintColumn{Label: "Всего", Number: true})
 	}
@@ -236,7 +257,18 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		if l.unpriced && lineVisible("price") {
 			unitPrice = notSet
 		}
-		values := []string{strconv.Itoa(i + 1), item, quantity, unitPrice, money(lineVisible("amount"), l.amount)}
+		number := i + 1
+		if l.number > 0 {
+			number = l.number
+		}
+		values := []string{strconv.Itoa(number), item}
+		if showChar {
+			values = append(values, refName(names, l.characteristic))
+		}
+		if showSeries {
+			values = append(values, refName(names, l.series))
+		}
+		values = append(values, quantity, unitPrice, money(lineVisible("amount"), l.amount))
 		if taxed {
 			rate := hidden
 			switch {
@@ -251,7 +283,11 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 			values = append(values, rate, money(amounts && lineVisible("vat_amount"), l.vat), money(amounts, l.total))
 		}
 		rows[i] = printing.PrintTableRow{Values: values}
-		tax += l.vat.MinorUnitsValue() // never more than the total
+		if l.before {
+			tax -= l.vat.MinorUnitsValue()
+		} else {
+			tax += l.vat.MinorUnitsValue() // never more than the total
+		}
 	}
 	sum := func(allowed bool, v types.MinorUnits) string {
 		value := money(allowed, v)
@@ -260,7 +296,11 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 		}
 		return value
 	}
-	totals := []printing.PrintTotalLine{{Label: "Итого", Value: sum(amounts && visible("total_amount"), h.total), Grand: true}}
+	totalLabel := "Итого"
+	if h.totalLabel != "" {
+		totalLabel = h.totalLabel
+	}
+	totals := []printing.PrintTotalLine{{Label: totalLabel, Value: sum(amounts && visible("total_amount"), h.total), Grand: true}}
 	if taxed {
 		totals = append(totals, printing.PrintTotalLine{Label: "В том числе НДС", Value: sum(amounts && lineVisible("vat_amount"), types.MinorUnits(tax))})
 	}
@@ -278,7 +318,7 @@ func fill(ctx context.Context, policy *security.FieldPolicy, h header, lines []l
 
 // referenceNames reads the names of the entities the form shows, each table
 // once, as the reader may: a reference they may not read stays without name.
-func referenceNames(ctx context.Context, reads *readaccess.Service, visible func(string) bool, h header, lines []line, lineVisible func(string) bool) (map[id.ID]string, error) {
+func referenceNames(ctx context.Context, reads *readaccess.Service, visible func(string) bool, h header, lines []line, lineVisible func(string) bool, showChar, showSeries bool) (map[id.ID]string, error) {
 	byTable := map[string][]id.ID{}
 	add := func(table, column string, ref *id.ID) {
 		if ref != nil && !id.IsNil(*ref) && visible(column) {
@@ -291,15 +331,41 @@ func referenceNames(ctx context.Context, reads *readaccess.Service, visible func
 	add("cat_counterparties", "payer_id", h.payer)
 	add("cat_contracts", "contract_id", h.contract)
 	add("cat_warehouses", "warehouse_id", h.warehouse)
+	add(h.invoice.table, h.invoice.column, h.invoice.id)
 	for _, l := range lines {
 		if lineVisible("item_id") && !id.IsNil(l.item) {
 			byTable["cat_items"] = append(byTable["cat_items"], l.item)
+		}
+		if showChar && l.characteristic != nil && !id.IsNil(*l.characteristic) {
+			byTable["cat_item_characteristics"] = append(byTable["cat_item_characteristics"], *l.characteristic)
+		}
+		if showSeries && l.series != nil && !id.IsNil(*l.series) {
+			byTable["cat_item_series"] = append(byTable["cat_item_series"], *l.series)
 		}
 		if lineVisible("vat_rate_id") && l.rate != nil {
 			byTable["cat_vat_rates"] = append(byTable["cat_vat_rates"], *l.rate)
 		}
 	}
 	return readNames(ctx, reads, byTable)
+}
+
+func hasRef(lines []line, pick func(line) *id.ID) bool {
+	for _, l := range lines {
+		if r := pick(l); r != nil && !id.IsNil(*r) {
+			return true
+		}
+	}
+	return false
+}
+
+func refName(names map[id.ID]string, ref *id.ID) string {
+	if ref == nil || id.IsNil(*ref) {
+		return notSet
+	}
+	if n, ok := names[*ref]; ok {
+		return text(true, n)
+	}
+	return hidden
 }
 
 // readNames reads the names of the entities of each table that the reader may

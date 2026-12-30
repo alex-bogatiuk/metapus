@@ -235,8 +235,12 @@ func WorkingWindows(
 	endDate := types.DateOf(to, loc)
 
 	raw := make([]Window, 0, 16)
+	// Carry only the part after local midnight. A day off, a replacement
+	// shift or an extra break on that date also applies to the overnight tail.
+	var carry []localSegment
 	for cur := startDate; !cur.After(endDate); cur = cur.AddDays(1) {
-		var segs []localSegment
+		segs := carry
+		carry = nil
 		if sched == nil {
 			segs = []localSegment{{startMin: 0, endMin: 24 * 60}}
 		} else {
@@ -252,6 +256,14 @@ func WorkingWindows(
 			segs = applyException(segs, ex)
 		}
 		for _, s := range segs {
+			const midnight = 24 * 60
+			if s.endMin > midnight {
+				carry = append(carry, localSegment{max(0, s.startMin-midnight), s.endMin - midnight})
+				s.endMin = midnight
+				if s.startMin >= midnight {
+					continue
+				}
+			}
 			ws := localMinuteToTime(cur, s.startMin, loc).UTC()
 			we := localMinuteToTime(cur, s.endMin, loc).UTC()
 			if !we.After(ws) {

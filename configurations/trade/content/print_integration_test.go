@@ -15,6 +15,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/goods_issue"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	v1 "github.com/alex-bogatiuk/metapus/pkg/sdk/http/v1"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres/numerator"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/printing/render"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/sdktest"
@@ -72,6 +73,7 @@ func (f *stockFixture) printRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	deps, reads := f.documentDeps(t)
+	deps.Numerator = numerator.New()
 	deps.PrintRegistry = printing.NewPrintFormRegistry()
 	renderer, err := render.NewRenderer()
 	require.NoError(t, err)

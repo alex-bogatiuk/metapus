@@ -96,11 +96,13 @@ type Person struct {
 // Line gives a line of the work order a quantity or takes it back. Code points
 // at the document's field: it names the line of the work order.
 type Line struct {
-	LineNo   int
-	Code     **int
-	ItemID   id.ID
-	Quantity types.Quantity
-	BinID    *id.ID
+	LineNo           int
+	Code             **int
+	ItemID           id.ID
+	CharacteristicID *id.ID
+	SeriesID         *id.ID
+	Quantity         types.Quantity
+	BinID            *id.ID
 }
 
 // Reader reads what the checks need; the configuration's storage implements

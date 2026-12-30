@@ -379,6 +379,8 @@ func CheckResources(ctx context.Context, reader Reader, enabled Enabled, doc *Re
 				cp := sc
 				schedPtr = &cp
 				schedTZ = sc.TimeZone
+			} else {
+				return apperror.NewBusinessRule(scheduling.CodeOutsideSchedule, "График смен ресурса недоступен")
 			}
 		}
 		loc, err := scheduling.ResolveLocation(info.TimeZone, schedTZ, tenantLoc)

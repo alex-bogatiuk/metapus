@@ -43,7 +43,7 @@ type Record struct {
 	WorkDate   types.Date `db:"work_date" json:"workDate" meta:"label:Дата" register:"dimension"`
 	ScheduleID id.ID      `db:"schedule_id" json:"scheduleId" meta:"label:График смен,ref:work_schedule" register:"dimension,optional,index"`
 	ResourceID id.ID      `db:"resource_id" json:"resourceId" meta:"label:Ресурс,ref:resource" register:"dimension,optional,index"`
-	Kind       Kind       `db:"kind" json:"kind" meta:"label:Вид исключения" register:"resource"`
+	Kind       Kind       `db:"kind" json:"kind" binding:"required" meta:"label:Вид исключения" register:"resource"`
 	StartTime  string     `db:"start_time" json:"startTime" meta:"label:Начало (ЧЧ:ММ)" register:"resource"`
 	EndTime    string     `db:"end_time" json:"endTime" meta:"label:Окончание (ЧЧ:ММ)" register:"resource"`
 	BreakStart string     `db:"break_start" json:"breakStart" meta:"label:Перерыв с (ЧЧ:ММ)" register:"resource"`

@@ -9,6 +9,7 @@ import (
 	service "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/printforms"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/appointment_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/reminder_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	trade "github.com/alex-bogatiuk/metapus/configurations/trade/content"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
@@ -18,6 +19,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/price_type_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
@@ -27,7 +29,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/registry"
 )
 
-func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkOrder) *service.Reception) (*requestDocuments, requestAcceptor) {
+func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkOrder) *service.Reception, reminders *ReminderEngine) (*requestDocuments, requestAcceptor) {
 	registerChoices(request.Decisions)
 	registerChoices(request.SourceNames)
 	reg.RegisterCatalog(registry.Catalog[repair_reason.RepairReason](registry.Presentation{
@@ -154,18 +156,51 @@ func registerRepairRequests(reg *registry.Registry, visit func(*work_order.WorkO
 			})
 			s.GetHooks().On(domain.TransactionCreate, vehicle_repo.SaveEstimate)
 			s.GetHooks().On(domain.TransactionUpdate, vehicle_repo.SaveEstimate)
+			recordStage := func(ctx context.Context, r *request.RepairRequest) error {
+				orderID, err := vehicle_repo.OrderForRequest(ctx, r.ID)
+				if err != nil {
+					return err
+				}
+				stage := ComputeRepairRequestStage(r, !id.IsNil(orderID))
+				return reminder_repo.RecordRepairRequestStage(ctx, r.ID, stage, time.Now().UTC(), parseUserID(appctx.GetUserID(ctx)))
+			}
+			for _, ev := range []domain.HookEvent{domain.TransactionCreate, domain.TransactionUpdate, domain.TransactionPost, domain.TransactionUnpost} {
+				s.GetHooks().On(ev, recordStage)
+			}
 			syncRecommendations(func(event domain.HookEvent, sync func(context.Context, *request.RepairRequest) error) {
 				s.GetHooks().On(event, sync)
 			}, request.Definition.Name)
+			if reminders != nil {
+				syncRecs := func(ctx context.Context, r *request.RepairRequest) error {
+					recIDs, err := reminder_repo.ListRecommendationIDsForDocument(ctx, r.ID)
+					if err != nil {
+						return err
+					}
+					for _, rid := range recIDs {
+						if err := reminders.SyncRecommendation(ctx, rid); err != nil {
+							return err
+						}
+					}
+					return nil
+				}
+				for _, ev := range []domain.HookEvent{
+					domain.TransactionCreate, domain.TransactionUpdate,
+					domain.TransactionPost, domain.TransactionUnpost,
+					domain.TransactionSetDeletionMark, domain.TransactionClearDeletionMark,
+					domain.TransactionDelete,
+				} {
+					s.GetHooks().On(ev, syncRecs)
+				}
+			}
 		})
 	reg.RegisterDocument(docs)
-	registerRecommendations(reg, docs)
+	registerRecommendations(reg, docs, reminders)
 	accept := registerRepairReception(reg, docs, visit)
 	registerEstimateVersions(reg, docs)
 	registerRequestBasis(reg, visit)
 	const picker = "estimate_pick"
 	reg.RegisterProcessing(registry.Processing[request.Pick]{
-		Key: picker, Label: "Подбор работ и деталей", Subsystem: "Продажи", Description: "Проверьте состав и тарифы перед добавлением в смету.",
+		Key: picker, Label: "Подбор работ и деталей", Subsystem: "Продажи", Option: AutoService.Key(), Description: "Проверьте состав и тарифы перед добавлением в смету.",
 		Commands: []processing.Command[request.Pick]{{Key: "composition", Label: "Показать состав", Preview: func(ctx context.Context, p request.Pick) (processing.Result, error) {
 			reads, ok := readaccess.FromContext(ctx)
 			if !ok || reads.RequireFields(ctx, "repair_request",

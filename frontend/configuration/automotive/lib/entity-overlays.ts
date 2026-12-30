@@ -1,13 +1,20 @@
 /** Entity overlays of the add-on: which columns its lists start with. */
-import { customerOrderOverlay } from "@/configuration/trade/lib/entity-overlays"
+import {
+  customerOrderOverlay,
+  withDocumentBatches,
+  WorkshopIssueDetails,
+  WorkshopIssueForm,
+} from "@/configuration/trade/lib/entity-overlays"
 import { lazy } from "react"
+import { CounterpartyDossierSection } from "../components/counterparty-dossier"
 import { ReceiptOrderLabels } from "../components/receipt-order-labels"
 import { VehicleDetails } from "../components/vehicle-details"
 import { registerEntityOverlays, type EntityOverlay } from "@/lib/entity-registry-defaults"
 
 const overlays: Record<string, EntityOverlay> = {
+  Counterparty: { detailContent: CounterpartyDossierSection },
   CustomerOrder: { ...customerOrderOverlay, formComponent: lazy(() => import("../components/part-order")) },
-  GoodsReceipt: { detailContent: ReceiptOrderLabels, defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "warehouse"] },
+  GoodsReceipt: { detailContent: withDocumentBatches("GoodsReceipt", ReceiptOrderLabels), defaultVisibleKeys: ["number", "date", "supplier", "totalAmount", "warehouse"] },
   StorageBin: { defaultVisibleKeys: ["code", "name", "owner", "zone", "rack", "row", "shelf", "barcode"] },
   RepairRequest: {
     formComponent: lazy(() => import("../components/repair-request-form")),
@@ -30,8 +37,8 @@ const overlays: Record<string, EntityOverlay> = {
     defaultFilterKeys: ["vehicleId", "advisorId", "stateId", "customerId"],
     cardBadge: "state",
   },
-  WorkshopIssue: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "workshop", "serviceBay", "recipient"] },
-  WorkshopReturn: { defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "workshop", "serviceBay", "returnedBy"] },
+  WorkshopIssue: { formComponent: WorkshopIssueForm, detailContent: WorkshopIssueDetails, defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "workshop", "serviceBay", "recipient"] },
+  WorkshopReturn: { detailContent: withDocumentBatches("WorkshopReturn"), defaultVisibleKeys: ["number", "date", "workOrder", "warehouse", "workshop", "serviceBay", "returnedBy"] },
   RepairKind: { defaultVisibleKeys: ["code", "name", "walkInCustomer"] },
   Workshop: { defaultVisibleKeys: ["code", "name", "owner"] },
   ServiceBay: { defaultVisibleKeys: ["code", "name", "owner"] },

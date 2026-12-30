@@ -89,18 +89,24 @@ func pieceworkReport() *schema.Dataset {
 func workOrderSupplyReport() *schema.Dataset {
 	required := workAccess("goods.code", "goods.item_id", "goods.quantity", "materials.code", "materials.item_id", "materials.quantity", "status")
 	inWorkshop := append([]schema.FieldAccess{
-		{Entity: work_in_progress.Register.Key(), Fields: []string{"organization_id", "work_order_id", "line_code", "item_id", "warehouse_id", "customer_order_id", "quantity"}},
+		{Entity: work_in_progress.Register.Key(), Fields: []string{"organization_id", "work_order_id", "line_code", "item_id", "characteristic_id", "series_id", "warehouse_id", "customer_order_id", "quantity"}},
 	}, required...)
 	ordered := append([]schema.FieldAccess{
 		{Entity: "customer_order", Fields: []string{"work_order_id", "goods.code", "goods.work_order_line"}},
-		{Entity: customer_orders.Register.Key(), Fields: []string{"organization_id", "customer_order_id", "order_line", "item_id", "quantity"}},
+		{Entity: customer_orders.Register.Key(), Fields: []string{"organization_id", "customer_order_id", "order_line", "item_id", "characteristic_id", "quantity"}},
 	}, required...)
 	reserved := append([]schema.FieldAccess{
-		{Entity: stock.Register.Key(), Fields: []string{"organization_id", "warehouse_id", "customer_order_id", "item_id", "quantity"}},
+		{Entity: stock.Register.Key(), Fields: []string{"organization_id", "warehouse_id", "customer_order_id", "item_id", "characteristic_id", "series_id", "quantity"}},
 	}, ordered...)
 	placed := append([]schema.FieldAccess{
-		{Entity: supplier_orders.Register.Key(), Fields: []string{"organization_id", "supplier_id", "warehouse_id", "supplier_order_id", "order_line", "customer_order_id", "item_id", "quantity"}},
+		{Entity: supplier_orders.Register.Key(), Fields: []string{"organization_id", "supplier_id", "warehouse_id", "supplier_order_id", "order_line", "customer_order_id", "item_id", "characteristic_id", "quantity"}},
 	}, reserved...)
+	characteristic := []schema.FieldAccess{
+		{Entity: "work_order", Fields: []string{"goods.characteristic_id", "materials.characteristic_id"}},
+		{Entity: customer_orders.Register.Key(), Fields: []string{"characteristic_id"}},
+		{Entity: stock.Register.Key(), Fields: []string{"characteristic_id"}},
+		{Entity: supplier_orders.Register.Key(), Fields: []string{"characteristic_id"}},
+	}
 	quantity := func(name, label string, access []schema.FieldAccess) schema.Field {
 		return schema.Field{Name: name, Label: label, Kind: schema.FieldMeasure, Type: schema.TypeQuantity, Agg: schema.AggSum, Sortable: true, Access: access}
 	}
@@ -126,6 +132,7 @@ func workOrderSupplyReport() *schema.Dataset {
 			{Name: "line_code", Label: "Код строки", Kind: schema.FieldDimension, Type: schema.TypeInteger, Access: required, Sortable: true},
 			{Name: "work_code", Label: "Код работы", Kind: schema.FieldDimension, Type: schema.TypeInteger, Access: workAccess("materials.work_code"), Sortable: true},
 			{Name: "item_id", Label: "Номенклатура", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "item", Access: required, Sortable: true},
+			{Name: "characteristic_id", Label: "Характеристика", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "item_characteristic", Access: characteristic, Sortable: true},
 			{Name: "customer_order_id", Label: "Обеспечивающий заказ", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "customer_order",
 				Access: []schema.FieldAccess{{Entity: "customer_order", Fields: []string{"id", "number", "work_order_id"}}}, Sortable: true},
 			{Name: "organization_id", Label: "Организация", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "organization", Access: workAccess("organization_id"), Sortable: true, Hidden: true},

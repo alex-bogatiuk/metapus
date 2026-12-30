@@ -50,7 +50,7 @@ func registerExecution(reg *registry.Registry, orders *registry.AutoDocument[wor
 	registry.DeclareOption(reg, WorkExecution)
 	d := executionDesk{registry.HoldOption(reg, WorkExecution), registry.HoldOption(reg, ResourceScheduling), orders, registerScheduling(reg)}
 	reg.RegisterProcessing(registry.Processing[executionParams]{
-		Key: _desk, Label: "Рабочее место исполнителя", Subsystem: "Продажи", Description: "Откройте задания по номеру проведённого заказ-наряда.",
+		Key: _desk, Label: "Рабочее место исполнителя", Subsystem: "Продажи", Option: WorkExecution.Key(), Description: "Откройте задания по номеру проведённого заказ-наряда.",
 		Commands: []processing.Command[executionParams]{
 			{Key: "tasks", Label: "Открыть задания", Preview: d.view(false)},
 			{Key: "settlement", Label: "Показать расчёт", Restricted: true, Preview: d.view(true)},

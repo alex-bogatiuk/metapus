@@ -221,7 +221,7 @@ func (Reader) Qualifications(ctx context.Context, resourceIDs []id.ID) (map[id.I
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
 		SELECT resource_id, qualification_id, level, priority, valid_until
 		FROM reg_resource_qualifications
-		WHERE resource_id = ANY($1)
+		WHERE resource_id = ANY($1) AND qualification_id IN (SELECT id FROM cat_qualifications WHERE NOT deletion_mark AND NOT is_folder)
 		ORDER BY priority ASC, level DESC, qualification_id ASC`, resourceIDs)
 	if err != nil {
 		return nil, fmt.Errorf("read resource qualifications: %w", err)

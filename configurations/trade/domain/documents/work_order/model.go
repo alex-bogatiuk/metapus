@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
@@ -108,6 +109,8 @@ type WorkLine struct {
 // order that is not closed has taken nothing.
 type StockLine struct {
 	ItemID            id.ID
+	CharacteristicID  *id.ID
+	SeriesID          *id.ID
 	Quantity          types.Quantity
 	BinID             *id.ID
 	Code              *int
@@ -120,11 +123,44 @@ func (e *WorkOrder) StockLines() []StockLine {
 	lines := make([]StockLine, 0, len(e.Goods)+len(e.Materials))
 	for i := range e.Goods {
 		l := &e.Goods[i]
-		lines = append(lines, StockLine{l.ItemID, l.Quantity, l.BinID, &l.Code, &l.OrderLine, &l.Supplied, &l.Reserve})
+		lines = append(lines, StockLine{l.ItemID, l.CharacteristicID, l.SeriesID, l.Quantity, l.BinID, &l.Code, &l.OrderLine, &l.Supplied, &l.Reserve})
 	}
 	for i := range e.Materials {
 		l := &e.Materials[i]
-		lines = append(lines, StockLine{l.ItemID, l.Quantity, l.BinID, &l.Code, &l.OrderLine, &l.Supplied, &l.Reserve})
+		lines = append(lines, StockLine{l.ItemID, l.CharacteristicID, l.SeriesID, l.Quantity, l.BinID, &l.Code, &l.OrderLine, &l.Supplied, &l.Reserve})
+	}
+	return lines
+}
+
+// AnalyticsLines exposes goods and included material lines for characteristic
+// and series validation. In direct mode (WorkshopStock == false), closing the
+// work order expenses stock directly, so series are required on close.
+func (e *WorkOrder) AnalyticsLines() []analytics.Line {
+	requireSeries := !e.WorkshopStock && e.Status == state.Closed
+	lines := make([]analytics.Line, 0, len(e.Goods)+len(e.Materials))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines = append(lines, analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  requireSeries,
+			CheckSerialQty: true,
+		})
+	}
+	for i := range e.Materials {
+		l := &e.Materials[i]
+		lines = append(lines, analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  requireSeries,
+			CheckSerialQty: true,
+		})
 	}
 	return lines
 }
@@ -134,16 +170,19 @@ type GoodsLine struct {
 	LineNo int   `db:"line_no" json:"lineNo" meta:"label:№"`
 	// Code names the line for the order that supplies it for as long as the
 	// line exists; goods and materials share the tenant's sequence.
-	Code      int              `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"`
-	ItemID    id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity  types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество,default:1"`
-	Unit      string           `db:"unit" json:"unit" meta:"label:Ед.,readOnly:true,copy:false"`
-	Price     types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount,clearOn:itemId"`
-	Amount    types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
-	VATRateID *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
-	VATAmount types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,readOnly:true"`
-	Total     types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
-	BinID     *id.ID           `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
+	Code             int              `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"`
+	ItemID           id.ID            `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID           `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID           `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	MarkingCodes     string           `db:"marking_codes" json:"markingCodes" meta:"label:Коды Data Matrix,copy:false,clearOn:itemId|characteristicId|seriesId"`
+	Quantity         types.Quantity   `db:"quantity" json:"quantity" meta:"label:Количество,default:1"`
+	Unit             string           `db:"unit" json:"unit" meta:"label:Ед.,readOnly:true,copy:false"`
+	Price            types.MinorUnits `db:"price" json:"price" meta:"label:Цена,recalc:amount/quantity,recalcOn:amount,clearOn:itemId"`
+	Amount           types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма,recalc:quantity*price"`
+	VATRateID        *id.ID           `db:"vat_rate_id" json:"vatRateId,omitempty" meta:"label:Ставка НДС,ref:vat_rate,clearOn:itemId"`
+	VATAmount        types.MinorUnits `db:"vat_amount" json:"vatAmount" meta:"label:Сумма НДС,readOnly:true"`
+	Total            types.MinorUnits `db:"total" json:"total" meta:"label:Всего,readOnly:true"`
+	BinID            *id.ID           `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
 	// See StockLine.
 	OrderLine *int           `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа,readOnly:true,total:false,copy:false"`
 	Supplied  types.Quantity `db:"supplied" json:"supplied" meta:"label:По заказу,readOnly:true,copy:false"`
@@ -151,13 +190,16 @@ type GoodsLine struct {
 }
 
 type MaterialLine struct {
-	LineID   id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo   int            `db:"line_no" json:"lineNo" meta:"label:№"`
-	Code     int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"` // as GoodsLine.Code
-	WorkCode int            `db:"work_code" json:"workCode" meta:"label:Код работы,total:false"`
-	ItemID   id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество,default:1"`
-	BinID    *id.ID         `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
+	LineID           id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo           int            `db:"line_no" json:"lineNo" meta:"label:№"`
+	Code             int            `db:"code" json:"code" meta:"label:Код строки,readOnly:true,total:false,copy:false"` // as GoodsLine.Code
+	WorkCode         int            `db:"work_code" json:"workCode" meta:"label:Код работы,total:false"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID         `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID         `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	MarkingCodes     string         `db:"marking_codes" json:"markingCodes" meta:"label:Коды Data Matrix,copy:false,clearOn:itemId|characteristicId|seriesId"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество,default:1"`
+	BinID            *id.ID         `db:"bin_id" json:"binId,omitempty" meta:"label:Ячейка,ref:storage_bin,ownedBy:warehouseId,option:storage_bins"`
 	// See StockLine.
 	OrderLine *int           `db:"order_line" json:"orderLine,omitempty" meta:"label:Строка заказа,readOnly:true,total:false,copy:false"`
 	Supplied  types.Quantity `db:"supplied" json:"supplied" meta:"label:По заказу,readOnly:true,copy:false"`

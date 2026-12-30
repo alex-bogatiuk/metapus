@@ -16,8 +16,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/resource"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/resource_booking"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/scheduling"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/supply_status"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/audit"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/domain"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/postgres"
@@ -62,6 +65,15 @@ type appointmentParams struct {
 	VehicleModelID  *id.ID          `json:"vehicleModelId,omitempty" meta:"label:Модель для подбора,ref:vehicle_model"`
 	AdvisorID       *id.ID          `json:"advisorId,omitempty" meta:"label:Мастер-приёмщик,ref:employee"`
 
+	SpecializationID *id.ID `json:"specializationId,omitempty" meta:"label:Специализация,ref:qualification"`
+	EquipmentSkillID *id.ID `json:"equipmentSkillId,omitempty" meta:"label:Назначение оборудования,ref:qualification"`
+	Mechanics        int    `json:"mechanics,omitempty" meta:"label:Механиков одновременно"`
+	Equipment        int    `json:"equipment,omitempty" meta:"label:Единиц оборудования"`
+	DurationMinutes  int    `json:"durationMinutes,omitempty" meta:"label:Длительность в минутах"`
+	Days             int    `json:"days,omitempty" meta:"label:Дней поиска"`
+	Split            bool   `json:"split,omitempty" meta:"label:Разрешить перерывы и смену исполнителей"`
+	Proposal         string `json:"proposal,omitempty" meta:"label:Вариант" binding:"omitempty,max=64"`
+
 	// A stored visit.
 	BookingID        *id.ID `json:"bookingId,omitempty" meta:"label:Запись,ref:resource_booking"`
 	Version          int    `json:"version,omitempty" meta:"label:Версия записи"`
@@ -76,14 +88,40 @@ type appointmentRe struct {
 
 // dayView is the day of the car service.
 type dayView struct {
-	Date      types.Date    `json:"date"`
-	From      time.Time     `json:"from"`
-	To        time.Time     `json:"to"`
-	TimeZone  string        `json:"timeZone"`
-	Resources []dayResource `json:"resources"`
-	Common    []windowView  `json:"commonFreeWindows"`
-	Visits    []visitView   `json:"visits"`
-	Hidden    int           `json:"hidden"`
+	Date          types.Date         `json:"date"`
+	From          time.Time          `json:"from"`
+	To            time.Time          `json:"to"`
+	TimeZone      string             `json:"timeZone"`
+	Resources     []dayResource      `json:"resources"`
+	Common        []windowView       `json:"commonFreeWindows"`
+	Visits        []visitView        `json:"visits"`
+	ExpressOrders []expressOrderView `json:"expressOrders"`
+	Hidden        int                `json:"hidden"`
+}
+
+// expressOrderView is a posted work order active in the workshop without an
+// active resource booking (e.g. walk-in / express reception).
+type expressOrderView struct {
+	WorkOrderID    id.ID      `json:"workOrderId"`
+	Number         string     `json:"number"`
+	Version        int        `json:"version"`
+	Date           time.Time  `json:"date"`
+	Status         string     `json:"status"`
+	OrganizationID *id.ID     `json:"organizationId,omitempty"`
+	CustomerID     *id.ID     `json:"customerId,omitempty"`
+	Customer       string     `json:"customer,omitempty"`
+	VehicleID      *id.ID     `json:"vehicleId,omitempty"`
+	Vehicle        string     `json:"vehicle,omitempty"`
+	Plate          string     `json:"plate,omitempty"`
+	AdvisorID      *id.ID     `json:"advisorId,omitempty"`
+	Advisor        string     `json:"advisor,omitempty"`
+	DepartmentID   *id.ID     `json:"departmentId,omitempty"`
+	WorkshopID     *id.ID     `json:"workshopId,omitempty"`
+	Workshop       string     `json:"workshop,omitempty"`
+	ServiceBayID   *id.ID     `json:"serviceBayId,omitempty"`
+	ServiceBay     string     `json:"serviceBay,omitempty"`
+	PromisedAt     *time.Time `json:"promisedAt,omitempty"`
+	NormMinutes    int        `json:"normMinutes"`
 }
 
 type windowView struct {
@@ -105,30 +143,36 @@ type dayResource struct {
 
 // visitView is a booking of the day; a field the user may not read is empty.
 type visitView struct {
-	BookingID       id.ID                   `json:"bookingId"`
-	Number          string                  `json:"number"`
-	Version         int                     `json:"version"`
-	Posted          bool                    `json:"posted"`
-	Status          resource_booking.Status `json:"status"`
-	StartsAt        time.Time               `json:"startsAt"`
-	EndsAt          time.Time               `json:"endsAt"`
-	Subject         string                  `json:"subject,omitempty"`
-	CancelReason    string                  `json:"cancelReason,omitempty"`
-	ClientName      string                  `json:"clientName,omitempty"`
-	Phone           string                  `json:"phone,omitempty"`
-	Model           string                  `json:"model,omitempty"`
-	VehicleID       *id.ID                  `json:"vehicleId,omitempty"`
-	Vehicle         string                  `json:"vehicle,omitempty"`
-	Plate           string                  `json:"plate,omitempty"`
-	CustomerID      *id.ID                  `json:"customerId,omitempty"`
-	Customer        string                  `json:"customer,omitempty"`
-	RepairRequestID *id.ID                  `json:"repairRequestId,omitempty"`
-	RepairRequest   string                  `json:"repairRequest,omitempty"`
-	WorkOrderID     *id.ID                  `json:"workOrderId,omitempty"`
-	WorkOrder       string                  `json:"workOrder,omitempty"`
-	AdvisorID       *id.ID                  `json:"advisorId,omitempty"`
-	Advisor         string                  `json:"advisor,omitempty"`
-	Lines           []visitLineView         `json:"lines"`
+	Mechanics        int                     `json:"mechanics"`
+	Equipment        int                     `json:"equipment"`
+	EquipmentSkillID *id.ID                  `json:"equipmentSkillId,omitempty"`
+	SpecializationID *id.ID                  `json:"specializationId,omitempty"`
+	OrganizationID   *id.ID                  `json:"organizationId,omitempty"`
+	Planned          bool                    `json:"planned"`
+	BookingID        id.ID                   `json:"bookingId"`
+	Number           string                  `json:"number"`
+	Version          int                     `json:"version"`
+	Posted           bool                    `json:"posted"`
+	Status           resource_booking.Status `json:"status"`
+	StartsAt         time.Time               `json:"startsAt"`
+	EndsAt           time.Time               `json:"endsAt"`
+	Subject          string                  `json:"subject,omitempty"`
+	CancelReason     string                  `json:"cancelReason,omitempty"`
+	ClientName       string                  `json:"clientName,omitempty"`
+	Phone            string                  `json:"phone,omitempty"`
+	Model            string                  `json:"model,omitempty"`
+	VehicleID        *id.ID                  `json:"vehicleId,omitempty"`
+	Vehicle          string                  `json:"vehicle,omitempty"`
+	Plate            string                  `json:"plate,omitempty"`
+	CustomerID       *id.ID                  `json:"customerId,omitempty"`
+	Customer         string                  `json:"customer,omitempty"`
+	RepairRequestID  *id.ID                  `json:"repairRequestId,omitempty"`
+	RepairRequest    string                  `json:"repairRequest,omitempty"`
+	WorkOrderID      *id.ID                  `json:"workOrderId,omitempty"`
+	WorkOrder        string                  `json:"workOrder,omitempty"`
+	AdvisorID        *id.ID                  `json:"advisorId,omitempty"`
+	Advisor          string                  `json:"advisor,omitempty"`
+	Lines            []visitLineView         `json:"lines"`
 	// The norm of the work order, or else of the estimate, and how the booked
 	// time compares with it. NormSource is empty when there is no norm to read.
 	NormSource    string `json:"normSource,omitempty"`
@@ -148,6 +192,7 @@ type visitLineView struct {
 
 // visitDraft is what a new visit takes from its estimate or work order.
 type visitDraft struct {
+	sourceVersion   int
 	OrganizationID  *id.ID `json:"organizationId,omitempty"`
 	CustomerID      *id.ID `json:"customerId,omitempty"`
 	RepairRequestID *id.ID `json:"repairRequestId,omitempty"`
@@ -182,6 +227,8 @@ type visitResult struct {
 }
 
 type appointments struct {
+	execution           func(context.Context) (bool, error)
+	supply              supply_status.Service
 	service, scheduling func(context.Context) (bool, error)
 	bookings            registry.DocumentOutput[resource_booking.ResourceBooking, *resource_booking.ResourceBooking]
 	orders              registry.DocumentOutput[work_order.WorkOrder, *work_order.WorkOrder]
@@ -194,7 +241,7 @@ type appointments struct {
 
 // registerAppointments adds the place to the base's resources, the visit to
 // its bookings and the processing «Запись в сервис».
-func registerAppointments(reg *registry.Registry, requests *requestDocuments, accept requestAcceptor, reception func(*work_order.WorkOrder) *service.Reception) {
+func registerAppointments(reg *registry.Registry, requests *requestDocuments, accept requestAcceptor, reception func(*work_order.WorkOrder) *service.Reception, reminders *ReminderEngine) {
 	hold := registry.HoldOption(reg, AutoService)
 
 	places := registry.Extend[resource.Resource, workshop_place.Place](Name, _serviceGroup)
@@ -204,20 +251,37 @@ func registerAppointments(reg *registry.Registry, requests *requestDocuments, ac
 	visits := registry.Extend[resource_booking.ResourceBooking, appointment.Visit](Name, _serviceGroup).
 		Search("phone", nil).
 		OnWrite(checkVisit(hold))
+	if reminders != nil {
+		syncBooking := func(ctx context.Context, b *resource_booking.ResourceBooking) error {
+			return reminders.SyncAppointment(ctx, b.ID)
+		}
+		for _, ev := range []domain.HookEvent{
+			domain.TransactionCreate, domain.TransactionUpdate,
+			domain.TransactionPost, domain.TransactionUnpost,
+			domain.TransactionSetDeletionMark, domain.TransactionClearDeletionMark,
+			domain.TransactionDelete,
+		} {
+			visits.On(ev, syncBooking)
+		}
+	}
 	reg.RegisterExtension(visits)
 
 	s := &appointments{
+		execution: registry.HoldOption(reg, trade.WorkExecution), supply: trade.OrderSupply(registry.HoldOption(reg, trade.WorkshopStock)),
 		service: hold, scheduling: registry.HoldOption(reg, trade.ResourceScheduling),
 		bookings: registry.DocumentOutputs[resource_booking.ResourceBooking](reg, AutoService),
 		orders:   registry.DocumentOutputs[work_order.WorkOrder](reg, AutoService),
 		requests: requests, accept: accept, visitOf: visits.Of, readVisit: visits.Read, reception: reception,
 	}
 	reg.RegisterProcessing(registry.Processing[appointmentParams]{
-		Key: ServiceAppointments, Label: "Запись в сервис", Subsystem: "Продажи",
-		Description: "Занятость постов и оборудования на день, запись по телефону и модели, из заявки, наряда или свободной ячейки, перенос, отмена, неявка и переход в приёмку.",
+		Key: ServiceAppointments, Label: "Запись в сервис", Subsystem: "Продажи", Option: AutoService.Key(),
+		Description: "Подбор поста, механиков и оборудования, монитор цеха с обеспеченностью, запись по телефону и модели, из заявки, наряда или свободной ячейки, перенос, отмена, неявка и переход в приёмку.",
 		Commands: []processing.Command[appointmentParams]{
 			{Key: "day", Label: "Показать день", Preview: s.day},
 			{Key: "prefill", Label: "Заполнить по заявке или наряду", Preview: s.prefill},
+			{Key: "suggest", Label: "Подобрать время и ресурсы", Restricted: true, Preview: s.suggest},
+			{Key: "confirm", Label: "Подтвердить назначение", Restricted: true, Run: s.confirm},
+			{Key: "monitor", Label: "Монитор цеха", Restricted: true, Preview: s.monitor},
 			{Key: "book", Label: "Записать", Restricted: true, Run: s.book},
 			{Key: "reschedule", Label: "Перенести", Restricted: true, Run: s.reschedule},
 			{Key: "fit_norm", Label: "Привести к нормативу", Restricted: true, Run: s.fitNorm},
@@ -278,6 +342,15 @@ func samePlace(a, b workshop_place.Place) bool {
 // keeps one open booking per estimate and per work order.
 func checkVisit(hold func(context.Context) (bool, error)) func(context.Context, *resource_booking.ResourceBooking, *appointment.Visit) error {
 	return func(ctx context.Context, b *resource_booking.ResourceBooking, v *appointment.Visit) error {
+		if v.SpecializationID != nil && ctx.Value(confirmingPlan{}) == nil {
+			same, err := appointment_repo.MatchesPlan(ctx, b)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return replanError()
+			}
+		}
 		if v.Empty() {
 			return nil
 		}
@@ -289,6 +362,9 @@ func checkVisit(hold func(context.Context) (bool, error)) func(context.Context, 
 			return apperror.NewValidation("Чтобы записать автомобиль в сервис, включите автосервис")
 		}
 		refs := references{}
+		if !b.Closed() {
+			refs.add("qualification", v.SpecializationID)
+		}
 		refs.add("vehicle", v.VehicleID)
 		refs.add("vehicle_model", v.VehicleModelID)
 		refs.add("repair_request", v.RepairRequestID())
@@ -378,7 +454,20 @@ func (s *appointments) day(ctx context.Context, p appointmentParams) (processing
 		date = types.DateOf(time.Now(), loc)
 	}
 	from, to := date.Start(loc).UTC(), date.AddDays(1).Start(loc).UTC()
-	view := dayView{Date: date, From: from, To: to, TimeZone: loc.String(), Resources: []dayResource{}, Common: []windowView{}, Visits: []visitView{}}
+	if err := reads.RequireFields(ctx, "resource", "name", "kind", "organization_id", "department_id", "workshop_id", "service_bay_id", "schedule_id", "capacity", "time_zone"); err != nil {
+		return processing.Result{}, err
+	}
+	view := dayView{
+		Date: date, From: from, To: to, TimeZone: loc.String(),
+		Resources: []dayResource{}, Common: []windowView{}, Visits: []visitView{}, ExpressOrders: []expressOrderView{},
+	}
+
+	express, hiddenExpress, err := s.expressOrders(ctx, reads, p.DepartmentID, p.WorkshopID, from, to)
+	if err != nil {
+		return processing.Result{}, err
+	}
+	view.ExpressOrders = express
+	view.Hidden += hiddenExpress
 
 	candidates, err := appointment_repo.Resources(ctx, p.DepartmentID, p.WorkshopID)
 	if err != nil {
@@ -421,10 +510,20 @@ func (s *appointments) day(ctx context.Context, p appointmentParams) (processing
 		return processing.Result{}, err
 	}
 	resourceNames := make(map[id.ID]string, len(calendar.Resources))
+	showTeam := reads.RequireFields(ctx, "resource_booking", "allocations.resource_id", "allocations.starts_at", "allocations.ends_at", "status", "posted") == nil
 	for _, r := range calendar.Resources {
 		c := byID[r.ID]
 		slots := make([]appointment.Slot, len(r.Bookings))
 		for i, b := range r.Bookings {
+			// Only the scoped visit projection supplies references and contact fields.
+			r.Bookings[i].WorkOrderID = nil
+			r.Bookings[i].CustomerID = nil
+			r.Bookings[i].Note = ""
+			r.Bookings[i].Subject = ""
+			r.Bookings[i].QualificationID = nil
+			if !showTeam {
+				r.Bookings[i] = trade.BookingSlot{StartsAt: b.StartsAt, EndsAt: b.EndsAt, Units: b.Units, Restricted: true}
+			}
 			slots[i] = appointment.Slot{StartsAt: b.StartsAt, EndsAt: b.EndsAt, Units: b.Units}
 		}
 		work, busy := appointment.Load(r.WorkingWindows, r.Capacity, slots)
@@ -439,10 +538,129 @@ func (s *appointments) day(ctx context.Context, p appointmentParams) (processing
 		resourceNames[r.ID] = r.Name
 		view.Resources = append(view.Resources, row)
 	}
-	if view.Visits, view.Hidden, err = s.visits(ctx, reads, shown, resourceNames, from, to); err != nil {
+	if !showTeam {
+		return processing.Output("Запись в сервис", view)
+	}
+	var hiddenVisits int
+	if view.Visits, hiddenVisits, err = s.visits(ctx, reads, shown, resourceNames, from, to); err != nil {
 		return processing.Result{}, err
 	}
+	view.Hidden += hiddenVisits
 	return processing.Output("Запись в сервис", view)
+}
+
+// expressOrders returns unbooked shop-floor work orders authorized under the
+// caller's RBAC, RLS, and FLS policies.
+func (s *appointments) expressOrders(ctx context.Context, reads *readaccess.Service, department, workshop *id.ID, from, to time.Time) ([]expressOrderView, int, error) {
+	if reads.RequireFields(ctx, work_order.Definition.Key, "number", "status", "organization_id", "posted", "date") != nil {
+		return []expressOrderView{}, 0, nil
+	}
+	stored, err := appointment_repo.ExpressWorkOrders(ctx, from, to, department, workshop)
+	if err != nil || len(stored) == 0 {
+		return []expressOrderView{}, 0, err
+	}
+	keys := make([]id.ID, len(stored))
+	for i, o := range stored {
+		keys[i] = o.WorkOrderID
+	}
+	rows, err := reads.ReadIDs(ctx, work_order.Definition.Key, keys)
+	if err != nil && !apperror.IsForbidden(err) {
+		return nil, 0, err
+	}
+	readable := make(map[id.ID]readaccess.Projection, len(rows))
+	for _, row := range rows {
+		readable[row.ID] = row
+	}
+	policy := security.GetFieldPolicy(ctx, work_order.Definition.Key, "read")
+	sees := func(column string) bool { return policy == nil || policy.IsFieldAllowed(column) }
+
+	var vehicles, customers, advisors, workshops, bays []id.ID
+	for _, o := range stored {
+		if _, ok := readable[o.WorkOrderID]; !ok {
+			continue
+		}
+		cust := o.CustomerID
+		appendRef(&vehicles, o.VehicleID, sees("vehicle_id"))
+		appendRef(&customers, &cust, sees("customer_id"))
+		appendRef(&advisors, o.AdvisorID, sees("advisor_id"))
+		appendRef(&workshops, o.WorkshopID, sees("workshop_id"))
+		appendRef(&bays, o.ServiceBayID, sees("service_bay_id"))
+	}
+	cars, err := readableRows(ctx, reads, "vehicle", vehicles)
+	if err != nil {
+		return nil, 0, err
+	}
+	clientNames, err := readableNames(ctx, reads, "counterparty", customers)
+	if err != nil {
+		return nil, 0, err
+	}
+	advisorNames, err := readableNames(ctx, reads, "employee", advisors)
+	if err != nil {
+		return nil, 0, err
+	}
+	workshopNames, err := readableNames(ctx, reads, "workshop", workshops)
+	if err != nil {
+		return nil, 0, err
+	}
+	bayNames, err := readableNames(ctx, reads, "service_bay", bays)
+	if err != nil {
+		return nil, 0, err
+	}
+	norms, err := s.norms(ctx, reads, readable, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	out := make([]expressOrderView, 0, len(readable))
+	hidden := 0
+	for _, o := range stored {
+		row, ok := readable[o.WorkOrderID]
+		if !ok {
+			hidden++
+			continue
+		}
+		view := expressOrderView{
+			WorkOrderID: o.WorkOrderID,
+			Number:      text(row, "number"),
+			Version:     o.Version,
+			Date:        o.Date.UTC(),
+			Status:      o.Status,
+		}
+		if o.OrganizationID != nil && sees("organization_id") {
+			view.OrganizationID = o.OrganizationID
+		}
+		if !id.IsNil(o.CustomerID) && sees("customer_id") {
+			cust := o.CustomerID
+			view.CustomerID, view.Customer = &cust, clientNames[cust]
+		}
+		if o.VehicleID != nil && sees("vehicle_id") {
+			view.VehicleID = o.VehicleID
+			if car, ok := cars[*o.VehicleID]; ok {
+				view.Vehicle, view.Plate = text(car, "name"), text(car, "plate")
+			}
+		}
+		if o.AdvisorID != nil && sees("advisor_id") {
+			view.AdvisorID, view.Advisor = o.AdvisorID, advisorNames[*o.AdvisorID]
+		}
+		if o.DepartmentID != nil && sees("department_id") {
+			view.DepartmentID = o.DepartmentID
+		}
+		if o.WorkshopID != nil && sees("workshop_id") {
+			view.WorkshopID, view.Workshop = o.WorkshopID, workshopNames[*o.WorkshopID]
+		}
+		if o.ServiceBayID != nil && sees("service_bay_id") {
+			view.ServiceBayID, view.ServiceBay = o.ServiceBayID, bayNames[*o.ServiceBayID]
+		}
+		if o.PromisedAt != nil && sees("promised_at") {
+			promised := o.PromisedAt.UTC()
+			view.PromisedAt = &promised
+		}
+		if norm, ok := norms[o.WorkOrderID]; ok {
+			view.NormMinutes = int(norm / time.Minute)
+		}
+		out = append(out, view)
+	}
+	return out, hidden, nil
 }
 
 // visits are the bookings of the day the user may read, with the fields the
@@ -514,6 +732,13 @@ func (s *appointments) visits(ctx context.Context, reads *readaccess.Service, re
 		view := visitView{BookingID: v.BookingID, Number: text(row, "number"), Version: v.Version, Posted: v.Posted, Status: v.Status,
 			StartsAt: v.StartsAt.UTC(), EndsAt: v.EndsAt.UTC(), Subject: text(row, "subject"), CancelReason: text(row, "cancelReason"),
 			Lines: make([]visitLineView, 0, len(v.Lines))}
+		view.Planned = v.SpecializationID != nil
+		if sees("specialization_id") {
+			view.SpecializationID = v.SpecializationID
+		}
+		if sees("organization_id") {
+			view.OrganizationID = &v.OrganizationID
+		}
 		if sees("client_name") {
 			view.ClientName = v.ClientName
 		}
@@ -536,26 +761,50 @@ func (s *appointments) visits(ctx context.Context, reads *readaccess.Service, re
 			view.AdvisorID, view.Advisor = v.AdvisorID, advisorNames[*v.AdvisorID]
 		}
 		if reqID := v.RepairRequestID(); reqID != nil && sees("repair_request") {
-			view.RepairRequestID = reqID
 			if r, ok := requestRows[*reqID]; ok {
+				view.RepairRequestID = reqID
 				view.RepairRequest = text(r, "number")
 			}
 		}
 		if v.WorkOrderID != nil && sees("work_order_id") {
-			view.WorkOrderID = v.WorkOrderID
 			if o, ok := orderRows[*v.WorkOrderID]; ok {
+				view.WorkOrderID = v.WorkOrderID
 				view.WorkOrder = text(o, "number")
 			}
 		}
+		// The subject can contain the number or the reasons copied from the source.
+		if v.WorkOrderID != nil && view.WorkOrder == "" || v.RepairRequestID() != nil && view.RepairRequest == "" {
+			view.Subject = ""
+		}
+		windows := make([]scheduling.Window, 0, len(v.Lines))
 		for _, l := range v.Lines {
+			if names[l.ResourceID] == "" {
+				continue
+			}
+			if l.StartsAt.Equal(v.StartsAt) {
+				switch l.Kind {
+				case resource.KindEmployee:
+					view.Mechanics++
+				case resource.KindEquipment:
+					view.Equipment++
+					if policy == nil || policy.IsTablePartFieldAllowed("allocations", "qualification_id") {
+						view.EquipmentSkillID = l.QualificationID
+					}
+				}
+			}
+			windows = append(windows, scheduling.Window{StartsAt: l.StartsAt, EndsAt: l.EndsAt})
 			view.Lines = append(view.Lines, visitLineView{LineID: l.LineID, ResourceID: l.ResourceID, Resource: names[l.ResourceID], StartsAt: l.StartsAt.UTC(), EndsAt: l.EndsAt.UTC()})
 		}
-		view.BookedMinutes = int(v.EndsAt.Sub(v.StartsAt) / time.Minute)
+		var booked time.Duration
+		for _, w := range scheduling.MergeWindows(windows) {
+			booked += w.EndsAt.Sub(w.StartsAt)
+		}
+		view.BookedMinutes = int(booked / time.Minute)
 		source, norm := normFor(norms, view.WorkOrderID, view.RepairRequestID)
 		if source != "" {
 			view.NormSource, view.NormMinutes = source, int(norm/time.Minute)
 			view.FittedMinutes = int(appointment.Fitted(norm) / time.Minute)
-			view.NormDiffers = appointment.Differs(norm, v.EndsAt.Sub(v.StartsAt))
+			view.NormDiffers = appointment.Differs(norm, booked)
 		}
 		out = append(out, view)
 	}
@@ -647,10 +896,13 @@ func (s *appointments) prefill(ctx context.Context, p appointmentParams) (proces
 }
 
 func (s *appointments) draft(ctx context.Context, p appointmentParams) (visitDraft, error) {
+	return s.source(ctx, p, false)
+}
+func (s *appointments) source(ctx context.Context, p appointmentParams, lock bool) (visitDraft, error) {
 	var d visitDraft
 	switch {
 	case p.WorkOrderID != nil:
-		o, err := s.orders.ReadForProcessing(ctx, ServiceAppointments, *p.WorkOrderID, false)
+		o, err := s.orders.ReadForProcessing(ctx, ServiceAppointments, *p.WorkOrderID, lock)
 		if err != nil {
 			return d, err
 		}
@@ -659,7 +911,7 @@ func (s *appointments) draft(ctx context.Context, p appointmentParams) (visitDra
 		}
 		visit := s.reception(o)
 		customer := o.CustomerID
-		d = visitDraft{OrganizationID: o.OrganizationID, CustomerID: &customer, WorkOrderID: &o.ID, WorkOrder: o.Number,
+		d = visitDraft{sourceVersion: o.Version, OrganizationID: o.OrganizationID, CustomerID: &customer, WorkOrderID: &o.ID, WorkOrder: o.Number,
 			VehicleID: visit.VehicleID, AdvisorID: visit.AdvisorID, DepartmentID: visit.DepartmentID, WorkshopID: visit.WorkshopID,
 			Subject: "Заказ-наряд № " + o.Number}
 		if visit.RepairRequest.Type == request.Definition.Name {
@@ -677,14 +929,14 @@ func (s *appointments) draft(ctx context.Context, p appointmentParams) (visitDra
 		}
 		d.setNorm(appointment.Norm(lines))
 	case p.RepairRequestID != nil:
-		r, err := s.requests.ReadForProcessing(ctx, ServiceAppointments, *p.RepairRequestID, false)
+		r, err := s.requests.ReadForProcessing(ctx, ServiceAppointments, *p.RepairRequestID, lock)
 		if err != nil {
 			return d, err
 		}
 		if r.DeletionMark {
 			return d, apperror.NewConflict("Заявка № " + r.Number + " помечена на удаление")
 		}
-		d = visitDraft{OrganizationID: r.OrganizationID, RepairRequestID: &r.ID, RepairRequest: r.Number,
+		d = visitDraft{sourceVersion: r.Version, OrganizationID: r.OrganizationID, RepairRequestID: &r.ID, RepairRequest: r.Number,
 			ClientName: r.ClientName, Phone: r.Phone, Model: r.Model, VehicleID: r.VehicleID, VehicleModelID: r.ModelID,
 			AdvisorID: r.AdvisorID, DepartmentID: r.DepartmentID, WorkshopID: r.WorkshopID, Subject: reasonsText(ctx, r)}
 		order, err := vehicle_repo.OrderForRequest(ctx, r.ID)
@@ -692,6 +944,9 @@ func (s *appointments) draft(ctx context.Context, p appointmentParams) (visitDra
 			return d, err
 		}
 		if !id.IsNil(order) {
+			if !vehicle_repo.Readable(ctx, "work_order", &order, "number") {
+				return d, apperror.NewForbidden("Нет доступа к связанному заказ-наряду")
+			}
 			d.WorkOrderID = &order
 		}
 		lines := make([]appointment.NormLine, 0, len(r.Lines))
@@ -780,12 +1035,15 @@ func (s *appointments) book(ctx context.Context, p appointmentParams) (processin
 	for i, key := range resources {
 		lines[i] = resource_booking.AllocationLine{LineID: id.New(), LineNo: i + 1, ResourceID: key, StartsAt: p.StartsAt.UTC(), EndsAt: p.EndsAt.UTC(), Units: 1}
 	}
+	return s.createVisit(ctx, p, d, lines, nil)
+}
+func (s *appointments) createVisit(ctx context.Context, p appointmentParams, d visitDraft, lines []resource_booking.AllocationLine, skill *id.ID) (processing.Result, error) {
 	doc := &resource_booking.ResourceBooking{
 		Document: entity.NewDocument(), OrganizationID: first(p.OrganizationID, d.OrganizationID), Status: resource_booking.StatusConfirmed,
 		Subject: firstText(p.Subject, d.Subject), CustomerID: first(d.CustomerID, p.CustomerID), WorkOrderID: d.WorkOrderID,
 		TimeZone: strings.TrimSpace(p.TimeZone), Allocations: lines,
 	}
-	visitVal := appointment.Visit{
+	visitVal := appointment.Visit{SpecializationID: skill,
 		ClientName: firstText(p.ClientName, d.ClientName), Phone: firstText(p.Phone, d.Phone), Model: firstText(p.Model, d.Model),
 		VehicleID: first(d.VehicleID, p.VehicleID), VehicleModelID: first(d.VehicleModelID, p.VehicleModelID),
 		AdvisorID: first(p.AdvisorID, d.AdvisorID),
@@ -793,13 +1051,16 @@ func (s *appointments) book(ctx context.Context, p appointmentParams) (processin
 	if d.RepairRequestID != nil {
 		visitVal.RepairRequest = entity.NewTypedRef(request.Definition.Name, *d.RepairRequestID)
 	}
+	if err := visitVal.Check(doc.WorkOrderID); err != nil {
+		return processing.Result{}, err
+	}
 	*s.visitOf(doc) = visitVal
 	doc.SyncBounds()
 	audit.EnrichCreatedByDirect(ctx, &doc.CreatedBy, &doc.UpdatedBy)
 	if err := s.bookings.CreateAndPostForProcessing(ctx, ServiceAppointments, doc); err != nil {
 		return processing.Result{}, err
 	}
-	return s.result("Автомобиль записан", doc)
+	return s.result(ctx, "Автомобиль записан", doc)
 }
 
 func first(values ...*id.ID) *id.ID {
@@ -820,10 +1081,17 @@ func firstText(values ...string) string {
 	return ""
 }
 
-func (s *appointments) result(message string, doc *resource_booking.ResourceBooking) (processing.Result, error) {
-	v := s.readVisit(doc)
+func (s *appointments) result(ctx context.Context, message string, doc *resource_booking.ResourceBooking) (processing.Result, error) {
+	req, order := s.readVisit(doc).RepairRequestID(), doc.WorkOrderID
+	reads, ok := readaccess.FromContext(ctx)
+	if !ok || reads.RequireFields(ctx, "resource_booking", "repair_request") != nil || !vehicle_repo.Readable(ctx, "repair_request", req, "number") {
+		req = nil
+	}
+	if !ok || reads.RequireFields(ctx, "resource_booking", "work_order_id") != nil || !vehicle_repo.Readable(ctx, "work_order", order, "number") {
+		order = nil
+	}
 	return processing.Output(message, visitResult{BookingID: doc.ID, Number: doc.Number, Version: doc.Version, Status: doc.Status,
-		StartsAt: doc.StartsAt.UTC(), EndsAt: doc.EndsAt.UTC(), RepairRequestID: v.RepairRequestID(), WorkOrderID: doc.WorkOrderID})
+		StartsAt: doc.StartsAt.UTC(), EndsAt: doc.EndsAt.UTC(), RepairRequestID: req, WorkOrderID: order})
 }
 
 // change locks the booking, checks the version the user has seen and saves
@@ -853,13 +1121,16 @@ func (s *appointments) change(ctx context.Context, p appointmentParams, message 
 	if err != nil {
 		return processing.Result{}, err
 	}
-	return s.result(message, saved)
+	return s.result(ctx, message, saved)
 }
 
 // reschedule moves the visit: every line takes the new time, the line moved
 // to another bay or equipment changes its resource.
 func (s *appointments) reschedule(ctx context.Context, p appointmentParams) (processing.Result, error) {
 	return s.change(ctx, p, "Запись перенесена", func(doc *resource_booking.ResourceBooking) error {
+		if s.readVisit(doc).SpecializationID != nil {
+			return replanError()
+		}
 		if p.TargetResourceID != nil && !id.IsNil(*p.TargetResourceID) {
 			if err := doc.Reschedule(resource_booking.Change{LineID: p.LineID, TargetResourceID: p.TargetResourceID}); err != nil {
 				return err
@@ -877,6 +1148,9 @@ func (s *appointments) reschedule(ctx context.Context, p appointmentParams) (pro
 // fitNorm makes the visit as long as the norm of its works, from its start.
 func (s *appointments) fitNorm(ctx context.Context, p appointmentParams) (processing.Result, error) {
 	return s.change(ctx, p, "Длительность записи приведена к нормативу", func(doc *resource_booking.ResourceBooking) error {
+		if s.readVisit(doc).SpecializationID != nil {
+			return replanError()
+		}
 		reads, ok := readaccess.FromContext(ctx)
 		if !ok {
 			return apperror.NewForbidden("Нет доступа к нормативу работ")
@@ -946,6 +1220,9 @@ func (s *appointments) receive(ctx context.Context, p appointmentParams) (proces
 			return apperror.NewConflict("Принять можно только подтверждённую запись")
 		}
 		v := s.visitOf(doc)
+		if doc.WorkOrderID != nil && !vehicle_repo.Readable(ctx, "work_order", doc.WorkOrderID, "number") {
+			return apperror.NewForbidden("Нет доступа к связанному заказ-наряду")
+		}
 		if doc.WorkOrderID == nil {
 			order, err := s.orderFor(ctx, p, doc, v)
 			if err != nil {

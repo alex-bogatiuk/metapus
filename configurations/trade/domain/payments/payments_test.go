@@ -141,8 +141,8 @@ func TestPaymentMovements(t *testing.T) {
 	// The server binds the declared keys to entity names when it installs the
 	// register.
 	funds.Register.Schema().BindTypedRefs(func(_ string, keys []string) []string {
-		require.Equal(t, []string{"cash_desk", "bank_account"}, keys)
-		return []string{payments.CashDesk, payments.BankAccount}
+		require.Equal(t, []string{"cash_desk", "bank_account", "pos_register"}, keys)
+		return []string{payments.CashDesk, payments.BankAccount, payments.PosRegister}
 	}, nil)
 	tests := []struct {
 		op         string

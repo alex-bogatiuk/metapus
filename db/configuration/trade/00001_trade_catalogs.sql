@@ -98,9 +98,21 @@ CREATE TABLE cat_items (
  hourly BOOLEAN NOT NULL DEFAULT FALSE,
  CHECK (kind = 'work' OR time_norm = 0),
  CHECK (NOT hourly OR time_norm > 0),
+ unmarked_retail BOOLEAN NOT NULL DEFAULT FALSE,
+ marking_group TEXT NOT NULL DEFAULT '' CHECK (marking_group IN ('','oil','tire')),
+ gtin TEXT NOT NULL DEFAULT '',
+ marking_capacity BIGINT NOT NULL DEFAULT 0,
+ CHECK ((marking_group='' AND gtin='' AND marking_capacity=0) OR
+ (marking_group<>'' AND kind='goods' AND NOT unmarked_retail AND gtin ~ '^[0-9]{14}$' AND marking_capacity>0)),
+ use_characteristics BOOLEAN NOT NULL DEFAULT FALSE,
+ use_series BOOLEAN NOT NULL DEFAULT FALSE,
+ serial_numbers BOOLEAN NOT NULL DEFAULT FALSE,
+ CHECK (kind = 'goods' OR (NOT use_characteristics AND NOT use_series AND NOT serial_numbers)),
+ CHECK (NOT serial_numbers OR use_series),
  article TEXT NOT NULL DEFAULT '',
  manufacturer TEXT NOT NULL DEFAULT '',
  unit TEXT NOT NULL DEFAULT '',
+ okei_code TEXT NOT NULL DEFAULT '',
  vat_rate_id UUID REFERENCES cat_vat_rates(id),
  price_group_id UUID REFERENCES cat_price_groups(id),
  analog_group_id UUID REFERENCES cat_analog_groups(id),
@@ -110,6 +122,7 @@ CREATE TABLE cat_items (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX idx_cat_items_gtin ON cat_items(gtin) WHERE gtin<>'';
 COMMENT ON TABLE cat_items IS 'Номенклатура: товары, услуги и работы. Норма времени в 1/10000 часа';
 CREATE UNIQUE INDEX idx_cat_items_code ON cat_items (code)
  WHERE NOT deletion_mark AND code != '';
@@ -145,6 +158,71 @@ CREATE INDEX idx_cat_item_packages_owner ON cat_item_packages (owner_id);
 CREATE INDEX idx_cat_item_packages_keyset ON cat_item_packages (name,id);
 CREATE TRIGGER trg_cat_item_packages_updated_at BEFORE UPDATE ON cat_item_packages FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
+-- Item characteristics (Характеристики номенклатуры): variants of a goods item
+-- such as tire size, color or execution. Owned by cat_items.
+CREATE TABLE cat_item_characteristics (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ owner_id UUID NOT NULL REFERENCES cat_items(id),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ parent_id UUID REFERENCES cat_item_characteristics(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_item_characteristics IS 'Характеристики номенклатуры: исполнения, типоразмеры, цвета и другие варианты товара';
+CREATE UNIQUE INDEX idx_cat_item_characteristics_owner_code ON cat_item_characteristics (owner_id, code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE UNIQUE INDEX idx_cat_item_characteristics_owner_name ON cat_item_characteristics (owner_id, lower(btrim(name)))
+ WHERE NOT deletion_mark;
+CREATE INDEX idx_cat_item_characteristics_owner ON cat_item_characteristics (owner_id);
+CREATE INDEX idx_cat_item_characteristics_keyset ON cat_item_characteristics (name,id);
+CREATE TRIGGER trg_cat_item_characteristics_updated_at BEFORE UPDATE ON cat_item_characteristics FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Item series / batches (Серии и партии номенклатуры): specific batches, lots
+-- or individual serial numbers of a goods item (and optionally its
+-- characteristic). origin_document records the first posted receipt or surplus.
+CREATE TABLE cat_item_series (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid_v7(),
+ owner_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ code TEXT NOT NULL DEFAULT '',
+ name TEXT NOT NULL,
+ batch_number TEXT NOT NULL DEFAULT '',
+ parent_id UUID REFERENCES cat_item_series(id),
+ is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ production_date DATE,
+ expiry_date DATE,
+ CHECK (expiry_date IS NULL OR production_date IS NULL OR expiry_date >= production_date),
+ origin_document_type TEXT,
+ origin_document_id UUID,
+ CHECK ((origin_document_type IS NULL) = (origin_document_id IS NULL)),
+ deletion_mark BOOLEAN NOT NULL DEFAULT FALSE,
+ version INT NOT NULL DEFAULT 1,
+ attributes JSONB NOT NULL DEFAULT '{}',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE cat_item_series IS 'Серии, партии и индивидуальные серийные номера номенклатуры';
+CREATE UNIQUE INDEX idx_cat_item_series_owner_code ON cat_item_series (owner_id, code)
+ WHERE NOT deletion_mark AND code != '';
+CREATE INDEX idx_cat_item_series_owner_batch ON cat_item_series (owner_id, lower(btrim(batch_number)))
+ WHERE NOT deletion_mark AND batch_number != '';
+CREATE UNIQUE INDEX idx_cat_item_series_owner_char_name ON cat_item_series (
+ owner_id,
+ COALESCE(characteristic_id, '00000000-0000-0000-0000-000000000000'::uuid),
+ lower(btrim(name))
+) WHERE NOT deletion_mark;
+CREATE INDEX idx_cat_item_series_owner ON cat_item_series (owner_id);
+CREATE INDEX idx_cat_item_series_characteristic ON cat_item_series (characteristic_id) WHERE characteristic_id IS NOT NULL;
+CREATE INDEX idx_cat_item_series_origin ON cat_item_series (origin_document_type, origin_document_id) WHERE origin_document_id IS NOT NULL;
+CREATE INDEX idx_cat_item_series_expiry ON cat_item_series (expiry_date) WHERE expiry_date IS NOT NULL AND NOT deletion_mark;
+CREATE INDEX idx_cat_item_series_keyset ON cat_item_series (name,id);
+CREATE TRIGGER trg_cat_item_series_updated_at BEFORE UPDATE ON cat_item_series FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
 -- The barcodes of an item or of one of its packages. The name is the code as it
 -- was entered, scan_key the form codes are compared in (item_barcode.Key). One
 -- code may be on two items: suppliers repeat them, and a scan offers a choice.
@@ -155,6 +233,7 @@ CREATE TABLE cat_item_barcodes (
  name TEXT NOT NULL,
  parent_id UUID REFERENCES cat_item_barcodes(id),
  is_folder BOOLEAN NOT NULL DEFAULT FALSE,
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
  package_id UUID REFERENCES cat_item_packages(id),
  scan_key TEXT NOT NULL CHECK (scan_key != ''),
  format TEXT NOT NULL CHECK (format IN ('ean13', 'ean8', 'upca', 'gtin14', 'other', 'wrong_check')),
@@ -164,13 +243,17 @@ CREATE TABLE cat_item_barcodes (
  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-COMMENT ON TABLE cat_item_barcodes IS 'Штрихкоды номенклатуры и её упаковок';
+COMMENT ON TABLE cat_item_barcodes IS 'Штрихкоды номенклатуры, её характеристик и упаковок';
 CREATE UNIQUE INDEX idx_cat_item_barcodes_owner_code ON cat_item_barcodes (owner_id, code)
  WHERE NOT deletion_mark AND code != '';
-CREATE UNIQUE INDEX idx_cat_item_barcodes_owner_key ON cat_item_barcodes (owner_id, scan_key)
- WHERE NOT deletion_mark;
+CREATE UNIQUE INDEX idx_cat_item_barcodes_owner_key ON cat_item_barcodes (
+ owner_id,
+ COALESCE(characteristic_id, '00000000-0000-0000-0000-000000000000'::uuid),
+ scan_key
+) WHERE NOT deletion_mark;
 CREATE INDEX idx_cat_item_barcodes_scan_key ON cat_item_barcodes (scan_key) WHERE NOT deletion_mark;
 CREATE INDEX idx_cat_item_barcodes_owner ON cat_item_barcodes (owner_id);
+CREATE INDEX idx_cat_item_barcodes_characteristic ON cat_item_barcodes (characteristic_id) WHERE characteristic_id IS NOT NULL;
 CREATE INDEX idx_cat_item_barcodes_package ON cat_item_barcodes (package_id) WHERE package_id IS NOT NULL;
 CREATE INDEX idx_cat_item_barcodes_keyset ON cat_item_barcodes (name,id);
 CREATE TRIGGER trg_cat_item_barcodes_updated_at BEFORE UPDATE ON cat_item_barcodes FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -296,6 +379,8 @@ DROP TABLE cat_customer_order_states;
 DROP TABLE cat_storage_bins;
 DROP TABLE cat_warehouses;
 DROP TABLE cat_item_barcodes;
+DROP TABLE cat_item_series;
+DROP TABLE cat_item_characteristics;
 DROP TABLE cat_item_packages;
 DROP TABLE cat_items;
 DROP TABLE cat_analog_groups;

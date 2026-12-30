@@ -29,7 +29,7 @@ func OfWarehouse(ctx context.Context, reader Reader, access Access, organization
 		if byOrder[key.Order] == nil {
 			orders = append(orders, key.Order)
 		}
-		byOrder[key.Order] = append(byOrder[key.Order], Line{Order: key.Order, Item: key.Item, Quantity: quantity})
+		byOrder[key.Order] = append(byOrder[key.Order], Line{Order: key.Order, Item: key.Item, Characteristic: key.Characteristic, Quantity: quantity})
 		items = append(items, key.Item)
 	}
 	if len(orders) == 0 {
@@ -54,7 +54,11 @@ func OfWarehouse(ctx context.Context, reader Reader, access Access, organization
 			}
 		}
 		slices.SortFunc(lines[start:], func(a, b Line) int {
-			return cmp.Or(cmp.Compare(names[a.Item], names[b.Item]), cmp.Compare(a.Item.String(), b.Item.String()))
+			return cmp.Or(
+				cmp.Compare(names[a.Item], names[b.Item]),
+				cmp.Compare(a.Item.String(), b.Item.String()),
+				cmp.Compare(a.Characteristic.String(), b.Characteristic.String()),
+			)
 		})
 	}
 	return lines, nil

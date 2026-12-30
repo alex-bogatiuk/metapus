@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -38,12 +39,15 @@ type BinTransfer struct {
 // GoodsLine is a row of the goods table part (doc_bin_transfers__goods). An
 // empty bin is the stock outside the bins.
 type GoodsLine struct {
-	LineID    id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo    int            `db:"line_no" json:"lineNo" meta:"label:№"`
-	ItemID    id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity  types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
-	FromBinID *id.ID         `db:"from_bin_id" json:"fromBinId,omitempty" meta:"label:Из ячейки,ref:storage_bin,ownedBy:warehouseId"`
-	ToBinID   *id.ID         `db:"to_bin_id" json:"toBinId,omitempty" meta:"label:В ячейку,ref:storage_bin,ownedBy:warehouseId"`
+	LineID           id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo           int            `db:"line_no" json:"lineNo" meta:"label:№"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID         `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID         `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	MarkingCodes     string         `db:"marking_codes" json:"markingCodes" meta:"label:Коды Data Matrix,copy:false,clearOn:itemId|characteristicId|seriesId"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
+	FromBinID        *id.ID         `db:"from_bin_id" json:"fromBinId,omitempty" meta:"label:Из ячейки,ref:storage_bin,ownedBy:warehouseId"`
+	ToBinID          *id.ID         `db:"to_bin_id" json:"toBinId,omitempty" meta:"label:В ячейку,ref:storage_bin,ownedBy:warehouseId"`
 }
 
 func (BinTransfer) EntityDefinition() entity.Definition { return Definition }
@@ -73,6 +77,24 @@ func (e *BinTransfer) BinPlaces() []bins.Place {
 			bins.Place{LineNo: line.LineNo, Warehouse: e.WarehouseID, Bin: &line.ToBinID})
 	}
 	return places
+}
+
+// AnalyticsLines exposes line characteristics and series for validation.
+func (e *BinTransfer) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines[i] = analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  true,
+			CheckSerialQty: true,
+		}
+	}
+	return lines
 }
 
 func (e *BinTransfer) Validate(ctx context.Context) error {
@@ -120,7 +142,8 @@ func (e *BinTransfer) RegisterMovements(_ context.Context, out *accumulation.Mov
 	}
 	for _, line := range e.Goods {
 		moved := bin_stock.Movement{
-			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID, ItemID: line.ItemID,
+			OrganizationID: *e.OrganizationID, WarehouseID: e.WarehouseID,
+			ItemID: line.ItemID, CharacteristicID: analytics.RefOf(line.CharacteristicID), SeriesID: analytics.RefOf(line.SeriesID),
 			BinID: bin_stock.BinOf(line.FromBinID), Quantity: line.Quantity,
 		}
 		bin_stock.Register.Expense(out, moved)
@@ -133,5 +156,6 @@ func (e *BinTransfer) RegisterMovements(_ context.Context, out *accumulation.Mov
 var (
 	_ accumulation.Source                            = (*BinTransfer)(nil)
 	_ bins.Document                                  = (*BinTransfer)(nil)
+	_ analytics.Document                             = (*BinTransfer)(nil)
 	_ settlement_parties.DefaultOrganizationDocument = (*BinTransfer)(nil)
 )

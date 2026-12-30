@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	state "github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/work_order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
@@ -83,8 +84,8 @@ func checkWorkOrder(ctx context.Context, doc *work_order.WorkOrder, order *Order
 	}
 	for _, ordered := range order.Lines {
 		line, ok := lines[ordered.WorkOrderLine]
-		if !ok || line.ItemID != ordered.ItemID {
-			return refuse(fmt.Sprintf("обеспечивает строку с кодом %d. Чтобы удалить её или заменить номенклатуру, сначала измените заказ", ordered.WorkOrderLine))
+		if !ok || line.ItemID != ordered.ItemID || !same(line.CharacteristicID, ordered.CharacteristicID) {
+			return refuse(fmt.Sprintf("обеспечивает строку с кодом %d. Чтобы удалить её или заменить номенклатуру и характеристику, сначала измените заказ", ordered.WorkOrderLine))
 		}
 		if line.Quantity < issued[ordered.WorkOrderLine]+ordered.Awaited() {
 			return refuse(fmt.Sprintf("обеспечивает строку с кодом %d на большее количество. Сначала уменьшите его в заказе", ordered.WorkOrderLine))
@@ -126,12 +127,12 @@ func take(ctx context.Context, doc *work_order.WorkOrder, order *Order) error {
 		return err
 	}
 	type key struct {
-		line string
-		item id.ID
+		line       string
+		item, char id.ID
 	}
 	left := map[key]types.Quantity{}
 	for _, b := range awaited {
-		left[key{b.OrderLine, b.ItemID}] += b.Quantity
+		left[key{b.OrderLine, b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 	reserved, err := stock.Register.Balances(ctx, accumulation.Filter{
 		"organization_id": order.OrganizationID, "warehouse_id": doc.Warehouse(), "customer_order_id": order.ID,
@@ -139,18 +140,23 @@ func take(ctx context.Context, doc *work_order.WorkOrder, order *Order) error {
 	if err != nil {
 		return err
 	}
-	reserve := map[id.ID]types.Quantity{}
+	type stockKey struct {
+		item, char, series id.ID
+	}
+	reserve := map[stockKey]types.Quantity{}
 	for _, b := range reserved {
-		reserve[b.ItemID] += b.Quantity
+		reserve[stockKey{b.ItemID, b.CharacteristicID, b.SeriesID}] += b.Quantity
 	}
 	for _, ordered := range order.Lines {
 		line := lines[ordered.WorkOrderLine]
-		supplied := min(line.Quantity, left[key{customer_orders.Line(ordered.Code), ordered.ItemID}])
+		charID := analytics.RefOf(ordered.CharacteristicID)
+		supplied := min(line.Quantity, left[key{customer_orders.Line(ordered.Code), ordered.ItemID, charID}])
 		if !supplied.IsPositive() {
 			continue
 		}
-		fromReserve := max(0, min(supplied, reserve[ordered.ItemID]))
-		reserve[ordered.ItemID] -= fromReserve
+		sk := stockKey{ordered.ItemID, charID, analytics.RefOf(line.SeriesID)}
+		fromReserve := max(0, min(supplied, reserve[sk]))
+		reserve[sk] -= fromReserve
 		*line.OrderLine, *line.Supplied, *line.Reserve = new(ordered.Code), supplied, fromReserve
 		doc.SupplyOrderID = &order.ID
 	}

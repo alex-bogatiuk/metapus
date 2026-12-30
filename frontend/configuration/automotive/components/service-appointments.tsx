@@ -1,6 +1,9 @@
 "use client"
 
 import Link from "next/link"
+import { jsonObjectSnapshot } from "@/lib/json-value"
+import { VisitPlanner } from "./appointment-planner"
+import { VisitIntervals, WorkshopMonitor } from "./workshop-monitor"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useMemo, useState } from "react"
 import {
@@ -21,10 +24,10 @@ import {
   XCircle,
 } from "lucide-react"
 import { toast } from "sonner"
+import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { ReferenceField } from "@/components/shared/reference-field"
 import { ResourceCalendar } from "@/components/shared/resource-calendar"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -71,7 +74,9 @@ import {
   todayDateString,
   useServiceAppointments,
   type ServiceVisit,
+  type ServiceVisitResult,
 } from "../lib/service-appointments"
+import { SERVICE_REMINDERS_KEY } from "../lib/service-reminders"
 
 interface BookFormState {
   resourceIds: string[]
@@ -95,6 +100,7 @@ interface BookFormState {
 }
 
 interface RescheduleFormState {
+  visit: ServiceVisit
   bookingId: string
   number: string
   version: number
@@ -137,6 +143,9 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
   const searchParams = useSearchParams()
   const { has } = usePermissions()
 
+  const canPlan = has(`processing:${SERVICE_APPOINTMENTS_KEY}:suggest`) && has(`processing:${SERVICE_APPOINTMENTS_KEY}:confirm`)
+  const canMonitor = has(`processing:${SERVICE_APPOINTMENTS_KEY}:monitor`)
+  const [planning, setPlanning] = useState(false)
   const canBook = has(`processing:${SERVICE_APPOINTMENTS_KEY}:book`)
   const canReschedule = has(`processing:${SERVICE_APPOINTMENTS_KEY}:reschedule`)
   const canFitNorm = has(`processing:${SERVICE_APPOINTMENTS_KEY}:fit_norm`)
@@ -144,6 +153,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
   const canNoShow = has(`processing:${SERVICE_APPOINTMENTS_KEY}:no_show`)
   const canReceive = has(`processing:${SERVICE_APPOINTMENTS_KEY}:receive`)
   const canEstimate = has(`processing:${SERVICE_APPOINTMENTS_KEY}:estimate`)
+  const canReminders = has(`processing:${SERVICE_REMINDERS_KEY}:run`)
 
   const queryRequestId = searchParams.get("repairRequestId") || undefined
   const queryWorkOrderId = searchParams.get("workOrderId") || undefined
@@ -156,7 +166,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
   })
   const displayTz = appointments.data?.timeZone || appointments.timeZone
 
-  const [viewMode, setViewMode] = useState<"calendar" | "list">("calendar")
+  const [viewMode, setViewMode] = useState<"calendar" | "list" | "monitor">("calendar")
   const [listFilter, setListFilter] = useState<ListFilter>("all")
   const [notice, setNotice] = useState<string | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
@@ -190,6 +200,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
   }, [activeVisitId, calendarModel.visitById])
 
   const openBookDialog = useCallback((resourceIds: string[], startsIso?: string, endsIso?: string) => {
+    setPlanning(false)
     setBookError(null)
     const prefill = appointments.prefill
     const durationMin = prefill && prefill.fittedMinutes > 0 ? prefill.fittedMinutes : 60
@@ -224,7 +235,9 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
   const openRescheduleDialog = useCallback((visit: ServiceVisit) => {
     setRescheduleError(null)
     const primaryLine = visit.lines[0]
+    setPlanning(visit.planned)
     setRescheduleForm({
+      visit,
       bookingId: visit.bookingId,
       number: visit.number,
       version: visit.version,
@@ -310,6 +323,25 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
       </Button>
     )
   }, [calendarModel.eventLookup])
+
+  const savedPlan = (result: ServiceVisitResult) => {
+    setBookForm(null)
+    setRescheduleForm(null)
+    setActiveVisitId(null)
+    setNotice(`Запись ${result.number} · ${formatDateTimeInZone(result.startsAt, displayTz)} – ${formatDateTimeInZone(result.endsAt, displayTz)}`)
+    const date = isoToLocalInput(result.startsAt, displayTz).slice(0, 10)
+    if (date === appointments.date) void appointments.loadDay()
+    else appointments.setDate(date)
+    void appointments.loadPrefill()
+  }
+  const filters = { departmentId: appointments.departmentId || undefined, workshopId: appointments.workshopId || undefined }
+  const planMode = canPlan && (
+    <ToggleGroup type="single" variant="outline" aria-label="Способ записи" disabled={bookSubmitting || rescheduleSubmitting}
+      value={planning ? "auto" : "manual"} onValueChange={v => { if (v) setPlanning(v === "auto") }}>
+      <ToggleGroupItem value="manual">Вручную</ToggleGroupItem>
+      <ToggleGroupItem value="auto">Автоподбор</ToggleGroupItem>
+    </ToggleGroup>
+  )
 
   const submitBook = async () => {
     if (!bookForm) return
@@ -658,7 +690,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
           value={viewMode}
           aria-label="Режим отображения записи в сервис"
           onValueChange={val => {
-            if (val === "calendar" || val === "list") setViewMode(val)
+            if (val === "calendar" || val === "list" || (val === "monitor" && canMonitor)) setViewMode(val)
           }}
         >
           <ToggleGroupItem value="calendar" className="h-7 gap-1.5 px-2.5 text-xs">
@@ -669,6 +701,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
             <List className="h-3.5 w-3.5" />
             Список на день ({dayStats.total})
           </ToggleGroupItem>
+          {canMonitor && <ToggleGroupItem value="monitor">Монитор цеха</ToggleGroupItem>}
         </ToggleGroup>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <Badge variant="outline" className="font-normal">
@@ -831,7 +864,14 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
         </Card>
       )}
 
-      {viewMode === "calendar" ? (
+      {viewMode === "monitor" && canMonitor ? (
+        <WorkshopMonitor
+          visits={appointments.data?.visits ?? []}
+          expressOrders={appointments.data?.expressOrders ?? []}
+          zone={displayTz}
+          open={setActiveVisitId}
+        />
+      ) : viewMode === "calendar" ? (
         <ResourceCalendar
           from={appointments.data?.from ?? `${appointments.date}T00:00:00Z`}
           to={appointments.data?.to ?? `${appointments.date}T23:59:59Z`}
@@ -891,7 +931,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                       <TableHead>Время</TableHead>
                       <TableHead>Запись и статус</TableHead>
                       <TableHead>Автомобиль и клиент</TableHead>
-                      <TableHead>Посты и оборудование</TableHead>
+                      <TableHead>Ресурсы записи</TableHead>
                       <TableHead>Документы и норматив</TableHead>
                       <TableHead className="text-right">Действия</TableHead>
                     </TableRow>
@@ -904,7 +944,8 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                         <TableRow key={visit.bookingId}>
                           <TableCell className="whitespace-nowrap align-top">
                             <div className="font-medium tabular-nums">
-                              {formatTimeInZone(visit.startsAt, displayTz)}–{formatTimeInZone(visit.endsAt, displayTz)}
+                              {visit.planned ? <>{formatDateTimeInZone(visit.startsAt, displayTz)}<br />{formatDateTimeInZone(visit.endsAt, displayTz)}</>
+                                : <>{formatTimeInZone(visit.startsAt, displayTz)}–{formatTimeInZone(visit.endsAt, displayTz)}</>}
                             </div>
                             <div className="text-xs text-muted-foreground">
                               {formatMinutes(visit.bookedMinutes)}
@@ -943,7 +984,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                           </TableCell>
                           <TableCell className="align-top">
                             <div className="flex flex-wrap gap-1">
-                              {visit.lines.map(l => (
+                              {visit.planned ? <VisitIntervals visit={visit} zone={displayTz} /> : visit.lines.map(l => (
                                 <Badge key={l.lineId} variant="outline" className="text-xs font-normal">
                                   {l.resource || l.resourceId}
                                 </Badge>
@@ -974,7 +1015,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                                       <AlertTriangle className="h-3 w-3" />
                                       Отличается от брони
                                     </Badge>
-                                    {canFitNorm && !disabled && (
+                                    {!visit.planned && canFitNorm && !disabled && (
                                       <Button
                                         type="button"
                                         size="sm"
@@ -1023,7 +1064,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                                   Заявка
                                 </Button>
                               )}
-                              {canReschedule && !disabled && isOpen && (
+                              {canReschedule && !disabled && isOpen && (!visit.planned || (canPlan && visit.status === "confirmed")) && (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -1077,7 +1118,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
 
       {/* Booking dialog */}
       <Dialog open={bookForm !== null} onOpenChange={open => !open && !bookSubmitting && setBookForm(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Запись автомобиля в сервис</DialogTitle>
             <DialogDescription>
@@ -1105,8 +1146,10 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                 </div>
               )}
 
+              {planMode}
+              {!planning && <>
               <div className="space-y-1.5">
-                <Label>Посты и оборудование</Label>
+                <Label>Ресурсы записи</Label>
                 <div className="max-h-32 space-y-1.5 overflow-y-auto rounded-md border p-2">
                   {(appointments.data?.resources ?? []).map(entry => {
                     const checked = bookForm.resourceIds.includes(entry.resource.id)
@@ -1129,7 +1172,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                           <span>{entry.resource.name}</span>
                         </span>
                         <span className="text-xs text-muted-foreground">
-                          {entry.serviceBay || (entry.resource.kind === "equipment" ? "Оборудование" : "Пост")} ·{" "}
+                          {entry.serviceBay || (entry.resource.kind === "equipment" ? "Оборудование" : entry.resource.kind === "employee" ? "Механик" : "Пост")} ·{" "}
                           {formatLoadPercent(entry.busyMinutes, entry.workMinutes)}
                         </span>
                       </label>
@@ -1161,6 +1204,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                 </div>
               </div>
 
+              </>}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <Label htmlFor="sa-book-phone">Телефон клиента</Label>
@@ -1231,22 +1275,32 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                   />
                 </div>
               </div>
+              {planning && canPlan && <VisitPlanner
+                source={jsonObjectSnapshot({
+                  ...filters, organizationId: bookForm.organizationId || undefined, customerId: bookForm.customerId || undefined,
+                  repairRequestId: bookForm.repairRequestId || undefined, workOrderId: bookForm.workOrderId || undefined,
+                  phone: bookForm.phone, model: bookForm.model, clientName: bookForm.clientName, subject: bookForm.subject,
+                  vehicleId: bookForm.vehicleId || undefined, vehicleModelId: bookForm.vehicleModelId || undefined,
+                  advisorId: bookForm.advisorId || undefined,
+                })}
+                timeZone={displayTz} startsLocal={bookForm.startsLocal} minutes={bookForm.fittedMinutes || 60}
+                busy={bookSubmitting} setBusy={setBookSubmitting} onSaved={savedPlan} />}
             </div>
           )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={bookSubmitting} onClick={() => setBookForm(null)}>
               Отмена
             </Button>
-            <Button type="button" disabled={bookSubmitting} onClick={() => void submitBook()}>
+            {!planning && <Button type="button" disabled={bookSubmitting} onClick={() => void submitBook()}>
               {bookSubmitting ? "Записываем…" : "Записать автомобиль"}
-            </Button>
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Visit detail & actions dialog */}
       <Dialog open={activeVisit !== null} onOpenChange={open => !open && setActiveVisitId(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           {activeVisit && (
             <>
               <DialogHeader>
@@ -1257,7 +1311,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                   </Badge>
                 </DialogTitle>
                 <DialogDescription>
-                  {formatDateTimeInZone(activeVisit.startsAt, displayTz)}–{formatTimeInZone(activeVisit.endsAt, displayTz)}{" "}
+                  {formatDateTimeInZone(activeVisit.startsAt, displayTz)}–{formatDateTimeInZone(activeVisit.endsAt, displayTz)}{" "}
                   ({formatMinutes(activeVisit.bookedMinutes)}, {displayTz})
                 </DialogDescription>
               </DialogHeader>
@@ -1277,9 +1331,9 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-muted-foreground">Посты и оборудование</div>
+                    <div className="text-xs text-muted-foreground">Ресурсы записи</div>
                     <div className="flex flex-wrap gap-1 pt-0.5">
-                      {activeVisit.lines.map(l => (
+                      {activeVisit.planned ? <VisitIntervals visit={activeVisit} zone={displayTz} /> : activeVisit.lines.map(l => (
                         <Badge key={l.lineId} variant="outline" className="text-xs font-normal">
                           {l.resource || l.resourceId}
                         </Badge>
@@ -1319,6 +1373,14 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                       Заказ-наряд {activeVisit.workOrder || ""}
                     </Link>
                   )}
+                  {canReminders && (
+                    <Link
+                      href={`/processings/${SERVICE_REMINDERS_KEY}?bookingId=${activeVisit.bookingId}`}
+                      className="text-primary hover:underline"
+                    >
+                      Напоминания визита
+                    </Link>
+                  )}
                 </div>
 
                 {activeVisit.normSource && (
@@ -1336,7 +1398,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                           Забронировано {formatMinutes(activeVisit.bookedMinutes)}, рекомендуемая длительность по нормативу —{" "}
                           {formatMinutes(activeVisit.fittedMinutes)}. Бронь не менялась автоматически.
                         </p>
-                        {canFitNorm && !disabled && (
+                        {!activeVisit.planned && canFitNorm && !disabled && (
                           <Button
                             type="button"
                             size="sm"
@@ -1384,7 +1446,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {canReschedule && !disabled && (activeVisit.status === "confirmed" || activeVisit.status === "in_progress" || activeVisit.status === "draft") && (
+                  {canReschedule && !disabled && (!activeVisit.planned || (canPlan && activeVisit.status === "confirmed")) && (activeVisit.status === "confirmed" || activeVisit.status === "in_progress" || activeVisit.status === "draft") && (
                     <Button
                       type="button"
                       size="sm"
@@ -1433,7 +1495,7 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
 
       {/* Reschedule dialog */}
       <Dialog open={rescheduleForm !== null} onOpenChange={open => !open && !rescheduleSubmitting && setRescheduleForm(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Перенести запись {rescheduleForm?.number}</DialogTitle>
             <DialogDescription>
@@ -1447,6 +1509,13 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                   <AlertDescription>{rescheduleError}</AlertDescription>
                 </Alert>
               )}
+              {!rescheduleForm.visit.planned && rescheduleForm.visit.status === "confirmed" && planMode}
+              {planning && canPlan ? <VisitPlanner
+                visit={rescheduleForm.visit} timeZone={displayTz}
+                source={jsonObjectSnapshot({ ...filters, bookingId: rescheduleForm.bookingId, version: rescheduleForm.version })}
+                minutes={rescheduleForm.visit.fittedMinutes || rescheduleForm.visit.bookedMinutes}
+                startsLocal={rescheduleForm.startsLocal} busy={rescheduleSubmitting} setBusy={setRescheduleSubmitting}
+                onSaved={savedPlan} /> : <>
               <div className="space-y-1">
                 <Label htmlFor="sa-reschedule-resource">Пост или оборудование</Label>
                 <Select
@@ -1488,15 +1557,16 @@ export function ServiceAppointmentsPage({ disabled }: ProcessingFormProps) {
                   />
                 </div>
               </div>
+              </>}
             </div>
           )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={rescheduleSubmitting} onClick={() => setRescheduleForm(null)}>
               Отмена
             </Button>
-            <Button type="button" disabled={rescheduleSubmitting} onClick={() => void submitReschedule()}>
+            {!planning && <Button type="button" disabled={rescheduleSubmitting} onClick={() => void submitReschedule()}>
               {rescheduleSubmitting ? "Переносим…" : "Сохранить перенос"}
-            </Button>
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -3,6 +3,9 @@ package content
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/adjustments"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/aging"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/contract_trade"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
@@ -19,6 +22,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/month_closing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/price_setting"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/supplier_order"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/open_items"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/pricing"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/customer_orders"
@@ -35,6 +39,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/vat"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/aging_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/customer_order_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/demand_repo"
@@ -63,13 +69,16 @@ var ContractExtension = registry.Extend[contract.Contract, contract_trade.Contra
 	MassEdit("priceTypeId")
 
 func register(reg *registry.Registry) {
+	registerInteractions(reg)
 	search := registry.DeclarePoint[ItemSearch](reg, OrderSearch, codeSearch{})
 	issues := registry.DeclarePoint[IssueValidator](reg, IssueCheck, noIssueCheck{})
 	receipts := registry.DeclarePoint[ReceiptObserver](reg, ReceiptPosted, noReceiptObserver{})
 	issueDrafts := registry.DeclarePoint[IssueDraftCompleter](reg, IssueDrafts, noIssueDrafts{})
-	registerMoney(reg)
+	bankReceipts := registerMoney(reg)
 	registerLabels(reg)
-	binsEnabled := registerBins(reg)
+	var binsEnabled bins.Enabled
+	analyticsOpts := registerAnalytics(reg, func(ctx context.Context) (bool, error) { return binsEnabled(ctx) })
+	binsEnabled = registerBins(reg, analyticsOpts)
 	metadata.RegisterEnum[settlements.Kind]([]metadata.EnumValue{
 		{Value: string(settlements.Debt), Label: "Долг"},
 		{Value: string(settlements.Advance), Label: "Аванс"},
@@ -83,6 +92,15 @@ func register(reg *registry.Registry) {
 		{Value: string(stock_operations.WriteOff), Label: "Списание"},
 		{Value: string(stock_operations.Surplus), Label: "Оприходование"},
 		{Value: string(stock_operations.Consumption), Label: "Материалы работ"},
+		{Value: string(stock_operations.SalesReturn), Label: "Возврат от покупателя"},
+		{Value: string(stock_operations.PurchaseReturn), Label: "Возврат поставщику"},
+		{Value: string(stock_operations.SalesCorrection), Label: "Корректировка реализации"},
+		{Value: string(stock_operations.PurchaseCorrection), Label: "Корректировка поступления"},
+	})
+	metadata.RegisterEnum[sales.CostKind]([]metadata.EnumValue{
+		{Value: string(sales.CostSold), Label: "Продано"},
+		{Value: string(sales.CostRestored), Label: "Возвращено"},
+		{Value: string(sales.CostRevalued), Label: "Изменилась цена поступления"},
 	})
 	metadata.RegisterEnum[inventory_cost.Operation]([]metadata.EnumValue{
 		{Value: string(inventory_cost.Issue), Label: "Выдано в цех"},
@@ -158,17 +176,20 @@ func register(reg *registry.Registry) {
 	reg.RegisterAccumulation(inventory_cost.Register)
 	// A closed order awaits nothing and holds no reserve: no posting may
 	// change that, whichever document it is.
-	customer_orders.Register.Control(customer_order.ControlAwaited(customer_order_repo.Orders{}))
-	stock.Register.Control(customer_order.ControlReserve(customer_order_repo.Orders{}))
+	customer_orders.Register.Control(composeControl(customer_order.ControlAwaited(customer_order_repo.Orders{}), customerOrdersAnalyticsControl(analyticsOpts)))
+	stock.Register.Control(composeControl(customer_order.ControlReserve(customer_order_repo.Orders{}), stockAnalyticsControl(analyticsOpts)))
 	customer_settlements.Register.Control(open_items.ControlCustomers(settlements_repo.Reader{}))
 	supplier_settlements.Register.Control(open_items.ControlSuppliers(settlements_repo.Reader{}))
 	reg.RegisterInformation(order_state_history.Register)
 	reg.RegisterInformation(item_prices.Register)
 	reg.RegisterSettings(customer_order.Settings.Checked(customer_order.CheckSettings(order_state_repo.New())))
+	reg.RegisterSettings(aging.Settings)
 	for _, ds := range reportDatasets() {
 		reg.RegisterDataset(ds)
 	}
 	reg.RegisterDatasetExecutor(CustomerDemandReport, demand_repo.Report{})
+	reg.RegisterDatasetExecutor(CustomerDebtAgingReport, aging_repo.Report{})
+	reg.RegisterDatasetExecutor(SupplierDebtAgingReport, aging_repo.Report{Suppliers: true})
 	reg.RegisterDatasetExecutor(WorkOrdersReport, work_order_repo.Journal{})
 	reg.RegisterDatasetExecutor(WorkOutputReport, work_order_repo.Output{})
 	reg.RegisterDatasetExecutor(PieceworkReport, work_order_repo.Piecework{Enabled: registry.HoldOption(reg, WorkExecution)})
@@ -176,8 +197,9 @@ func register(reg *registry.Registry) {
 	reg.RegisterDatasetExecutor(WorkshopCostReport, workshop_cost_repo.Balances{})
 	reg.RegisterDatasetExecutor(WorkshopReconciliationReport, workshop_cost_repo.Reconciliation{})
 	prices := registry.DeclarePoint[pricing.LinePricer](reg, LinePrices, pricing.RegisterPrices{Types: price_type_repo.Reader{ReadOnly: true}})
-	orders := registerWorkOrders(reg, priceTypes, prices.Get, binsEnabled)
-	reg.RegisterDocument(customerOrderRegistration{registry.Document[customer_order.CustomerOrder](registry.Presentation{
+	var onWorkOrderClosed func(context.Context, *work_order.WorkOrder) error
+	orders := registerWorkOrders(reg, priceTypes, prices.Get, binsEnabled, analyticsOpts, &onWorkOrderClosed)
+	customerOrders := registry.Document[customer_order.CustomerOrder](registry.Presentation{
 		Singular: "Заказ покупателя", Plural: "Заказы покупателей", NewLabel: "Новый заказ покупателя", Genitive: "заказ покупателя",
 		GenitivePlural: "заказов покупателей",
 		Description:    "Товары, работы и услуги для покупателя. Товары можно зарезервировать на складе.",
@@ -216,7 +238,9 @@ func register(reg *registry.Registry) {
 			}
 			return hook(ctx, doc, false, stored.PriceTypeID)
 		})
-	})})
+		configureAnalytics(s, analytics_repo.StoredIn("doc_customer_orders__goods", true, true), analyticsOpts)
+	})
+	reg.RegisterDocument(customerOrderRegistration{customerOrders})
 	reg.RegisterDocument(goodsReceiptRegistration{registry.Document[goods_receipt.GoodsReceipt](registry.Presentation{
 		Singular: "Приходная накладная", Plural: "Приходные накладные", NewLabel: "Новая приходная накладная", Genitive: "приходную накладную",
 		GenitivePlural: "приходных накладных",
@@ -233,11 +257,14 @@ func register(reg *registry.Registry) {
 		s.GetHooks().OnBeforeUpdate(pick)
 		configureInvoice(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_goods_receipts__goods", "bin_id"), binsEnabled)
+		configureAnalytics(s, analytics_repo.StoredIn("doc_goods_receipts__goods", true, true), analyticsOpts)
+		configureSeriesOrigins(s, "doc_goods_receipts__goods")
+		guardAdjusted(s, adjustments.ReceiptOf)
 		s.GetHooks().On(domain.TransactionPost, func(ctx context.Context, doc *goods_receipt.GoodsReceipt) error {
 			return receipts.Get().OnReceiptPosted(ctx, doc)
 		})
 	})})
-	reg.RegisterDocument(goodsIssueRegistration{registry.Document[goods_issue.GoodsIssue](registry.Presentation{
+	goodsIssues := registry.Document[goods_issue.GoodsIssue](registry.Presentation{
 		Singular: "Расходная накладная", Plural: "Расходные накладные", NewLabel: "Новая расходная накладная", Genitive: "расходную накладную",
 		GenitivePlural: "расходных накладных",
 		Description:    "Продажа товаров, услуг и работ. Со склада списываются только товары.",
@@ -256,7 +283,11 @@ func register(reg *registry.Registry) {
 		configureVAT(s)
 		configureInvoice(s)
 		configureBins(s, storage_bin_repo.StoredIn("doc_goods_issues__goods", "bin_id"), binsEnabled)
-	})})
+		configureAnalytics(s, analytics_repo.StoredIn("doc_goods_issues__goods", true, true), analyticsOpts)
+		guardAdjusted(s, adjustments.IssueOf)
+	})
+	reg.RegisterDocument(goodsIssueRegistration{goodsIssues})
+	registerBilling(reg, billingDesk{bank: bankReceipts, orders: customerOrders, issues: goodsIssues, work: orders})
 	reg.RegisterDocument(priceSettingRegistration{registry.Document[price_setting.PriceSetting](registry.Presentation{
 		Singular: "Установка цен", Plural: "Установки цен номенклатуры", NewLabel: "Новая установка цен", Genitive: "установку цен",
 		GenitivePlural: "установок цен номенклатуры",
@@ -279,8 +310,9 @@ func register(reg *registry.Registry) {
 		configureSettlementHooks(s, settlement_parties_repo.Reader{})
 		configureAccountingCurrency(s)
 	}))
-	registerWarehouseDocuments(reg, binsEnabled)
-	registerSupplierOrders(reg)
+	registerWarehouseDocuments(reg, binsEnabled, analyticsOpts)
+	adjDocs := registerAdjustments(reg, binsEnabled, analyticsOpts)
+	registerSupplierOrders(reg, analyticsOpts)
 	registerExecution(reg, orders)
 	reg.RegisterBasis(registry.Basis("Расходная накладная", notSupplying(func(ctx context.Context, source *customer_order.CustomerOrder, target *goods_issue.GoodsIssue) error {
 		if err := goods_issue.FromCustomerOrder(orderLineReaders{})(ctx, source, target); err != nil {
@@ -301,6 +333,8 @@ func register(reg *registry.Registry) {
 	reg.RegisterBasis(registry.Basis("Возврат аванса из кассы", open_items.RefundOrder[cash_payment.CashPayment](settlementReaders{})))
 	reg.RegisterBasis(registry.Basis("Возврат аванса со счёта", open_items.RefundOrder[bank_payment.BankPayment](settlementReaders{})))
 	registerRoles(reg)
+	registerClosing(reg, goodsIssues, orders, adjDocs.salesCorrections, adjDocs.salesReturns, &onWorkOrderClosed)
+	registerRetail(reg, priceTypes, prices.Get, binsEnabled, analyticsOpts)
 }
 
 // configureAmounts completes the prices and amounts of a document's lines
@@ -377,12 +411,14 @@ type goodsReceiptRegistration struct {
 
 func (goodsReceiptRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
-		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity"},
+		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"},
+		"characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
+		"quantity": {"goods.quantity"},
 		"customer_order_id": {"goods.customer_order_id", "goods.placed_order_id"}, "bin_id": {"goods.bin_id"},
 		"supplier_order_id": {"goods.supplier_order_id"}, "order_line": {"goods.supplier_order_line"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"supplier_id"}, "supplier_id": {"supplier_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"},
-		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment.amount"}, "vat_amount": {"input_vat", "goods.vat_amount"},
+		"amount": {"goods.amount", "goods.vat_amount", "goods.total", "total_amount", "prepayment.amount"}, "vat_amount": {"input_vat", "goods.vat_amount"}, "source_document": {},
 		"kind": {"prepayment.amount"}, "settlement_document": {"prepayment.supplier_order_id"},
 	}
 }
@@ -397,12 +433,14 @@ type goodsIssueRegistration struct {
 
 func (goodsIssueRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
-		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"}, "quantity": {"goods.quantity", "goods.reserve"},
+		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"},
+		"characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
+		"quantity": {"goods.quantity", "goods.reserve"},
 		"customer_order_id": {"customer_order_id"}, "order_line": {"goods.order_line"}, "work_order_id": {}, "work_code": {}, "bin_id": {"goods.bin_id"},
 		"organization_id": {"organization_id"}, "counterparty_id": {"payer_id", "customer_id"}, "customer_id": {"customer_id"},
 		"contract_id": {"contract_id"}, "currency_id": {"currency_id"}, "amount": {"goods.amount", "goods.total", "total_amount", "prepayment.amount"},
 		"kind": {"prepayment.amount"}, "settlement_document": {"prepayment.customer_order_id"},
-		"revenue": {"goods.amount", "goods.vat_amount", "goods.total"}, "vat_amount": {"goods.vat_amount"}, "cost": {},
+		"revenue": {"goods.amount", "goods.vat_amount", "goods.total"}, "vat_amount": {"goods.vat_amount"}, "cost": {}, "source_document": {},
 	}
 }
 
@@ -417,6 +455,7 @@ type customerOrderRegistration struct {
 func (customerOrderRegistration) MovementSources() map[string][]string {
 	return map[string][]string{
 		"warehouse_id": {"warehouse_id"}, "item_id": {"goods.item_id"},
+		"characteristic_id": {"goods.characteristic_id"}, "series_id": {"goods.series_id"},
 		"organization_id": {"organization_id"}, "order_line": {"goods.code"},
 		"quantity": {"goods.quantity", "goods.reserve", "goods.cancelled", "goods.released"},
 	}

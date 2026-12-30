@@ -12,7 +12,7 @@ var Definition = entity.Definition{
 
 type Employee struct {
 	entity.Catalog
-	CrewID   *id.ID `db:"crew_id" json:"crewId,omitempty" meta:"label:Бригада,ref:crew"`
+	CrewID   *id.ID `db:"crew_id" json:"crewId,omitempty" meta:"label:Бригада,ref:crew,option:work_orders"`
 	Position string `db:"position" json:"position" meta:"label:Должность"`
 }
 

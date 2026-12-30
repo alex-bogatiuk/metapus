@@ -22,9 +22,11 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/work_supply"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/workshop"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/printforms"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/analytics_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/contract_trade_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/item_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/line_code_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/retail_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/settlement_parties_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/vat_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/infrastructure/storage/postgres/work_order_repo"
@@ -47,7 +49,7 @@ func (p workshopPrices) LinePrices(ctx context.Context, q pricing.Query) (map[id
 	return p.LinePricer.LinePrices(ctx, q)
 }
 
-func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next func() pricing.LinePricer, enabled bins.Enabled) *registry.AutoDocument[work_order.WorkOrder, *work_order.WorkOrder] {
+func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next func() pricing.LinePricer, enabled bins.Enabled, analyticsOpts analyticsOptions, onClosed *func(context.Context, *work_order.WorkOrder) error) *registry.AutoDocument[work_order.WorkOrder, *work_order.WorkOrder] {
 	pricer := func() pricing.LinePricer { return workshopPrices{next()} }
 	registry.DeclareOption(reg, WorkOrders)
 	hold := registry.HoldOption(reg, WorkOrders)
@@ -62,8 +64,8 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 		Singular: "Бригада", Plural: "Бригады", NewLabel: "Новая бригада", Genitive: "бригаду", GenitivePlural: "бригад", Description: "Бригады исполнителей работ.",
 	}).Option(WorkOrders))
 	reg.RegisterCatalog(registry.Catalog[employee.Employee](registry.Presentation{
-		Singular: "Сотрудник", Plural: "Сотрудники", NewLabel: "Новый сотрудник", Genitive: "сотрудника", GenitivePlural: "сотрудников", Description: "Ответственные и исполнители заказ-нарядов.",
-	}).Option(WorkOrders))
+		Singular: "Сотрудник", Plural: "Сотрудники", NewLabel: "Новый сотрудник", Genitive: "сотрудника", GenitivePlural: "сотрудников", Description: "Ответственные за обращения и исполнители заказ-нарядов.",
+	}))
 	reg.RegisterCatalog(registry.Catalog[state.State](registry.Presentation{
 		Singular: "Состояние заказ-наряда", Plural: "Состояния заказ-нарядов", NewLabel: "Новое состояние", Genitive: "состояние заказ-наряда", GenitivePlural: "состояний заказ-нарядов", Description: "Каждое состояние относится к одному этапу выполнения работ.",
 	}).Option(WorkOrders))
@@ -119,13 +121,28 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 				if err != nil {
 					return err
 				}
+				if err := (retail_repo.Reader{}).GuardWorkOrder(ctx, doc.ID); err != nil {
+					return err
+				}
 				return prepare(ctx, doc, stored)
 			})
+			guardPending := func(ctx context.Context, doc *work_order.WorkOrder) error {
+				return (retail_repo.Reader{}).GuardWorkOrder(ctx, doc.ID)
+			}
+			s.GetHooks().On(domain.TransactionUnpost, guardPending)
+			s.GetHooks().On(domain.TransactionSetDeletionMark, guardPending)
 			configureBins(s, work_order_repo.StoredBins, enabled)
+			configureAnalytics(s, analytics_repo.StoredInTables("doc_work_orders__goods", "doc_work_orders__materials"), analyticsOpts)
 			s.GetHooks().On(domain.TransactionUnpost, stopExecution)
 			s.GetHooks().On(domain.TransactionSetDeletionMark, stopExecution)
 			s.GetHooks().On(domain.TransactionCreate, work_order.RecordState)
 			s.GetHooks().On(domain.TransactionUpdate, work_order.RecordState)
+			s.GetHooks().On(domain.TransactionPost, func(ctx context.Context, doc *work_order.WorkOrder) error {
+				if onClosed != nil && *onClosed != nil {
+					return (*onClosed)(ctx, doc)
+				}
+				return nil
+			})
 			s.GetHooks().On(domain.TransactionSetDeletionMark, func(ctx context.Context, doc *work_order.WorkOrder) error {
 				if err := workshop.CheckDeletion(ctx, workshop_repo.Reader{}, doc); err != nil {
 					return err
@@ -139,7 +156,7 @@ func registerWorkOrders(reg *registry.Registry, prices price_type.Reader, next f
 	reg.RegisterBasis(registry.Basis("Оплата на счёт", open_items.ForWorkOrder[bank_receipt.BankReceipt](settlementReaders{}, false)))
 	reg.RegisterBasis(registry.Basis("Возврат из кассы", open_items.ForWorkOrder[cash_payment.CashPayment](settlementReaders{}, true)))
 	reg.RegisterBasis(registry.Basis("Возврат со счёта", open_items.ForWorkOrder[bank_payment.BankPayment](settlementReaders{}, true)))
-	registerWorkshop(reg, inWorkshop, enabled)
+	registerWorkshop(reg, inWorkshop, enabled, analyticsOpts)
 	registerSupplyStatus(reg, inWorkshop)
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleManager, Grants: slices.Concat(allow(_edit, employee.Definition, crew.Definition), allow(_read, state.Definition), allow(_full, work_order.Definition))})
 	registry.DeclareRole(reg, registry.Role{Code: registry.RoleAccountant, Grants: allow(_read, employee.Definition, crew.Definition, state.Definition, work_order.Definition)})
@@ -159,10 +176,12 @@ func (workOrderRegistration) MovementSources() map[string][]string {
 		"customer_id": {"customer_id"}, "customer_order_id": {"supply_order_id"}, "order_line": {"goods.order_line", "materials.order_line"}, "work_order_id": {},
 		"work_code": {"works.work_code", "materials.work_code"},
 		"item_id":   {"works.item_id", "goods.item_id", "materials.item_id"},
+		"characteristic_id": {"goods.characteristic_id", "materials.characteristic_id"},
+		"series_id": {"goods.series_id", "materials.series_id"},
 		"quantity":  {"works.quantity", "goods.quantity", "goods.supplied", "goods.reserve", "materials.quantity", "materials.supplied", "materials.reserve"},
 		"bin_id":    {"goods.bin_id", "materials.bin_id"}, "currency_id": {"currency_id", "cost_currency_id"},
 		"revenue":    {"works.amount", "works.vat_amount", "works.total", "goods.amount", "goods.vat_amount", "goods.total", "total_amount"},
-		"vat_amount": {"works.vat_amount", "goods.vat_amount"}, "line_code": {"goods.code", "materials.code"}, "kind": {}, "cost": {},
+		"vat_amount": {"works.vat_amount", "goods.vat_amount"}, "line_code": {"goods.code", "materials.code"}, "kind": {}, "cost": {}, "source_document": {},
 	}
 }
 

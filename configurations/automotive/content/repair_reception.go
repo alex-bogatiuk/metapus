@@ -11,8 +11,10 @@ import (
 	inspection "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/vehicle_inspection"
 	service "github.com/alex-bogatiuk/metapus/configurations/automotive/domain/documents/work_order_automotive"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/recommendation_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/reminder_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/work_order"
+	"github.com/alex-bogatiuk/metapus/pkg/sdk/appctx"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/audit"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/entity"
@@ -261,6 +263,9 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		if err := vehicle_repo.LinkOrder(ctx, r, o.ID); err != nil {
 			return id.Nil(), err
 		}
+		if err := reminder_repo.RecordRepairRequestStage(ctx, r.ID, "received", time.Now().UTC(), parseUserID(appctx.GetUserID(ctx))); err != nil {
+			return id.Nil(), err
+		}
 		return o.ID, vehicle_repo.RecordOrigins(ctx, r, origins)
 	}
 	// extend adds the work agreed after the reception to the order.
@@ -379,7 +384,7 @@ func registerRepairReception(reg *registry.Registry, docs *requestDocuments, vis
 		return processing.Output("Приёмка по заявке", view)
 	}
 	reg.RegisterProcessing(registry.Processing[request.Reception]{
-		Key: _reception, Label: "Приёмка по заявке", Subsystem: "Продажи", Description: "Согласованные работы и детали переносятся в заказ-наряд.",
+		Key: _reception, Label: "Приёмка по заявке", Subsystem: "Продажи", Option: AutoService.Key(), Description: "Согласованные работы и детали переносятся в заказ-наряд.",
 		Commands: []processing.Command[request.Reception]{
 			{Key: "status", Label: "Проверить приёмку", Preview: status},
 			{Key: "accept", Label: "Перенести согласованное в заказ-наряд", Restricted: true, Run: accept},
@@ -512,7 +517,7 @@ type estimateLineView struct {
 
 func registerEstimateVersions(reg *registry.Registry, docs *requestDocuments) {
 	reg.RegisterProcessing(registry.Processing[estimateRequest]{
-		Key: _estimates, Label: "Версии сметы", Subsystem: "Продажи", Description: "Что предлагали клиенту и что он ответил.",
+		Key: _estimates, Label: "Версии сметы", Subsystem: "Продажи", Option: AutoService.Key(), Description: "Что предлагали клиенту и что он ответил.",
 		Commands: []processing.Command[estimateRequest]{{Key: "list", Label: "Показать версии", Preview: func(ctx context.Context, p estimateRequest) (processing.Result, error) {
 			reads, ok := readaccess.FromContext(ctx)
 			if !ok || reads.RequireFields(ctx, "repair_request", "estimate_version", "total_amount", "agreed_amount", "currency_id", "reasons.reason_id", "reasons.complaint", "reasons.source",

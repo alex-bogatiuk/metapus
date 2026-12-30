@@ -55,6 +55,12 @@ const visitLineSchema = z.object({
 })
 
 const visitViewSchema = z.object({
+  planned: z.boolean(),
+  mechanics: z.number(),
+  equipment: z.number(),
+  equipmentSkillId: z.string().optional(),
+  specializationId: z.string().optional(),
+  organizationId: z.string().optional(),
   bookingId: z.string(),
   number: z.string(),
   version: z.number(),
@@ -86,6 +92,29 @@ const visitViewSchema = z.object({
   normDiffers: z.boolean(),
 })
 
+const expressOrderViewSchema = z.object({
+  workOrderId: z.string(),
+  number: z.string(),
+  version: z.number(),
+  date: z.string(),
+  status: z.string(),
+  organizationId: z.string().optional(),
+  customerId: z.string().optional(),
+  customer: z.string().optional(),
+  vehicleId: z.string().optional(),
+  vehicle: z.string().optional(),
+  plate: z.string().optional(),
+  advisorId: z.string().optional(),
+  advisor: z.string().optional(),
+  departmentId: z.string().optional(),
+  workshopId: z.string().optional(),
+  workshop: z.string().optional(),
+  serviceBayId: z.string().optional(),
+  serviceBay: z.string().optional(),
+  promisedAt: z.string().optional(),
+  normMinutes: z.number(),
+})
+
 export const serviceDaySchema = z.object({
   date: z.string(),
   from: z.string(),
@@ -94,6 +123,7 @@ export const serviceDaySchema = z.object({
   resources: z.array(dayResourceSchema),
   commonFreeWindows: z.array(windowSchema),
   visits: z.array(visitViewSchema),
+  expressOrders: z.array(expressOrderViewSchema).default([]),
   hidden: z.number(),
 })
 
@@ -132,6 +162,7 @@ export const visitResultSchema = z.object({
 export type ServiceDayView = z.infer<typeof serviceDaySchema>
 export type ServiceDayResource = z.infer<typeof dayResourceSchema>
 export type ServiceVisit = z.infer<typeof visitViewSchema>
+export type ExpressWorkOrder = z.infer<typeof expressOrderViewSchema>
 export type ServiceVisitDraft = z.infer<typeof visitDraftSchema>
 export type ServiceVisitResult = z.infer<typeof visitResultSchema>
 
@@ -365,7 +396,7 @@ export function mapServiceDayToCalendar(
   for (const entry of data.resources) {
     const res = entry.resource
     const tone = toTone(res.color)
-    const kindLabel = res.kind === "equipment" ? "Оборудование" : "Пост"
+    const kindLabel = res.kind === "equipment" ? "Оборудование" : res.kind === "employee" ? "Механик" : "Пост"
     const group = entry.workshop || (res.kind === "equipment" ? "Оборудование" : "Посты")
     const subtitleParts = [
       entry.serviceBay && entry.serviceBay !== res.name ? entry.serviceBay : "",
@@ -399,6 +430,7 @@ export function mapServiceDayToCalendar(
         slot.status === "no_show"
       const editable =
         !slot.restricted &&
+        !visit?.planned &&
         canReschedule &&
         Boolean(slot.bookingId && slot.version) &&
         !isClosed

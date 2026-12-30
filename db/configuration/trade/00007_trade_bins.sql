@@ -18,16 +18,20 @@ CREATE TABLE reg_bin_stock_movements (
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID NOT NULL,
+ series_id UUID NOT NULL,
  bin_id UUID NOT NULL,
  quantity BIGINT NOT NULL CHECK (quantity >= 0)
 );
 COMMENT ON TABLE reg_bin_stock_movements IS 'Запасы в ячейках — движения; нулевая ячейка означает товар вне ячеек';
 CREATE INDEX idx_reg_bin_stock_movements_recorder ON reg_bin_stock_movements (recorder_id, recorder_version);
-CREATE INDEX idx_reg_bin_stock_movements_dimensions ON reg_bin_stock_movements (organization_id, warehouse_id, item_id, bin_id, period);
+CREATE INDEX idx_reg_bin_stock_movements_dimensions ON reg_bin_stock_movements (organization_id, warehouse_id, item_id, characteristic_id, series_id, bin_id, period);
 CREATE INDEX idx_reg_bin_stock_movements_period ON reg_bin_stock_movements (period, line_id);
 -- Whether goods have been in a bin; a shop without bins has no rows here.
 CREATE INDEX idx_reg_bin_stock_movements_bin ON reg_bin_stock_movements (bin_id)
  WHERE bin_id <> '00000000-0000-0000-0000-000000000000';
+CREATE INDEX idx_reg_bin_stock_movements_series ON reg_bin_stock_movements (series_id, period)
+ WHERE series_id <> '00000000-0000-0000-0000-000000000000';
 CREATE TRIGGER trg_reg_bin_stock_immutable BEFORE UPDATE ON reg_bin_stock_movements
     FOR EACH ROW EXECUTE FUNCTION sys_accumulation_movements_immutable();
 
@@ -35,20 +39,22 @@ CREATE TABLE reg_bin_stock_balances (
  organization_id UUID NOT NULL REFERENCES cat_organizations(id),
  warehouse_id UUID NOT NULL REFERENCES cat_warehouses(id),
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID NOT NULL,
+ series_id UUID NOT NULL,
  bin_id UUID NOT NULL,
  quantity BIGINT NOT NULL DEFAULT 0,
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
- PRIMARY KEY (organization_id, warehouse_id, item_id, bin_id)
+ PRIMARY KEY (organization_id, warehouse_id, item_id, characteristic_id, series_id, bin_id)
 );
 COMMENT ON TABLE reg_bin_stock_balances IS 'Запасы в ячейках — остатки, ведутся триггерами движений';
 CREATE TRIGGER trg_reg_bin_stock_balances_insert
     AFTER INSERT ON reg_bin_stock_movements
     REFERENCING NEW TABLE AS new_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_bin_stock_balances', 'organization_id,warehouse_id,item_id,bin_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_bin_stock_balances', 'organization_id,warehouse_id,item_id,characteristic_id,series_id,bin_id', 'quantity');
 CREATE TRIGGER trg_reg_bin_stock_balances_delete
     AFTER DELETE ON reg_bin_stock_movements
     REFERENCING OLD TABLE AS old_rows
-    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_bin_stock_balances', 'organization_id,warehouse_id,item_id,bin_id', 'quantity');
+    FOR EACH STATEMENT EXECUTE FUNCTION sys_accumulation_balances('reg_bin_stock_balances', 'organization_id,warehouse_id,item_id,characteristic_id,series_id,bin_id', 'quantity');
 
 CREATE TABLE doc_bin_transfers (
  id UUID PRIMARY KEY,
@@ -80,6 +86,9 @@ CREATE TABLE doc_bin_transfers__goods (
  document_id UUID NOT NULL REFERENCES doc_bin_transfers(id) ON DELETE CASCADE,
  line_no INT NOT NULL,
  item_id UUID NOT NULL REFERENCES cat_items(id),
+ characteristic_id UUID REFERENCES cat_item_characteristics(id),
+ series_id UUID REFERENCES cat_item_series(id),
+ marking_codes TEXT NOT NULL DEFAULT '',
  quantity BIGINT NOT NULL CHECK (quantity > 0),
  from_bin_id UUID REFERENCES cat_storage_bins(id),
  to_bin_id UUID REFERENCES cat_storage_bins(id),

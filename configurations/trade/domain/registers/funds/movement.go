@@ -16,8 +16,8 @@ type Movement struct {
 	entity.MovementBase
 
 	OrganizationID id.ID `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	// Account is where the money is: a cash desk or a bank account.
-	Account    entity.TypedRef  `db:"account" json:"account" meta:"label:Касса или счёт,refs:cash_desk|bank_account" register:"dimension"`
+	// Account is where the money is: a cash desk, a bank account or a KKM cash register.
+	Account    entity.TypedRef  `db:"account" json:"account" meta:"label:Касса или счёт,refs:cash_desk|bank_account|pos_register" register:"dimension"`
 	CurrencyID id.ID            `db:"currency_id" json:"currencyId" meta:"label:Валюта,ref:currency" register:"dimension"`
 	Amount     types.MinorUnits `db:"amount" json:"amount" meta:"label:Сумма" register:"resource,currency=currency_id"`
 }

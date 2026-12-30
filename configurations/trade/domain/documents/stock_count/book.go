@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -28,7 +29,13 @@ func (e *StockCount) books(ctx context.Context, items []id.ID) (map[Place]types.
 	}
 	books := make(map[Place]types.Quantity, len(balances))
 	for _, b := range balances {
-		place := Place{b.ItemID, bin_stock.Outside()}
+		place := Place{Item: b.ItemID, Bin: bin_stock.Outside()}
+		if e.ByCharacteristics {
+			place.Characteristic = b.CharacteristicID
+		}
+		if e.BySeries {
+			place.Series = b.SeriesID
+		}
 		if e.ByBins {
 			place.Bin = b.BinID
 		}
@@ -49,16 +56,32 @@ func (e *StockCount) lineBooks(ctx context.Context) (map[Place]types.Quantity, e
 }
 
 // BeforeSave writes the book quantities of the document's date into its lines
-// and what the found ones differ by. enabled tells whether the count is by bins.
-func BeforeSave(enabled bins.Enabled) func(context.Context, *StockCount) error {
+// and what the found ones differ by.
+func BeforeSave(binsOn bins.Enabled, charsOn, seriesOn analytics.Enabled) func(context.Context, *StockCount) error {
 	return func(ctx context.Context, e *StockCount) error {
 		var err error
-		if e.ByBins, err = enabled(ctx); err != nil {
+		if e.ByBins, err = binsOn(ctx); err != nil {
+			return err
+		}
+		if e.ByCharacteristics, err = charsOn(ctx); err != nil {
+			return err
+		}
+		if e.BySeries, err = seriesOn(ctx); err != nil {
 			return err
 		}
 		if !e.ByBins {
 			for i := range e.Goods {
 				e.Goods[i].BinID = nil
+			}
+		}
+		if !e.ByCharacteristics {
+			for i := range e.Goods {
+				e.Goods[i].CharacteristicID = nil
+			}
+		}
+		if !e.BySeries {
+			for i := range e.Goods {
+				e.Goods[i].SeriesID = nil
 			}
 		}
 		if err := e.validateLines(); err != nil {
@@ -101,15 +124,17 @@ type Access interface {
 	MayReadStock(ctx context.Context, organization id.ID, byBins bool) bool
 	// MayReadCount is about the lines of a count.
 	MayReadCount(ctx context.Context, byBins bool) bool
-	// Items and Bins name those of the objects the user may read.
+	// Items, Characteristics, Series and Bins name those of the objects the user may read.
 	Items(ctx context.Context, items []id.ID) (map[id.ID]string, error)
+	Characteristics(ctx context.Context, ids []id.ID) (map[id.ID]string, error)
+	Series(ctx context.Context, ids []id.ID) (map[id.ID]string, error)
 	Bins(ctx context.Context, bins []id.ID) (map[id.ID]string, error)
 }
 
 // Fill puts all the goods the books have at the warehouse at the document's
 // date into its lines, not counted yet, bin by bin in the order one walks
 // them. What the user may not read is left out.
-func Fill(access Access, organizations settlement_parties.Reader, enabled bins.Enabled) func(context.Context, *StockCount) error {
+func Fill(access Access, organizations settlement_parties.Reader, binsOn bins.Enabled, charsOn, seriesOn analytics.Enabled) func(context.Context, *StockCount) error {
 	return func(ctx context.Context, e *StockCount) error {
 		var err error
 		if e.OrganizationID == nil {
@@ -120,7 +145,13 @@ func Fill(access Access, organizations settlement_parties.Reader, enabled bins.E
 		if id.IsNil(e.WarehouseID) {
 			return apperror.NewValidation("Выберите склад, чтобы заполнить товары по остаткам").WithDetail("field", "warehouseId")
 		}
-		if e.ByBins, err = enabled(ctx); err != nil {
+		if e.ByBins, err = binsOn(ctx); err != nil {
+			return err
+		}
+		if e.ByCharacteristics, err = charsOn(ctx); err != nil {
+			return err
+		}
+		if e.BySeries, err = seriesOn(ctx); err != nil {
 			return err
 		}
 		if !access.MayReadStock(ctx, *e.OrganizationID, e.ByBins) {
@@ -130,14 +161,28 @@ func Fill(access Access, organizations settlement_parties.Reader, enabled bins.E
 		if err != nil {
 			return err
 		}
-		var items, places []id.ID
+		var items, chars, series, places []id.ID
 		for place := range books {
 			items = append(items, place.Item)
+			if !id.IsNil(place.Characteristic) {
+				chars = append(chars, place.Characteristic)
+			}
+			if !id.IsNil(place.Series) {
+				series = append(series, place.Series)
+			}
 			if place.Bin != bin_stock.Outside() {
 				places = append(places, place.Bin)
 			}
 		}
 		itemNames, err := access.Items(ctx, items)
+		if err != nil {
+			return err
+		}
+		charNames, err := access.Characteristics(ctx, chars)
+		if err != nil {
+			return err
+		}
+		seriesNames, err := access.Series(ctx, series)
 		if err != nil {
 			return err
 		}
@@ -149,19 +194,33 @@ func Fill(access Access, organizations settlement_parties.Reader, enabled bins.E
 		for place, book := range books {
 			_, readable := itemNames[place.Item]
 			line := GoodsLine{LineID: id.New(), ItemID: place.Item, Book: book}
+			if !id.IsNil(place.Characteristic) {
+				_, charReadable := charNames[place.Characteristic]
+				readable, line.CharacteristicID = readable && charReadable, analytics.PtrOf(place.Characteristic)
+			}
+			if !id.IsNil(place.Series) {
+				_, seriesReadable := seriesNames[place.Series]
+				readable, line.SeriesID = readable && seriesReadable, analytics.PtrOf(place.Series)
+			}
 			if place.Bin != bin_stock.Outside() {
 				_, binReadable := binNames[place.Bin]
-				readable, line.BinID = readable && binReadable, &place.Bin
+				readable, line.BinID = readable && binReadable, analytics.PtrOf(place.Bin)
 			}
 			if readable && !book.IsZero() {
 				e.Goods = append(e.Goods, line)
 			}
 		}
 		slices.SortFunc(e.Goods, func(a, b GoodsLine) int {
+			ap, bp := a.place(), b.place()
 			return cmp.Or(
-				cmp.Compare(binNames[a.place().Bin], binNames[b.place().Bin]),
+				cmp.Compare(binNames[ap.Bin], binNames[bp.Bin]),
 				cmp.Compare(itemNames[a.ItemID], itemNames[b.ItemID]),
-				cmp.Compare(a.ItemID.String(), b.ItemID.String()))
+				cmp.Compare(a.ItemID.String(), b.ItemID.String()),
+				cmp.Compare(charNames[ap.Characteristic], charNames[bp.Characteristic]),
+				cmp.Compare(ap.Characteristic.String(), bp.Characteristic.String()),
+				cmp.Compare(seriesNames[ap.Series], seriesNames[bp.Series]),
+				cmp.Compare(ap.Series.String(), bp.Series.String()),
+			)
 		})
 		for i := range e.Goods {
 			e.Goods[i].LineNo = i + 1

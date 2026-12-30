@@ -7,14 +7,14 @@ import { commonAPIResponse, counterpartyMeta, erpUser, ids, installSession, json
 // «Создать» in a reference picker: the new record opens in a tab of its own
 // and comes back to the very field it was asked from, with the draft kept.
 const money = (value: string) => minorUnitsSchema.parse(value)
-const item = (id: string, name: string): ItemResponse => ({ id, code: name, name, isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", kind: "goods", timeNorm: 0, hourly: false })
+const item = (id: string, name: string): ItemResponse => ({ id, code: name, name, isFolder: false, version: 1, deletionMark: false, article: "", manufacturer: "", unit: "шт", okeiCode: "", kind: "goods", timeNorm: 0, hourly: false, unmarkedRetail: false, useCharacteristics: false, useSeries: false, serialNumbers: false, markingGroup: "", gtin: "", markingCapacity: 0 })
 const counterparty = (id: string, name: string): CounterpartyResponse => ({ id, code: name, name, isFolder: false, version: 1, deletionMark: false, type: "customer", legalForm: "company", fullName: null, inn: null })
 const oil = item(ids.token, "Масло")
 const bolt = item(ids.wallet, "Болт")
 const newItemId = "20000000-0000-4000-8000-000000000001"
 const newCustomerId = "20000000-0000-4000-8000-000000000002"
 const line = (lineId: string, lineNo: number, of: ItemResponse) => ({
-  lineId, lineNo, itemId: of.id, quantity: lineNo, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 0, price: money("100"), amount: money("100"), vatAmount: money("0"), total: money("100"), item: { id: of.id, name: of.name },
+  markingCodes: "", lineId, lineNo, itemId: of.id, quantity: lineNo, itemKind: "goods", unit: "шт", timeNorm: 0, tariff: money("0"), reserve: 0, price: money("100"), amount: money("100"), vatAmount: money("0"), total: money("100"), item: { id: of.id, name: of.name },
 })
 const issue: GoodsIssueResponse = {
   id: ids.outflow, number: "РН-007", date: "2026-12-20T10:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 3,

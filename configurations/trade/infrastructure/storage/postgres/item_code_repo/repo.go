@@ -20,28 +20,36 @@ const maxFound = 20
 // Barcode is a stored barcode a scanned code matches.
 type Barcode struct {
 	ID, ItemID id.ID
+	// CharacteristicID is nil for a barcode not tied to a characteristic.
+	CharacteristicID   *id.ID
+	CharacteristicName string
 	// PackageID is nil for the code of the item's unit.
 	PackageID   *id.ID
 	PackageName string
 	Ratio       types.Quantity
 }
 
-// Barcodes finds the barcodes equal to the code (item_barcode.Key) of items and
-// packages that are not marked for deletion.
+// Barcodes finds the barcodes equal to the code (item_barcode.Key) of items,
+// characteristics and packages that are not marked for deletion.
 func Barcodes(ctx context.Context, code string) ([]Barcode, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
-		SELECT b.id, b.owner_id, b.package_id, coalesce(p.name, ''), coalesce(p.ratio, 0)
+		SELECT b.id, b.owner_id,
+		       b.characteristic_id, coalesce(c.name, ''),
+		       b.package_id, coalesce(p.name, ''), coalesce(p.ratio, 0)
 		FROM cat_item_barcodes b
 		JOIN cat_items i ON i.id = b.owner_id AND NOT i.deletion_mark AND NOT i.is_folder
+		LEFT JOIN cat_item_characteristics c ON c.id = b.characteristic_id
 		LEFT JOIN cat_item_packages p ON p.id = b.package_id
-		WHERE b.scan_key = $1 AND NOT b.deletion_mark AND p.deletion_mark IS NOT TRUE
+		WHERE b.scan_key = $1 AND NOT b.deletion_mark
+		  AND c.deletion_mark IS NOT TRUE
+		  AND p.deletion_mark IS NOT TRUE
 		ORDER BY i.name, i.id LIMIT $2`, item_barcode.Key(code), maxFound)
 	if err != nil {
 		return nil, fmt.Errorf("find items by barcode: %w", err)
 	}
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Barcode, error) {
 		var b Barcode
-		return b, row.Scan(&b.ID, &b.ItemID, &b.PackageID, &b.PackageName, &b.Ratio)
+		return b, row.Scan(&b.ID, &b.ItemID, &b.CharacteristicID, &b.CharacteristicName, &b.PackageID, &b.PackageName, &b.Ratio)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("find items by barcode: %w", err)

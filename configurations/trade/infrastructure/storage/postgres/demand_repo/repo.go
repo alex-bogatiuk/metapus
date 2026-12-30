@@ -20,17 +20,17 @@ type Reader struct{}
 // between separate ones would be seen in one of them only.
 func (Reader) Supply(ctx context.Context, organization id.ID, orders ...id.ID) (map[demand.Key]demand.Supply, error) {
 	rows, err := postgres.MustGetTxManager(ctx).GetQuerier(ctx).Query(ctx, `
-		SELECT customer_order_id, item_id, sum(awaited)::bigint, sum(reserved)::bigint, sum(placed)::bigint FROM (
-			SELECT organization_id, customer_order_id, item_id, quantity AS awaited, 0 AS reserved, 0 AS placed FROM reg_customer_orders_balances
+		SELECT customer_order_id, item_id, characteristic_id, sum(awaited)::bigint, sum(reserved)::bigint, sum(placed)::bigint FROM (
+			SELECT organization_id, customer_order_id, item_id, characteristic_id, quantity AS awaited, 0 AS reserved, 0 AS placed FROM reg_customer_orders_balances
             WHERE item_id IN (SELECT id FROM cat_items WHERE kind = 'goods')
 			UNION ALL
-			SELECT organization_id, customer_order_id, item_id, 0, quantity, 0 FROM reg_stock_balances
+			SELECT organization_id, customer_order_id, item_id, characteristic_id, 0, quantity, 0 FROM reg_stock_balances
 			UNION ALL
-			SELECT organization_id, customer_order_id, item_id, 0, 0, quantity FROM reg_supplier_orders_balances
+			SELECT organization_id, customer_order_id, item_id, characteristic_id, 0, 0, quantity FROM reg_supplier_orders_balances
 		) supply
 		WHERE organization_id = $1 AND customer_order_id <> $2 AND (awaited <> 0 OR reserved <> 0 OR placed <> 0)
 			AND ($3::uuid[] IS NULL OR customer_order_id = ANY($3))
-		GROUP BY 1, 2`, organization, id.Nil(), orders)
+		GROUP BY 1, 2, 3`, organization, id.Nil(), orders)
 	if err != nil {
 		return nil, fmt.Errorf("read the supply of customer orders: %w", err)
 	}
@@ -39,7 +39,7 @@ func (Reader) Supply(ctx context.Context, organization id.ID, orders ...id.ID) (
 	for rows.Next() {
 		var key demand.Key
 		var s demand.Supply
-		if err := rows.Scan(&key.Order, &key.Item, &s.Awaited, &s.Reserved, &s.Placed); err != nil {
+		if err := rows.Scan(&key.Order, &key.Item, &key.Characteristic, &s.Awaited, &s.Reserved, &s.Placed); err != nil {
 			return nil, fmt.Errorf("read the supply of customer orders: %w", err)
 		}
 		supply[key] = s

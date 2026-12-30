@@ -10,14 +10,15 @@ package demand
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/apperror"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/id"
 	"github.com/alex-bogatiuk/metapus/pkg/sdk/types"
 )
 
-// Key is an item a customer order awaits.
-type Key struct{ Order, Item id.ID }
+// Key is an item (and optional characteristic) a customer order awaits.
+type Key struct{ Order, Item, Characteristic id.ID }
 
 // Supply is how a customer order is supplied with an item.
 type Supply struct {
@@ -55,13 +56,13 @@ type Access interface {
 	Items(ctx context.Context, items []id.ID) (map[id.ID]string, error)
 }
 
-// Line is a quantity of an item that a customer order lacks.
+// Line is a quantity of an item (and optional characteristic) that a customer order lacks.
 type Line struct {
-	Order, Item id.ID
-	Quantity    types.Quantity
+	Order, Item, Characteristic id.ID
+	Quantity                    types.Quantity
 }
 
-// OfOrder is what the order lacks, in the order of its lines, an item once. The
+// OfOrder is what the order lacks, in the order of its lines, an (item, characteristic) once. The
 // order is as its reader sees it.
 func OfOrder(ctx context.Context, reader Reader, access Access, order *customer_order.CustomerOrder) ([]Line, error) {
 	if order.OrganizationID == nil {
@@ -76,9 +77,10 @@ func OfOrder(ctx context.Context, reader Reader, access Access, order *customer_
 	}
 	var lines []Line
 	for _, line := range order.Goods {
-		key := Key{order.ID, line.ItemID}
+		charID := analytics.RefOf(line.CharacteristicID)
+		key := Key{Order: order.ID, Item: line.ItemID, Characteristic: charID}
 		if quantity := supply[key].Lacking(); quantity.IsPositive() {
-			lines = append(lines, Line{Order: order.ID, Item: line.ItemID, Quantity: quantity})
+			lines = append(lines, Line{Order: order.ID, Item: line.ItemID, Characteristic: charID, Quantity: quantity})
 		}
 		delete(supply, key)
 	}

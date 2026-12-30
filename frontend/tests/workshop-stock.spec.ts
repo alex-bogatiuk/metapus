@@ -44,7 +44,7 @@ const row = (id: string, number: string, day: number, more: Partial<WorkshopIssu
 const draft: WorkshopIssueResponse = {
   id: ids.adjustment, number: "", date: "2026-12-21T10:00:00Z", posted: false, postedVersion: 0, deletionMark: false, version: 0,
   organizationId: ids.network, workOrderId: job.id, warehouseId: ids.wallet,
-  goods: [{ lineId: ids.address, lineNo: 1, workOrderLine: 5, itemId: ids.outflow, quantity: 2 }],
+  goods: [{ markingCodes: "", lineId: ids.address, lineNo: 1, workOrderLine: 5, itemId: ids.outflow, quantity: 2 }],
 }
 const options = (workshop: boolean) => ["work_orders", "workshop_stock", ...(automotive ? ["auto_service"] : [])].map(key =>
   ({ key, label: key, layer: key === "auto_service" ? "addon" : "base", enabled: key !== "workshop_stock" || workshop, enabledByDefault: false, dependsOn: key === "work_orders" ? [] : ["work_orders"] }))

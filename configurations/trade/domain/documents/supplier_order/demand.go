@@ -3,6 +3,7 @@ package supplier_order
 import (
 	"context"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/documents/customer_order"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/settlement_parties"
@@ -57,6 +58,12 @@ func FillDemand(reader demand.Reader, access demand.Access, organizations settle
 func (e *SupplierOrder) fill(lines []demand.Line) {
 	e.Goods = make([]GoodsLine, len(lines))
 	for i, line := range lines {
-		e.Goods[i] = GoodsLine{LineID: id.New(), LineNo: i + 1, ItemID: line.Item, Quantity: line.Quantity, CustomerOrderID: &line.Order}
+		e.Goods[i] = GoodsLine{
+			LineID: id.New(), LineNo: i + 1,
+			ItemID:           line.Item,
+			CharacteristicID: analytics.PtrOf(line.Characteristic),
+			Quantity:         line.Quantity,
+			CustomerOrderID:  &line.Order,
+		}
 	}
 }

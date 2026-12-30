@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/bins"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/bin_stock"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/registers/inventory_cost"
@@ -48,12 +49,15 @@ type StockTransfer struct {
 // GoodsLine is a row of the goods table part (doc_stock_transfers__goods). An
 // empty bin is the stock outside the bins.
 type GoodsLine struct {
-	LineID    id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
-	LineNo    int            `db:"line_no" json:"lineNo" meta:"label:№"`
-	ItemID    id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
-	Quantity  types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
-	FromBinID *id.ID         `db:"from_bin_id" json:"fromBinId,omitempty" meta:"label:Из ячейки,ref:storage_bin,ownedBy:fromWarehouseId,option:storage_bins"`
-	ToBinID   *id.ID         `db:"to_bin_id" json:"toBinId,omitempty" meta:"label:В ячейку,ref:storage_bin,ownedBy:toWarehouseId,option:storage_bins"`
+	LineID           id.ID          `db:"line_id" json:"lineId" meta:"type:id"`
+	LineNo           int            `db:"line_no" json:"lineNo" meta:"label:№"`
+	ItemID           id.ID          `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" binding:"required"`
+	CharacteristicID *id.ID         `db:"characteristic_id" json:"characteristicId,omitempty" meta:"label:Характеристика,ref:item_characteristic,ownedBy:itemId,clearOn:itemId,option:item_characteristics"`
+	SeriesID         *id.ID         `db:"series_id" json:"seriesId,omitempty" meta:"label:Серия / партия,ref:item_series,ownedBy:itemId,clearOn:itemId|characteristicId,option:item_series"`
+	MarkingCodes     string         `db:"marking_codes" json:"markingCodes" meta:"label:Коды Data Matrix,copy:false,clearOn:itemId|characteristicId|seriesId"`
+	Quantity         types.Quantity `db:"quantity" json:"quantity" meta:"label:Количество"`
+	FromBinID        *id.ID         `db:"from_bin_id" json:"fromBinId,omitempty" meta:"label:Из ячейки,ref:storage_bin,ownedBy:fromWarehouseId,option:storage_bins"`
+	ToBinID          *id.ID         `db:"to_bin_id" json:"toBinId,omitempty" meta:"label:В ячейку,ref:storage_bin,ownedBy:toWarehouseId,option:storage_bins"`
 }
 
 func (StockTransfer) EntityDefinition() entity.Definition { return Definition }
@@ -87,6 +91,24 @@ func (e *StockTransfer) BinPlaces() []bins.Place {
 			bins.Place{LineNo: line.LineNo, Warehouse: e.ToWarehouseID, Bin: &line.ToBinID})
 	}
 	return places
+}
+
+// AnalyticsLines exposes line characteristics and series for validation.
+func (e *StockTransfer) AnalyticsLines() []analytics.Line {
+	lines := make([]analytics.Line, len(e.Goods))
+	for i := range e.Goods {
+		l := &e.Goods[i]
+		lines[i] = analytics.Line{
+			LineNo:         l.LineNo,
+			ItemID:         l.ItemID,
+			Quantity:       l.Quantity,
+			Characteristic: &l.CharacteristicID,
+			Series:         &l.SeriesID,
+			RequireSeries:  true,
+			CheckSerialQty: true,
+		}
+	}
+	return lines
 }
 
 func (e *StockTransfer) Validate(ctx context.Context) error {
@@ -129,19 +151,29 @@ func (e *StockTransfer) RegisterMovements(_ context.Context, out *accumulation.M
 		return err
 	}
 	for _, line := range e.Goods {
-		moved := stock.Movement{OrganizationID: *e.OrganizationID, WarehouseID: e.FromWarehouseID, ItemID: line.ItemID, CustomerOrderID: stock.Free(), Quantity: line.Quantity}
+		charID := analytics.RefOf(line.CharacteristicID)
+		seriesID := analytics.RefOf(line.SeriesID)
+		moved := stock.Movement{
+			OrganizationID: *e.OrganizationID, WarehouseID: e.FromWarehouseID,
+			ItemID: line.ItemID, CharacteristicID: charID, SeriesID: seriesID,
+			CustomerOrderID: stock.Free(), Quantity: line.Quantity,
+		}
 		stock.Register.Expense(out, moved)
 		moved.WarehouseID = e.ToWarehouseID
 		stock.Register.Receipt(out, moved)
 
-		place := bin_stock.Movement{OrganizationID: *e.OrganizationID, WarehouseID: e.FromWarehouseID, ItemID: line.ItemID, BinID: bin_stock.BinOf(line.FromBinID), Quantity: line.Quantity}
+		place := bin_stock.Movement{
+			OrganizationID: *e.OrganizationID, WarehouseID: e.FromWarehouseID,
+			ItemID: line.ItemID, CharacteristicID: charID, SeriesID: seriesID,
+			BinID: bin_stock.BinOf(line.FromBinID), Quantity: line.Quantity,
+		}
 		bin_stock.Register.Expense(out, place)
 		place.WarehouseID, place.BinID = e.ToWarehouseID, bin_stock.BinOf(line.ToBinID)
 		bin_stock.Register.Receipt(out, place)
 
 		stock_operations.Register.Turnover(out, stock_operations.Movement{
 			OrganizationID: *e.OrganizationID, Kind: stock_operations.Transfer, WarehouseID: e.FromWarehouseID, ToWarehouseID: e.ToWarehouseID,
-			ItemID: line.ItemID, CurrencyID: e.CurrencyID, Quantity: line.Quantity,
+			ItemID: line.ItemID, CharacteristicID: charID, CurrencyID: e.CurrencyID, Quantity: line.Quantity,
 		})
 	}
 	return nil
@@ -150,5 +182,6 @@ func (e *StockTransfer) RegisterMovements(_ context.Context, out *accumulation.M
 var (
 	_ accumulation.Source                            = (*StockTransfer)(nil)
 	_ bins.Document                                  = (*StockTransfer)(nil)
+	_ analytics.Document                             = (*StockTransfer)(nil)
 	_ settlement_parties.DefaultOrganizationDocument = (*StockTransfer)(nil)
 )

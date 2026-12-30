@@ -1,8 +1,9 @@
 "use client"
 
+import { useSearchParams } from "next/navigation"
 import { Clock, Play, Pause, Check, TimerOff } from "lucide-react"
-import { ResourceCalendar } from "@/components/shared/resource-calendar"
 import { ProcessingToolbar, ToolbarField } from "@/components/shared/processing-toolbar"
+import { ResourceCalendar } from "@/components/shared/resource-calendar"
 import { usePermissions } from "@/hooks/use-permissions"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -45,7 +46,8 @@ export function ExecutionForm({ values, onChange, disabled }: ProcessingFormProp
   const { has, loading } = usePermissions()
   const can = (command: string) => has("processing:" + executionKey + ":" + command)
   const { calendar, compare, desk, edit, setEdit, send, load, busy, elapsed, error } = useExecution(can("settlement"))
-  const number = typeof values.number === "string" ? values.number : ""
+  const query = useSearchParams()
+  const number = typeof values.number === "string" ? values.number : query.get("number") ?? ""
   const blocked = disabled || busy || loading
   const working = desk?.status === "in_progress"
   const problem = error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>

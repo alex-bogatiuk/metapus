@@ -85,11 +85,11 @@ func Check(ctx context.Context, reader Reader, stored customer_order.StoredOrder
 		s := now[key]
 		left := s.Awaited - s.Reserved
 		if more.Reserved.IsPositive() && more.Reserved > left {
-			excess = append(excess, Line{key.Order, key.Item, max(0, left)})
+			excess = append(excess, Line{Order: key.Order, Item: key.Item, Characteristic: key.Characteristic, Quantity: max(0, left)})
 			continue
 		}
 		if left -= s.Placed; (more.Reserved + more.Placed).IsPositive() && more.Reserved+more.Placed > left {
-			excess = append(excess, Line{key.Order, key.Item, max(0, left)})
+			excess = append(excess, Line{Order: key.Order, Item: key.Item, Characteristic: key.Characteristic, Quantity: max(0, left)})
 		}
 	}
 	if len(excess) == 0 {
@@ -120,7 +120,7 @@ func addedTo(ctx context.Context, doc id.ID, supplies map[Key]Supply) (map[Key]S
 	}
 	for _, m := range reserved {
 		if m.CustomerOrderID != stock.Free() {
-			key := Key{m.CustomerOrderID, m.ItemID}
+			key := Key{Order: m.CustomerOrderID, Item: m.ItemID, Characteristic: m.CharacteristicID}
 			s := added[key]
 			s.Reserved -= signed(m.RecordType, m.Quantity)
 			added[key] = s
@@ -132,7 +132,7 @@ func addedTo(ctx context.Context, doc id.ID, supplies map[Key]Supply) (map[Key]S
 	}
 	for _, m := range placed {
 		if m.CustomerOrderID != supplier_orders.ForStock() {
-			key := Key{m.CustomerOrderID, m.ItemID}
+			key := Key{Order: m.CustomerOrderID, Item: m.ItemID, Characteristic: m.CharacteristicID}
 			s := added[key]
 			s.Placed -= signed(m.RecordType, m.Quantity)
 			added[key] = s

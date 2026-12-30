@@ -92,6 +92,15 @@ func workshopCostReport() *schema.Dataset {
 	ds.Fields = append(ds.Fields,
 		goods.dimension("line_code", "Строка наряда", schema.TypeString, ""),
 		goods.dimension("item_id", "Номенклатура", schema.TypeRef, "item"),
+		schema.Field{
+			Name: "characteristic_id", Label: "Характеристика", Kind: schema.FieldDimension, Type: schema.TypeRef, RefEntity: "item_characteristic", Sortable: true,
+			Access: []schema.FieldAccess{
+				{Entity: work_in_progress.Register.Key(), Fields: []string{"characteristic_id"}},
+				{Entity: inventory_cost.Register.Key(), Fields: []string{"characteristic_id"}},
+				{Entity: purchases.Register.Key(), Fields: []string{"characteristic_id"}},
+				{Entity: stock_operations.Register.Key(), Fields: []string{"characteristic_id"}},
+			},
+		},
 		goods.dimension("warehouse_id", "Склад выдачи", schema.TypeRef, "warehouse"),
 		goods.dimension("organization_id", "Организация", schema.TypeRef, "organization"),
 		cost.status("Оценка", schema.EnumValue{Value: workshop_cost_repo.Final, Label: "Окончательная"},

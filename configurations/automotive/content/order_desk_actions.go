@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/order_desk_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/parts_repo"
 	"github.com/alex-bogatiuk/metapus/configurations/automotive/infrastructure/storage/postgres/vehicle_repo"
+	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/analytics"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/item"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/catalogs/order_state"
 	"github.com/alex-bogatiuk/metapus/configurations/trade/domain/demand"
@@ -243,7 +244,7 @@ func (s *orderDeskService) reorder(ctx context.Context, p orderDeskParams) (proc
 	if err != nil {
 		return processing.Result{}, err
 	}
-	lacking := supplyMap[demand.Key{Order: co.ID, Item: targetLine.ItemID}].Lacking()
+	lacking := supplyMap[demand.Key{Order: co.ID, Item: targetLine.ItemID, Characteristic: analytics.RefOf(targetLine.CharacteristicID)}].Lacking()
 	if !lacking.IsPositive() {
 		return processing.Result{}, apperror.NewConflict("По этой позиции нет нехватки: товар уже зарезервирован или заказан")
 	}
@@ -271,12 +272,13 @@ func (s *orderDeskService) reorder(ctx context.Context, p orderDeskParams) (proc
 		CurrencyID:     currencyID,
 		Status:         supplier_order.InProgress,
 		Goods: []supplier_order.GoodsLine{{
-			LineID:          lineID,
-			LineNo:          1,
-			ItemID:          targetLine.ItemID,
-			Quantity:        qty,
-			Price:           p.Price,
-			CustomerOrderID: &co.ID,
+			LineID:           lineID,
+			LineNo:           1,
+			ItemID:           targetLine.ItemID,
+			CharacteristicID: analytics.CopyPtr(targetLine.CharacteristicID),
+			Quantity:         qty,
+			Price:            p.Price,
+			CustomerOrderID:  &co.ID,
 		}},
 	}
 	ext := SupplierOrderGoodsExtension.OfLine(so, lineID)
@@ -720,12 +722,12 @@ func (s *orderDeskService) buildIssueDraft(ctx context.Context, p orderDeskParam
 		return nil, nil, pickIssuePlan{}, err
 	}
 	type olKey struct {
-		line string
-		item id.ID
+		line       string
+		item, char id.ID
 	}
 	left := map[olKey]types.Quantity{}
 	for _, b := range awaitedList {
-		left[olKey{b.OrderLine, b.ItemID}] += b.Quantity
+		left[olKey{b.OrderLine, b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 	reservedList, err := stock.Register.Balances(ctx, accumulation.Filter{
 		"organization_id": *co.OrganizationID, "warehouse_id": *co.WarehouseID, "customer_order_id": co.ID,
@@ -733,9 +735,10 @@ func (s *orderDeskService) buildIssueDraft(ctx context.Context, p orderDeskParam
 	if err != nil {
 		return nil, nil, pickIssuePlan{}, err
 	}
-	reserve := map[id.ID]types.Quantity{}
+	type icKey struct{ item, char id.ID }
+	reserve := map[icKey]types.Quantity{}
 	for _, b := range reservedList {
-		reserve[b.ItemID] += b.Quantity
+		reserve[icKey{b.ItemID, b.CharacteristicID}] += b.Quantity
 	}
 
 	itemIDs := make([]id.ID, 0, len(co.Goods))
@@ -766,11 +769,12 @@ func (s *orderDeskService) buildIssueDraft(ctx context.Context, p orderDeskParam
 		if p.OrderLine > 0 && line.Code != p.OrderLine {
 			continue
 		}
-		need := min(line.Quantity, left[olKey{customer_orders.Line(line.Code), line.ItemID}])
+		charID := analytics.RefOf(line.CharacteristicID)
+		need := min(line.Quantity, left[olKey{customer_orders.Line(line.Code), line.ItemID, charID}])
 		if !need.IsPositive() {
 			continue
 		}
-		fromReserve := max(types.Quantity(0), min(need, reserve[line.ItemID]))
+		fromReserve := max(types.Quantity(0), min(need, reserve[icKey{line.ItemID, charID}]))
 		var shipQty types.Quantity
 		if p.OnlyReady {
 			shipQty = fromReserve
@@ -782,7 +786,7 @@ func (s *orderDeskService) buildIssueDraft(ctx context.Context, p orderDeskParam
 		if !shipQty.IsPositive() {
 			continue
 		}
-		reserve[line.ItemID] -= fromReserve
+		reserve[icKey{line.ItemID, charID}] -= fromReserve
 
 		amount, err := pricing.RestAmount(line.Price, line.Amount, line.Quantity, shipQty)
 		if err != nil {
@@ -797,21 +801,23 @@ func (s *orderDeskService) buildIssueDraft(ctx context.Context, p orderDeskParam
 			total += tax
 		}
 		issue.Goods = append(issue.Goods, goods_issue.GoodsLine{
-			LineID:    id.New(),
-			LineNo:    len(issue.Goods) + 1,
-			ItemID:    line.ItemID,
-			ItemKind:  line.ItemKind,
-			Unit:      line.Unit,
-			TimeNorm:  line.TimeNorm,
-			Tariff:    line.Tariff,
-			Quantity:  shipQty,
-			Reserve:   fromReserve,
-			Price:     line.Price,
-			Amount:    amount,
-			VATRateID: copyIDPtr(line.VATRateID),
-			VATAmount: tax,
-			Total:     total,
-			OrderLine: new(line.Code),
+			LineID:           id.New(),
+			LineNo:           len(issue.Goods) + 1,
+			ItemID:           line.ItemID,
+			CharacteristicID: analytics.CopyPtr(line.CharacteristicID),
+			SeriesID:         analytics.CopyPtr(line.SeriesID),
+			ItemKind:         line.ItemKind,
+			Unit:             line.Unit,
+			TimeNorm:         line.TimeNorm,
+			Tariff:           line.Tariff,
+			Quantity:         shipQty,
+			Reserve:          fromReserve,
+			Price:            line.Price,
+			Amount:           amount,
+			VATRateID:        copyIDPtr(line.VATRateID),
+			VATAmount:        tax,
+			Total:            total,
+			OrderLine:        new(line.Code),
 		})
 	}
 	if len(issue.Goods) == 0 {

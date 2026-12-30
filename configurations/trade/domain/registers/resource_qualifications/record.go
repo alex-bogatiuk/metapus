@@ -23,7 +23,7 @@ type Record struct {
 	information.RecordBase
 	ResourceID      id.ID          `db:"resource_id" json:"resourceId" meta:"label:Ресурс,ref:resource" register:"dimension"`
 	QualificationID id.ID          `db:"qualification_id" json:"qualificationId" meta:"label:Квалификация,ref:qualification" register:"dimension,index"`
-	Level           types.Quantity `db:"level" json:"level" meta:"label:Уровень (1–5)" register:"resource"`
+	Level           types.Quantity `db:"level" json:"level" binding:"required" meta:"label:Уровень (1–5)" register:"resource"`
 	Priority        types.Quantity `db:"priority" json:"priority" meta:"label:Приоритет" register:"resource"`
 	ValidUntil      string         `db:"valid_until" json:"validUntil" meta:"label:Действует по (ГГГГ-ММ-ДД)" register:"resource"`
 }

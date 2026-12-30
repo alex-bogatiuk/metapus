@@ -37,10 +37,11 @@ const (
 type Movement struct {
 	entity.MovementBase
 
-	OrganizationID id.ID `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
-	WarehouseID    id.ID `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
-	ItemID         id.ID `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
-	CurrencyID     id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта учёта,ref:currency" register:"dimension"`
+	OrganizationID   id.ID `db:"organization_id" json:"organizationId" meta:"label:Организация,ref:organization" register:"dimension"`
+	WarehouseID      id.ID `db:"warehouse_id" json:"warehouseId" meta:"label:Склад,ref:warehouse" register:"dimension"`
+	ItemID           id.ID `db:"item_id" json:"itemId" meta:"label:Номенклатура,ref:item" register:"dimension"`
+	CharacteristicID id.ID `db:"characteristic_id" json:"characteristicId" meta:"label:Характеристика,ref:item_characteristic,option:item_characteristics" register:"dimension,optional"`
+	CurrencyID       id.ID `db:"currency_id" json:"currencyId" meta:"label:Валюта учёта,ref:currency" register:"dimension"`
 	// WorkOrderID and LineCode are the line of a work order the goods lie in the
 	// workshop for, empty in the warehouse.
 	WorkOrderID id.ID  `db:"work_order_id" json:"workOrderId" meta:"label:В цехе по наряду,ref:work_order,option:workshop_stock" register:"dimension,optional"`
