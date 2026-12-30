@@ -43,7 +43,7 @@ func RequireEdit(ctx context.Context, visibility string, authorID *uuid.UUID) (u
 	if (visibility == "personal" && owner) || (visibility == "shared" && (owner || admin)) || (visibility == "system" && admin) {
 		return userID, nil
 	}
-	return uuid.Nil, apperror.NewForbidden("insufficient rights to modify configuration")
+	return uuid.Nil, apperror.NewForbidden("Недостаточно прав для изменения настройки")
 }
 
 // RequireView allows a personal configuration to its author only; shared and

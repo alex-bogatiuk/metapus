@@ -62,6 +62,11 @@ function errorMessage(err: Error): string {
     return err.message || "Не удалось обработать файл"
 }
 
+/** Initial state of "Обновлять элементы с тем же кодом" after file preview. */
+export function defaultImportMatchByCode(columns: readonly { field: string }[], updateOnly: boolean): boolean {
+    return updateOnly || columns.some((c) => c.field === "code")
+}
+
 export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImported, disabledOptionLabel }: CatalogImportDialogProps) {
     const [file, setFile] = useState<{ name: string; content: string } | null>(null)
     const [preview, setPreview] = useState<Preview | null>(null)
@@ -97,6 +102,9 @@ export function CatalogImportDialog({ open, onOpenChange, basePath, title, onImp
             setFile({ name: chosen.name, content })
             setPreview(answer)
             setMapping(Object.fromEntries(answer.columns.map((c) => [c.header, c.field])))
+            if (!updateOnly) {
+                setMatchByCode(defaultImportMatchByCode(answer.columns, false))
+            }
         } catch (err) {
             toast.error(err instanceof Error ? errorMessage(err) : "Не удалось обработать файл")
         } finally {

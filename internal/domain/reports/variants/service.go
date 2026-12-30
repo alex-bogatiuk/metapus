@@ -31,7 +31,7 @@ func (s *Service) requireDataset(ctx context.Context, key string) error {
 		return apperror.NewValidation("unknown report dataset").WithDetail("datasetKey", "invalid dataset")
 	}
 	if !user.IsAdmin && !slices.Contains(user.Permissions, permission) {
-		return apperror.NewForbidden("insufficient permissions").WithDetail("required_permission", permission)
+		return apperror.NewForbidden("Недостаточно прав для этого действия").WithDetail("required_permission", permission)
 	}
 	return nil
 }

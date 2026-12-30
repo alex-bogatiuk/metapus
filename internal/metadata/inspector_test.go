@@ -226,6 +226,21 @@ func TestInspectTellsReferencesFromTechnicalIdentifiers(t *testing.T) {
 	}
 }
 
+func TestInspect_IgnoredJSONSliceIsNotATablePart(t *testing.T) {
+	type internalRow struct {
+		ItemID id.ID `json:"itemId"`
+	}
+	type sample struct {
+		Name     string        `json:"name" meta:"label:Name"`
+		Internal []internalRow `db:"internal_rows" json:"-"`
+	}
+
+	def := Inspect(sample{}, "Sample", TypeDocument)
+	require.Empty(t, def.TableParts)
+	require.Len(t, def.Fields, 1)
+	require.Equal(t, "name", def.Fields[0].Name)
+}
+
 func TestInspectRefusesAnIDFieldThatDoesNotSayWhatItIs(t *testing.T) {
 	type line struct {
 		ItemID id.ID `db:"item_id" json:"itemId"`
@@ -247,4 +262,16 @@ func TestInspectRefusesAnIDFieldThatDoesNotSayWhatItIs(t *testing.T) {
 			Inspect(model, "Order", TypeDocument)
 		})
 	}
+}
+
+func TestInspectSkipsIgnoredStructSlices(t *testing.T) {
+	type hiddenRow struct {
+		ItemID id.ID `json:"itemId"`
+	}
+	type sample struct {
+		Title  string      `json:"title" meta:"label:Title"`
+		Hidden []hiddenRow `db:"hidden" json:"-"`
+	}
+	def := Inspect(sample{}, "Sample", TypeDocument)
+	require.Empty(t, def.TableParts)
 }

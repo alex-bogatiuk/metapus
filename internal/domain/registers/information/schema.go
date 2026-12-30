@@ -120,6 +120,9 @@ type Field struct {
 	// Optional marks a dimension, or a composite reference among the
 	// resources, that may be empty (register:"dimension,optional").
 	Optional bool
+	// Required marks a resource that must be filled when editing records by hand
+	// (`binding:"required"`).
+	Required bool
 	Column   string
 	// JSON is the field name in metadata and CEL.
 	JSON            string
@@ -335,7 +338,7 @@ func NewSchema(def Definition, record reflect.Type) (*Schema, error) {
 			continue
 		}
 		seen[column] = true
-		f := Field{Option: registers.Meta(field, "option"), Column: column, JSON: registers.JSONName(field, names, add), Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index, goType: field.Type}
+		f := Field{Option: registers.Meta(field, "option"), Required: strings.Contains(field.Tag.Get("binding"), "required"), Column: column, JSON: registers.JSONName(field, names, add), Label: registers.Meta(field, "label"), Ref: registers.Meta(field, "ref"), index: field.Index, goType: field.Type}
 		// A dimension of a disabled functional option has nothing to fill it.
 		f.Optional = f.Optional || f.Option != ""
 		if f.Option != "" && role != "dimension" {

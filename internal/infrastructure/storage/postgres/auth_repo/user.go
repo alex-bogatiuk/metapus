@@ -65,7 +65,7 @@ func (r *UserRepo) GetByID(ctx context.Context, userID id.ID) (*auth.User, error
 	q := r.getTxManager(ctx).GetQuerier(ctx)
 
 	query := `
-		SELECT id, email, password_hash, first_name, last_name,
+		SELECT id, email, password_hash, COALESCE(first_name,''), COALESCE(last_name,''),
 			   is_active, is_admin, email_verified, email_verified_at,
 			   last_login_at, failed_login_attempts, locked_until,
 			   auth_version, deletion_mark, version, attributes
@@ -283,7 +283,7 @@ func (r *UserRepo) LoadRolesForUsers(ctx context.Context, userIDs []id.ID) (map[
 	}
 	q := r.getTxManager(ctx).GetQuerier(ctx)
 	rows, err := q.Query(ctx, `
-		SELECT ur.user_id, r.id, r.code, r.name, r.description, r.is_system
+		SELECT ur.user_id, r.id, r.code, r.name, COALESCE(r.description,''), r.is_system
 		FROM auth_roles r
 		JOIN auth_user_roles ur ON r.id = ur.role_id
 		WHERE ur.user_id = ANY($1)
@@ -325,6 +325,7 @@ func (r *UserRepo) LoadPermissions(ctx context.Context, userID id.ID) ([]string,
 		INNER JOIN auth_role_permissions rp ON p.id = rp.permission_id
 		INNER JOIN auth_user_roles ur ON rp.role_id = ur.role_id
 		WHERE ur.user_id = $1
+		ORDER BY p.code
 	`
 
 	rows, err := q.Query(ctx, query, userID)
@@ -340,6 +341,9 @@ func (r *UserRepo) LoadPermissions(ctx context.Context, userID id.ID) ([]string,
 			return nil, fmt.Errorf("scan permission: %w", err)
 		}
 		permissions = append(permissions, code)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read permissions: %w", err)
 	}
 
 	return permissions, nil

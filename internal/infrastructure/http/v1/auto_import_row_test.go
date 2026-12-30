@@ -1,14 +1,65 @@
 package v1
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
+	"github.com/alex-bogatiuk/metapus/internal/core/entity"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
+
+type importTestItemKind string
+
+const (
+	importTestGoods   importTestItemKind = "goods"
+	importTestService importTestItemKind = "service"
+	importTestWork    importTestItemKind = "work"
+)
+
+type importTestCatalog struct {
+	entity.Catalog
+	Kind importTestItemKind `db:"kind" json:"kind" meta:"label:Вид номенклатуры"`
+}
+
+func (importTestCatalog) EntityDefinition() entity.Definition {
+	return entity.Definition{Kind: entity.CatalogKind, Key: "import_test_catalog", Name: "ImportTestCatalog", Table: "cat_import_test"}
+}
+
+func TestImportParsesEnumByLabelAndCode(t *testing.T) {
+	metadata.RegisterEnum[importTestItemKind]([]metadata.EnumValue{
+		{Value: string(importTestGoods), Label: "Товар"},
+		{Value: string(importTestService), Label: "Услуга"},
+		{Value: string(importTestWork), Label: "Работа"},
+	})
+	shape := autoShapeFor[importTestCatalog]()
+	im := newImporter[importTestCatalog, *importTestCatalog](importTestCatalog{}.EntityDefinition(), shape, nil, nil, optionGate{})
+	kindField, ok := im.fieldByName("kind")
+	require.True(t, ok, "kind field must be present in importer")
+
+	tests := []struct {
+		name string
+		give string
+		want importTestItemKind
+	}{
+		{name: "russian label exact", give: "Товар", want: importTestGoods},
+		{name: "russian label case-insensitive", give: "  услуга  ", want: importTestService},
+		{name: "wire enum code", give: "work", want: importTestWork},
+		{name: "unknown value stays raw for validation", give: "НесуществующийВид", want: importTestItemKind("НесуществующийВид")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			val, err := im.convert(context.Background(), kindField, tt.give, nil)
+			require.NoError(t, err)
+			require.Equal(t, reflect.ValueOf(tt.want).Interface(), val.Interface())
+		})
+	}
+}
 
 func TestImportRowFailureShowsOnlyClientErrors(t *testing.T) {
 	t.Parallel()

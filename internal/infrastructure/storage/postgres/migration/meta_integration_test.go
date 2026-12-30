@@ -54,8 +54,8 @@ func metaTables(t *testing.T, db *sql.DB) []string {
 }
 
 func TestMetaDatabaseHoldsOnlyTheConfigurationsItServes(t *testing.T) {
-	platform := []string{"tenant_audit", "tenants"}
-	shared := []string{"checkout_domains", "merchant_api_key_index", "probe_00001", "public_checkout_refs", "tenant_audit", "tenants"}
+	platform := []string{"equipment_contacts", "tenant_audit", "tenants"}
+	shared := []string{"checkout_domains", "equipment_contacts", "merchant_api_key_index", "probe_00001", "public_checkout_refs", "tenant_audit", "tenants"}
 	crypto, probe := cryptoMeta(t), probeMeta("00001")
 
 	for name, order := range map[string][]MetaSource{"crypto first": {crypto, probe}, "crypto second": {probe, crypto}} {
@@ -79,7 +79,7 @@ func TestMetaDatabaseHoldsOnlyTheConfigurationsItServes(t *testing.T) {
 				require.Empty(t, output, "a repeated run changes nothing")
 			}
 			require.Equal(t, shared, metaTables(t, db))
-			require.Equal(t, []int64{0, 1}, appliedVersions(t, db, MetaVersionTable))
+			require.Equal(t, []int64{0, 1, 2}, appliedVersions(t, db, MetaVersionTable))
 			require.Equal(t, []int64{0, 1}, appliedVersions(t, db, ConfigurationVersionTable("crypto")))
 		})
 	}
@@ -135,7 +135,7 @@ func TestCheckMetaRefusesAnotherSchemaVersion(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 
-	require.ErrorContains(t, CheckMeta(ctx, conn), "meta schema is at version 0, this binary expects 1")
+	require.ErrorContains(t, CheckMeta(ctx, conn), "meta schema is at version 0, this binary expects 2")
 	_, err = RunMeta(dsn)
 	require.NoError(t, err)
 	require.NoError(t, CheckMeta(ctx, conn))

@@ -1098,6 +1098,19 @@ export function TablePartEditor({ part, rows, writable, readOnly, disabled, hidd
             else setEditing(null)
             if (cellMode) requestAnimationFrame(focusGrid)
         },
+        onSymbol: (code, field, identity) => {
+            if (panelLine < 0 || !part.columns.some(c => c.name === field && isEditableColumn(c, writable, readOnly)) || !target || !rows[panelLine][target.item.name]) {
+                toast.warning("Выберите строку с товаром и доступным полем кода")
+                return
+            }
+            if (rows.some(row => String(row[field] ?? "").split(" ").some(s => identity(s) === identity(code)))) {
+                toast.warning("Этот код уже есть в документе")
+                return
+            }
+            const values = [rows[panelLine][field], code].filter(Boolean)
+            updateCell(panelLine, field, values.join(" "))
+            toast.success(`Строка ${panelLine + 1}. Кодов в строке — ${values.join(" ").split(" ").length}`)
+        },
         onItem: (item) => {
             if (!target) return
             const result = addScanned(rows, item, target, part.columns, writable, lineDefaults)

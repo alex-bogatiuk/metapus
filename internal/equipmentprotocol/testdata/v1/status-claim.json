@@ -1,0 +1,14 @@
+{
+  "protocolVersion": 1,
+  "jobId": "01942063-1250-7daa-8be3-f41e3e3b0010",
+  "attemptId": "01942063-1250-7daa-8be3-f41e3e3b0020",
+  "fingerprint": "5a9c275567b7cac6429be159bf73e5f2f5bf70f853110d3393fe1e84d7b554e2",
+  "leaseToken": "0123456789abcdef0123456789abcdef",
+  "leaseUntil": "2030-01-01T00:00:30Z",
+  "deviceId": "01942063-1250-7daa-8be3-f41e3e3b0001",
+  "bindingVersion": 3,
+  "operation": "device.status",
+  "schemaVersion": 1,
+  "effectClass": "read",
+  "payload": {}
+}

@@ -108,6 +108,11 @@ func (s *Service) Set(ctx context.Context, key string, enabled bool, user *id.ID
 			return nil
 		}
 
+		if check := opt.settings.canEnable; check != nil && !before[key] && enabled {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		}
 		if check := opt.settings.canDisable; check != nil && before[key] && !enabled {
 			if err := check(ctx); err != nil {
 				return err

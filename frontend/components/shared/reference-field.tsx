@@ -49,6 +49,10 @@ interface ReferenceFieldProps {
   value: string
   /** Display name for the currently selected value (from resolved refs) */
   displayName?: string
+  /** True while an external resolver (e.g. CompoundReferenceField) is still loading displayName. */
+  externalLoading?: boolean
+  /** True when the external resolver confirmed the target cannot be read (renders fallback without caching). */
+  unavailable?: boolean
   /** Called when user selects an item */
   onChange: (id: string, display: string) => void
   /** API endpoint path to search (e.g. "/catalog/counterparties") */
@@ -131,6 +135,8 @@ export function ReferenceField({
   id,
   value,
   displayName,
+  externalLoading = false,
+  unavailable = false,
   onChange,
   apiEndpoint,
   initialSearch,
@@ -201,7 +207,7 @@ export function ReferenceField({
 
   // Auto-resolve: when value is present but no name is known, fetch from API
   useEffect(() => {
-    if (!value || displayName || internalName) return
+    if (!value || displayName || internalName || externalLoading || unavailable) return
 
     const key = cacheKey(apiEndpoint, value)
     const cached = _refNameCache.get(key)
@@ -236,7 +242,7 @@ export function ReferenceField({
       .finally(() => { if (!cancelled) setResolving(false) })
 
     return () => { cancelled = true }
-  }, [value, apiEndpoint, displayName, internalName, onChange, filter])
+  }, [value, apiEndpoint, displayName, internalName, externalLoading, unavailable, onChange, filter])
 
   // Self-heal localStorage recent cache when a fresh displayName arrives for the same value
   // (e.g. after save, server returns updated names that differ from what's cached)
@@ -281,9 +287,10 @@ export function ReferenceField({
     }
   }, [value, apiEndpoint])
 
-  // Display text: displayName prop > internalName > resolving spinner > truncated ID
+  // Display text: displayName prop > internalName > resolving spinner > unavailable fallback > truncated ID
   const resolvedName = displayName || internalName
-  const displayText = resolvedName || (resolving ? "" : (value ? `${value.slice(0, 8)}…` : ""))
+  const isResolving = resolving || (externalLoading && !resolvedName)
+  const displayText = resolvedName || (isResolving ? "" : unavailable ? "Объект недоступен" : (value ? `${value.slice(0, 8)}…` : ""))
 
   // One signal per search also guards callbacks after a response has arrived.
   const wasOpenRef = useRef(false)
@@ -404,7 +411,7 @@ export function ReferenceField({
           )}
         >
           <span className="truncate flex-1 text-left" title={displayText || undefined}>
-            {resolving && !resolvedName ? (
+            {isResolving && !resolvedName ? (
               <span className="inline-flex items-center gap-1 text-muted-foreground">
                 <Loader2 className="h-3 w-3 animate-spin" />
               </span>

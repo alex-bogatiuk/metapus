@@ -59,6 +59,7 @@ func TestRunAllProvidersUseOnlyTheirSQLSources(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []*goose.Source{
 		{Type: goose.TypeSQL, Path: "00001_tenants.sql", Version: 1},
+		{Type: goose.TypeSQL, Path: "00002_equipment_contacts.sql", Version: 2},
 	}, meta.ListSources())
 	require.Equal(t, ConfigurationVersionTable("probe"), sources[1].table)
 	_, err = metaSources([]MetaSource{{Configuration: "platform", Files: source.files}})

@@ -8,6 +8,17 @@ export function parseSecurityProfileSelectValue(value: string): string | null {
   return value === NO_SECURITY_PROFILE_VALUE ? null : value
 }
 
+export function userProfileInfoChanged(
+  current: { firstName?: string | null; lastName?: string | null; isAdmin: boolean },
+  next: { firstName: string; lastName: string; isAdmin: boolean },
+): boolean {
+  return (
+    next.firstName !== (current.firstName ?? "") ||
+    next.lastName !== (current.lastName ?? "") ||
+    next.isAdmin !== current.isAdmin
+  )
+}
+
 interface SyncSecurityProfileAssignmentParams {
   userId: string
   currentProfileId: string | null

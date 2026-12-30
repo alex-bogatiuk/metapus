@@ -1,0 +1,11 @@
+{
+  "jobId": "01942063-1250-7daa-8be3-f41e3e3b0010",
+  "attemptId": "01942063-1250-7daa-8be3-f41e3e3b0020",
+  "fingerprint": "5a9c275567b7cac6429be159bf73e5f2f5bf70f853110d3393fe1e84d7b554e2",
+  "outcome": "succeeded",
+  "code": "status_read",
+  "result": {
+    "physicalId": "EMU-01",
+    "state": "ready"
+  }
+}

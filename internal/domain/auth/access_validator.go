@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/alex-bogatiuk/metapus/internal/core/apperror"
@@ -17,14 +18,31 @@ type authStateKey struct {
 	sessionID id.ID
 }
 
-// AuthStateCache caches session authority for a single server instance.
-// Keys include tenant and user so invalidation also fences pending loads.
+type userPermissionsKey struct {
+	tenantID        string
+	userID          id.ID
+	userAuthVersion int64
+	policyVersion   int64
+}
+
+// PermissionLoader reads a user's effective permission codes from storage.
+type PermissionLoader interface {
+	LoadPermissions(ctx context.Context, userID id.ID) ([]string, error)
+}
+
+// AuthStateCache caches session authority and effective user permissions for a
+// single server instance. Keys include tenant and user so invalidation also
+// fences pending loads.
 type AuthStateCache struct {
-	entries *cache.Loading[authStateKey, *AuthSessionState]
+	entries     *cache.Loading[authStateKey, *AuthSessionState]
+	permissions *cache.Loading[userPermissionsKey, []string]
 }
 
 func NewAuthStateCache(ttl time.Duration, maxEntries int) *AuthStateCache {
-	return &AuthStateCache{entries: cache.NewLoading[authStateKey, *AuthSessionState](ttl, maxEntries)}
+	return &AuthStateCache{
+		entries:     cache.NewLoading[authStateKey, *AuthSessionState](ttl, maxEntries),
+		permissions: cache.NewLoading[userPermissionsKey, []string](ttl, maxEntries),
+	}
 }
 
 func (c *AuthStateCache) Get(ctx context.Context, tenantID string, userID, sessionID id.ID, loader func(context.Context) (*AuthSessionState, error)) (*AuthSessionState, error) {
@@ -44,6 +62,38 @@ func (c *AuthStateCache) Get(ctx context.Context, tenantID string, userID, sessi
 	return c.entries.Get(ctx, authStateKey{tenantID: tenantID, userID: userID, sessionID: sessionID}, load)
 }
 
+// GetPermissions returns a defensive copy of the user's effective permissions
+// for the given auth/policy epochs, loading and caching them on a miss.
+func (c *AuthStateCache) GetPermissions(
+	ctx context.Context,
+	tenantID string,
+	userID id.ID,
+	userAuthVersion, policyVersion int64,
+	loader func(context.Context) ([]string, error),
+) ([]string, error) {
+	load := func(ctx context.Context) ([]string, error) {
+		perms, err := loader(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return slices.Clone(perms), nil
+	}
+	if c == nil {
+		return load(ctx)
+	}
+	key := userPermissionsKey{
+		tenantID:        tenantID,
+		userID:          userID,
+		userAuthVersion: userAuthVersion,
+		policyVersion:   policyVersion,
+	}
+	perms, err := c.permissions.Get(ctx, key, load)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(perms), nil
+}
+
 func (c *AuthStateCache) InvalidateSession(tenantID string, sessionID id.ID) {
 	if c == nil || tenantID == "" || id.IsNil(sessionID) {
 		return
@@ -56,6 +106,7 @@ func (c *AuthStateCache) InvalidateUser(tenantID string, userID id.ID) {
 		return
 	}
 	c.entries.Invalidate(func(key authStateKey) bool { return key.tenantID == tenantID && key.userID == userID })
+	c.permissions.Invalidate(func(key userPermissionsKey) bool { return key.tenantID == tenantID && key.userID == userID })
 }
 
 func (c *AuthStateCache) InvalidatePolicy(tenantID string) {
@@ -63,24 +114,27 @@ func (c *AuthStateCache) InvalidatePolicy(tenantID string) {
 		return
 	}
 	c.entries.Invalidate(func(key authStateKey) bool { return key.tenantID == tenantID })
+	c.permissions.Invalidate(func(key userPermissionsKey) bool { return key.tenantID == tenantID })
 }
 
 // AccessTokenValidator validates access JWTs against server-side auth state.
 type AccessTokenValidator struct {
 	jwt   AccessTokenVerifier
 	repo  AuthStateRepository
+	perms PermissionLoader
 	cache *AuthStateCache
 }
 
 // NewAccessTokenValidator creates a revocation-aware access-token validator.
-func NewAccessTokenValidator(jwt AccessTokenVerifier, repo AuthStateRepository, cache *AuthStateCache) *AccessTokenValidator {
-	return &AccessTokenValidator{jwt: jwt, repo: repo, cache: cache}
+func NewAccessTokenValidator(jwt AccessTokenVerifier, repo AuthStateRepository, perms PermissionLoader, cache *AuthStateCache) *AccessTokenValidator {
+	return &AccessTokenValidator{jwt: jwt, repo: repo, perms: perms, cache: cache}
 }
 
-// ValidateToken validates a JWT and verifies that its session and auth epochs
-// are still current on the server.
+// ValidateToken validates a JWT, verifies that its session and auth epochs are
+// still current on the server, and hydrates effective permissions from the
+// server-side permission cache.
 func (v *AccessTokenValidator) ValidateToken(ctx context.Context, tokenString string) (*appctx.UserContext, error) {
-	if v == nil || v.jwt == nil || v.repo == nil {
+	if v == nil || v.jwt == nil || v.repo == nil || v.perms == nil {
 		return nil, apperror.NewInternal(fmt.Errorf("token validator is not configured"))
 	}
 
@@ -120,12 +174,19 @@ func (v *AccessTokenValidator) ValidateToken(ctx context.Context, tokenString st
 		return nil, apperror.NewTokenStale()
 	}
 
+	permissions, err := v.cache.GetPermissions(ctx, claims.TenantID, userID, state.UserAuthVersion, state.PolicyVersion, func(ctx context.Context) ([]string, error) {
+		return v.perms.LoadPermissions(ctx, userID)
+	})
+	if err != nil {
+		return nil, apperror.NewInternal(err)
+	}
+
 	return &appctx.UserContext{
 		UserID:        claims.UserID,
 		TenantID:      claims.TenantID,
 		Email:         claims.Email,
 		Roles:         claims.Roles,
-		Permissions:   claims.Permissions,
+		Permissions:   permissions,
 		IsAdmin:       claims.IsAdmin,
 		SessionID:     claims.SessionID,
 		MFAVerifiedAt: state.MFAVerifiedAt,

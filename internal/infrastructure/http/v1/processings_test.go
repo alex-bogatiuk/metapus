@@ -145,3 +145,26 @@ func TestProcessingViewCommand(t *testing.T) {
 	_, err = action.Invoke(ctx, json.RawMessage("{}"), "key", nil, nil)
 	require.True(t, apperror.IsNotFound(err), "%v", err)
 }
+
+func TestProcessingOptionPropagatesToSummary(t *testing.T) {
+	type p struct{}
+	reg := NewFactoryRegistry()
+	reg.RegisterProcessing(processing.Definition[p]{
+		Key:       "service_only",
+		Label:     "Сервисная обработка",
+		Subsystem: "Продажи",
+		Option:    "auto_service",
+		Commands: []processing.Command[p]{{
+			Key:     "view",
+			Label:   "Показать",
+			Preview: func(context.Context, p) (processing.Result, error) { return processing.Result{}, nil },
+		}},
+	})
+	ctx := appctx.WithUser(t.Context(), &appctx.UserContext{Permissions: []string{"processing:service_only:run"}})
+	list := reg.processings.List(ctx)
+	require.Len(t, list, 1)
+	require.Equal(t, "auto_service", list[0].Option)
+	tree := reg.processings.Tree(ctx)
+	require.Len(t, tree, 1)
+	require.Equal(t, "auto_service", tree[0].Option)
+}

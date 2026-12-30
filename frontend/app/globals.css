@@ -194,7 +194,6 @@
     --sidebar-accent-foreground: 240 5% 96%;
     --sidebar-border: 240 5% 14%;
     --sidebar-ring: 218 100% 65%;
-    --logo-accent: #C8AC78;
     --material-chrome: var(--workspace-surface);
     --material-workspace: var(--workspace-surface);
     --material-floating: var(--popover);
@@ -216,6 +215,13 @@
 
   body {
     @apply bg-background text-foreground;
+  }
+
+  /* Respect mobile safe areas (notches, home indicator) and keep scrolled/focused
+     controls clear of bottom viewport edges on narrow screens. */
+  #main-content {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    scroll-padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   }
 
   /* Native scrollbars look like the ScrollArea thumb and follow the theme,

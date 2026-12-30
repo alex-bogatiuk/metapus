@@ -19,6 +19,7 @@ func systemContracts() []Contract {
 		Response[[]dto.OptionResponse]("OptionListResponse"),
 		Request[dto.UpdateOptionRequest]("UpdateOptionRequest"),
 		Response[settings.Settings]("SystemSettingsResponse"),
+		Response[settings.GeneralSettings]("GeneralSettingsResponse"),
 		Request[dto.SettingsSectionRequest[settings.GeneralSettings]]("UpdateGeneralSettingsRequest"),
 		Request[dto.SettingsSectionRequest[settings.PerformanceSettings]]("UpdatePerformanceSettingsRequest"),
 		Request[dto.SettingsSectionRequest[settings.ExchangeRatesSettings]]("UpdateExchangeRatesSettingsRequest"),
@@ -64,6 +65,7 @@ func systemRoutes() []RouteContract {
 	add("GET", "/options", "", "OptionListResponse")
 	add("PUT", "/options/:key", "UpdateOptionRequest", "OptionListResponse")
 	add("GET", "/settings", "", "SystemSettingsResponse")
+	add("GET", "/settings/general", "", "GeneralSettingsResponse")
 	for _, section := range []struct{ path, name string }{
 		{"general", "General"}, {"performance", "Performance"}, {"exchangeRates", "ExchangeRates"}, {"periodLock", "PeriodLock"},
 	} {

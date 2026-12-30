@@ -14,12 +14,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/alex-bogatiuk/metapus/internal/application/automation"
+	"github.com/alex-bogatiuk/metapus/internal/application/equipmentapp"
 	"github.com/alex-bogatiuk/metapus/internal/application/integrationapp"
 	"github.com/alex-bogatiuk/metapus/internal/application/readaccess"
 	"github.com/alex-bogatiuk/metapus/internal/core/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
+	"github.com/alex-bogatiuk/metapus/internal/domain/equipment"
 	"github.com/alex-bogatiuk/metapus/internal/domain/integrations"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/posting"
@@ -119,8 +121,29 @@ type RouterConfig struct {
 	ControlPlaneTenantID string
 }
 
+// Keep the ability to issue machine credentials outside the SDK's
+// RouteContext.Config, which is shared with configuration modules.
+type routerOptions struct {
+	signals       equipment.Signals
+	agentSessions equipmentapp.Sessions
+}
+type RouterOption func(*routerOptions)
+
+func WithEquipmentSignals(s equipment.Signals) RouterOption {
+	return func(o *routerOptions) { o.signals = s }
+}
+
+func WithAgentSessions(s equipmentapp.Sessions) RouterOption {
+	return func(o *routerOptions) { o.agentSessions = s }
+}
+
 // NewRouter creates and configures the Gin router for multi-tenant architecture.
-func NewRouter(cfg RouterConfig) *gin.Engine {
+func NewRouter(cfg RouterConfig, opts ...RouterOption) *gin.Engine {
+	var private routerOptions
+	for _, apply := range opts {
+		apply(&private)
+	}
+
 	// Test routers can supply a registry assembled without configuration.Compose.
 	factoryReg := cfg.Registry
 	if factoryReg == nil {
@@ -217,6 +240,7 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		RegisterSettingsGroupRoutes(protected, cfg, factoryReg)
 		optionService := options.NewService(factoryReg.DeclaredOptions(), postgres.NewOptionsRepo(), eventLogRepo)
 		RegisterOptionsRoutes(protected, cfg, optionService)
+		registerEquipmentRoutes(v1, protected, cfg, optionService, private, reads)
 		registerSecurityRoutes(protected, cfg, reg)
 
 		// WebSocket group — TenantDB only, no JWT (ticket-based auth in handler).

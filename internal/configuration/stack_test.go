@@ -317,7 +317,12 @@ func TestStackDeclaresOptions(t *testing.T) {
 	shop.register = func(reg *v1.FactoryRegistry) { registry.DeclareOption(reg, b) }
 
 	reg := configuration.Compose(shop)
-	require.Equal(t, []options.Declared{{Option: a, Layer: options.LayerBase}, {Option: b, Layer: options.LayerAddOn}}, reg.DeclaredOptions())
+	declared := reg.DeclaredOptions()
+	require.Len(t, declared, 3)
+	require.Equal(t, options.LayerPlatform, declared[0].Layer)
+	require.Equal(t, "equipment", declared[0].Option.Key())
+	require.False(t, declared[0].Option.EnabledByDefault())
+	require.Equal(t, []options.Declared{{Option: a, Layer: options.LayerBase}, {Option: b, Layer: options.LayerAddOn}}, declared[1:])
 	base.register = nil
 	shop.base = base
 	require.PanicsWithValue(t, `option "b": dependency "a" must be declared in an eligible layer with the same descriptor`, func() {

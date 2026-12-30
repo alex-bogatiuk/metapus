@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { clearFieldMetadata } from "@/lib/api/meta"
 import { apiFetch, ApiError } from "@/lib/api"
 import { getSessionGeneration, isCurrentSession, registerScopedStore } from "@/lib/auth-scope"
+import { useAuthStore } from "@/stores/useAuthStore"
 import type { OptionListResponse, OptionResponse, UpdateOptionRequest } from "@/types/generated/http-contracts"
 
 interface OptionsState {
@@ -61,6 +62,16 @@ export const useOptionsStore = create<OptionsState>()((set, get) => {
       const { status, pendingKey } = get()
       if (status !== "loaded" || pendingKey !== null) return false
       const generation = getSessionGeneration()
+      const scopeBefore = useAuthStore.getState().cacheScope
+      const sameAuthorizedSession = () => {
+        if (isCurrentSession(generation)) return true
+        const current = useAuthStore.getState().cacheScope
+        return Boolean(scopeBefore && current &&
+          scopeBefore.tenantId === current.tenantId &&
+          scopeBefore.principalId === current.principalId &&
+          scopeBefore.userVersion === current.userVersion &&
+          scopeBefore.policyVersion === current.policyVersion)
+      }
       set({ pendingKey: key })
       try {
         const body: UpdateOptionRequest = { enabled }
@@ -68,18 +79,18 @@ export const useOptionsStore = create<OptionsState>()((set, get) => {
           method: "PUT",
           body: JSON.stringify(body),
         })
-        if (!isCurrentSession(generation)) return false
+        if (!sameAuthorizedSession()) return false
         replaceOptions(options)
         return true
       } catch (error) {
-        if (!isCurrentSession(generation)) return false
+        if (!sameAuthorizedSession()) return false
         toast.error(error instanceof ApiError
           ? error.parsedBody?.message ?? "Не удалось изменить функциональную опцию."
           : "Не удалось изменить функциональную опцию.")
-        if (error instanceof ApiError && error.status === 422) await readOptions(generation)
+        if (error instanceof ApiError && error.status === 422) await readOptions(getSessionGeneration())
         return false
       } finally {
-        if (isCurrentSession(generation)) set({ pendingKey: null })
+        if (sameAuthorizedSession()) set({ pendingKey: null })
       }
     },
   }

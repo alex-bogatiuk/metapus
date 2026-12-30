@@ -28,6 +28,7 @@ func TestTypedRefDeclaration(t *testing.T) {
 func TestTypedRefEmbeddedHeader(t *testing.T) {
 	type Embedded struct {
 		Target entity.TypedRef `db:"target" json:"target" meta:"refs:pair_cat"`
+		Shared string          `db:"shared" json:"shared" meta:"readOnly:true"`
 	}
 	type model struct {
 		entity.Catalog
@@ -35,7 +36,7 @@ func TestTypedRefEmbeddedHeader(t *testing.T) {
 	}
 	fields := newAutoFields()
 	require.NoError(t, fields.addColumns(reflect.TypeFor[model](), false, nil))
-	require.Equal(t, "Target", fields.names["target"])
+	require.Equal(t, map[string]string{"target": "Target", "shared": "Shared"}, fields.names, "the base of the platform is mapped apart")
 	require.PanicsWithValue(t, "v1.model: missing typed reference registration", func() {
 		domain.NewCatalogService(domain.CatalogServiceConfig[*model]{Definition: &extensionPartDefinition})
 	})

@@ -64,3 +64,38 @@ test("the section opens along the edge of the page, whether the menu is expanded
   await section(page).click()
   await expect.poll(gap).toBe(0)
 })
+
+test("an equipment operator without system:admin sees Equipment in Administration only when the option is enabled", async ({ page }) => {
+  const user = { ...erpUser, isAdmin: false }
+  let optionEnabled = true
+  await installSession(page, user)
+  await page.route("**/api/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/api/v1/auth/me/permissions") return json(route, { items: ["equipment:read", "equipment:diagnose", "catalog:organization:read"] })
+    if (path === "/api/v1/options") {
+      return json(route, [{
+        key: "equipment",
+        label: "Подключаемое оборудование",
+        layer: "platform",
+        enabled: optionEnabled,
+        enabledByDefault: false,
+        dependsOn: [],
+      }])
+    }
+    if (path === "/api/v1/equipment/workplaces") return json(route, [])
+    if (path === "/api/v1/catalog/organizations") return json(route, { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
+    return json(route, commonAPIResponse(path, user) ?? { items: [] })
+  })
+
+  await page.goto("/")
+  await section(page).click()
+  await expect(panel(page).getByRole("link")).toHaveText(["Подключаемое оборудование"])
+  await panel(page).getByRole("link", { name: "Подключаемое оборудование" }).click()
+  await expect(page).toHaveURL("/admin/equipment")
+  await expect(page.getByRole("heading", { name: "Подключаемое оборудование" })).toBeVisible()
+
+  // With the equipment option turned off, the operator does not see Administration at all.
+  optionEnabled = false
+  await page.goto("/")
+  await expect(section(page)).toHaveCount(0)
+})

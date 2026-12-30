@@ -17,19 +17,58 @@
     margin: 0 auto;
     padding: 12mm 12mm 14mm;
   }
+  .page-landscape {
+    max-width: 297mm;
+    padding: 8mm 10mm 10mm;
+  }
+  .pack-section + .pack-section {
+    page-break-before: always;
+    break-before: page;
+    margin-top: 12mm;
+    padding-top: 8mm;
+    border-top: 1px dashed #ccc;
+  }
 
   /* ── Document header ── */
+  .doc-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6mm;
+    margin-bottom: 4mm;
+  }
+  .doc-head-main { flex: 1; }
+  .doc-badge {
+    border: 1.5px solid #222;
+    padding: 2mm 3.5mm;
+    font-size: 9pt;
+    font-weight: bold;
+    line-height: 1.3;
+    white-space: nowrap;
+    text-align: center;
+  }
   .doc-title {
     font-size: 15pt;
     font-weight: bold;
     text-align: center;
-    margin-bottom: 5mm;
+    margin-bottom: 3mm;
+  }
+  .page-landscape .doc-head {
+    margin-bottom: 2mm;
+  }
+  .page-landscape .doc-title {
+    font-size: 12.5pt;
+    margin-bottom: 1mm;
   }
   .doc-subtitle {
     font-size: 10pt;
     text-align: center;
     color: #444;
-    margin-bottom: 7mm;
+    margin-bottom: 5mm;
+  }
+  .page-landscape .doc-subtitle {
+    font-size: 9pt;
+    margin-bottom: 2mm;
   }
 
   /* ── Header fields ── */
@@ -39,9 +78,17 @@
     margin-bottom: 6mm;
     font-size: 10pt;
   }
+  .page-landscape .header-table {
+    margin-bottom: 2.5mm;
+    font-size: 8pt;
+    line-height: 1.25;
+  }
   .header-table td {
     padding: 2px 6px;
     vertical-align: top;
+  }
+  .page-landscape .header-table td {
+    padding: 1.5px 5px;
   }
   .header-table td.label {
     white-space: nowrap;
@@ -49,9 +96,14 @@
     width: 38mm;
     font-weight: normal;
   }
+  .page-landscape .header-table td.label {
+    width: 44mm;
+  }
   .header-table td.value {
     border-bottom: 1px solid #999;
     min-width: 60mm;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .header-table td.value strong { font-weight: bold; }
 
@@ -62,6 +114,8 @@
     margin-bottom: 5mm;
     font-size: 10pt;
   }
+  .lines-table thead { display: table-header-group; }
+  .lines-table tfoot { display: table-footer-group; }
   .lines-table th {
     background: #f0f0f0;
     border: 1px solid #ccc;
@@ -69,20 +123,59 @@
     text-align: center;
     font-weight: bold;
     font-size: 9.5pt;
+    overflow-wrap: break-word;
+  }
+  .lines-table tr.col-numbers th {
+    background: #f8f8f8;
+    font-weight: normal;
+    font-size: 7.5pt;
+    padding: 1.5px 4px;
+    color: #555;
   }
   .lines-table td {
     border: 1px solid #ccc;
     padding: 3px 6px;
     vertical-align: top;
+    overflow-wrap: break-word;
+    word-break: normal;
   }
-  .lines-table td.number { text-align: right; white-space: nowrap; }
+  .lines-table td.number {
+    text-align: right;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
   .lines-table tr:nth-child(even) { background: #fafafa; }
+  .lines-table tr.row-emphasis td {
+    font-weight: bold;
+    background: #f2f2f2;
+  }
+  .lines-table-compact {
+    font-size: 8pt;
+    line-height: 1.25;
+  }
+  .lines-table-compact th {
+    font-size: 7.5pt;
+    padding: 2.5px 4px;
+  }
+  .lines-table-compact td {
+    padding: 2.5px 4px;
+  }
 
   /* ── Totals ── */
   .totals-section {
     text-align: right;
-    margin-bottom: 8mm;
+    margin-bottom: 6mm;
     font-size: 10.5pt;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  .page-landscape .lines-table {
+    margin-bottom: 2.5mm;
+  }
+  .page-landscape .totals-section {
+    font-size: 9pt;
+    margin-bottom: 2.5mm;
   }
   .totals-section table {
     display: inline-table;
@@ -92,34 +185,72 @@
     padding: 2px 8px;
   }
   .totals-section td.total-label { text-align: right; color: #444; }
-  .totals-section td.total-value { text-align: right; font-weight: bold; min-width: 35mm; border-bottom: 1px solid #999; }
+  .totals-section td.total-value { text-align: right; font-weight: bold; min-width: 35mm; border-bottom: 1px solid #999; white-space: nowrap; }
   .total-grand { font-size: 12pt; }
+  .page-landscape .total-grand { font-size: 10.5pt; }
 
   /* ── Signatures ── */
   .signatures {
     display: flex;
     justify-content: space-between;
-    margin-top: 12mm;
+    margin-top: 10mm;
     gap: 10mm;
     font-size: 10pt;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  .page-landscape .signatures {
+    margin-top: 2.5mm;
+    gap: 6mm;
+    font-size: 8pt;
+  }
+  .page-landscape .sig-block .sig-role {
+    margin-bottom: 2mm;
+  }
+  .page-landscape .sig-line {
+    height: 2mm;
+  }
+  .signatures-vertical {
+    display: block;
+  }
+  .signatures-vertical .sig-block {
+    margin-bottom: 5mm;
   }
   .sig-block {
     flex: 1;
+    min-width: 0;
   }
   .sig-block .sig-role {
-    margin-bottom: 8mm;
+    margin-bottom: 6mm;
     color: #444;
+    overflow-wrap: anywhere;
   }
   .sig-line {
     border-bottom: 1px solid #666;
-    margin-bottom: 2mm;
-    height: 6mm;
+    margin-bottom: 1.5mm;
+    height: 5mm;
   }
   .sig-hint {
     font-size: 8pt;
-    color: #888;
+    color: #666;
     text-align: center;
+    overflow-wrap: anywhere;
   }
+
+  /* ── Footnotes ── */
+  .footnotes {
+    margin-top: 6mm;
+    font-size: 8pt;
+    color: #444;
+    line-height: 1.35;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  .page-landscape .footnotes {
+    margin-top: 3mm;
+    font-size: 7.5pt;
+  }
+  .footnotes p { margin-bottom: 1.5mm; overflow-wrap: break-word; }
 
   /* ── Pictures ── */
   .figure { margin-bottom: 5mm; text-align: center; }
@@ -132,22 +263,31 @@
 
   /* ── Footer ── */
   .doc-footer {
-    margin-top: 10mm;
+    margin-top: 8mm;
     font-size: 8.5pt;
     color: #888;
     text-align: center;
     border-top: 1px solid #ddd;
     padding-top: 3mm;
+    page-break-before: avoid;
+    break-before: avoid;
+  }
+  .page-landscape .doc-footer {
+    margin-top: 4mm;
+    padding-top: 2mm;
+    font-size: 7.5pt;
   }
 
   /* ── @media print ── */
   @media print {
     body { font-size: 10pt; }
     .page { padding: 8mm 8mm 10mm; max-width: 100%; }
+    .page-landscape { padding: 2mm 4mm 3mm; max-width: 100%; }
+    .pack-section + .pack-section { margin-top: 0; padding-top: 0; border-top: none; }
     @page { size: A4 portrait; margin: 15mm 12mm; }
     .lines-table { page-break-inside: auto; }
-    .lines-table tr { page-break-inside: avoid; page-break-after: auto; }
-    .signatures, .figure { page-break-inside: avoid; }
+    .lines-table tr { page-break-inside: avoid; break-inside: avoid; page-break-after: auto; }
+    .signatures, .figure, .totals-section, .footnotes { page-break-inside: avoid; break-inside: avoid; }
   }
 </style>
 {{end}}
@@ -155,8 +295,18 @@
 {{/* table_form renders PrintData.Table; DOCX renders the same structure. */}}
 {{define "table_form"}}
 {{with .Table}}
+  {{if .Badge}}
+  <div class="doc-head">
+    <div class="doc-badge">{{.Badge}}</div>
+    <div class="doc-head-main">
+      <div class="doc-title">{{.Title}}</div>
+      {{if .Subtitle}}<div class="doc-subtitle">{{.Subtitle}}</div>{{end}}
+    </div>
+  </div>
+  {{else}}
   <div class="doc-title">{{.Title}}</div>
   {{if .Subtitle}}<div class="doc-subtitle">{{.Subtitle}}</div>{{end}}
+  {{end}}
   {{if .HeaderRows}}
   <table class="header-table">
     {{range .HeaderRows}}
@@ -170,11 +320,14 @@
   </table>
   {{end}}
   {{if .Columns}}
-  <table class="lines-table">
-    <thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}</tr></thead>
+  <table class="lines-table{{if .Compact}} lines-table-compact{{end}}">
+    <thead>
+      <tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}</tr>
+      {{if .ColumnNumbers}}<tr class="col-numbers">{{range .ColumnNumbers}}<th>{{.}}</th>{{end}}</tr>{{end}}
+    </thead>
     <tbody>
       {{range .Rows}}
-      <tr>{{range $i, $v := .Values}}<td{{if $.Table.NumberColumn $i}} class="number"{{end}}>{{$v}}</td>{{end}}</tr>
+      <tr{{if .Emphasis}} class="row-emphasis"{{end}}>{{range $i, $v := .Values}}<td{{if $.Table.NumberColumn $i}} class="number"{{end}}>{{$v}}</td>{{end}}</tr>
       {{end}}
     </tbody>
   </table>
@@ -195,7 +348,7 @@
   <figure class="figure"><img src="{{.Src}}" alt="{{.Caption}}">{{if .Caption}}<figcaption>{{.Caption}}</figcaption>{{end}}</figure>
   {{end}}
   {{with .SignatureBlock}}
-  <div class="signatures">
+  <div class="signatures{{if eq .Layout "vertical"}} signatures-vertical{{end}}">
     {{range .Entries}}
     <div class="sig-block">
       <div class="sig-role">{{.Role}}</div>
@@ -203,6 +356,22 @@
       <div class="sig-hint">{{.Hint}}</div>
     </div>
     {{end}}
+  </div>
+  {{end}}
+  {{range .ExtraSignatures}}
+  <div class="signatures{{if eq .Layout "vertical"}} signatures-vertical{{end}}">
+    {{range .Entries}}
+    <div class="sig-block">
+      <div class="sig-role">{{.Role}}</div>
+      <div class="sig-line"></div>
+      <div class="sig-hint">{{.Hint}}</div>
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+  {{if .Footnotes}}
+  <div class="footnotes">
+    {{range .Footnotes}}<p>{{.}}</p>{{end}}
   </div>
   {{end}}
   {{if .Photos}}

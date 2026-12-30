@@ -9,6 +9,12 @@ package auth
 // system administrator (the is_admin flag or the admin role) passes without
 // the code, anyone else needs it granted through a role.
 const (
+	PermissionEquipmentRead      = "equipment:read"
+	PermissionEquipmentManage    = "equipment:manage"
+	PermissionEquipmentDiagnose  = "equipment:diagnose"
+	PermissionEquipmentExecute   = "equipment:execute"
+	PermissionEquipmentReconcile = "equipment:reconcile"
+
 	// PermissionSystemAdmin opens the system administration: users and roles,
 	// security profiles, system settings, integrations, automation, the
 	// processing tools and tenant monitoring. Its holder can grant roles,
@@ -30,6 +36,11 @@ func SystemPermissions() []Permission {
 		{Code: PermissionEventLogRead, Name: "Журнал событий: чтение", Resource: "event_log", Action: "read"},
 		{Code: PermissionWorkerJobRead, Name: "Фоновые задания: чтение", Resource: "worker_job", Action: "read"},
 		{Code: PermissionClosedPeriodEdit, Name: "Изменение документов в закрытом периоде", Resource: "closed_period", Action: "edit"},
+		{Code: PermissionEquipmentRead, Name: "Просмотр оборудования", Resource: "equipment", Action: "read"},
+		{Code: PermissionEquipmentManage, Name: "Управление оборудованием", Resource: "equipment", Action: "manage"},
+		{Code: PermissionEquipmentDiagnose, Name: "Диагностика оборудования", Resource: "equipment", Action: "diagnose"},
+		{Code: PermissionEquipmentExecute, Name: "Выполнение команд оборудования", Resource: "equipment", Action: "execute"},
+		{Code: PermissionEquipmentReconcile, Name: "Сверка результатов оборудования", Resource: "equipment", Action: "reconcile"},
 	}
 }
 

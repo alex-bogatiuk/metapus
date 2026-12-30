@@ -114,7 +114,7 @@ func newReportFixture(t *testing.T) *reportFixture {
 	f.router = v1.NewRouter(v1.RouterConfig{
 		Logger: log, TenantManager: manager, Registry: factories, PolicyEngine: policies, Numerator: numerator.Noop(),
 		ProfileProvider: security_profile.NewCachedProfileProvider(security_repo.NewProfileRepo(), time.Minute, 4),
-		JWTValidator:    auth.NewAccessTokenValidator(f.tokens, f.sessions, nil),
+		JWTValidator:    auth.NewAccessTokenValidator(f.tokens, f.sessions, auth_repo.NewUserRepo(), nil),
 	})
 	worker := &MultiTenantWorker{factories: factories}
 	f.engine, err = worker.buildAutomationEngine(policies)
@@ -162,9 +162,7 @@ func (f *reportFixture) runHTTP(t *testing.T, r reportReader) *httptest.Response
 	t.Helper()
 	state, err := f.sessions.GetSessionState(f.ctx, r.userID, r.sessionID)
 	require.NoError(t, err)
-	perms, err := auth_repo.NewUserRepo().LoadPermissions(f.ctx, r.userID)
-	require.NoError(t, err)
-	token, _, err := f.tokens.GenerateAccessToken(r.userID.String(), f.entry.ID, r.sessionID.String(), f.email(r), state.UserAuthVersion, state.PolicyVersion, []string{"report_reader"}, perms, false, nil)
+	token, _, err := f.tokens.GenerateAccessToken(r.userID.String(), f.entry.ID, r.sessionID.String(), f.email(r), state.UserAuthVersion, state.PolicyVersion, []string{"report_reader"}, false, nil)
 	require.NoError(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/reports/"+probeDataset.Key, strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")

@@ -46,7 +46,7 @@ func NewJWTService(config JWTConfig) *JWTService {
 func (s *JWTService) GenerateAccessToken(
 	userID, tenantID, sessionID, email string,
 	userAuthVersion, policyVersion int64,
-	roles, permissions []string,
+	roles []string,
 	isAdmin bool,
 	accessScopes appctx.AccessScopes,
 ) (string, time.Time, error) {
@@ -68,7 +68,6 @@ func (s *JWTService) GenerateAccessToken(
 			PolicyVersion:   policyVersion,
 			Email:           email,
 			Roles:           roles,
-			Permissions:     permissions,
 			IsAdmin:         isAdmin,
 			AccessScopes:    accessScopes,
 			FormatVersion:   auth.ClaimsFormatVersion,
@@ -106,31 +105,4 @@ func (s *JWTService) ParseClaims(tokenString string) (*auth.Claims, error) {
 	}
 
 	return &claims.Claims, nil
-}
-
-// ValidateToken validates JWT and returns user context without server-side revocation checks.
-// HTTP middleware must use AccessTokenValidator so logout and permission changes can
-// invalidate already-issued access tokens.
-func (s *JWTService) ValidateToken(tokenString string) (*appctx.UserContext, error) {
-	claims, err := s.ParseClaims(tokenString)
-	if err != nil {
-		return nil, err
-	}
-	if claims.FormatVersion != auth.ClaimsFormatVersion {
-		return nil, fmt.Errorf("unsupported token claims format %d", claims.FormatVersion)
-	}
-
-	return &appctx.UserContext{
-		UserID:        claims.UserID,
-		TenantID:      claims.TenantID,
-		Email:         claims.Email,
-		Roles:         claims.Roles,
-		Permissions:   claims.Permissions,
-		IsAdmin:       claims.IsAdmin,
-		SessionID:     claims.SessionID,
-		MFAVerifiedAt: nil,
-		MFAMethod:     "",
-		MFAPending:    false,
-		AccessScopes:  claims.AccessScopes,
-	}, nil
 }

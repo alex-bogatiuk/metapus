@@ -46,6 +46,7 @@ export function entityPostPermission(entity: EntityMeta | undefined): string | u
  * ("/documents/goods-receipt" next to "/documents/goods-receipts").
  */
 function entityListUrls(entity: EntityMeta): string[] {
+  if (entity.type === "processing") return []
   if (entity.type === "register") return [buildRegisterUrl(entity.key)]
   const prefix = entity.routePrefix ?? entity.key
   const section = entity.type === "document" ? "documents" : "catalogs"

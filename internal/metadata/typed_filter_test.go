@@ -10,6 +10,17 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 )
 
+func TestProcessingFieldsHaveNoGenericListFilters(t *testing.T) {
+	reg := NewRegistry()
+	name := FieldDef{Name: "name", DBColumn: "name", Type: TypeString}
+	reg.Register(EntityDef{Key: "contact", Name: "Contact", Type: TypeCatalog, RoutePrefix: "contacts", Fields: []FieldDef{name}})
+	def := EntityDef{Type: TypeProcessing, Fields: []FieldDef{
+		name, {Name: "contactId", DBColumn: "contact_id", Type: TypeReference, ReferenceType: "contact"},
+	}}
+	require.Empty(t, def.ToFilterMeta(reg))
+	require.Empty(t, def.ReferenceFilterMeta(reg, "contactId"))
+}
+
 func TestTypedRefFilterMeta(t *testing.T) {
 	reg := NewRegistry()
 	pair := FieldDef{Name: "target", DBColumn: "target", Type: TypeTypedRef, AllowedRefTypes: []string{"A", "B"}}

@@ -2,7 +2,7 @@ import { z } from "zod"
 import * as Wire from "@/lib/generated/http-contract-schemas"
 import type * as Contract from "@/types/generated/http-contracts"
 
-export const entityTypeSchema = z.enum(["catalog", "document", "register"])
+export const entityTypeSchema = z.enum(["catalog", "document", "register", "processing"])
 export const registerKindSchema = z.enum(["accumulation", "information"])
 export const metadataFieldTypeSchema = z.enum(["string", "text", "integer", "number", "decimal", "boolean", "date", "datetime", "reference", "id", "typed_ref", "enum", "money", "json", "file"])
 export const entityActionSchema = Wire.MetadataEntityActionDefSchema.and(z.object({

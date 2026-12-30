@@ -9,11 +9,19 @@ type PrintTable struct {
 	Title string
 	// Subtitle is "№ ... from ...", e.g. "№ GR-001 from 19.03.2026".
 	Subtitle string
+	// Badge is an optional status or revision tag rendered in the header area.
+	Badge string
+	// Landscape switches the page layout to A4 landscape for wide forms.
+	Landscape bool
+	// Compact uses tighter typography and column padding for multi-column tables.
+	Compact bool
 	// HeaderRows contains key-value pairs displayed above the table.
 	// Each inner slice represents one visual row (typically 2 pairs per row for 2-column layout).
 	HeaderRows [][]PrintHeaderField
 	// Columns are the columns of the line items table.
 	Columns []PrintColumn
+	// ColumnNumbers is an optional second header row with formal column indices (e.g. "1", "1а", "2").
+	ColumnNumbers []string
 	// Rows contains pre-formatted string values for each line item.
 	Rows []PrintTableRow
 	// Totals are label-value pairs shown below the table.
@@ -23,6 +31,11 @@ type PrintTable struct {
 	Figures []PrintPicture
 	// SignatureBlock describes the signature area with layout mode and entries.
 	SignatureBlock *PrintSignatureBlock
+	// ExtraSignatures are additional signature blocks rendered below SignatureBlock
+	// (for example, transfer/handover signatures below the tax-invoice block).
+	ExtraSignatures []*PrintSignatureBlock
+	// Footnotes are optional notes shown below signatures (revision remarks, legal footnotes).
+	Footnotes []string
 	// Photos follow the signatures, two in a row, under PhotosTitle.
 	PhotosTitle string
 	Photos      []PrintPicture
@@ -77,7 +90,8 @@ type PrintHeaderField struct {
 
 // PrintTableRow is a single line item row with pre-formatted cell values.
 type PrintTableRow struct {
-	Values []string
+	Values   []string
+	Emphasis bool
 }
 
 // PrintTotalLine is a label-value pair in the totals section.

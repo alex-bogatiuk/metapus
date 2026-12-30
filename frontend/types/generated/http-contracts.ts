@@ -1087,6 +1087,229 @@ export type EntitySummaryResponse = {
   "scan"?: boolean
 }
 
+export type EquipmentAccepted = {
+  "jobId": string
+}
+
+export type EquipmentApproval = {
+  "agentId": string
+}
+
+export type EquipmentCancel = {
+  "version": number
+}
+
+export type EquipmentClaimRequest = {
+  "busy": Array<string>
+}
+
+export type EquipmentCompletion = {
+  "lease": EquipmentLease
+  "reply": EquipmentprotocolResultInput
+}
+
+export type EquipmentDelivery = {
+  "claim": EquipmentprotocolClaim
+  "physicalKey": string
+  "settingsVersion": number
+}
+
+export type EquipmentDevice = {
+  "id": string
+  "physicalKey"?: string
+  "adapter": string
+  "version": number
+  "capabilities": Array<string>
+  "state": string
+}
+
+export type EquipmentDeviceDecision = {
+  "workplaceId": string
+  "version": number
+}
+
+export type EquipmentDeviceList = Array<EquipmentDevice>
+
+export type EquipmentEnrollment = {
+  "pairingId": string
+  "agentId": string
+  "checkId": string
+  "status": string
+}
+
+export type EquipmentInventory = {
+  "protocolVersion": number
+  "devices": Array<EquipmentprotocolDiscoveryInput>
+}
+
+export type EquipmentJob = {
+  "marking"?: EquipmentMarkingDiagnostic
+  "resultCode"?: string
+  "deviceState"?: string
+  "cancelRequested"?: boolean
+  "id": string
+  "workplaceId": string
+  "operation": string
+  "createdAt": string
+  "status": string
+  "version": number
+}
+
+export type EquipmentJobList = {
+  "items": Array<EquipmentJob>
+  "nextCursor"?: string
+}
+
+export type EquipmentLease = {
+  "jobId"?: string
+  "attemptId"?: string
+  "fingerprint"?: string
+  "leaseToken": string
+  "physicalKey": string
+  "settingsVersion": number
+}
+
+export type EquipmentMarkingDiagnostic = {
+  "source": string
+  "reference": string
+  "checkedAt": string
+  "decision": string
+}
+
+export type EquipmentPairRequest = {
+  "secretDigest": string
+}
+
+export type EquipmentPairingCode = {
+  "pairingId": string
+  "code": string
+  "expiresAt": string
+}
+
+export type EquipmentProbeRequest = {
+  "marking"?: EquipmentprotocolMarkingRequestInput | null
+  "workplaceId": string
+  "bindingVersion": number
+  "settingsVersion": number
+}
+
+export type EquipmentRenewal = {
+  "jobId": string
+  "attemptId": string
+  "fingerprint": string
+  "cancelRequested": boolean | null
+}
+
+export type EquipmentRotation = {
+  "currentSecret": string
+  "nextSecretDigest": string
+}
+
+export type EquipmentSession = {
+  "token": string
+  "workplaceId": string
+  "generation": number
+  "expiresAt": string
+}
+
+export type EquipmentSessionRequest = {
+  "protocolVersion": number
+}
+
+export type EquipmentStart = {
+  "jobId": string
+  "attemptId": string
+  "fingerprint": string
+  "execute": boolean
+  "serverTime": string
+  "startBefore": string
+}
+
+export type EquipmentUser = {
+  "id": string
+  "email": string
+  "displayName": string
+  "active": boolean
+}
+
+export type EquipmentUserList = Array<EquipmentUser>
+
+export type EquipmentWaitRequest = {
+  "agentVersion": string
+}
+
+export type EquipmentWorkplace = {
+  "online": boolean
+  "lastSeen"?: string
+  "agentVersion"?: string
+  "id": string
+  "organizationId": string
+  "code": string
+  "name": string
+  "version": number
+  "enabled": boolean
+  "userIds"?: Array<string>
+  "agentId"?: string
+  "pending"?: EquipmentEnrollment
+}
+
+export type EquipmentWorkplaceList = Array<EquipmentWorkplace>
+
+export type EquipmentWorkplaceRequest = {
+  "organizationId": string
+  "code": string
+  "name": string
+  "userIds": Array<string>
+}
+
+export type EquipmentWorkplaceUpdate = {
+  "organizationId": string
+  "code": string
+  "name": string
+  "userIds": Array<string>
+  "version": number
+  "enabled": boolean
+}
+
+export type EquipmentprotocolClaim = {
+  "jobId": string
+  "attemptId": string
+  "fingerprint": string
+  "protocolVersion": number
+  "leaseToken": string
+  "leaseUntil": string
+  "deviceId": string
+  "bindingVersion": number
+  "operation": string
+  "schemaVersion": number
+  "effectClass": string
+  "payload": JsonValue | null
+}
+
+export type EquipmentprotocolDiscoveryInput = {
+  "physicalKey": string
+  "adapter": string
+  "version": number
+}
+
+export type EquipmentprotocolMarkingRequestInput = {
+  "checkout"?: string
+  "revision"?: string
+  "code"?: string
+  "quantityScaled"?: number
+  "unit"?: string
+}
+
+export type EquipmentprotocolResultInput = {
+  "jobId"?: string
+  "attemptId"?: string
+  "fingerprint"?: string
+  "outcome"?: string
+  "code"?: string
+  "result"?: JsonValue
+  "journal"?: JsonValue
+}
+
 export type EventLogCursorResponse = {
   "items": Array<EventLogResponse>
   "nextCursor"?: string
@@ -1300,6 +1523,10 @@ export type FindReferencesResponse = {
   "items": Array<DomainFoundReference>
   "total": number
   "registers": Array<DomainRegisterReference>
+}
+
+export type GeneralSettingsResponse = {
+  "timezone": string
 }
 
 export type GroupedReportResponse = {
@@ -2091,6 +2318,7 @@ export type ProcessingMetadataResponse = {
   "label": string
   "subsystem": string
   "description": string
+  "option"?: string
   "url": string
   "permission": string
   "type": string
@@ -2117,6 +2345,7 @@ export type ProcessingSummary = {
   "label": string
   "subsystem": string
   "description": string
+  "option"?: string
   "url": string
   "permission": string
 }
@@ -2220,12 +2449,14 @@ export type ReportDisplayRow = {
   "count"?: number
   "item"?: Record<string, JsonValue>
   "totals"?: Record<string, JsonValue>
+  "groupValues"?: Record<string, JsonValue>
 }
 
 export type ReportDrillDownRequest = {
   "query"?: DatasetQueryRequest
   "column"?: string
   "row"?: Record<string, JsonValue>
+  "aggregate"?: boolean
   "offset"?: number
 }
 
@@ -2390,10 +2621,6 @@ export type SettingsExchangeRatesSettingsInput = {
   "sourceId"?: string | null
 }
 
-export type SettingsGeneralSettings = {
-  "timezone": string
-}
-
 export type SettingsGeneralSettingsInput = {
   "timezone"?: string
 }
@@ -2445,7 +2672,7 @@ export type SuccessResponse = {
 }
 
 export type SystemSettingsResponse = {
-  "general": SettingsGeneralSettings
+  "general": GeneralSettingsResponse
   "performance": SettingsPerformanceSettings
   "periodLock": SettingsPeriodLockSettings
   "exchangeRates": SettingsExchangeRatesSettings

@@ -27,9 +27,10 @@ func NewFields(service *Service, bindings []Field) *Fields {
 
 type snapshotKey struct{}
 type snapshot struct {
-	fields  *Fields
-	enabled map[string]bool
-	hidden  map[string]map[string]bool
+	fields        *Fields
+	enabled       map[string]bool
+	hidden        map[string]map[string]bool
+	hiddenColumns map[string]map[string]bool
 }
 
 // Bind uses one effective option snapshot throughout a request or report.
@@ -59,7 +60,12 @@ func (f *Fields) bind(ctx context.Context, replaceHidden bool) (context.Context,
 	if err != nil {
 		return ctx, err
 	}
-	state := &snapshot{fields: f, enabled: enabled, hidden: map[string]map[string]bool{}}
+	state := &snapshot{
+		fields:        f,
+		enabled:       enabled,
+		hidden:        map[string]map[string]bool{},
+		hiddenColumns: map[string]map[string]bool{},
+	}
 	var hidden []security.HiddenField
 	for _, b := range f.bindings {
 		if enabled[b.Option] {
@@ -71,6 +77,16 @@ func (f *Fields) bind(ctx context.Context, replaceHidden bool) (context.Context,
 		state.hidden[b.Entity][b.Part+"."+b.Name] = true
 		if b.Name == "" {
 			continue
+		}
+		if b.Column != "" {
+			if state.hiddenColumns[b.Entity] == nil {
+				state.hiddenColumns[b.Entity] = map[string]bool{}
+			}
+			col := b.Column
+			if b.Part != "" {
+				col = b.Part + "." + b.Column
+			}
+			state.hiddenColumns[b.Entity][col] = true
 		}
 		hidden = append(hidden, security.HiddenField{Entity: b.Entity, Part: b.Part, Column: b.Column})
 	}
@@ -92,6 +108,19 @@ func HasHidden(ctx context.Context, entity string) bool {
 
 // EntityHidden reports whether a disabled option takes the whole entity away.
 func EntityHidden(ctx context.Context, entity string) bool { return Hidden(ctx, entity, "", "") }
+
+// ColumnHidden reports whether a disabled functional option hides a column (or
+// part.column policy key) on entity. User FLS denials return false.
+func ColumnHidden(ctx context.Context, entity, column string) bool {
+	s, _ := ctx.Value(snapshotKey{}).(*snapshot)
+	return s != nil && s.hiddenColumns[entity][column]
+}
+
+// HasHiddenColumns reports whether any field option is currently disabled.
+func HasHiddenColumns(ctx context.Context) bool {
+	s, _ := ctx.Value(snapshotKey{}).(*snapshot)
+	return s != nil && len(s.hiddenColumns) > 0
+}
 
 // HiddenFields returns the tenant's predicate when a projection is needed.
 func HiddenFields(ctx context.Context) func(string, string, string) bool {

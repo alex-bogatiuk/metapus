@@ -135,7 +135,7 @@ func (c loadClient) wait(uid id.ID, status operation.Status) processing.Job {
 
 func loadWorker(t *testing.T, factories *v1.FactoryRegistry, policies *security.PolicyEngine) configuration.Component {
 	t.Helper()
-	worker := MultiTenantWorker{factories: factories}
+	worker := MultiTenantWorker{Jobs: JobsConfiguration, factories: factories}
 	components := worker.tenantComponents(policies, configuration.TenantWorker{})
 	names := make([]string, len(components))
 	for i, component := range components {

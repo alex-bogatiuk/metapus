@@ -96,10 +96,20 @@ function buildGroupLevel(
 
         // Subtotal row (only if there's a next group at the same level to separate)
         if (totalDefs.length > 0) {
+            const groupValues: JsonObject = {}
+            const sample = groupItems[0]
+            for (let i = 0; i <= depth; i++) {
+                const gk = groupByKeys[i]
+                if (sample[gk] !== undefined) groupValues[gk] = sample[gk]
+                for (const suffix of ["__name", "__number", "Display"]) {
+                    if (sample[gk + suffix] !== undefined) groupValues[gk + suffix] = sample[gk + suffix]
+                }
+            }
             rows.push({
                 kind: "subtotal",
                 depth,
                 totals: subtotals,
+                groupValues,
             })
         }
     }

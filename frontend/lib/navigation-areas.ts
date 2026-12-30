@@ -7,7 +7,7 @@ import { Workflow } from "lucide-react"
 import type { Navigation, NavSection, NavSectionItem } from "@/lib/navigation"
 import type { ProcessingSummary } from "@/types/generated/http-contracts"
 
-export const PROCESSING_INDEX = { key: "all", label: "Все обработки", url: "/processings", subsystem: "", description: "" }
+export const PROCESSING_INDEX: Pick<ProcessingSummary, "key" | "label" | "url" | "subsystem" | "description" | "option"> = { key: "all", label: "Все обработки", url: "/processings", subsystem: "", description: "" }
 const _prefix = "processing:"
 const _index: NavSectionItem = { entityKey: "processings", fallback: PROCESSING_INDEX.label, url: PROCESSING_INDEX.url }
 
@@ -37,7 +37,7 @@ export function withProcessings(navigation: Navigation, processings: ProcessingS
         if (!item.entityKey.startsWith(_prefix)) return [item]
         const processing = byKey.get(item.entityKey)
         listed.add(item.entityKey)
-        return processing ? [{ ...item, fallback: processing.label, url: processing.url }] : []
+        return processing ? [{ ...item, fallback: processing.label, url: processing.url, option: item.option ?? processing.option }] : []
       }),
     })),
   }))
@@ -47,7 +47,7 @@ export function withProcessings(navigation: Navigation, processings: ProcessingS
   const { processings: place } = navigation
   const group = place && sections.find((s) => s.title === place.section)?.groups.find((g) => g.label === place.group)
   if (group) {
-    group.items.push(_index, ...rest.map((item) => ({ entityKey: _prefix + item.key, fallback: item.label, url: item.url })))
+    group.items.push(_index, ...rest.map((item) => ({ entityKey: _prefix + item.key, fallback: item.label, url: item.url, option: item.option })))
     return sections
   }
   return [...sections, {
@@ -56,7 +56,7 @@ export function withProcessings(navigation: Navigation, processings: ProcessingS
       { label: "Обзор", items: [_index] },
       ...groupProcessings(rest).map(([label, items]) => ({
         label,
-        items: items.map((item) => ({ entityKey: _prefix + item.key, fallback: item.label, url: item.url, description: item.description })),
+        items: items.map((item) => ({ entityKey: _prefix + item.key, fallback: item.label, url: item.url, description: item.description, option: item.option })),
       })),
     ],
   }]

@@ -24,7 +24,7 @@ import {
   ShieldCheck,
 } from "lucide-react"
 import type { EntityType } from "@/types/metadata"
-import { EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
+import { EQUIPMENT_READ, EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "@/lib/system-permissions"
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -183,6 +183,7 @@ const platformNavigation: Navigation = {
             { entityKey: "admin-settings", fallback: "Настройки системы", url: "/settings", permission: SYSTEM_ADMIN },
             { entityKey: "admin-integrations", fallback: "Интеграции и автоматизации", url: "/admin/integrations", covers: ["/admin/automation-rules"], permission: SYSTEM_ADMIN },
             { entityKey: "admin-print-templates", fallback: "Шаблоны печатных форм", url: "/admin/print-templates", permission: SYSTEM_ADMIN },
+            { entityKey: "admin-equipment", fallback: "Подключаемое оборудование", url: "/admin/equipment", covers: ["/admin/equipment/jobs"], permission: EQUIPMENT_READ, option: "equipment" },
           ],
         },
         {
@@ -224,6 +225,7 @@ const platformNavigation: Navigation = {
     { id: "sys:worker-jobs", label: "Фоновые задания", url: "/admin/worker-jobs", keywords: "фоновые задания задачи воркер worker jobs background", section: "system", permission: WORKER_JOB_READ },
     { id: "sys:maintenance", label: "Диагностика и обслуживание", url: "/admin/maintenance", keywords: "диагностика обслуживание процессы блокировки запросы регистры остатки сверка пересчёт maintenance", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:print-templates", label: "Шаблоны печатных форм", url: "/admin/print-templates", keywords: "печать печатные формы шаблоны накладная счёт html pdf print templates", section: "system", permission: SYSTEM_ADMIN },
+    { id: "sys:equipment", label: "Подключаемое оборудование", url: "/admin/equipment", keywords: "оборудование агент рабочие места ккт принтер диагностика проверка связи equipment agent device", section: "system", permission: EQUIPMENT_READ, option: "equipment" },
     { id: "sys:tenants", label: "Тенанты", url: "/admin/tenants", keywords: "тенанты базы версии схем tenants", section: "system", permission: SYSTEM_ADMIN },
     { id: "sys:about", label: "О системе", url: "/admin/about", keywords: "о системе версия сборка about version", section: "system", permission: SYSTEM_ADMIN },
   ],

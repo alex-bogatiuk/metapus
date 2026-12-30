@@ -1,13 +1,18 @@
 "use client"
 
+import Link from "next/link"
 import { Loader2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 import { OptionsLoadError } from "@/components/shared/option-create-gate"
+import { usePermissions } from "@/hooks/use-permissions"
+import { EQUIPMENT_MANAGE, EQUIPMENT_READ } from "@/lib/system-permissions"
 import { cn } from "@/lib/utils"
 import { useOptionsStore } from "@/stores/useOptionsStore"
 
 const groups = [
+  { layer: "platform", title: "Платформа" },
   { layer: "base", title: "Конфигурация" },
   { layer: "addon", title: "Отраслевое решение" },
 ]
@@ -18,6 +23,7 @@ export function FunctionalOptionsSection() {
   const byKey = useOptionsStore((s) => s.byKey)
   const pendingKey = useOptionsStore((s) => s.pendingKey)
   const setEnabled = useOptionsStore((s) => s.setEnabled)
+  const permissions = usePermissions()
   if (status === "error") return <OptionsLoadError />
 
   return (
@@ -51,6 +57,15 @@ export function FunctionalOptionsSection() {
                       <FieldLabel htmlFor={id}>{option.label}</FieldLabel>
                       {dependencies.length > 0 && <FieldDescription>Требует: {dependencies.join(", ")}</FieldDescription>}
                       {hint && <FieldDescription id={`${id}-hint`}>{hint}</FieldDescription>}
+                      {option.key === "equipment" && (option.enabled ? permissions.has(EQUIPMENT_READ) : permissions.has(EQUIPMENT_MANAGE)) && (
+                        <FieldDescription>
+                          <Button variant="link" size="sm" asChild className="h-auto p-0 text-xs">
+                            <Link href="/admin/equipment">
+                              {option.enabled ? "Открыть «Подключаемое оборудование»" : "Открыть страницу оборудования (просмотр и отзыв установок)"}
+                            </Link>
+                          </Button>
+                        </FieldDescription>
+                      )}
                     </FieldContent>
                     {pending && <Loader2 role="status" aria-label="Сохранение" className="size-4 animate-spin" />}
                     <Switch

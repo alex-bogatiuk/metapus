@@ -67,12 +67,16 @@ func Auth(validator JWTValidator) gin.HandlerFunc {
 		ctx := appctx.WithUser(c.Request.Context(), user)
 		c.Request = c.Request.WithContext(ctx)
 
-		// Build permissions set for O(1) lookups in RequirePermission
-		permSet := make(map[string]struct{}, len(user.Permissions))
-		for _, p := range user.Permissions {
-			permSet[p] = struct{}{}
+		// Build permissions set for O(1) lookups in RequirePermission.
+		// Admins bypass permission-set lookups in middleware/permission.go, so
+		// skip rebuilding a large map on every admin request.
+		if !user.IsAdmin {
+			permSet := make(map[string]struct{}, len(user.Permissions))
+			for _, p := range user.Permissions {
+				permSet[p] = struct{}{}
+			}
+			c.Set("permissions_set", permSet)
 		}
-		c.Set("permissions_set", permSet)
 
 		c.Next()
 	}
@@ -95,7 +99,7 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 			}
 		}
 		_ = c.Error(
-			apperror.NewForbidden("insufficient permissions").
+			apperror.NewForbidden("Недостаточно прав для этого действия").
 				WithDetail("required_roles", roles),
 		)
 		c.Abort()

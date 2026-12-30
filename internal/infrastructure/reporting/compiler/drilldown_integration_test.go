@@ -515,3 +515,88 @@ func TestDrillDownOfAPivotTotal(t *testing.T) {
 		})
 	}
 }
+
+// TestDrillDownAggregateTotalsAndSubtotals verifies clicking a footer ("ИТОГО")
+// or group subtotal ("Итого по группе") opens all underlying movements matching
+// the report's active filters and reconciles to the exact aggregate sum.
+func TestDrillDownAggregateTotalsAndSubtotals(t *testing.T) {
+	r := reporttest.NewRegisters(t)
+	ctx := r.Context()
+	insertDebt(t, r, time.Date(2026, 2, 10, 9, 0, 0, 0, time.UTC), "expense", r.OrgA, "L1", r.USD, 20000, 900)
+	insertDebt(t, r, time.Date(2026, 2, 11, 9, 0, 0, 0, time.UTC), "receipt", r.OrgB, "L1", r.USD, 5000, 50)
+	insertDebt(t, r, time.Date(2026, 2, 12, 9, 0, 0, 0, time.UTC), "receipt", r.OrgB, "L2", r.USD, 10000, 100)
+
+	q := compiler.QueryRequest{
+		Dataset: "debts-balances_and_turnovers",
+		Filters: map[string]any{
+			schema.ParamFromDate: "2026-02-01",
+			schema.ParamToDate:   "2026-02-28",
+		},
+		Select: []string{"organization_id.name", "organization_id", "lot", "quantity_receipt", "quantity_expense", "quantity_closing", "amount_receipt"},
+	}
+	report, err := r.Compiler.Execute(ctx, q)
+	require.NoError(t, err)
+	require.NotEmpty(t, report.Items)
+
+	sumCol := func(items []map[string]any, col string) decimal.Decimal {
+		total := decimal.Zero
+		for _, item := range items {
+			total = total.Add(decimal.RequireFromString(item[col].(string)))
+		}
+		return total
+	}
+
+	// Grand total (footer): empty row with Aggregate=true across all report rows.
+	for _, col := range []string{"quantity_receipt", "quantity_expense", "quantity_closing"} {
+		res, err := r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{
+			Query:     q,
+			Column:    col,
+			Row:       map[string]any{},
+			Aggregate: true,
+		})
+		require.NoError(t, err, col)
+		require.True(t, sumCol(report.Items, col).Equal(decimal.RequireFromString(res.Total)), "%s: expected %s got %s", col, sumCol(report.Items, col), res.Total)
+		require.Equal(t, len(res.Items), res.TotalItems)
+	}
+
+	// Monetary grand total with currency pinned.
+	moneyRes, err := r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{
+		Query:     q,
+		Column:    "amount_receipt",
+		Row:       map[string]any{"currency_id": r.USD.String()},
+		Aggregate: true,
+	})
+	require.NoError(t, err)
+	require.True(t, sumCol(report.Items, "amount_receipt").Equal(decimal.RequireFromString(moneyRes.Total)))
+
+	// Filtered grand total: dimension filter must propagate to movements.
+	filtered := q
+	filtered.AdvancedFilters = []filter.Item{{Field: "organization_id.name", Operator: filter.Contains, Value: "B"}}
+	filteredReport, err := r.Compiler.Execute(ctx, filtered)
+	require.NoError(t, err)
+	require.NotEmpty(t, filteredReport.Items)
+	filteredRes, err := r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{
+		Query:     filtered,
+		Column:    "quantity_receipt",
+		Row:       map[string]any{},
+		Aggregate: true,
+	})
+	require.NoError(t, err)
+	require.True(t, sumCol(filteredReport.Items, "quantity_receipt").Equal(decimal.RequireFromString(filteredRes.Total)))
+
+	// Group subtotal: pin one grouping dimension (lot=L1).
+	var l1Rows []map[string]any
+	for _, item := range report.Items {
+		if item["lot"] == "L1" {
+			l1Rows = append(l1Rows, item)
+		}
+	}
+	subRes, err := r.Compiler.DrillDown(ctx, compiler.DrillDownRequest{
+		Query:     q,
+		Column:    "quantity_receipt",
+		Row:       map[string]any{"lot": "L1"},
+		Aggregate: true,
+	})
+	require.NoError(t, err)
+	require.True(t, sumCol(l1Rows, "quantity_receipt").Equal(decimal.RequireFromString(subRes.Total)))
+}

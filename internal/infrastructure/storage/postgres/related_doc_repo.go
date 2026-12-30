@@ -2,12 +2,16 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
+	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
@@ -339,6 +343,23 @@ func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.Re
 			})
 		}
 
+		if currentDef, ok := r.registry.Get(req.EntityName); ok {
+			outgoing, err := r.outgoingDocumentRefs(ctx, currentDef, req.EntityID)
+			if err != nil {
+				return nil, fmt.Errorf("find outgoing document references: %w", err)
+			}
+			for _, refKey := range outgoing {
+				if allKeysSet[refKey] || seenFK[refKey] {
+					continue
+				}
+				seenFK[refKey] = true
+				fkEntries = append(fkEntries, fkEntry{
+					entityName: refKey.entityName,
+					sourceID:   refKey.entityID,
+				})
+			}
+		}
+
 		// Batch resolve all FK refs in one call
 		resolvedFK := make(map[treeKey]domain.RefResolveResult, len(fkEntries))
 		if len(fkEntries) > 0 {
@@ -364,6 +385,10 @@ func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.Re
 
 		for _, entry := range fkEntries {
 			key := treeKey{entityName: entry.entityName, entityID: entry.sourceID}
+			res, found := resolvedFK[key]
+			if !found {
+				continue // related row is inaccessible; never expose empty groups or raw IDs
+			}
 			acc, ok := groups[entry.entityName]
 			if !ok {
 				def, _ := r.registry.Get(entry.entityName)
@@ -371,23 +396,17 @@ func (r *RelatedDocRepo) FindRelatedDocuments(ctx context.Context, req domain.Re
 				groups[entry.entityName] = acc
 			}
 
-			var item domain.RelatedDocItem
-			if res, found := resolvedFK[key]; found {
-				item = domain.RelatedDocItem{
-					ID:           res.RefID,
-					Presentation: res.Presentation,
-					Number:       res.Number,
-					Date:         res.Date,
-					Posted:       res.Posted,
-					DeletionMark: res.DeletionMark,
-					Amount:       res.Amount,
-					CurrencyID:   res.CurrencyID,
-					PreviewData:  res.PreviewData,
-				}
-			} else {
-				continue // related row became inaccessible; never return a raw-ID fallback
-			}
-			acc.items = append(acc.items, item)
+			acc.items = append(acc.items, domain.RelatedDocItem{
+				ID:           res.RefID,
+				Presentation: res.Presentation,
+				Number:       res.Number,
+				Date:         res.Date,
+				Posted:       res.Posted,
+				DeletionMark: res.DeletionMark,
+				Amount:       res.Amount,
+				CurrencyID:   res.CurrencyID,
+				PreviewData:  res.PreviewData,
+			})
 		}
 
 		for entityName, acc := range groups {
@@ -460,4 +479,122 @@ func countVisibleTreeNodes(node domain.RelatedDocTreeNode) int {
 		n += countVisibleTreeNodes(child)
 	}
 	return n
+}
+
+type outgoingDocField struct {
+	typed      bool
+	column     string
+	targetName string
+}
+
+// outgoingDocumentRefs reads the current document's own non-basis header links
+// to other documents (e.g. SalesReturn.goods_issue_id → GoodsIssue), respecting
+// read field policies. Target RBAC/RLS/CEL are enforced by ResolveRefs.
+func (r *RelatedDocRepo) outgoingDocumentRefs(ctx context.Context, def metadata.EntityDef, docID id.ID) ([]treeKey, error) {
+	tableName := deriveTableName(def)
+	if tableName == "" {
+		return nil, nil
+	}
+	policy := security.GetFieldPolicy(ctx, def.Key, "read")
+	var fields []outgoingDocField
+	var cols []string
+	for _, f := range def.Fields {
+		if f.Extension != nil || f.DBColumn == "basis" {
+			continue
+		}
+		if policy != nil {
+			key := f.PolicyKey
+			if key == "" {
+				key = f.DBColumn
+			}
+			if key != "" && !policy.IsFieldAllowed(key) {
+				continue
+			}
+		}
+		switch f.Type {
+		case metadata.TypeReference:
+			if f.ReferenceType == "" {
+				continue
+			}
+			var target metadata.EntityDef
+			var ok bool
+			if targetName, mapped := r.registry.GetEntityByRefType(f.ReferenceType); mapped {
+				target, ok = r.registry.Get(targetName)
+			}
+			if !ok {
+				target, ok = r.registry.ByKey(f.ReferenceType)
+			}
+			if !ok || target.Type != metadata.TypeDocument {
+				continue
+			}
+			col := referenceColumn(f)
+			if col == "" {
+				continue
+			}
+			fields = append(fields, outgoingDocField{column: col, targetName: target.Name})
+			cols = append(cols, pgx.Identifier{col}.Sanitize())
+		case metadata.TypeTypedRef:
+			if f.DBColumn == "" {
+				continue
+			}
+			fields = append(fields, outgoingDocField{typed: true, column: f.DBColumn})
+			cols = append(cols,
+				pgx.Identifier{f.DBColumn + "_type"}.Sanitize(),
+				pgx.Identifier{f.DBColumn + "_id"}.Sanitize(),
+			)
+		}
+	}
+	if len(fields) == 0 {
+		return nil, nil
+	}
+
+	dest := make([]any, 0, len(cols))
+	type typedSlot struct {
+		refType *string
+		refID   *id.ID
+	}
+	type refSlot struct {
+		targetName string
+		refID      *id.ID
+	}
+	typedSlots := make([]*typedSlot, 0, len(fields))
+	refSlots := make([]*refSlot, 0, len(fields))
+	for _, f := range fields {
+		if f.typed {
+			slot := &typedSlot{}
+			typedSlots = append(typedSlots, slot)
+			dest = append(dest, &slot.refType, &slot.refID)
+		} else {
+			slot := &refSlot{targetName: f.targetName}
+			refSlots = append(refSlots, slot)
+			dest = append(dest, &slot.refID)
+		}
+	}
+
+	query := fmt.Sprintf("SELECT %s FROM %s WHERE id = $1", strings.Join(cols, ", "), pgx.Identifier{tableName}.Sanitize())
+	err := MustGetTxManager(ctx).GetQuerier(ctx).QueryRow(ctx, query, docID).Scan(dest...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]treeKey, 0, len(refSlots)+len(typedSlots))
+	for _, s := range refSlots {
+		if s.refID != nil && !id.IsNil(*s.refID) {
+			out = append(out, treeKey{entityName: s.targetName, entityID: *s.refID})
+		}
+	}
+	for _, s := range typedSlots {
+		if s.refType == nil || s.refID == nil || id.IsNil(*s.refID) {
+			continue
+		}
+		target, ok := r.registry.Get(*s.refType)
+		if !ok || target.Type != metadata.TypeDocument {
+			continue
+		}
+		out = append(out, treeKey{entityName: target.Name, entityID: *s.refID})
+	}
+	return out, nil
 }

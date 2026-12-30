@@ -162,7 +162,12 @@ func fieldTypeToColumnType(ft schema.FieldType) string {
 }
 
 func (c *Compiler) DatasetMeta(key string) reportcontract.ReportMeta {
-	return DatasetToMeta(c.datasets[key], c.registry)
+	ds := c.datasets[key]
+	meta := DatasetToMeta(ds, c.registry)
+	if meta.DrillDown == nil && ds != nil {
+		meta.DrillDown = c.executorDrillDownMeta(ds)
+	}
+	return meta
 }
 
 // ReadableMeta is the metadata of the dataset key as the reader may use it:
@@ -195,7 +200,11 @@ func (c *Compiler) readableMeta(ctx context.Context, ds *schema.Dataset) (report
 			return reportcontract.ReportMeta{}, err
 		}
 	}
-	meta := DatasetToMeta(c.readableDataset(ctx, ds), c.registry.VisibleFields(c.hiddenFields(ctx)))
+	visible := c.readableDataset(ctx, ds)
+	meta := DatasetToMeta(visible, c.registry.VisibleFields(c.hiddenFields(ctx)))
+	if meta.DrillDown == nil {
+		meta.DrillDown = c.executorDrillDownMeta(visible)
+	}
 	// A reference whose presentation the reader may not see is shown by its ID.
 	for i, column := range meta.Columns {
 		if column.RefIdKey == "" || column.Key == column.RefIdKey {

@@ -6,6 +6,7 @@ import { useShortcut } from "@/hooks/useShortcut"
 import { resolveTitleFromUrl, tabIdForLocation } from "@/lib/tab-utils"
 import { useOptionsStore } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
+import { useTenantSettingsStore } from "@/stores/useTenantSettingsStore"
 import { useTabsStore } from "@/stores/useTabsStore"
 import { useTabStateStore } from "@/stores/useTabStateStore"
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
@@ -83,11 +84,13 @@ function RouteSync() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const fetchMeta = useMetadataStore((s) => s.fetch)
   const fetchOptions = useOptionsStore((s) => s.fetch)
+  const fetchTenantSettings = useTenantSettingsStore((s) => s.fetch)
   const reopened = useTabStateStore((s) => s.reopened)
   useEffect(() => {
     void fetchMeta()
     void fetchOptions()
-  }, [fetchMeta, fetchOptions])
+    void fetchTenantSettings()
+  }, [fetchMeta, fetchOptions, fetchTenantSettings])
 
   // Rehydrate persisted tabs (must happen client-side to avoid hydration mismatch)
   useEffect(() => { useTabsStore.persist.rehydrate() }, [])

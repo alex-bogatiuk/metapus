@@ -321,11 +321,6 @@ func (s *Service) loadUserWithAuth(ctx context.Context, userID id.ID) (*User, er
 		return nil, fmt.Errorf("load roles: %w", err)
 	}
 	user.Roles = roles
-	permissions, err := s.userRepo.LoadPermissions(ctx, user.ID)
-	if err != nil {
-		return nil, fmt.Errorf("load permissions: %w", err)
-	}
-	user.Permissions = permissions
 	if err := s.enrichMFAStatus(ctx, user); err != nil {
 		return nil, err
 	}

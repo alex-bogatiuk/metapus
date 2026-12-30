@@ -41,6 +41,7 @@ export function getDynamicNavItems(entities: EntityMeta[] = useMetadataStore.get
   const result: CommandNavItem[] = []
 
   for (const entity of entities) {
+    if (entity.type === "processing") continue
     const url = entity.type === "register"
       ? buildRegisterUrl(entity.key)
       : buildEntityUrlByRoute(entity.routePrefix ?? entity.key, entity.type)

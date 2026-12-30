@@ -27,6 +27,13 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 	}
 	defer func() { _ = doc.Close() }()
 
+	// ── Badge ─────────────────────────────────────────────────────────────
+	if t.Badge != "" {
+		badgePara := doc.AddEmptyParagraph()
+		badgePara.Justification(stypes.JustificationLeft)
+		badgePara.AddText(t.Badge).Bold(true).Size(9)
+	}
+
 	// ── Title ─────────────────────────────────────────────────────────────
 	titlePara := doc.AddParagraph(t.Title)
 	titlePara.Justification(stypes.JustificationCenter)
@@ -67,12 +74,26 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 		cell.AddParagraph(col.Label)
 	}
 
+	// Formal column indices row (optional)
+	if len(t.ColumnNumbers) > 0 {
+		nRow := tbl.AddRow()
+		for _, num := range t.ColumnNumbers {
+			cell := nRow.AddCell()
+			p := cell.AddParagraph(num)
+			p.Justification(stypes.JustificationCenter)
+		}
+	}
+
 	// Data rows
 	for _, row := range t.Rows {
 		r := tbl.AddRow()
 		for i, val := range row.Values {
 			cell := r.AddCell()
-			p := cell.AddParagraph(val)
+			p := cell.AddParagraph("")
+			run := p.AddText(val)
+			if row.Emphasis {
+				run.Bold(true)
+			}
 			if t.NumberColumn(i) {
 				p.Justification(stypes.JustificationRight)
 			}
@@ -101,7 +122,19 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 	doc.AddEmptyParagraph()
 
 	// ── Signatures (layout-driven from printmodel.PrintSignatureBlock) ──────────────
-	if sb := t.SignatureBlock; sb != nil && len(sb.Entries) > 0 {
+	sigBlocks := make([]*printmodel.PrintSignatureBlock, 0, 1+len(t.ExtraSignatures))
+	if t.SignatureBlock != nil && len(t.SignatureBlock.Entries) > 0 {
+		sigBlocks = append(sigBlocks, t.SignatureBlock)
+	}
+	for _, extra := range t.ExtraSignatures {
+		if extra != nil && len(extra.Entries) > 0 {
+			sigBlocks = append(sigBlocks, extra)
+		}
+	}
+	for idx, sb := range sigBlocks {
+		if idx > 0 {
+			doc.AddEmptyParagraph()
+		}
 		switch sb.Layout {
 		case printmodel.SignatureLayoutHorizontal:
 			sigTbl := doc.AddTable()
@@ -140,6 +173,15 @@ func RenderDOCX(w io.Writer, data *printmodel.PrintData) error {
 				}
 				doc.AddEmptyParagraph()
 			}
+		}
+	}
+
+	// ── Footnotes ─────────────────────────────────────────────────────────
+	if len(t.Footnotes) > 0 {
+		doc.AddEmptyParagraph()
+		for _, note := range t.Footnotes {
+			p := doc.AddEmptyParagraph()
+			p.AddText(note).Color("444444").Size(8)
 		}
 	}
 

@@ -131,6 +131,7 @@ func Compose(cfg Configuration, extensions ...func(*v1.FactoryRegistry)) *v1.Fac
 
 func registerPlatform(cfg Configuration, reg *v1.FactoryRegistry) {
 	v1.RegisterInLayer(reg, v1.RegistrationLayer{Kind: v1.LayerPlatform}, func(reg *v1.FactoryRegistry) {
+		v1.DeclareOption(reg, platformcontent.EquipmentOption())
 		platformcontent.Register(reg, platformcontent.Integrations{Catalog: IntegrationCatalog(cfg), PoolConsumers: cfg.PoolConsumers()})
 	})
 }

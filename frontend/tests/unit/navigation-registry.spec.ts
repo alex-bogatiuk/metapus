@@ -4,7 +4,7 @@ import { buildNavigation, getNavigation, registerNavigation, type NavSection } f
 import { withoutRepeatedSections, withProcessings } from "../../lib/navigation-areas"
 import { getStaticNavItems } from "../../lib/command-nav-items"
 import { getProfilePresets, registerProfilePreset } from "../../lib/security-registry"
-import { EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "../../lib/system-permissions"
+import { EQUIPMENT_READ, EVENT_LOG_READ, SYSTEM_ADMIN, WORKER_JOB_READ } from "../../lib/system-permissions"
 import type { ProcessingSummary } from "../../types/generated/http-contracts"
 import { automotiveNavigation } from "../../configuration/automotive/lib/navigation"
 import { registerCryptoNavigation } from "../../configuration/crypto/lib/navigation"
@@ -57,6 +57,7 @@ test("administration pages and commands require their permissions", () => {
     ["/settings", "sys:settings", SYSTEM_ADMIN],
     ["/admin/integrations", "sys:integrations", SYSTEM_ADMIN],
     ["/admin/print-templates", "sys:print-templates", SYSTEM_ADMIN],
+    ["/admin/equipment", "sys:equipment", EQUIPMENT_READ],
     ["/admin/event-log", "sys:event-log", EVENT_LOG_READ],
     ["/admin/worker-jobs", "sys:worker-jobs", WORKER_JOB_READ],
     ["/admin/maintenance", "sys:maintenance", SYSTEM_ADMIN],
@@ -70,6 +71,8 @@ test("administration pages and commands require their permissions", () => {
     expect(command?.label, id).toBe(item?.fallback)
   }
   expect(commands.find(c => c.id === "sys:automation-rules")?.permission).toBe(SYSTEM_ADMIN)
+  expect(items.find(i => i.url === "/admin/equipment")?.option).toBe("equipment")
+  expect(commands.find(c => c.id === "sys:equipment")?.option).toBe("equipment")
 })
 
 const entries = (sections: NavSection[]) => sections.flatMap(s => s.groups).flatMap(g => g.items)
@@ -99,16 +102,25 @@ test("a menu grouped by area keeps every platform page and repeats a page only b
   }
 })
 
-const processing = (key: string, subsystem: string): ProcessingSummary =>
-  ({ key, label: key, description: `${key}!`, subsystem, url: `/processings/${key}`, permission: "" })
+const processing = (key: string, subsystem: string, option?: string): ProcessingSummary =>
+  ({ key, label: key, description: `${key}!`, subsystem, ...(option ? { option } : {}), url: `/processings/${key}`, permission: "" })
 const group = (sections: NavSection[], title: string, label: string) =>
   sections.find(s => s.title === title)?.groups.find(g => g.label === label)?.items.map(i => i.url)
 
 test("processings go to the area that lists them, the others to the place for tools", () => {
   const trade = buildNavigation([tradeNavigation])
-  const sections = withProcessings(trade, [processing("change_catalog", "Справочники"), processing("print_labels", "Закупки и склад")])
+  const sections = withProcessings(trade, [
+    processing("change_catalog", "Справочники"),
+    processing("print_labels", "Закупки и склад"),
+    processing("vehicle_handover", "Продажи", "auto_service"),
+  ])
   expect(group(sections, "Закупки и склад", "Действия")).toEqual(["/processings/print_labels"])
-  expect(group(sections, "Администрирование", "Данные")).toEqual(["/processings", "/processings/change_catalog"])
+  expect(group(sections, "Администрирование", "Данные")).toEqual(["/processings", "/processings/change_catalog", "/processings/vehicle_handover"])
+  const handoverItem = sections
+    .find(s => s.title === "Администрирование")
+    ?.groups.find(g => g.label === "Данные")
+    ?.items.find(i => i.entityKey === "processing:vehicle_handover")
+  expect(handoverItem?.option).toBe("auto_service")
   // Called again, as after a new answer of the server, it starts from the same navigation.
   expect(group(withProcessings(trade, []), "Администрирование", "Данные")).toEqual([])
   expect(group(withProcessings(trade, []), "Закупки и склад", "Действия")).toEqual([])

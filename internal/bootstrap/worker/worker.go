@@ -37,6 +37,8 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/adapters"
 	automationdelivery "github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/delivery"
 	automationreport "github.com/alex-bogatiuk/metapus/internal/infrastructure/automation/reporting"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/equipmentsignal"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/equipmentworker"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/rate_feed"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/reporting/compiler"
@@ -153,6 +155,7 @@ func Main(build Build, app configuration.Configuration, opts ...launch.Option) {
 	// Browsers are connected to the API servers: the worker's in-app
 	// notifications reach them through the meta-database.
 	worker := NewMultiTenantWorker(manager, log, expectedSchema, factories, part, ws.NewNotifyBroadcaster(metaPool))
+	worker.equipmentSignals = equipmentsignal.Publisher{Meta: metaPool}
 	worker.internalHosts = internalHosts
 	if worker.Jobs, err = ParseJobs(getEnv("WORKER_JOBS", string(JobsAll))); err != nil {
 		log.Fatalw("invalid WORKER_JOBS", "error", err)
@@ -224,8 +227,9 @@ func (j Jobs) configuration() bool { return j != JobsPlatform }
 // application whose databases are at the schema it expects.
 type MultiTenantWorker struct {
 	// Jobs selects what this process runs; empty means JobsAll.
-	Jobs          Jobs
-	internalHosts map[string]struct{}
+	Jobs             Jobs
+	internalHosts    map[string]struct{}
+	equipmentSignals equipmentworker.Publisher
 
 	manager *tenantdb.Manager
 	// expected is the schema of a tenant this process serves.

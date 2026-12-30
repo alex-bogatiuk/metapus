@@ -27,9 +27,11 @@
 | Источник | Каталог | История goose |
 |----------|---------|---------------|
 | Платформа: реестр тенантов | [`db/meta/`](../meta/00001_tenants.sql) | `goose_db_version` |
+| Платформа — последний контакт агента | [`00002_equipment_contacts.sql`](../meta/00002_equipment_contacts.sql) | `goose_db_version` |
 | База или надстройка (необязательно) | `db/configuration/<имя>/meta/` | `goose_db_version_<имя>` |
 
 - **Что сюда класть.** Только то, что процесс ищет, пока не знает тенанта: например, владельца API-ключа или публичной ссылки. Остальное хранится в базе тенанта. Конфигурация отдаёт эти миграции методом `MetaMigrations()` (`configuration.MetaMigrator`). Сейчас такие таблицы есть только у [крипто](../configuration/crypto/meta/00001_tenant_lookup.sql).
+- **Контакт агента.** Для сигналов доступности [Metapus Agent](../../docs/equipment/architecture.md) метабаза хранит только ID тенанта и установки, время последнего контакта и версию агента. Это позволяет обновлять время связи без открытия пула тенанта.
 - **Одна мета-база на несколько конфигураций.** Чужие истории в ней допустимы. `init-meta` выполняет команда каждой конфигурации, порядок не важен.
 - **Проверка при старте.** Сервер и воркер сверяют версии платформы и своих слоёв (`migration.CheckMeta`) и не запускаются, если они отличаются.
 - **Роли.** После `init-meta` заново примените `worker-role-meta.sql` и `approval-signer-role-meta.sql`: они выдают роли воркера чтение историй.
@@ -61,6 +63,7 @@
 | `00011_operations.sql` | Фоновые операции, их ошибки и временные файлы (`sys_operations`, `sys_temporary_files`) |
 | `00012_print_templates.sql` | `sys_print_templates`: собственные шаблоны печатных форм тенанта |
 | `00013_attachments.sql` | `sys_attachments`, `sys_attachment_chunks`: файлы справочников и документов |
+| [`00014_equipment.sql`](00014_equipment.sql) | Рабочие места, назначения, сопряжение, установки агента, устройства, задания, попытки и история переходов |
 | `configuration/crypto/00001_crypto_core.sql` | Сети, токены, кошельки, инвойсы, платежи, payment links, watcher, наблюдения, funding, wallet pool, вебхуки мерчантов, финансовые регистры; права и FLS криптосущностей; провайдеры интеграций конфигурации |
 | `configuration/crypto/00002_crypto_outbound.sql` | Выводы, sweep, treasury, signing, approvals и signing jobs, native funding, аренда ресурсов, сверка и инциденты |
 | `configuration/crypto/00003_crypto_aml.sql` | AML |

@@ -113,7 +113,7 @@ interface FieldRowProps {
 function FieldRow({ field, value, onChange }: FieldRowProps) {
   switch (field.type) {
     case "reference":
-      return <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_280px]"><FieldLabel field={field} /><ReferenceField value={typeof value === "string" ? value : ""} apiEndpoint={field.apiEndpoint!} onChange={id => onChange(field.key, id || null)} /></div>
+      return <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1fr)_280px]"><FieldLabel field={field} /><ReferenceField value={typeof value === "string" ? value : ""} apiEndpoint={field.apiEndpoint!} filter={field.filter} onChange={id => onChange(field.key, id || null)} /></div>
 
     case "timezone":
       return (

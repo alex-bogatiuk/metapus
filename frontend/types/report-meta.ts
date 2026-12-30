@@ -112,7 +112,7 @@ export interface ReportSortDef {
 export type DisplayRow =
   | { kind: "group"; depth: number; label: string; count: number; totals: Record<string, ReportTotalValue> }
   | { kind: "data"; depth: number; item: JsonObject }
-  | { kind: "subtotal"; depth: number; totals: Record<string, ReportTotalValue> }
+  | { kind: "subtotal"; depth: number; totals: Record<string, ReportTotalValue>; groupValues?: JsonObject }
   | { kind: "footer"; totals: Record<string, ReportTotalValue> }
 
 // ── Report Status ───────────────────────────────────────────────────────

@@ -145,7 +145,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               if (item.url) {
                 return [{ title: item.fallback, url: item.url, covers: item.covers, description: item.description, icon: getNavItemIcon(item.entityKey, item.url) }]
               }
-              if (!entity || entity.type === "register") return []
+              if (!entity || entity.type === "processing" || entity.type === "register") return []
               const title = entity.presentation.plural
               const route = entity.routePrefix ?? entity.key
               const url = buildEntityUrlByRoute(route, entity.type)

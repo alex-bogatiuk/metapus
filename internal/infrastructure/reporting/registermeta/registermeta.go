@@ -136,7 +136,7 @@ func DescribeInformation(s *information.Schema, permission string, documents []s
 	stored := slices.Concat(s.Dimensions, s.Resources)
 	for i, f := range stored {
 		fd := metadata.FieldDef{Option: f.Option, Name: f.JSON, DBColumn: f.Column, Label: f.Label}
-		fd.Required = i < len(s.Dimensions) && !f.Optional
+		fd.Required = (i < len(s.Dimensions) && !f.Optional) || f.Required
 		switch f.Type {
 		case registers.FieldRef:
 			fd.Type, fd.ReferenceType = metadata.TypeReference, f.Ref

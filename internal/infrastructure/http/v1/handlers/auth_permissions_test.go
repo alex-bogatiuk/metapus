@@ -22,7 +22,12 @@ func TestEffectivePermissionsAddSystemCodesForSystemAdmins(t *testing.T) {
 		{
 			name: "admin role",
 			user: appctx.UserContext{Roles: []string{"admin"}, Permissions: granted},
-			want: []string{"catalog:currency:read", auth.PermissionEventLogRead, auth.PermissionSystemAdmin, auth.PermissionWorkerJobRead, auth.PermissionClosedPeriodEdit},
+			want: []string{
+				"catalog:currency:read", auth.PermissionEventLogRead, auth.PermissionSystemAdmin,
+				auth.PermissionWorkerJobRead, auth.PermissionClosedPeriodEdit,
+				auth.PermissionEquipmentRead, auth.PermissionEquipmentManage, auth.PermissionEquipmentDiagnose,
+				auth.PermissionEquipmentExecute, auth.PermissionEquipmentReconcile,
+			},
 		},
 		{
 			name: "admin flag",

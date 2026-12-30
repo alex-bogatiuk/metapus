@@ -5,6 +5,7 @@ import { jsonObjectSchema } from "@/lib/json-value"
 import { assertCurrentSession, getSessionGeneration, isCurrentSession, onScopeReset, sessionSignal } from "@/lib/auth-scope"
 import { tokenResponseSchema } from "@/lib/schemas/auth"
 import { useAuthStore } from "@/stores/useAuthStore"
+import type { AuthCacheScope } from "@/types/auth"
 import { requestStepUp } from "@/lib/step-up"
 import { sha256Hex } from "@/lib/api/sha256"
 import { MAX_LIST_URL_LENGTH, normalizeListFields } from "@/lib/list-projection"
@@ -32,13 +33,40 @@ const apiErrorBodySchema = z.object({
 })
 export type ApiErrorBody = z.infer<typeof apiErrorBodySchema>
 
+const _unlocalizedForbiddenRe = /^(insufficient\s+(permissions|role|report\s+permissions|rights.*)|forbidden)$/i
+
+function normalizeApiErrorMessage(status: number, parsed?: ApiErrorBody): string | undefined {
+    const raw = parsed?.message?.trim()
+    if (status === 403 && (!raw || _unlocalizedForbiddenRe.test(raw))) {
+        return "Недостаточно прав для этого действия"
+    }
+    return raw || undefined
+}
+
+export function parseRetryAfterMs(raw: string | null | undefined, nowMs = Date.now()): number | undefined {
+    if (!raw) return undefined
+    const trimmed = raw.trim()
+    if (!trimmed) return undefined
+    if (/^\d+$/.test(trimmed)) {
+        const seconds = Number.parseInt(trimmed, 10)
+        return Number.isFinite(seconds) ? Math.max(0, seconds * 1000) : undefined
+    }
+    const parsedDate = Date.parse(trimmed)
+    if (!Number.isNaN(parsedDate)) {
+        return Math.max(0, parsedDate - nowMs)
+    }
+    return undefined
+}
+
 export class ApiError extends Error {
     public readonly parsedBody?: ApiErrorBody
+    public readonly retryAfterMs?: number
 
     constructor(
         public status: number,
         public statusText: string,
-        public body?: string
+        public body?: string,
+        retryAfterMs?: number,
     ) {
         let parsed: ApiErrorBody | undefined
         if (typeof body === "string" && body) {
@@ -47,9 +75,14 @@ export class ApiError extends Error {
                 if (result.success) parsed = result.data
             } catch { /* Non-JSON proxy errors use the HTTP status below. */ }
         }
-        super(parsed?.message ?? `API ${status}: ${statusText}`)
+        const message = normalizeApiErrorMessage(status, parsed)
+        if (parsed && message && parsed.message !== message) {
+            parsed = { ...parsed, message }
+        }
+        super(message ?? `API ${status}: ${statusText}`)
         this.name = "ApiError"
         this.parsedBody = parsed
+        this.retryAfterMs = retryAfterMs
     }
 }
 
@@ -146,7 +179,7 @@ const NO_RETRY_PATHS = [
 
 async function errorFromResponse(res: Response): Promise<ApiError> {
     const body = await res.text().catch(() => undefined)
-    return new ApiError(res.status, res.statusText, body)
+    return new ApiError(res.status, res.statusText, body, parseRetryAfterMs(res.headers.get("Retry-After")))
 }
 
 function shouldRetryWithRefresh(path: string, err: ApiError): boolean {
@@ -246,7 +279,15 @@ function withStableMutationKey(scope: string, path: string, options?: RequestIni
     return { options: { ...options, headers }, pendingIdentity, key }
 }
 
-async function requestResponse(base: string, path: string, options: RequestInit, stepUpRetried: boolean, generation: number): Promise<Response> {
+function isSamePrincipalScope(before: AuthCacheScope | null, after: AuthCacheScope | null): boolean {
+    return Boolean(before && after &&
+        before.tenantId === after.tenantId &&
+        before.principalId === after.principalId &&
+        before.userVersion === after.userVersion &&
+        before.policyVersion === after.policyVersion)
+}
+
+async function requestResponseWithGeneration(base: string, path: string, options: RequestInit, stepUpRetried: boolean, generation: number): Promise<{ res: Response; generation: number }> {
     assertCurrentSession(generation)
     const { headers, signal, ...rest } = options
     const requestSignal = signal ? AbortSignal.any([signal, sessionSignal()]) : sessionSignal()
@@ -272,12 +313,24 @@ async function requestResponse(base: string, path: string, options: RequestInit,
     if (!res.ok) {
         const err = await errorFromResponse(res)
         assertCurrentSession(generation)
+        const scopeBefore = useAuthStore.getState().cacheScope
         const retry = !stepUpRetried && await resolveSecurityChallenge(err)
+        if (retry) {
+            const nextGeneration = isSamePrincipalScope(scopeBefore, useAuthStore.getState().cacheScope)
+                ? getSessionGeneration()
+                : generation
+            assertCurrentSession(nextGeneration)
+            return requestResponseWithGeneration(base, path, options, true, nextGeneration)
+        }
         assertCurrentSession(generation)
-        if (retry) return requestResponse(base, path, options, true, generation)
         logoutIfSessionRevoked(err)
         throw err
     }
+    return { res, generation }
+}
+
+async function requestResponse(base: string, path: string, options: RequestInit, stepUpRetried: boolean, generation: number): Promise<Response> {
+    const { res } = await requestResponseWithGeneration(base, path, options, stepUpRetried, generation)
     return res
 }
 
@@ -296,9 +349,9 @@ async function scopedJSON<T>(scope: string, base: string, path: string, options?
         if (stable.pendingIdentity && pendingMutationKeys.get(stable.pendingIdentity) === stable.key) pendingMutationKeys.delete(stable.pendingIdentity)
     }
     try {
-        const res = await requestResponse(base, path, stable.options, stepUpRetried, generation)
+        const { res, generation: effectiveGeneration } = await requestResponseWithGeneration(base, path, stable.options, stepUpRetried, generation)
         const value: T = res.status === 204 || res.headers.get("content-length") === "0" ? undefined as T : await res.json()
-        assertCurrentSession(generation)
+        assertCurrentSession(effectiveGeneration)
         if (contract.response && contract.response !== decode) contract.response.parse(value)
         const result = decode ? decode.parse(value) : value
         if (scope === "api" && path.startsWith("/catalog/") && /^(POST|PUT|PATCH|DELETE)$/i.test(options?.method ?? "")) invalidateCatalogGroups()
@@ -324,11 +377,11 @@ async function scopedBlob(scope: string, base: string, path: string, options?: R
     const generation = getSessionGeneration()
     const contract = requireHTTPContract(scope, (options?.method ?? "GET").toUpperCase(), path)
     validateHTTPBody(contract, options?.body)
-    const res = await requestResponse(base, path, options ?? {}, stepUpRetried, generation)
+    const { res, generation: effectiveGeneration } = await requestResponseWithGeneration(base, path, options ?? {}, stepUpRetried, generation)
     const disposition = res.headers.get("Content-Disposition") ?? ""
     const match = disposition.match(/filename="?([^";\n]+)"?/)
     const blob = await res.blob()
-    assertCurrentSession(generation)
+    assertCurrentSession(effectiveGeneration)
     return { blob, filename: match?.[1] ?? "export" }
 }
 

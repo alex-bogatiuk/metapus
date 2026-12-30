@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiFetch } from "@/lib/api"
 import { formatDateTime } from "@/lib/format"
 import type { JsonObject } from "@/lib/json-value"
+import { MoneyDecimal } from "@/lib/money"
 import { formatReportCell, reportCellPage } from "@/lib/report-cell"
 import { reportReferenceLabel } from "@/lib/report-grouping"
 import { validateReportMoney } from "@/lib/report-money"
@@ -18,12 +19,18 @@ import { reportDrillDownSchema, type ReportDrillDown } from "@/lib/schemas/repor
 import type { DatasetQueryRequest, ReportDrillDownRequest } from "@/types/generated/http-contracts"
 import type { ReportColumnDef, ReportFilterDef } from "@/types/report-meta"
 
-/** A sum of the report: its column and its row. */
+/** A sum of the report: its column and its row (or subtotal / grand total). */
 export interface DrillDownTarget {
   /** The report as it was formed when the row was shown. */
   query: DatasetQueryRequest
   column: ReportColumnDef
   row: JsonObject
+  /** True when opening movements behind a subtotal or grand-total cell. */
+  aggregate?: boolean
+  /** Expected total in raw column units (quantity decimal or money minor units). */
+  expectedTotal?: string
+  /** Optional scope label shown in the sheet description (e.g. "Итого по отчёту"). */
+  scopeLabel?: string
 }
 
 interface ReportDrillDownSheetProps {
@@ -57,13 +64,21 @@ export function ReportDrillDownSheet({ dimensions, filters, columns, target, onC
             <SheetHeader>
               <SheetTitle className="text-base">{target.column.label}</SheetTitle>
               <SheetDescription className="text-xs">
-                {["Движения регистра", ...columns
-                  .filter((col) => dimensions.includes(col.refIdKey ?? col.key))
-                  .map((col) => `${col.label}: ${cellText(target.row, col) || "—"}`), ...filters
-                  .flatMap((filter) => {
+                {[
+                  "Движения регистра",
+                  ...(target.scopeLabel ? [target.scopeLabel] : []),
+                  ...columns
+                    .filter((col) => {
+                      const dimKey = col.refIdKey ?? col.key
+                      if (!dimensions.includes(dimKey)) return false
+                      return !target.aggregate || target.row[dimKey] !== undefined
+                    })
+                    .map((col) => `${col.label}: ${cellText(target.row, col) || "—"}`),
+                  ...filters.flatMap((filter) => {
                     const value = target.query.filters?.[filter.key]
                     return filter.type === "date" && typeof value === "string" ? [`${filter.label}: ${periodText(value)}`] : []
-                  })].join(" · ")}
+                  }),
+                ].join(" · ")}
               </SheetDescription>
             </SheetHeader>
             <DrillDownBody dimensions={dimensions} target={target} />
@@ -87,6 +102,14 @@ function cellText(row: JsonObject, col: ReportColumnDef): string {
   return formatReportCell(value, col, row)
 }
 
+function totalsEqual(actual: string, expected: string): boolean {
+  try {
+    return new MoneyDecimal(actual).eq(expected)
+  } catch {
+    return actual === expected
+  }
+}
+
 function DrillDownBody({ dimensions, target }: { dimensions: string[]; target: DrillDownTarget }) {
   const [movements, setMovements] = useState<ReportDrillDown | null>(null)
   const [loading, setLoading] = useState(true)
@@ -98,10 +121,13 @@ function DrillDownBody({ dimensions, target }: { dimensions: string[]; target: D
     const controller = new AbortController()
     execution.current = controller
     const read = async (offset: number) => {
+      const allowedKeys = new Set(dimensions)
+      if (target.column.money?.currencyId) allowedKeys.add(target.column.money.currencyId)
       const body: ReportDrillDownRequest = {
         query: target.query,
         column: target.column.key,
-        row: Object.fromEntries(dimensions.filter((key) => target.row[key] !== undefined).map((key) => [key, target.row[key]])),
+        row: Object.fromEntries([...allowedKeys].filter((key) => target.row[key] !== undefined).map((key) => [key, target.row[key]])),
+        ...(target.aggregate ? { aggregate: true } : {}),
         offset,
       }
       const page = reportDrillDownSchema.parse(await apiFetch<JsonObject>(
@@ -145,6 +171,8 @@ function DrillDownBody({ dimensions, target }: { dimensions: string[]; target: D
 
   const { column, row } = target
   const sum = (value: string) => formatReportCell(value, column, { ...row, [column.key]: value })
+  const expectedRaw = target.expectedTotal ?? (typeof row[column.key] === "string" || typeof row[column.key] === "number" ? String(row[column.key]) : undefined)
+  const totalChanged = Boolean(movements && expectedRaw !== undefined && !totalsEqual(movements.total, expectedRaw))
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 text-sm">
@@ -184,10 +212,10 @@ function DrillDownBody({ dimensions, target }: { dimensions: string[]; target: D
           {error}
         </p>
       )}
-      {movements && movements.total !== row[column.key] && (
+      {totalChanged && expectedRaw !== undefined && (
         <p role="alert" className="flex items-center gap-2 text-warning">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          В отчёте {formatReportCell(row[column.key], column, row)}: движения изменились после его формирования. Сформируйте отчёт заново.
+          В отчёте {sum(expectedRaw)}: движения изменились после его формирования. Сформируйте отчёт заново.
         </p>
       )}
       <div className="flex min-h-8 flex-wrap items-center gap-x-6 gap-y-2">

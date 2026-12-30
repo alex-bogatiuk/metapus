@@ -23,8 +23,10 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/domain/auth"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
 	"github.com/alex-bogatiuk/metapus/internal/domain/security_profile"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/agentsession"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/authjwt"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/authqr"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/equipmentsignal"
 	v1 "github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/numerator"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/pdfrender"
@@ -110,6 +112,8 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 	// --- Worker events for this server's WebSocket clients ---
 	relayCtx, stopRelay := context.WithCancel(ctx)
 	var relay sync.WaitGroup
+	equipmentRelay := equipmentsignal.New(relayCtx, metaPool)
+	relay.Go(func() { equipmentRelay.Run(relayCtx) })
 	relay.Go(func() { ws.RunRelay(relayCtx, metaPool.Config().ConnConfig, ws.GlobalHub) })
 	defer func() { stopRelay(); relay.Wait() }()
 
@@ -158,7 +162,7 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 	eventLogRepo := postgres.NewEventLogRepo()
 	notificationRepo := postgres.NewNotificationRepo()
 	authStateCache := auth.NewAuthStateCache(cfg.AuthStateCacheTTL, cfg.AuthStateCacheMaxEntries)
-	accessValidator := auth.NewAccessTokenValidator(jwtSvc, sessionRepo, authStateCache)
+	accessValidator := auth.NewAccessTokenValidator(jwtSvc, sessionRepo, userRepo, authStateCache)
 
 	// --- Numerator Service ---
 	numeratorSvc := numerator.New()
@@ -255,7 +259,7 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 		ExpectedSchema:             expectedSchema,
 		RouteModules:               part.RouteModules,
 		ControlPlaneTenantID:       cfg.ControlPlaneTenantID,
-	})
+	}, v1.WithAgentSessions(agentsession.New(cfg.JWTSecret)), v1.WithEquipmentSignals(equipmentRelay))
 
 	// --- HTTP Server ---
 	server := &http.Server{
@@ -266,6 +270,7 @@ func run(ctx context.Context, cfg config, build Build, app configuration.Configu
 		IdleTimeout:    60 * time.Second,
 		MaxHeaderBytes: 1 << 20, // 1 MiB max header size
 	}
+	server.RegisterOnShutdown(stopRelay)
 	return serve(ctx, server, log)
 }
 

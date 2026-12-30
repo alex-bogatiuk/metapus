@@ -31,6 +31,8 @@ type PrintFormDef struct {
 	Template string
 	// PaperSize is the CSS @page paper size hint, e.g. "A4".
 	PaperSize string
+	// Landscape selects landscape orientation for wide tables in HTML and PDF.
+	Landscape bool
 	// Category groups forms in the UI (standard = built-in, custom = customer-added).
 	Category PrintFormCategory
 	// SortOrder controls the display order within a category (lower = first).

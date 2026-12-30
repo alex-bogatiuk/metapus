@@ -1091,6 +1091,229 @@ export const EntitySummaryResponseSchema: z.ZodType<Wire.EntitySummaryResponse> 
   "scan": z.boolean().optional(),
 }))
 
+export const EquipmentAcceptedSchema: z.ZodType<Wire.EquipmentAccepted> = z.lazy(() => z.object({
+  "jobId": z.string(),
+}))
+
+export const EquipmentApprovalSchema: z.ZodType<Wire.EquipmentApproval> = z.lazy(() => z.strictObject({
+  "agentId": z.string(),
+}))
+
+export const EquipmentCancelSchema: z.ZodType<Wire.EquipmentCancel> = z.lazy(() => z.strictObject({
+  "version": z.number().int(),
+}))
+
+export const EquipmentClaimRequestSchema: z.ZodType<Wire.EquipmentClaimRequest> = z.lazy(() => z.strictObject({
+  "busy": z.array(z.string()),
+}))
+
+export const EquipmentCompletionSchema: z.ZodType<Wire.EquipmentCompletion> = z.lazy(() => z.strictObject({
+  "lease": EquipmentLeaseSchema,
+  "reply": EquipmentprotocolResultInputSchema,
+}))
+
+export const EquipmentDeliverySchema: z.ZodType<Wire.EquipmentDelivery> = z.lazy(() => z.object({
+  "claim": EquipmentprotocolClaimSchema,
+  "physicalKey": z.string(),
+  "settingsVersion": z.number().int(),
+}))
+
+export const EquipmentDeviceSchema: z.ZodType<Wire.EquipmentDevice> = z.lazy(() => z.object({
+  "id": z.string(),
+  "physicalKey": z.string().optional(),
+  "adapter": z.string(),
+  "version": z.number().int(),
+  "capabilities": z.array(z.string()),
+  "state": z.string(),
+}))
+
+export const EquipmentDeviceDecisionSchema: z.ZodType<Wire.EquipmentDeviceDecision> = z.lazy(() => z.strictObject({
+  "workplaceId": z.string(),
+  "version": z.number().int(),
+}))
+
+export const EquipmentDeviceListSchema: z.ZodType<Wire.EquipmentDeviceList> = z.lazy(() => z.array(EquipmentDeviceSchema))
+
+export const EquipmentEnrollmentSchema: z.ZodType<Wire.EquipmentEnrollment> = z.lazy(() => z.object({
+  "pairingId": z.string(),
+  "agentId": z.string(),
+  "checkId": z.string(),
+  "status": z.string(),
+}))
+
+export const EquipmentInventorySchema: z.ZodType<Wire.EquipmentInventory> = z.lazy(() => z.strictObject({
+  "protocolVersion": z.number().int(),
+  "devices": z.array(EquipmentprotocolDiscoveryInputSchema),
+}))
+
+export const EquipmentJobSchema: z.ZodType<Wire.EquipmentJob> = z.lazy(() => z.object({
+  "marking": EquipmentMarkingDiagnosticSchema.optional(),
+  "resultCode": z.string().optional(),
+  "deviceState": z.string().optional(),
+  "cancelRequested": z.boolean().optional(),
+  "id": z.string(),
+  "workplaceId": z.string(),
+  "operation": z.string(),
+  "createdAt": z.string(),
+  "status": z.string(),
+  "version": z.number().int(),
+}))
+
+export const EquipmentJobListSchema: z.ZodType<Wire.EquipmentJobList> = z.lazy(() => z.object({
+  "items": z.array(EquipmentJobSchema),
+  "nextCursor": z.string().optional(),
+}))
+
+export const EquipmentLeaseSchema: z.ZodType<Wire.EquipmentLease> = z.lazy(() => z.strictObject({
+  "jobId": z.string().optional(),
+  "attemptId": z.string().optional(),
+  "fingerprint": z.string().optional(),
+  "leaseToken": z.string(),
+  "physicalKey": z.string(),
+  "settingsVersion": z.number().int(),
+}))
+
+export const EquipmentMarkingDiagnosticSchema: z.ZodType<Wire.EquipmentMarkingDiagnostic> = z.lazy(() => z.object({
+  "source": z.string(),
+  "reference": z.string(),
+  "checkedAt": z.string(),
+  "decision": z.string(),
+}))
+
+export const EquipmentPairRequestSchema: z.ZodType<Wire.EquipmentPairRequest> = z.lazy(() => z.strictObject({
+  "secretDigest": z.string(),
+}))
+
+export const EquipmentPairingCodeSchema: z.ZodType<Wire.EquipmentPairingCode> = z.lazy(() => z.object({
+  "pairingId": z.string(),
+  "code": z.string(),
+  "expiresAt": z.string(),
+}))
+
+export const EquipmentProbeRequestSchema: z.ZodType<Wire.EquipmentProbeRequest> = z.lazy(() => z.strictObject({
+  "marking": EquipmentprotocolMarkingRequestInputSchema.nullable().optional(),
+  "workplaceId": z.string(),
+  "bindingVersion": z.number().int(),
+  "settingsVersion": z.number().int(),
+}))
+
+export const EquipmentRenewalSchema: z.ZodType<Wire.EquipmentRenewal> = z.lazy(() => z.object({
+  "jobId": z.string(),
+  "attemptId": z.string(),
+  "fingerprint": z.string(),
+  "cancelRequested": z.boolean().nullable(),
+}))
+
+export const EquipmentRotationSchema: z.ZodType<Wire.EquipmentRotation> = z.lazy(() => z.strictObject({
+  "currentSecret": z.string(),
+  "nextSecretDigest": z.string(),
+}))
+
+export const EquipmentSessionSchema: z.ZodType<Wire.EquipmentSession> = z.lazy(() => z.object({
+  "token": z.string(),
+  "workplaceId": z.string(),
+  "generation": z.number().int(),
+  "expiresAt": z.string(),
+}))
+
+export const EquipmentSessionRequestSchema: z.ZodType<Wire.EquipmentSessionRequest> = z.lazy(() => z.strictObject({
+  "protocolVersion": z.number().int(),
+}))
+
+export const EquipmentStartSchema: z.ZodType<Wire.EquipmentStart> = z.lazy(() => z.object({
+  "jobId": z.string(),
+  "attemptId": z.string(),
+  "fingerprint": z.string(),
+  "execute": z.boolean(),
+  "serverTime": z.string(),
+  "startBefore": z.string(),
+}))
+
+export const EquipmentUserSchema: z.ZodType<Wire.EquipmentUser> = z.lazy(() => z.object({
+  "id": z.string(),
+  "email": z.string(),
+  "displayName": z.string(),
+  "active": z.boolean(),
+}))
+
+export const EquipmentUserListSchema: z.ZodType<Wire.EquipmentUserList> = z.lazy(() => z.array(EquipmentUserSchema))
+
+export const EquipmentWaitRequestSchema: z.ZodType<Wire.EquipmentWaitRequest> = z.lazy(() => z.strictObject({
+  "agentVersion": z.string(),
+}))
+
+export const EquipmentWorkplaceSchema: z.ZodType<Wire.EquipmentWorkplace> = z.lazy(() => z.object({
+  "online": z.boolean(),
+  "lastSeen": z.string().optional(),
+  "agentVersion": z.string().optional(),
+  "id": z.string(),
+  "organizationId": z.string(),
+  "code": z.string(),
+  "name": z.string(),
+  "version": z.number().int(),
+  "enabled": z.boolean(),
+  "userIds": z.array(z.string()).optional(),
+  "agentId": z.string().optional(),
+  "pending": EquipmentEnrollmentSchema.optional(),
+}))
+
+export const EquipmentWorkplaceListSchema: z.ZodType<Wire.EquipmentWorkplaceList> = z.lazy(() => z.array(EquipmentWorkplaceSchema))
+
+export const EquipmentWorkplaceRequestSchema: z.ZodType<Wire.EquipmentWorkplaceRequest> = z.lazy(() => z.strictObject({
+  "organizationId": z.string(),
+  "code": z.string(),
+  "name": z.string(),
+  "userIds": z.array(z.string()),
+}))
+
+export const EquipmentWorkplaceUpdateSchema: z.ZodType<Wire.EquipmentWorkplaceUpdate> = z.lazy(() => z.strictObject({
+  "organizationId": z.string(),
+  "code": z.string(),
+  "name": z.string(),
+  "userIds": z.array(z.string()),
+  "version": z.number().int(),
+  "enabled": z.boolean(),
+}))
+
+export const EquipmentprotocolClaimSchema: z.ZodType<Wire.EquipmentprotocolClaim> = z.lazy(() => z.object({
+  "jobId": z.string(),
+  "attemptId": z.string(),
+  "fingerprint": z.string(),
+  "protocolVersion": z.number().int(),
+  "leaseToken": z.string(),
+  "leaseUntil": z.string(),
+  "deviceId": z.string(),
+  "bindingVersion": z.number().int(),
+  "operation": z.string(),
+  "schemaVersion": z.number().int(),
+  "effectClass": z.string(),
+  "payload": jsonValueSchema.nullable(),
+}))
+
+export const EquipmentprotocolDiscoveryInputSchema: z.ZodType<Wire.EquipmentprotocolDiscoveryInput> = z.lazy(() => z.strictObject({
+  "physicalKey": z.string(),
+  "adapter": z.string(),
+  "version": z.number().int(),
+}))
+
+export const EquipmentprotocolMarkingRequestInputSchema: z.ZodType<Wire.EquipmentprotocolMarkingRequestInput> = z.lazy(() => z.strictObject({
+  "checkout": z.string().optional(),
+  "revision": z.string().optional(),
+  "code": z.string().optional(),
+  "quantityScaled": z.number().int().optional(),
+  "unit": z.string().optional(),
+}))
+
+export const EquipmentprotocolResultInputSchema: z.ZodType<Wire.EquipmentprotocolResultInput> = z.lazy(() => z.strictObject({
+  "jobId": z.string().optional(),
+  "attemptId": z.string().optional(),
+  "fingerprint": z.string().optional(),
+  "outcome": z.string().optional(),
+  "code": z.string().optional(),
+  "result": jsonValueSchema.optional(),
+  "journal": jsonValueSchema.optional(),
+}))
+
 export const EventLogCursorResponseSchema: z.ZodType<Wire.EventLogCursorResponse> = z.lazy(() => z.object({
   "items": z.array(EventLogResponseSchema),
   "nextCursor": z.string().optional(),
@@ -1304,6 +1527,10 @@ export const FindReferencesResponseSchema: z.ZodType<Wire.FindReferencesResponse
   "items": z.array(DomainFoundReferenceSchema),
   "total": z.number().int(),
   "registers": z.array(DomainRegisterReferenceSchema),
+}))
+
+export const GeneralSettingsResponseSchema: z.ZodType<Wire.GeneralSettingsResponse> = z.lazy(() => z.object({
+  "timezone": z.string(),
 }))
 
 export const GroupedReportResponseSchema: z.ZodType<Wire.GroupedReportResponse> = z.lazy(() => z.object({
@@ -2095,6 +2322,7 @@ export const ProcessingMetadataResponseSchema: z.ZodType<Wire.ProcessingMetadata
   "label": z.string(),
   "subsystem": z.string(),
   "description": z.string(),
+  "option": z.string().optional(),
   "url": z.string(),
   "permission": z.string(),
   "type": z.string(),
@@ -2121,6 +2349,7 @@ export const ProcessingSummarySchema: z.ZodType<Wire.ProcessingSummary> = z.lazy
   "label": z.string(),
   "subsystem": z.string(),
   "description": z.string(),
+  "option": z.string().optional(),
   "url": z.string(),
   "permission": z.string(),
 }))
@@ -2224,12 +2453,14 @@ export const ReportDisplayRowSchema: z.ZodType<Wire.ReportDisplayRow> = z.lazy((
   "count": z.number().int().optional(),
   "item": z.record(z.string(), jsonValueSchema).optional(),
   "totals": z.record(z.string(), jsonValueSchema).optional(),
+  "groupValues": z.record(z.string(), jsonValueSchema).optional(),
 }))
 
 export const ReportDrillDownRequestSchema: z.ZodType<Wire.ReportDrillDownRequest> = z.lazy(() => z.strictObject({
   "query": DatasetQueryRequestSchema.optional(),
   "column": z.string().optional(),
   "row": z.record(z.string(), jsonValueSchema).optional(),
+  "aggregate": z.boolean().optional(),
   "offset": z.number().int().optional(),
 }))
 
@@ -2394,10 +2625,6 @@ export const SettingsExchangeRatesSettingsInputSchema: z.ZodType<Wire.SettingsEx
   "sourceId": z.string().nullable().optional(),
 }))
 
-export const SettingsGeneralSettingsSchema: z.ZodType<Wire.SettingsGeneralSettings> = z.lazy(() => z.object({
-  "timezone": z.string(),
-}))
-
 export const SettingsGeneralSettingsInputSchema: z.ZodType<Wire.SettingsGeneralSettingsInput> = z.lazy(() => z.strictObject({
   "timezone": z.string().optional(),
 }))
@@ -2449,7 +2676,7 @@ export const SuccessResponseSchema: z.ZodType<Wire.SuccessResponse> = z.lazy(() 
 }))
 
 export const SystemSettingsResponseSchema: z.ZodType<Wire.SystemSettingsResponse> = z.lazy(() => z.object({
-  "general": SettingsGeneralSettingsSchema,
+  "general": GeneralSettingsResponseSchema,
   "performance": SettingsPerformanceSettingsSchema,
   "periodLock": SettingsPeriodLockSettingsSchema,
   "exchangeRates": SettingsExchangeRatesSettingsSchema,

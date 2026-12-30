@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math"
 	"mime"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/textproto"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -368,8 +371,50 @@ func emailPort(value any) string {
 	return "587"
 }
 
-func deliverSMTP(ctx context.Context, smtpHost, smtpPort, from, password string, recipients []string, msg string) error {
+// SMTPOutcome classifies the physical delivery certainty of an SMTP send.
+type SMTPOutcome string
 
+const (
+	// SMTPSent means the SMTP server accepted DATA completion (250 OK).
+	SMTPSent SMTPOutcome = "sent"
+	// SMTPFailedBeforeSend means transmission failed before DATA acceptance
+	// (dial, TLS, AUTH, MAIL, RCPT, DATA start, or explicit 4xx/5xx rejection).
+	SMTPFailedBeforeSend SMTPOutcome = "failed_before_send"
+	// SMTPUnknown means the connection or deadline failed while awaiting the
+	// server's final response to DATA completion; automatic retry may duplicate.
+	SMTPUnknown SMTPOutcome = "unknown"
+)
+
+func smtpTLSConfig(smtpHost string) (*tls.Config, error) {
+	cfg := &tls.Config{ServerName: smtpHost, MinVersion: tls.VersionTLS12}
+	certFile := strings.TrimSpace(os.Getenv("SSL_CERT_FILE"))
+	if certFile == "" {
+		return cfg, nil
+	}
+	pemBytes, err := os.ReadFile(certFile)
+	if err != nil {
+		return nil, fmt.Errorf("read SSL_CERT_FILE: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, fmt.Errorf("parse SSL_CERT_FILE: no valid PEM certificates")
+	}
+	cfg.RootCAs = pool
+	return cfg, nil
+}
+
+func deliverSMTP(ctx context.Context, smtpHost, smtpPort, from, password string, recipients []string, msg string) error {
+	_, err := SendSMTPDetailed(ctx, smtpHost, smtpPort, from, password, recipients, msg)
+	return err
+}
+
+// SendSMTPDetailed delivers an RFC 5322 email message over mandatory TLS/STARTTLS
+// and classifies whether a failure occurred definitely before acceptance or with
+// an uncertain outcome during DATA completion.
+func SendSMTPDetailed(ctx context.Context, smtpHost, smtpPort, from, password string, recipients []string, msg string) (SMTPOutcome, error) {
 	// Mandatory TLS for SMTP to prevent credential leakage via MITM.
 	var auth smtp.Auth
 	if password != "" {
@@ -377,7 +422,10 @@ func deliverSMTP(ctx context.Context, smtpHost, smtpPort, from, password string,
 	}
 
 	addr := net.JoinHostPort(smtpHost, smtpPort)
-	tlsConfig := &tls.Config{ServerName: smtpHost}
+	tlsConfig, err := smtpTLSConfig(smtpHost)
+	if err != nil {
+		return SMTPFailedBeforeSend, fmt.Errorf("smtp tls config: %w", err)
+	}
 
 	const _smtpMaxTimeout = 30 * time.Second
 	deadline := time.Now().Add(_smtpMaxTimeout)
@@ -390,34 +438,34 @@ func deliverSMTP(ctx context.Context, smtpHost, smtpPort, from, password string,
 	if smtpPort == "465" {
 		conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsConfig)
 		if err != nil {
-			return fmt.Errorf("smtp tls dial: %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp tls dial: %w", err)
 		}
 		_ = conn.SetDeadline(deadline)
 		c, err := smtp.NewClient(conn, smtpHost)
 		if err != nil {
 			_ = conn.Close()
-			return fmt.Errorf("smtp new client (tls): %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp new client (tls): %w", err)
 		}
 		client = c
 	} else {
 		plainConn, err := dialer.DialContext(ctx, "tcp", addr)
 		if err != nil {
-			return fmt.Errorf("smtp dial: %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp dial: %w", err)
 		}
 		_ = plainConn.SetDeadline(deadline)
 		c, err := smtp.NewClient(plainConn, smtpHost)
 		if err != nil {
 			_ = plainConn.Close()
-			return fmt.Errorf("smtp new client: %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp new client: %w", err)
 		}
 		if err := c.StartTLS(tlsConfig); err != nil {
 			_ = c.Close()
-			return fmt.Errorf("smtp STARTTLS required but failed: %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp STARTTLS required but failed: %w", err)
 		}
 		client = c
 	}
 
-	return sendSMTPMessage(client, auth, from, recipients, msg)
+	return sendSMTPMessageDetailed(client, auth, from, recipients, msg)
 }
 
 func sanitizeSMTPHeaderValue(v string) string {
@@ -426,36 +474,62 @@ func sanitizeSMTPHeaderValue(v string) string {
 	return strings.TrimSpace(v)
 }
 
-func sendSMTPMessage(client *smtp.Client, auth smtp.Auth, from string, recipients []string, msg string) error {
+func sendSMTPMessageDetailed(client *smtp.Client, auth smtp.Auth, from string, recipients []string, msg string) (SMTPOutcome, error) {
 	if auth != nil {
 		if err := client.Auth(auth); err != nil {
 			_ = client.Close()
-			return fmt.Errorf("smtp auth: %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp auth: %w", err)
 		}
 	}
 	if err := client.Mail(from); err != nil {
 		_ = client.Close()
-		return fmt.Errorf("smtp mail: %w", err)
+		return SMTPFailedBeforeSend, fmt.Errorf("smtp mail: %w", err)
 	}
 	for _, rcpt := range recipients {
 		if err := client.Rcpt(rcpt); err != nil {
 			_ = client.Close()
-			return fmt.Errorf("smtp rcpt: %w", err)
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp rcpt: %w", err)
 		}
 	}
 	wc, err := client.Data()
 	if err != nil {
 		_ = client.Close()
-		return fmt.Errorf("smtp data: %w", err)
+		return SMTPFailedBeforeSend, fmt.Errorf("smtp data: %w", err)
 	}
 	if _, err := wc.Write([]byte(msg)); err != nil {
 		_ = wc.Close()
 		_ = client.Close()
-		return fmt.Errorf("smtp write: %w", err)
+		var protoErr *textproto.Error
+		if errors.As(err, &protoErr) {
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp write rejected: %w", err)
+		}
+		return SMTPUnknown, fmt.Errorf("smtp write interrupted: %w", err)
 	}
 	if err := wc.Close(); err != nil {
 		_ = client.Close()
-		return fmt.Errorf("smtp close data: %w", err)
+		var protoErr *textproto.Error
+		if errors.As(err, &protoErr) {
+			return SMTPFailedBeforeSend, fmt.Errorf("smtp data rejected: %w", err)
+		}
+		return SMTPUnknown, fmt.Errorf("smtp data outcome unknown: %w", err)
 	}
-	return client.Quit()
+	// DATA was confirmed accepted (250 OK) by the SMTP peer; ignore QUIT error.
+	_ = client.Quit()
+	return SMTPSent, nil
 }
+
+// BuildPlainEmailMessage builds an RFC 5322 UTF-8 text/plain email message.
+func BuildPlainEmailMessage(from string, recipients []string, subject, body string) string {
+	encodedSubject := mime.QEncoding.Encode("utf-8", sanitizeSMTPHeaderValue(subject))
+	var msgBuf bytes.Buffer
+	fmt.Fprintf(&msgBuf, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
+		sanitizeSMTPHeaderValue(from),
+		strings.Join(recipients, ", "),
+		encodedSubject,
+		body,
+	)
+	return msgBuf.String()
+}
+
+// EmailPort extracts the SMTP port string from account config, defaulting to 587.
+func EmailPort(value any) string { return emailPort(value) }

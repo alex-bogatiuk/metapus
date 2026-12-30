@@ -387,10 +387,11 @@ func (a *autoFields) add(list *[]reflect.StructField, f reflect.StructField, jso
 
 // addColumns adds the exported fields of t that have a db column and a json
 // name, read-only ones apart; skip names columns the caller maps itself.
-// Header base fields are mapped separately. Promoted TypedRefs are business fields.
+// The fields of the platform's own base of a header are mapped separately; those of
+// a struct several models share are business fields like the model's.
 func (a *autoFields) addColumns(t reflect.Type, flatten bool, skip map[string]bool) error {
 	for _, f := range reflect.VisibleFields(t) {
-		if !flatten && len(f.Index) > 1 && f.Type != reflect.TypeFor[entity.TypedRef]() {
+		if !flatten && len(f.Index) > 1 && f.Type != reflect.TypeFor[entity.TypedRef]() && ofPlatformBase(t, f) {
 			continue
 		}
 		if f.Anonymous || !f.IsExported() {
@@ -510,6 +511,12 @@ func embeds(model, base reflect.Type) bool {
 		}
 	}
 	return false
+}
+
+// ofPlatformBase reports whether t has the field f through a struct of the
+// platform's core, such as entity.Document.
+func ofPlatformBase(t reflect.Type, f reflect.StructField) bool {
+	return t.Field(f.Index[0]).Type.PkgPath() == reflect.TypeFor[entity.Document]().PkgPath()
 }
 
 // autoRefKey is the entity key of meta:"ref:<key>", or "".

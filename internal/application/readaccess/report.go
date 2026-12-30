@@ -15,7 +15,7 @@ func (s *Service) RequireReport(ctx context.Context, ds *schema.Dataset) error {
 		return apperror.NewUnauthorized("report executor is required")
 	}
 	if ds.Permission == "" || (!user.IsAdmin && !slices.Contains(user.Permissions, ds.Permission)) {
-		return apperror.NewForbidden("insufficient report permissions")
+		return apperror.NewForbidden("Недостаточно прав для просмотра отчёта")
 	}
 	return nil
 }

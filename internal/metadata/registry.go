@@ -450,6 +450,11 @@ var skipFilterFields = map[string]bool{
 // object it names. The fields behind the references of that object are listed
 // by ReferenceFilterMeta. Without reg references are left bare.
 func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
+	// Processing fields describe a policy vocabulary, with no generic
+	// record list to apply predicates to.
+	if d.Type == TypeProcessing {
+		return []FilterFieldMeta{}
+	}
 	result := make([]FilterFieldMeta, 0, len(d.Fields))
 	for _, f := range d.Fields {
 		if f.filterable() {
@@ -474,6 +479,9 @@ func (d *EntityDef) ToFilterMeta(reg *Registry) []FilterFieldMeta {
 // the references of path, "contractId.counterpartyId"; none when the path leads
 // nowhere or the view of the registry hides its fields.
 func (d *EntityDef) ReferenceFilterMeta(reg *Registry, path string) []FilterFieldMeta {
+	if d.Type == TypeProcessing {
+		return []FilterFieldMeta{}
+	}
 	_, steps, ok := reg.FieldPath(*d, path)
 	if !ok || len(steps) > MaxReferencePath {
 		return []FilterFieldMeta{}

@@ -28,6 +28,21 @@ func NewSettingsHandler(base *BaseHandler, repo settings.Repository) *SettingsHa
 	}
 }
 
+// GetGeneral handles GET /settings/general — returns tenant-wide locale settings
+// (IANA timezone) needed by all authenticated users to interpret document dates
+// and timestamps consistently with the server's TenantLocation.
+func (h *SettingsHandler) GetGeneral(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	s, err := h.repo.Get(ctx)
+	if err != nil {
+		h.Error(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, s.General)
+}
+
 // Get handles GET /settings — returns the full settings object.
 func (h *SettingsHandler) Get(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -86,6 +101,8 @@ func (h *SettingsHandler) UpdateSection(c *gin.Context) {
 
 // RegisterRoutes registers settings routes on the given router group.
 func (h *SettingsHandler) RegisterRoutes(rg *gin.RouterGroup, updateGuards ...gin.HandlerFunc) {
+	rg.GET("/settings/general", h.GetGeneral)
+
 	sg := rg.Group("/settings")
 	sg.Use(middleware.RequirePermissionOrSystemAdmin(auth.PermissionSystemAdmin))
 	{

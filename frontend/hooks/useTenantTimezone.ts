@@ -1,7 +1,17 @@
-import useSWR from "swr"
-import { api } from "@/lib/api"
+import { useEffect } from "react"
+import { useTenantSettingsStore } from "@/stores/useTenantSettingsStore"
 
-/** The tenant's IANA timezone for an administrator's screen, undefined until it is read. */
+/** The tenant's IANA timezone for any authenticated user, undefined until it is read. */
 export function useTenantTimezone(): string | undefined {
-  return useSWR("tenant-timezone", async () => (await api.settings.get()).general.timezone).data
+  const status = useTenantSettingsStore((s) => s.status)
+  const timezone = useTenantSettingsStore((s) => s.timezone)
+  const fetch = useTenantSettingsStore((s) => s.fetch)
+
+  useEffect(() => {
+    if (status === "idle") {
+      void fetch()
+    }
+  }, [status, fetch])
+
+  return timezone
 }

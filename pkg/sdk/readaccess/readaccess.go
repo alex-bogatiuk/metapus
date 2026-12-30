@@ -9,12 +9,13 @@ import (
 )
 
 type (
-	Definition = core.Definition
-	Field      = core.Field
-	Projection = core.Projection
-	Query      = core.Query
-	Record     = core.Record
-	Service    = core.Service
+	SearchTarget = core.SearchTarget
+	Definition   = core.Definition
+	Field        = core.Field
+	Projection   = core.Projection
+	Query        = core.Query
+	Record       = core.Record
+	Service      = core.Service
 )
 
 // ReadableRecords returns those of records, read from the information register

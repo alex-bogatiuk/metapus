@@ -6,6 +6,8 @@
  */
 
 import { useUserPrefsStore } from "@/stores/useUserPrefsStore"
+import { useTenantSettingsStore } from "@/stores/useTenantSettingsStore"
+import { formatDateTimeInZone, validTimezone, wallClock } from "@/lib/timezones"
 import { format as dateFnsFormat, parseISO } from "date-fns"
 import { rawMinorToMajor, formatRawMinor } from "@/lib/money"
 
@@ -19,9 +21,12 @@ export function fmtRawAmount(minor: string, decimalPlaces: number | null | undef
 /** Format ISO date string dynamically based on user format. */
 export function fmtDate(iso: string | Date | undefined | null): string {
   if (!iso) return ""
+  const isDateOnly = typeof iso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(iso)
   const d = typeof iso === "string" ? parseISO(iso) : iso
+  const tz = !isDateOnly ? useTenantSettingsStore.getState().timezone : undefined
+  const display = tz && validTimezone(tz) ? wallClock(tz, d) : d
   const dateFormat = useUserPrefsStore.getState().interface.dateFormat ?? "dd.MM.yyyy"
-  return dateFnsFormat(d, dateFormat)
+  return dateFnsFormat(display, dateFormat)
 }
 
 /** Convert a human amount to canonical raw units without Number. */
@@ -58,17 +63,14 @@ export function formatMinorUnits(minor: string, decimals: number): string {
 }
 
 /**
- * Format an ISO-8601 date string for ru-RU locale with time.
- * Example: "2026-05-20T13:00:00Z" → "20.05.2026, 21:00"
+ * Format an ISO-8601 date string for ru-RU locale with time in the tenant timezone.
+ * Example: "2026-05-20T13:00:00Z" (UTC tenant) → "20.05.2026, 13:00"
  */
-export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  })
+export function formatDateTime(iso: string, timeZone?: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const tz = timeZone ?? useTenantSettingsStore.getState().timezone
+  return formatDateTimeInZone(date, tz, { shortYear: false, separator: ", " })
 }
 
 /** Copy text to clipboard. Silently fails if clipboard API is unavailable. */

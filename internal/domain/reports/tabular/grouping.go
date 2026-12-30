@@ -14,12 +14,13 @@ import (
 // DisplayRow mirrors the frontend discriminated union type.
 // Kind: "group" | "data" | "subtotal" | "footer"
 type DisplayRow struct {
-	Kind   string         `json:"kind"`
-	Depth  int            `json:"depth,omitzero"`
-	Label  string         `json:"label,omitempty"`
-	Count  int            `json:"count,omitzero"`
-	Item   map[string]any `json:"item,omitempty"`
-	Totals map[string]any `json:"totals,omitempty"`
+	Kind        string         `json:"kind"`
+	Depth       int            `json:"depth,omitzero"`
+	Label       string         `json:"label,omitempty"`
+	Count       int            `json:"count,omitzero"`
+	Item        map[string]any `json:"item,omitempty"`
+	Totals      map[string]any `json:"totals,omitempty"`
+	GroupValues map[string]any `json:"groupValues,omitempty"`
 }
 
 // BuildDisplayRows transforms flat items into grouped DisplayRow slice
@@ -122,10 +123,24 @@ func buildGroupLevel(
 
 		// Subtotal
 		if len(totalDefs) > 0 {
+			groupValues := make(map[string]any, depth+1)
+			sample := g.items[0]
+			for i := 0; i <= depth; i++ {
+				gk := groupByKeys[i]
+				if v, ok := sample[gk]; ok {
+					groupValues[gk] = v
+				}
+				for _, suffix := range []string{"__name", "__number", "Display"} {
+					if v, ok := sample[gk+suffix]; ok {
+						groupValues[gk+suffix] = v
+					}
+				}
+			}
 			rows = append(rows, DisplayRow{
-				Kind:   "subtotal",
-				Depth:  depth,
-				Totals: subtotals,
+				Kind:        "subtotal",
+				Depth:       depth,
+				Totals:      subtotals,
+				GroupValues: groupValues,
 			})
 		}
 	}

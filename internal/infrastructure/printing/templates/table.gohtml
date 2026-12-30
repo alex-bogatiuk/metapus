@@ -5,9 +5,10 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'">
   <title>{{.FormLabel}}</title>
   {{template "styles" .}}
+  {{if and .Table .Table.Landscape}}<style>@media print { @page { size: A4 landscape; margin: 10mm 8mm; } }</style>{{end}}
 </head>
 <body>
-  <div class="page">
+  <div class="page{{if and .Table .Table.Landscape}} page-landscape{{end}}">
     {{template "table_form" .}}
   </div>
 </body>

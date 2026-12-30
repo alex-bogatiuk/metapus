@@ -34,12 +34,24 @@ func (r *MarkedObjectsRepo) globalOrder() []string {
 	return r.lockOrder(names)
 }
 
-// TypedLockTableOrder returns SQL table names in the platform's global
-// reference lock order (targets before sources), matching MarkedObjectsRepo
-// and typedGuard.
-func TypedLockTableOrder(reg *metadata.Registry) []string {
+// TypedGuards binds the immutable reference lock order of one resolved
+// registry. It is never shared across registries or configuration revisions.
+type TypedGuards struct {
+	repo     *MarkedObjectsRepo
+	order    []string
+	groups   []settings.DeclaredGroup
+	declared []information.Declared
+}
+
+// NewTypedGuards computes the dependency graph once, before binding entities.
+func NewTypedGuards(reg *metadata.Registry, groups []settings.DeclaredGroup, declared ...information.Declared) *TypedGuards {
 	repo := NewMarkedObjectsRepo(reg, nil)
-	order := repo.globalOrder()
+	return &TypedGuards{repo: repo, order: repo.globalOrder(), groups: groups, declared: declared}
+}
+
+// TableOrder gives registers the same target-before-source order as the guards.
+func (b *TypedGuards) TableOrder() []string {
+	reg, order := b.repo.registry, b.order
 	tables := make([]string, 0, len(order))
 	seen := make(map[string]bool, len(order))
 	for _, name := range order {
@@ -104,13 +116,18 @@ type typedGuard struct {
 // NewTypedGuard guards the entity name against references no foreign key
 // protects: composite ones, and those of the settings groups and declared.
 func NewTypedGuard(reg *metadata.Registry, name string, groups []settings.DeclaredGroup, declared ...information.Declared) domain.TypedReferenceGuard {
-	d, ok := reg.Get(name)
+	return NewTypedGuards(reg, groups, declared...).ForEntity(name)
+}
+
+// ForEntity prepares the incoming references specific to one entity.
+func (b *TypedGuards) ForEntity(name string) domain.TypedReferenceGuard {
+	repo := b.repo
+	d, ok := repo.registry.Get(name)
 	if !ok {
 		panic("unknown entity " + name)
 	}
-	repo := NewMarkedObjectsRepo(reg, nil)
-	g := &typedGuard{repo: repo, def: d, order: repo.globalOrder(), settingRefs: settingReferences(reg, groups, d)}
-	for _, register := range declared {
+	g := &typedGuard{repo: repo, def: d, order: b.order, settingRefs: settingReferences(repo.registry, b.groups, d)}
+	for _, register := range b.declared {
 		schema := register.Schema()
 		for _, field := range slices.Concat(schema.Dimensions, schema.Resources) {
 			if field.Type == registers.FieldTypedRef && slices.Contains(field.AllowedRefTypes, d.Name) {

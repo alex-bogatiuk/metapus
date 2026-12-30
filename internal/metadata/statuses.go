@@ -50,6 +50,7 @@ func BindStatuses(def *EntityDef, identity entity.Definition, permissionOf func(
 	if field < 0 {
 		return fmt.Errorf("document %q: status column %q is not a field", identity.Name, model.Column)
 	}
+	def.Fields[field].Type = TypeEnum
 	def.Fields[field].EnumValues = values
 	result := &StatusModelDef{Field: def.Fields[field].Name, Initial: model.Initial, Values: values}
 	for _, t := range model.Transitions {

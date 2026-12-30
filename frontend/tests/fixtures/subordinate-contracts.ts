@@ -18,7 +18,7 @@ const list = (item: typeof make | typeof model) => z.object({
 export function registerSubordinateTestContracts() {
     const read = { scope: "api", method: "GET", request: null, requestFields: null } as const
     const pair = z.object({ refType: z.string(), refId: z.uuid() }).nullable()
-    const pairDraft = draft.extend({ target: pair, single: pair, version: z.int() })
+    const pairDraft = draft.extend({ target: pair, single: pair, refId: z.uuid().nullable().optional(), version: z.int() })
     const pairRow = pairDraft.extend({ id: z.uuid(), deletionMark: z.boolean() })
     const display = z.object({ id: z.uuid(), name: z.string(), typeLabel: z.string() }).optional()
     const line = z.object({ lineId: z.uuid().optional(), target: pair.optional(), quantity: z.number().optional() })

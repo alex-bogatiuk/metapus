@@ -251,3 +251,9 @@ func ReplacePoint[I any](reg *Registry, point *Point[I], wrap func(next I) I) {
 func CatalogCreator[T core.DefinitionProvider, PT CatalogModel[T]](reg *Registry, key string) func(context.Context, PT) error {
 	return v1.CatalogCreator[T, PT](reg, key)
 }
+
+// ProcessingPolicy adds the private record's field vocabulary to profiles.
+// The processing is responsible for enforcing its record and field policies.
+func ProcessingPolicy[T any](r *Registry, key, label, owner string) {
+	v1.ProcessingPolicy[T](r, key, label, owner)
+}

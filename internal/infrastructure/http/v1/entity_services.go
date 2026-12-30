@@ -259,3 +259,34 @@ func CatalogCreator[T entity.DefinitionProvider, PT catalogModel[T]](reg *Factor
 		return service.Create(ctx, row)
 	}
 }
+
+// CreateDraftForProcessing persists a new draft through the same writer as the
+// form. A processing may defer posting until it has independent evidence.
+func (r *AutoDocument[T, PT]) CreateDraftForProcessing(ctx context.Context, key string, doc PT) error {
+	if r.readOnly || doc == nil || doc.IsPosted() || !processing.MayWrite(ctx, key, r.EntityDefinition().Permission()+":create") {
+		return apperror.NewForbidden("Нет права на создание документа")
+	}
+	if err := r.optionGate(r.presentation.Singular).check(ctx); err != nil {
+		return err
+	}
+	writer := r.writer.Load()
+	if writer == nil {
+		return apperror.NewInternal(fmt.Errorf("document %s is not built", r.EntityDefinition().Key))
+	}
+	return writer.Create(ctx, doc)
+}
+
+// PostForProcessing posts a stored document by ID, never a caller's projection.
+func (r *AutoDocument[T, PT]) PostForProcessing(ctx context.Context, key string, uid id.ID) error {
+	if r.readOnly || !processing.MayWrite(ctx, key, r.EntityDefinition().Permission()+":post") {
+		return apperror.NewForbidden("Нет права на проведение документа")
+	}
+	if err := r.optionGate(r.presentation.Singular).check(ctx); err != nil {
+		return err
+	}
+	writer := r.writer.Load()
+	if writer == nil {
+		return apperror.NewInternal(fmt.Errorf("document %s is not built", r.EntityDefinition().Key))
+	}
+	return writer.Post(ctx, uid)
+}

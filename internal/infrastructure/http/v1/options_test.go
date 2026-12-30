@@ -18,7 +18,7 @@ func TestOptionDeclarationRejectsMisuse(t *testing.T) {
 	register := func(r *FactoryRegistry, opt *options.Option) {
 		RegisterInLayer(r, RegistrationLayer{Kind: LayerBase}, func(r *FactoryRegistry) { DeclareOption(r, opt) })
 	}
-	for _, layer := range []LayerKind{0, LayerPlatform, LayerExtensions} {
+	for _, layer := range []LayerKind{0, LayerExtensions} {
 		t.Run(fmt.Sprint(layer), func(t *testing.T) {
 			require.PanicsWithValue(t, fmt.Sprintf(`option "a": invalid registration layer %d`, layer), func() {
 				RegisterInLayer(NewFactoryRegistry(), RegistrationLayer{Kind: layer}, func(r *FactoryRegistry) {

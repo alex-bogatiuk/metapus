@@ -1,5 +1,6 @@
 "use client"
 
+import { isSymbolField, scannerKey } from "@/lib/barcode-scan"
 import { hasDocumentCapability } from "@/lib/document-capabilities"
 import type { JsonObject } from "@/lib/json-value"
 
@@ -58,7 +59,7 @@ import { DatePicker } from "@/components/ui/date-picker"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { usePermissions } from "@/hooks/use-permissions"
 import { calendarDay, parseWireDate } from "@/lib/calendar-date"
-import { entityPostPermission } from "@/lib/navigation-access"
+import { allowed, entityActionPermission, entityPostPermission, entityUpdatePermission } from "@/lib/navigation-access"
 import { availableBasisTargets } from "@/lib/option-access"
 import { useFieldMetadataRevision, useOptionAccess } from "@/stores/useOptionsStore"
 import { useMetadataStore } from "@/stores/useMetadataStore"
@@ -167,6 +168,7 @@ export interface DraftActionsContext {
     draft: JsonObject
     dirty: boolean
     busy: boolean
+    appendRows?: (rows: Record<string, JsonObject[]>) => void
     save: () => void
     reload: () => void
 }
@@ -518,9 +520,21 @@ export function fieldToInput(
             return (
                 <Input
                     id={field.name}
-                    type="text"
+                    type={isSymbolField(field.name) ? "password" : "text"}
+                    autoComplete={isSymbolField(field.name) ? "off" : undefined}
                     value={String(v)}
                     onChange={(e) => handleChange(e.target.value)}
+                    onKeyDown={isSymbolField(field.name) ? (e) => {
+                        if (disabled || effectiveReadOnly) return
+                        if (e.key === "Enter") { e.preventDefault(); return }
+                        const input = e.currentTarget
+                        const key = scannerKey(e.nativeEvent, true)
+                        if (key?.length === 1 && key !== e.key) {
+                            e.preventDefault()
+                            handleChange(input.value.slice(0, input.selectionStart ?? input.value.length) + key +
+                                input.value.slice(input.selectionEnd ?? input.value.length))
+                        }
+                    } : undefined}
                     disabled={disabled}
                     readOnly={effectiveReadOnly}
                     autoFocus={isFirstEditable}
@@ -739,24 +753,28 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
         (key: keyof DocumentCapabilities) => hasDocumentCapability(documentCapabilities, key),
         [documentCapabilities],
     )
-    const supportsPost = !readOnly && isDocument && !isNew && hasDocCapability("post")
-    const supportsUnpost = !readOnly && isDocument && !isNew && hasDocCapability("unpost")
-    const supportsSetDeletionMark = !readOnly && isDocument && !isNew && hasDocCapability("setDeletionMark")
+    const postPermission = entityPostPermission(entityMeta)
+    const unpostPermission = entityActionPermission(entityMeta, "unpost")
+    const deletePermission = entityActionPermission(entityMeta, "delete")
+    const updatePermission = entityUpdatePermission(entityMeta)
+    const supportsPost = !readOnly && isDocument && !isNew && hasDocCapability("post") && allowed(postPermission, permissions.has)
+    const supportsUnpost = !readOnly && isDocument && !isNew && hasDocCapability("unpost") && allowed(unpostPermission, permissions.has)
+    const supportsSetDeletionMark = !readOnly && isDocument && !isNew && hasDocCapability("setDeletionMark") && allowed(deletePermission, permissions.has)
     const canPost = supportsPost
     // A new document is posted by the request that creates it. Without the
     // right to post the form only saves it.
-    const postPermission = entityPostPermission(entityMeta)
     const canPostNew = !readOnly && isDocument && isNew && supportsCreate && hasDocCapability("post")
         && !!postPermission && permissions.has(postPermission)
         && !!formRequestFieldNames("POST", basePath)?.has("postImmediately")
     const canUnpost = supportsUnpost
-    const canRepost = isDocument && !isNew && hasDocCapability("repost")
+    const canRepost = isDocument && !isNew && hasDocCapability("repost") && allowed(postPermission, permissions.has)
     const canSetDeletionMark = supportsSetDeletionMark
     const canShowMovements = isDocument && !isNew && hasDocCapability("movements")
     const canShowRelatedDocuments = isDocument && !isNew && hasDocCapability("relatedDocuments")
     // Print forms are opt-in: an absent flag must not render a menu that 404s.
     const canPrint = isDocument && !isNew && !!id && hasDocCapability("printForms")
-    const supportsExistingSave = !isDocument || (hasDocCapability("update") && (!formData.posted || canRepost))
+    const supportsExistingSave = (!isDocument && allowed(updatePermission, permissions.has))
+        || (isDocument && hasDocCapability("update") && allowed(updatePermission, permissions.has) && (!formData.posted || canRepost))
     const supportsSaveCurrent = isNew ? supportsCreate : supportsExistingSave
     const formReadOnly = readOnly || !supportsSaveCurrent
 
@@ -1638,6 +1656,7 @@ function AutoFormContent({ entityName, id, entityType, routePrefix, appendConten
             {isDocument && !formReadOnly && renderDraftActions?.({
                 id: isNew ? undefined : id, draft: formData, dirty: formState.dirty,
                 busy: saving || refreshing || formState.conflict,
+                appendRows: formReadOnly ? undefined : appendRows,
                 save: () => { if (canSaveCurrent) void handleSave() },
                 reload: requestReload,
             })}

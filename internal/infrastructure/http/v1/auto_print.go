@@ -8,6 +8,7 @@ import (
 
 	"github.com/alex-bogatiuk/metapus/internal/core/entity"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
+	"github.com/alex-bogatiuk/metapus/internal/core/tenant"
 	"github.com/alex-bogatiuk/metapus/internal/domain"
 	"github.com/alex-bogatiuk/metapus/internal/domain/options"
 	"github.com/alex-bogatiuk/metapus/internal/domain/printing"
@@ -49,10 +50,30 @@ type printRoutes interface {
 }
 
 func (r *AutoDocument[T, PT]) printHandler(deps DocumentDeps, def entity.Definition, service domain.DocumentService[PT]) printRoutes {
+	builders := make(map[string]func(context.Context, PT, *security.FieldPolicy) (*printing.PrintData, error), len(r.print.builders))
+	for name, build := range r.print.builders {
+		builders[name] = func(ctx context.Context, doc PT, policy *security.FieldPolicy) (*printing.PrintData, error) {
+			rawTxm, err := tenant.GetTxManager(ctx)
+			if err != nil {
+				return build(ctx, doc, policy)
+			}
+			pgTxm, ok := rawTxm.(*postgres.TxManager)
+			if !ok || pgTxm.GetTx(ctx) != nil {
+				return build(ctx, doc, policy)
+			}
+			var data *printing.PrintData
+			err = postgres.ReadSnapshot(ctx, func(txCtx context.Context) error {
+				var buildErr error
+				data, buildErr = build(txCtx, doc, policy)
+				return buildErr
+			})
+			return data, err
+		}
+	}
 	return handlers.NewDocumentPrintHandler(deps.BaseHandler, handlers.DocumentPrintHandlerConfig[PT]{
 		Service: service, EntityName: def.Key, DocType: def.Key,
 		Registry: deps.PrintRegistry, Renderer: deps.PrintRenderer, PDFRenderer: deps.PDFRenderer,
-		FormBuilders: r.print.builders,
+		FormBuilders: builders,
 		FormOptions:  r.print.options,
 		EnabledOptions: func(ctx context.Context) (map[string]bool, error) {
 			return options.NewService(r.registry.options, postgres.NewOptionsRepo(), nil).EnabledKeys(ctx)

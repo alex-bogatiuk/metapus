@@ -31,6 +31,8 @@ const sectionLabels: Record<string, string> = {
   "find-references": "Поиск ссылок на объект",
   "marked-objects": "Удаление помеченных объектов",
   "automation-rules": "Правила автоматизации",
+  equipment: "Подключаемое оборудование",
+  jobs: "Задание оборудования",
   crm: "CRM",
   help: "Помощь",
   related: "Связанные документы",

@@ -50,3 +50,36 @@ export function createScanDetector(maxGap = SCAN_MAX_GAP_MS, minLength = SCAN_MI
         },
     }
 }
+
+// A keyboard wedge sends US physical keys even when the workstation uses
+// the Russian layout. Use this translation only inside a symbol scan.
+type ScanKey = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "shiftKey" | "altKey" | "metaKey">
+
+export function scannerKey(event: ScanKey, symbol: boolean): string | null {
+    if (event.altKey || event.metaKey) return null
+    if (event.key === "Control") return "Shift"
+    if (event.ctrlKey) return event.code === "BracketRight" || event.key === "]" ? "\x1d" : null
+    if (!symbol || event.key.length !== 1) return event.key
+    if (/^Key[A-Z]$/.test(event.code)) {
+        const letter = event.code.slice(3)
+        return event.shiftKey ? letter : letter.toLowerCase()
+    }
+    if (/^Digit[0-9]$/.test(event.code)) return event.shiftKey ? ")!@#$%^&*("[Number(event.code[5])] : event.code[5]
+    const punctuation: Record<string, string> = {
+        BracketLeft: "[{", BracketRight: "]}", Backslash: "\\|", Minus: "-_", Equal: "=+",
+        Quote: "'\"", Semicolon: ";:", Slash: "/?", Comma: ",<", Period: ".>", Backquote: "\x60~",
+    }
+    return punctuation[event.code]?.[event.shiftKey ? 1 : 0] ?? event.key
+}
+
+type ScanColumn = { field: string; identity: (value: string) => string; valid: (value: string) => boolean }
+let symbolColumn: ((code: string) => ScanColumn | null) | undefined
+let symbolField: string | undefined
+export function isSymbolField(name: string) { return name === symbolField }
+export function registerSymbolColumn(field: string, resolve: (code: string) => ScanColumn | null) {
+    symbolField = field
+    symbolColumn = resolve
+}
+export function scannedColumn(code: string) {
+    return symbolColumn?.(code)
+}

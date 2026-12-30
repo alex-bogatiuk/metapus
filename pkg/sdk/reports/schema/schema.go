@@ -42,6 +42,8 @@ const (
 	ParamFromDate            = core.ParamFromDate
 	ParamToDate              = core.ParamToDate
 	ParamAsOfDate            = core.ParamAsOfDate
+	ColumnPeriod             = core.ColumnPeriod
+	ColumnRecorder           = core.ColumnRecorder
 )
 
 const (
@@ -54,8 +56,10 @@ const (
 	FieldMeasure  = core.FieldMeasure
 	FilterBoolean = core.FilterBoolean
 	FilterDate    = core.FilterDate
+	FilterString  = core.FilterString
 	TypeBoolean   = core.TypeBoolean
 	TypeDate      = core.TypeDate
+	TypeDatetime  = core.TypeDatetime
 	// TypeEnum is one of the field's EnumValues: reports show and filter by the label.
 	TypeEnum     = core.TypeEnum
 	TypeInteger  = core.TypeInteger

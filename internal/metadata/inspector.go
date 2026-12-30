@@ -80,6 +80,9 @@ func inspectStruct(t reflect.Type, def *EntityDef, topLevel bool) {
 			if elemType.Kind() == reflect.Struct {
 				// Identify as TablePart (Lines)
 				partName := jsonName(field)
+				if partName == "-" {
+					continue
+				}
 				label := metaLabel(field)
 				if label == "" {
 					label = guessLabel(field.Name)

@@ -18,7 +18,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, ApiError } from "@/lib/api"
-import { STEP_UP_EVENT, type StepUpEventDetail } from "@/lib/step-up"
+import { runWithSessionUpgrade, STEP_UP_EVENT, type StepUpEventDetail } from "@/lib/step-up"
 import { useAuthStore } from "@/stores/useAuthStore"
 import type { MFAEnrollStartResponse } from "@/types/auth"
 
@@ -48,7 +48,10 @@ export function StepUpDialog() {
       setError(null)
       setNotice(null)
       setSetup(null)
-      setNeedsEnrollment(detail.actionCode === SESSION_ENROLLMENT_ACTION)
+      setNeedsEnrollment(
+        detail.actionCode === SESSION_ENROLLMENT_ACTION ||
+        useAuthStore.getState().user?.mfaEnabled === false
+      )
     }
     window.addEventListener(STEP_UP_EVENT, listener)
     return () => window.removeEventListener(STEP_UP_EVENT, listener)
@@ -92,7 +95,7 @@ export function StepUpDialog() {
         challengeId: setup.challengeId,
         code,
       })
-      setAuth(response.tokens, response.user)
+      runWithSessionUpgrade(() => setAuth(response.tokens, response.user))
       setSetup(null)
       setCode("")
       if (pending.actionCode === SESSION_ENROLLMENT_ACTION) {

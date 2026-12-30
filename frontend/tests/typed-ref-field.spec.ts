@@ -162,3 +162,42 @@ test("document pair in list, draft, line request, read mode and movements", asyn
     await movement.click()
     await expect(page).toHaveURL(link)
 })
+
+test("compound reference does not poison sibling reference field cache while resolving", async ({ page }) => {
+    await installSession(page)
+    const metadata = {
+        key: "typed_pair", name: "TypedPair", type: "catalog", routePrefix: "typed-pairs",
+        presentation: { singular: "Ссылка", plural: "Ссылки" },
+        fields: [
+            { name: "name", type: "string", label: "Название" },
+            { name: "code", type: "string", label: "Код" },
+            { name: "target", label: "Основание", type: "typed_ref", allowedRefTypes: ["Make"] },
+            { name: "refId", label: "Марка", type: "reference", referenceType: "make" },
+        ],
+    }
+    const pair = { refType: "Make", refId: ids.merchant }
+    const row = { id: ids.token, name: "Форма", code: "1", version: 1, deletionMark: false, target: pair, single: null, refId: ids.merchant }
+    await page.route("**/api/v1/**", async route => {
+        const path = new URL(route.request().url()).pathname.slice(7)
+        if (path === "/auth/me/permissions") return json(route, { items: ["catalog:typed_pair:read", "catalog:typed_pair:update", "catalog:make:read"] })
+        if (path === "/meta/entities") return json(route, [metadata,
+            { key: "make", name: "Make", type: "catalog", routePrefix: makeRoute, presentation: { singular: "Марка", plural: "Марки" } }])
+        if (path.startsWith("/meta/")) return json(route, metadata)
+        if (path === "/resolve-refs") {
+            await new Promise((r) => setTimeout(r, 80))
+            return json(route, [{
+                ...pair, presentation: "Марка А", number: "1", date: "2026-01-02T10:00:00Z",
+                entityType: "catalog", posted: false, deletionMark: false,
+            }])
+        }
+        if (path === `/catalog/${makeRoute}/${ids.merchant}`) {
+            return json(route, { id: ids.merchant, name: "Марка А", code: "M-1", version: 1, deletionMark: false })
+        }
+        if (path === `/catalog/typed-pairs/${ids.token}`) return json(route, row)
+        return json(route, commonAPIResponse("/api/v1" + path) ?? { items: [], totalCount: 0, hasMore: false, hasPrev: false })
+    })
+    await page.goto(`/catalogs/typed-pairs/${ids.token}`)
+    await expect(page.locator('[data-field="target"]')).toContainText("Марка А")
+    await expect(page.locator('[data-field="refId"]')).toContainText("Марка А")
+    await expect(page.locator('[data-field="refId"]')).not.toContainText("Объект недоступен")
+})

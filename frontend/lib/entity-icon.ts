@@ -13,6 +13,7 @@ import {
   BookOpen,
   Building2,
   Cloud,
+  Cpu,
   Database,
   FileSignature,
   FileText,
@@ -79,6 +80,7 @@ let pageIcons: [prefix: string, icon: LucideIcon][] = ([
   ["/admin/worker-jobs", Activity],
   ["/admin/maintenance", Gauge],
   ["/admin/print-templates", Printer],
+  ["/admin/equipment", Cpu],
   ["/admin/automation-rules", Workflow],
   ["/admin/find-references", Search],
   ["/admin/marked-objects", Trash2],
@@ -136,6 +138,7 @@ export function getRouteKind(url: string): RouteKind {
   const [section, segment] = (url.split(/[?#]/)[0] || "/").split("/").filter(Boolean)
   if (!section) return "system"
   const entity = segment ? entityByRoute(segment) : undefined
+  if (entity?.type === "processing") return "system"
   if (entity) return entity.type === "register" ? "report" : entity.type
   return sectionKinds[section] ?? "system"
 }

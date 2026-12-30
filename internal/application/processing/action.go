@@ -15,10 +15,11 @@ import (
 type Queue = operation.Queue[json.RawMessage, Result]
 
 type prepared struct {
-	input json.RawMessage
-	queue string
-	file  id.ID
-	call  func(context.Context) (Result, error)
+	recheck func(context.Context, Result) error
+	input   json.RawMessage
+	queue   string
+	file    id.ID
+	call    func(context.Context) (Result, error)
 }
 
 type currentAction struct{}
@@ -34,7 +35,7 @@ func MayWrite(ctx context.Context, key, permission string) bool {
 	return scope.running && Executing(ctx, key) && allowed(ctx, permission)
 }
 
-// Executing identifies a synchronous command after its authorization. A
+// Executing identifies a command after its authorization. A
 // processing can read a document for a narrowly scoped output, such as a
 // shop task, without also granting access to the document routes.
 func Executing(ctx context.Context, key string) bool {
@@ -136,6 +137,11 @@ func (a *Action) Invoke(ctx context.Context, raw json.RawMessage, key string, co
 	var result Result
 	if err := json.Unmarshal(execution.Result.Payload, &result); err != nil {
 		return Response{}, err
+	}
+	if execution.Replayed && p.recheck != nil {
+		if err := p.recheck(ctx, result); err != nil {
+			return Response{}, err
+		}
 	}
 	return Response{Result: &result}, nil
 }

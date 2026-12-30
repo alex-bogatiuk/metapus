@@ -13,7 +13,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 )
 
-// DeclareOption adds an option during registration of a base or add-on.
+// DeclareOption adds an option during registration of the platform, a base or an add-on.
 func DeclareOption(reg *FactoryRegistry, opt *options.Option) {
 	if opt == nil {
 		panic("option <nil>: nil descriptor")
@@ -30,6 +30,8 @@ func DeclareOption(reg *FactoryRegistry, opt *options.Option) {
 	}
 	var layer options.Layer
 	switch reg.layer.Kind {
+	case LayerPlatform:
+		layer = options.LayerPlatform
 	case LayerBase:
 		layer = options.LayerBase
 	case LayerAddOn:
@@ -42,7 +44,7 @@ func DeclareOption(reg *FactoryRegistry, opt *options.Option) {
 	}
 	for _, dep := range opt.DependsOn() {
 		declared := reg.declaredOption(dep.Key())
-		if declared.Option != dep || (layer == options.LayerBase && declared.Layer != options.LayerBase) {
+		if declared.Option != dep || (layer == options.LayerPlatform && declared.Layer != options.LayerPlatform) || (layer == options.LayerBase && declared.Layer == options.LayerAddOn) {
 			panic(fmt.Sprintf("option %q: dependency %q must be declared in an eligible layer with the same descriptor", key, dep.Key()))
 		}
 		if opt.EnabledByDefault() && !dep.EnabledByDefault() {

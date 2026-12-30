@@ -117,7 +117,9 @@ export function CompoundReferenceField({
                         compact={compact}
                         key={selected}
                         value={value?.refId ?? ""}
-                        displayName={presentation || (value ? "Объект недоступен" : undefined)}
+                        displayName={presentation || undefined}
+                        externalLoading={loading}
+                        unavailable={Boolean(value && !loading && !presentation)}
                         onChange={handleEntityChange}
                         apiEndpoint={apiEndpoint}
                         placeholder="Выберите…"

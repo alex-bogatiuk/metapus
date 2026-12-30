@@ -22,6 +22,12 @@
 
 `PrintTable.Columns` — список `printing.PrintColumn`: заголовок `Label` и признак `Number`. Количество, цену и сумму отмечайте `Number: true`: они прижаты вправо и не переносятся. Остальное — текст, он остаётся слева. HTML, PDF и DOCX выравнивают одинаково. Под линией подписи `HorizontalSignatures` печатает «подпись / ФИО».
 
+Для регламентированных многоколоночных форм (например, СФ, УПД, КСФ и УКД) в SDK `21.4.0` доступны:
+- `PrintFormDef.Landscape` и `PrintTable.Landscape` — альбомная ориентация `A4 landscape` (включая `PDFOptions.Landscape`);
+- `PrintTable.Compact` и `PrintTable.ColumnNumbers` — плотная таблица с повторяющейся шапкой и строкой номеров граф;
+- `PrintTable.Badge`, `PrintTableRow.Emphasis`, `PrintTable.ExtraSignatures` и `PrintTable.Footnotes` — бейдж статуса, выделенные итоговые строки, дополнительные блоки подписей и примечания в HTML, PDF и DOCX;
+- `render.Pack(title, items...)` — склейка нескольких подготовленных форм в единый HTML-комплект с разрывами страниц (`pack.gohtml`) и строгим `PrintCSP`.
+
 ### Рисунки и фотографии
 
 `PrintTable.Figures` — рисунки по ширине страницы перед подписями, например схема. `PrintTable.Photos` — фотографии по две в ряд после подписей, под заголовком `PhotosTitle`. HTML, PDF и DOCX показывают их одинаково.

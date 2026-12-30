@@ -11,3 +11,9 @@ export const SYSTEM_ADMIN = "system:admin"
 export const EVENT_LOG_READ = "event_log:read"
 /** The worker job monitor. */
 export const WORKER_JOB_READ = "worker_job:read"
+/** Equipment workplaces, devices and diagnostic history (read-only). */
+export const EQUIPMENT_READ = "equipment:read"
+/** Equipment workplaces, assignments, agent pairing, revocation and devices. */
+export const EQUIPMENT_MANAGE = "equipment:manage"
+/** Running safe device diagnostics (device.status@1) on assigned workplaces. */
+export const EQUIPMENT_DIAGNOSE = "equipment:diagnose"

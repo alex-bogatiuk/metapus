@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner"
 import { ScanChoiceDialog } from "@/components/shared/scan-choice-dialog"
+import { scannedColumn } from "@/lib/barcode-scan"
 import { useBarcodeScan } from "@/hooks/useBarcodeScan"
 import { findScanned, type ScannedItem } from "@/lib/item-scan"
 
@@ -14,6 +15,7 @@ interface ItemScanOptions {
     scope: string
     /** Runs as a scan comes, before its lookup. */
     onStart?: () => void
+    onSymbol?: (code: string, field: string, identity: (value: string) => string) => void
     onItem: (item: ScannedItem) => void
 }
 
@@ -22,7 +24,7 @@ interface ItemScanOptions {
  * in the order they came, so a code read twice counts twice. A code of several
  * items waits for the user's choice; render the returned element.
  */
-export function useItemScan({ section, enabled, endpoint, scope, onStart, onItem }: ItemScanOptions): ReactNode {
+export function useItemScan({ section, enabled, endpoint, scope, onStart, onSymbol, onItem }: ItemScanOptions): ReactNode {
     const [choice, setChoice] = useState<{ code: string; items: ScannedItem[]; choose: (item: ScannedItem | null) => void } | null>(null)
     const revision = useRef(0)
     const queue = useRef<Promise<void>>(Promise.resolve())
@@ -42,6 +44,13 @@ export function useItemScan({ section, enabled, endpoint, scope, onStart, onItem
             return
         }
         onStart?.()
+        const symbol = scannedColumn(code)
+        if (symbol) {
+            if (!symbol.valid(code)) toast.error("Проверьте GTIN и разделители GS в коде Data Matrix")
+            else if (!onSymbol) toast.warning("Выберите строку товара в документе и повторите сканирование")
+            else onSymbol(code, symbol.field, symbol.identity)
+            return
+        }
         if (!endpoint) return
         const own = revision.current
         const lookup = findScanned(endpoint, code).catch(() => null)

@@ -256,3 +256,36 @@ test("Макет ценников показывается без запуска
         { title: "Печатная форма", sandbox: "allow-same-origin allow-modals", html: expect.stringContaining("Масло 5W-30") },
     ])
 })
+
+test("Обработка выключенной функциональной опции скрыта в меню, на странице «Все обработки» и в палитре команд", async ({ page }) => {
+    const gated: ProcessingSummary = {
+        key: "vehicle_handover", label: "Выдача автомобиля", subsystem: "Продажи",
+        url: "/processings/vehicle_handover", permission: "processing:vehicle_handover:run",
+        description: "Выдача из заказ-наряда", option: "auto_service",
+    }
+    await installSession(page)
+    await page.route("**/api/v1/**", route => {
+        const { pathname } = new URL(route.request().url())
+        const path = pathname.slice("/api/v1".length)
+        if (path === "/auth/me/permissions") return json(route, { items: [item.permission, gated.permission] })
+        if (path === "/options") {
+            return json(route, [{ key: "auto_service", label: "Автосервис", enabled: false, enabledByDefault: false, layer: "addon", dependsOn: ["work_orders"] }])
+        }
+        if (path === "/processings") return json(route, [item, gated])
+        return json(route, commonAPIResponse(pathname) ?? { items: [], hasMore: false, hasPrev: false, totalCount: 0 })
+    })
+    await page.goto("/processings")
+    await expect(page.getByRole("link", { name: /Проверка артикулов/ })).toBeVisible()
+    await expect(page.getByRole("link", { name: /Выдача автомобиля/ })).toHaveCount(0)
+
+    const menu = page.getByRole("button", { name: "Обработки", exact: true })
+    await menu.click()
+    const section = page.getByRole("dialog", { name: "Обработки" })
+    await expect(section.getByRole("link", { name: /Проверка артикулов/ })).toBeVisible()
+    await expect(section.getByRole("link", { name: /Выдача автомобиля/ })).toHaveCount(0)
+    await menu.click()
+
+    await page.getByRole("button", { name: "Поиск и команды" }).click()
+    await page.getByPlaceholder("Раздел, запись, команда, ссылка или выражение…").fill("Выдача автомобиля")
+    await expect(page.getByRole("option", { name: /Выдача автомобиля/ })).toHaveCount(0)
+})

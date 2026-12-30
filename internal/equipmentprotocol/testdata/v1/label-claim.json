@@ -1,0 +1,17 @@
+{
+  "protocolVersion": 1,
+  "jobId": "01942063-1250-7daa-8be3-f41e3e3b0011",
+  "attemptId": "01942063-1250-7daa-8be3-f41e3e3b0021",
+  "fingerprint": "455d3eee0a2585c85dae59a327333d31ef887307cdb988b651e2778ec38f2491",
+  "leaseToken": "0123456789abcdef0123456789abcdef",
+  "leaseUntil": "2030-01-01T00:00:30Z",
+  "deviceId": "01942063-1250-7daa-8be3-f41e3e3b0001",
+  "bindingVersion": 3,
+  "operation": "label.print",
+  "schemaVersion": 1,
+  "effectClass": "repeatable",
+  "payload": {
+    "template": "test",
+    "caption": "Проба №1"
+  }
+}

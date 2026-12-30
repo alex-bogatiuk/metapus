@@ -57,6 +57,7 @@ type RegisterRegistration interface {
 //	    // ...
 //	})
 type FactoryRegistry struct {
+	policyRecords      []metadata.EntityDef
 	processings        *processing.Registry
 	fieldOptions       *options.Fields
 	typedRegistry      *metadata.Registry

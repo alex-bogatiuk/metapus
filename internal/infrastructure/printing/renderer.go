@@ -36,6 +36,36 @@ func (r *Renderer) Render(w io.Writer, templateName string, data *printmodel.Pri
 	return r.templates.ExecuteTemplate(w, templateName, data)
 }
 
+type packView struct {
+	Title     string
+	Landscape bool
+	Items     []*printmodel.PrintData
+}
+
+// RenderPack renders multiple prepared print tables into one self-contained HTML
+// document separated by print page breaks, preserving the platform CSP.
+func (r *Renderer) RenderPack(title string, items ...*printmodel.PrintData) (string, error) {
+	if len(items) == 0 {
+		return "", fmt.Errorf("render print pack: empty items")
+	}
+	landscape := false
+	for _, item := range items {
+		if item != nil && item.Table != nil && item.Table.Landscape {
+			landscape = true
+			break
+		}
+	}
+	var out strings.Builder
+	if err := r.templates.ExecuteTemplate(&out, "pack.gohtml", packView{
+		Title:     title,
+		Landscape: landscape,
+		Items:     items,
+	}); err != nil {
+		return "", fmt.Errorf("render print pack: %w", err)
+	}
+	return out.String(), nil
+}
+
 // FormatMoney formats MinorUnits to a Russian-locale decimal string.
 // Example: FormatMoney(123456, 2) → "1 234,56"
 func FormatMoney(v types.MinorUnits, dp int) string {

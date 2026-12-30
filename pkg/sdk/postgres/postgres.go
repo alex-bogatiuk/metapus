@@ -72,6 +72,9 @@ type (
 	// UserCard is how a configuration shows a platform user its own rows
 	// reference.
 	UserCard = core.UserCard
+	// DocumentStatusChange is one row of a document's status history
+	// (sys_document_status_history).
+	DocumentStatusChange = core.DocumentStatusChange
 )
 
 // ConnectTenant binds a tenant database and its transaction manager to a child
@@ -193,4 +196,21 @@ func TenantLocation(ctx context.Context) (*time.Location, error) { return core.T
 // boundary still holds. A partition that was never closed is left out.
 func SequenceBoundaries(ctx context.Context, key string) (map[id.ID]time.Time, error) {
 	return core.SequenceBoundaries(ctx, key)
+}
+
+// DocumentStatusHistory lists the status history of a document, oldest first.
+func DocumentStatusHistory(ctx context.Context, documentType string, documentID id.ID) ([]DocumentStatusChange, error) {
+	return core.DocumentStatusHistory(ctx, documentType, documentID)
+}
+
+// DocumentStatusHistoryBatch lists the status history of many documents in
+// chronological order per document.
+func DocumentStatusHistoryBatch(ctx context.Context, documentType string, documentIDs []id.ID) (map[id.ID][]DocumentStatusChange, error) {
+	return core.DocumentStatusHistoryBatch(ctx, documentType, documentIDs)
+}
+
+// DocumentStatusHistorySelect returns a SELECT over sys_document_status_history
+// filtered to documentType for authorized report executors.
+func DocumentStatusHistorySelect(documentType string) squirrel.SelectBuilder {
+	return core.DocumentStatusHistorySelect(documentType)
 }

@@ -47,3 +47,13 @@ func Labels(labels printing.Labels) (string, error) { return core.RenderLabels(l
 
 // RenderDOCX writes the printmodel.PrintTable data as a Word .docx file to w.
 func RenderDOCX(w io.Writer, data *printing.PrintData) error { return core.RenderDOCX(w, data) }
+
+// Pack renders several prepared print forms into one self-contained HTML page
+// with print page breaks and the platform CSP (for printing document bundles).
+func Pack(title string, items ...*printing.PrintData) (string, error) {
+	r, err := core.NewRenderer()
+	if err != nil {
+		return "", err
+	}
+	return r.RenderPack(title, items...)
+}

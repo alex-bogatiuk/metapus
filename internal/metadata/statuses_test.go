@@ -27,6 +27,7 @@ func TestBindStatusesDescribesTheModelForTheForm(t *testing.T) {
 		},
 	}, def.Statuses)
 	require.Equal(t, def.Statuses.Values, def.Fields[1].EnumValues, "the status field offers the statuses")
+	require.Equal(t, TypeEnum, def.Fields[1].Type, "the status field is typed as enum so lists render status labels")
 
 	missing := &EntityDef{Fields: []FieldDef{{DBColumn: "number", Name: "number"}}}
 	require.Error(t, BindStatuses(missing, identity, nil))

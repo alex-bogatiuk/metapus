@@ -97,11 +97,11 @@ func (s *Service) Require(ctx context.Context, key string) (Definition, error) {
 	}
 	for _, role := range d.RequiredRoles {
 		if !slices.Contains(user.Roles, role) {
-			return Definition{}, apperror.NewForbidden("insufficient role")
+			return Definition{}, apperror.NewForbidden("Недостаточно прав для этого действия")
 		}
 	}
 	if d.Permission != "" && !user.IsAdmin && !slices.Contains(user.Permissions, d.Permission) {
-		return Definition{}, apperror.NewForbidden("insufficient permissions").WithDetail("required_permission", d.Permission)
+		return Definition{}, apperror.NewForbidden("Недостаточно прав для этого действия").WithDetail("required_permission", d.Permission)
 	}
 	if options.EntityHidden(ctx, key) {
 		return Definition{}, apperror.NewForbidden("Учёт выключен в функциональных опциях. Включите опцию в настройках, чтобы видеть эти данные.")

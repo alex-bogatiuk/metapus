@@ -180,6 +180,12 @@ func BuildReadRegistry(factories *FactoryRegistry) *metadata.Registry {
 	}
 	registerAccumulationMetadata(factories, registry)
 	registerInformationMetadata(factories, registry)
+	for _, def := range factories.policyRecords {
+		if _, exists := registry.ByKey(def.Key); exists {
+			panic("duplicate processing policy: " + def.Key)
+		}
+		registry.Register(def)
+	}
 	return registry
 }
 
@@ -283,7 +289,8 @@ func (r *FactoryRegistry) ResolveMetadata() {
 			r.datasets[j] = compiler.BindDataset(registry, ds)
 		}
 		if hasRefs {
-			lockOrder := postgres.TypedLockTableOrder(registry)
+			guards := postgres.NewTypedGuards(registry, r.settings, r.information...)
+			lockOrder := guards.TableOrder()
 			for _, reg := range r.information {
 				if reg.Schema().HasTypedRefs() {
 					reg.Schema().SetLockOrder(lockOrder)
@@ -300,7 +307,7 @@ func (r *FactoryRegistry) ResolveMetadata() {
 			r.typedRegistry = registry
 			for _, d := range r.typedRegistry.List() {
 				if d.ReadModel != nil && (d.Type == metadata.TypeCatalog || d.Type == metadata.TypeDocument) {
-					domain.BindTypedReferenceGuard(d.ReadModel, postgres.NewTypedGuard(r.typedRegistry, d.Name, r.settings, r.information...), typedFilterIndex(d))
+					domain.BindTypedReferenceGuard(d.ReadModel, guards.ForEntity(d.Name), typedFilterIndex(d))
 				}
 			}
 		}
@@ -326,4 +333,15 @@ func typedFilterIndex(d metadata.EntityDef) map[string][]string {
 		register(entity.SnakeCase(part.Name)+".", part.Columns)
 	}
 	return fields
+}
+
+// ProcessingPolicy publishes the fields of a private record for the security
+// profile editor. It grants no generic list, lookup or write endpoint. The
+// owning commands apply the policies before projecting or changing a record.
+func ProcessingPolicy[T any](r *FactoryRegistry, key, label, owner string) {
+	def := metadata.Inspect(new(T), key, metadata.TypeProcessing)
+	def.Key = key
+	def.ReadPermission = "processing:" + owner + ":run"
+	def.Presentation = metadata.Presentation{Singular: label, Plural: label}
+	r.policyRecords = append(r.policyRecords, def)
 }

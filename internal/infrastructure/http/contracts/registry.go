@@ -152,5 +152,5 @@ func Registry(bundles ...spec.Bundle) []Contract {
 		Response[dto.WorkerJobListResponse]("WorkerJobListResponse"),
 		Response[dto.WorkerJobResponse]("WorkerJobResponse"),
 		Response[dto.WorkerJobStatsResponse]("WorkerJobStatsResponse"),
-	}, automationContracts(), systemContracts(), serviceOperationContracts(), processingContracts(), bundleContracts(bundles))
+	}, automationContracts(), equipmentContracts(), systemContracts(), serviceOperationContracts(), processingContracts(), bundleContracts(bundles))
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, type RefObject } from "react"
-import { createScanDetector } from "@/lib/barcode-scan"
+import { createScanDetector, scannerKey } from "@/lib/barcode-scan"
 
 /** Marks a table part that takes scans (the hook's section). */
 export const SCAN_TARGET_ATTR = "data-scan-target"
@@ -42,11 +42,15 @@ export function useBarcodeScan(section: RefObject<HTMLElement | null>, enabled: 
             return first === own
         }
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.metaKey || event.ctrlKey || event.altKey) {
+            const symbol = /^01\d{14}21/.test(detector.pending())
+            const key = scannerKey(event, symbol)
+            if (key === null) {
                 detector.reset()
                 return
             }
-            const code = detector.push(event.key, event.timeStamp)
+            // Never type a scan's serial or verification tail into a live lookup.
+            if ((key === "\x1d" || (symbol && key.length === 1)) && isTarget()) event.preventDefault()
+            const code = detector.push(key, event.timeStamp)
             const active = document.activeElement
             // The first key of a burst has not reached the field yet.
             if (detector.pending().length === 1) before = active instanceof HTMLInputElement ? { input: active, text: active.value } : null

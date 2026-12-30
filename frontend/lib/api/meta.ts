@@ -5,7 +5,8 @@ import { entitySummarySchema, entityMetadataSchema, filterFieldMetadataSchema, t
 import { preferencesSchema } from "@/lib/schemas/preferences"
 import { listViewSchema, createListViewSchema, updateListViewSchema } from "@/lib/schemas/list-views"
 import { reportVariantSchema, variantConfigSchema } from "@/lib/schemas/report-variants"
-import { systemSettingsSchema, type SettingsSection } from "@/lib/schemas/settings"
+import { settingsSectionSchemas, systemSettingsSchema, type SettingsSection } from "@/lib/schemas/settings"
+import { useTenantSettingsStore } from "@/stores/useTenantSettingsStore"
 import type { ListView } from "@/types/list-view"
 import type { FilterFieldMeta } from "@/types/filter"
 import { apiFetch, checkedJSON } from "./core"
@@ -283,9 +284,17 @@ export const reportsApi = {
 export const settingsApi = {
     get: () =>
         apiFetch("/settings").then(value => systemSettingsSchema.parse(value)),
+    getGeneral: () =>
+        apiFetch("/settings/general").then(value => settingsSectionSchemas.general.parse(value)),
     updateSection: <S extends SettingsSection>(section: S, data: import("@/types/settings").SystemSettings[S], version: number) =>
         apiFetch(`/settings/${section}`, {
             method: "PATCH",
             body: JSON.stringify({ data, version }),
-        }).then(value => systemSettingsSchema.parse(value)),
+        }).then(value => {
+            const parsed = systemSettingsSchema.parse(value)
+            if (section === "general") {
+                useTenantSettingsStore.getState().setTimezone(parsed.general.timezone)
+            }
+            return parsed
+        }),
 }

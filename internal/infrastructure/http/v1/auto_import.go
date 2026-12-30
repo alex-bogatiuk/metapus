@@ -34,6 +34,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/readpolicy"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres/catalog_repo"
+	"github.com/alex-bogatiuk/metapus/internal/metadata"
 	"github.com/alex-bogatiuk/metapus/pkg/logger"
 )
 
@@ -71,6 +72,7 @@ type importField struct {
 	name, label string
 	column      string // the column field policies check
 	field       reflect.StructField
+	enumValues  []metadata.EnumValue // registered enum labels/codes for string enum fields
 	required    bool
 	refKey      string // entity key of the referenced catalog, "" for none
 	refTable    string // the table a reference is looked up in, "" for none
@@ -110,6 +112,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 		field := importField{name: name, label: name, field: f, required: strings.Contains(f.Tag.Get("binding"), "required")}
 		if original, ok := model.FieldByName(f.Name); ok {
 			field.column, _, _ = strings.Cut(original.Tag.Get("db"), ",")
+			field.enumValues = enumValuesForField(original.Type)
 			if label := autoMetaValue(original, "label"); label != "" {
 				field.label = label
 			}
@@ -118,6 +121,7 @@ func newImporter[T entity.DefinitionProvider, PT catalogModel[T]](def entity.Def
 			}
 		} else if ext, ok := extensionFields[f.Name]; ok {
 			field.column = ext.column
+			field.enumValues = enumValuesForField(ext.field.Type)
 			if label := autoMetaValue(ext.field, "label"); label != "" {
 				field.label = label
 			}
@@ -289,7 +293,14 @@ func (im *importer[T, PT]) run(c *gin.Context) {
 						"line", row.Line, "sqlstate", postgres.SQLState(err))
 					return apperror.NewImportInterrupted().WithCause(err)
 				}
-				resp.Errors = append(resp.Errors, importRowFailure(row.Line, columns, err))
+				failure := importRowFailure(row.Line, columns, err)
+				if _, public := publicRowMessage(err); !public {
+					var cell *importCellError
+					if !errors.As(err, &cell) || !errors.As(cell.err, new(importValueError)) {
+						logger.Warn(ctx, "catalog import row failed", "catalog", im.def.Key, "line", row.Line, "error", err)
+					}
+				}
+				resp.Errors = append(resp.Errors, failure)
 				continue
 			}
 			if created {
@@ -570,7 +581,7 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 		value.SetInt(n)
 	case base.Kind() == reflect.String:
 		value = reflect.New(base).Elem()
-		value.SetString(text)
+		value.SetString(resolveImportEnum(text, f.enumValues))
 	default:
 		return reflect.Value{}, importValueError("поле этого вида из файла не загружается")
 	}
@@ -581,6 +592,30 @@ func (im *importer[T, PT]) convert(ctx context.Context, f importField, text stri
 		return ptr, nil
 	}
 	return value, nil
+}
+
+// enumValuesForField returns registered enum values for a field type (unwrapping pointer types).
+func enumValuesForField(t reflect.Type) []metadata.EnumValue {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return metadata.EnumValuesOf(t)
+}
+
+// resolveImportEnum maps either a registered enum's wire code or its display
+// label (case-insensitively) to the canonical wire code. Unknown values stay
+// untouched so domain validation reports its own field error.
+func resolveImportEnum(text string, values []metadata.EnumValue) string {
+	if len(values) == 0 {
+		return text
+	}
+	trimmed := strings.TrimSpace(text)
+	for _, ev := range values {
+		if strings.EqualFold(ev.Value, trimmed) || strings.EqualFold(ev.Label, trimmed) {
+			return ev.Value
+		}
+	}
+	return text
 }
 
 // parseImportDate reads a cell's date; one without a time zone is in loc.

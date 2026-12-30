@@ -11,7 +11,7 @@ const totalsSchema = z.record(z.string(), z.union([z.number().finite(), z.array(
 export const displayRowSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("group"), depth: z.int().nonnegative().default(0), label: z.string().default(""), count: z.int().nonnegative().default(0), totals: totalsSchema.default({}) }),
     z.object({ kind: z.literal("data"), depth: z.int().nonnegative().default(0), item: jsonObjectSchema }),
-    z.object({ kind: z.literal("subtotal"), depth: z.int().nonnegative().default(0), totals: totalsSchema.default({}) }),
+    z.object({ kind: z.literal("subtotal"), depth: z.int().nonnegative().default(0), totals: totalsSchema.default({}), groupValues: jsonObjectSchema.optional() }),
     z.object({ kind: z.literal("footer"), totals: totalsSchema.default({}) }),
 ])
 export const groupedReportResponseSchema = z.object({ rows: z.array(displayRowSchema), totalItems: z.int().nonnegative() })

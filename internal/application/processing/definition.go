@@ -23,7 +23,9 @@ import (
 type Definition[P any] struct {
 	Key, Label, Subsystem string
 	Description           string
-	Commands              []Command[P]
+	// Option names the functional option that gates this processing in UI navigation.
+	Option   string
+	Commands []Command[P]
 	// Validate checks business access and invariants on preview, start and retry.
 	Validate func(context.Context, P) error
 }
@@ -42,6 +44,9 @@ type Command[P any] struct {
 	// a calculation.
 	Preview Handler[P]
 	Run     Handler[P]
+	// Recheck authorizes disclosure of a stored synchronous result against
+	// current record permissions. It never runs the mutation again.
+	Recheck func(context.Context, P, Result) error
 	// Background and Run are mutually exclusive. Mode defaults to Atomic.
 	Background func(context.Context, operation.Run[P]) (Result, error)
 	Mode       operation.Mode
@@ -77,6 +82,7 @@ type Summary struct {
 	Label       string `json:"label"`
 	Subsystem   string `json:"subsystem"`
 	Description string `json:"description"`
+	Option      string `json:"option,omitempty"`
 	URL         string `json:"url"`
 	Permission  string `json:"permission"`
 }
@@ -118,7 +124,7 @@ func (d Definition[P]) compile(check validator) *entry {
 	rows := checkFields(t, d.Key, true)
 	file := fileParameter(t, d.Key)
 	schema := metadata.Inspect(new(P), d.Key, metadata.TypeProcessing)
-	e := &entry{summary: Summary{Key: d.Key, Label: d.Label, Subsystem: d.Subsystem, Description: d.Description,
+	e := &entry{summary: Summary{Key: d.Key, Label: d.Label, Subsystem: d.Subsystem, Description: d.Description, Option: d.Option,
 		URL: "/processings/" + d.Key, Permission: "processing:" + d.Key + ":run"}, fields: schema.Fields, parts: schema.TableParts, file: file != nil}
 	decode := func(ctx context.Context, raw json.RawMessage) (P, error) {
 		var params P
@@ -150,7 +156,7 @@ func (d Definition[P]) compile(check validator) *entry {
 	seen := map[string]bool{}
 	for _, cmd := range d.Commands {
 		view := cmd.Run == nil && cmd.Background == nil
-		if !identifier.MatchString(cmd.Key) || seen[cmd.Key] || strings.TrimSpace(cmd.Label) == "" ||
+		if (cmd.Recheck != nil && cmd.Run == nil) || !identifier.MatchString(cmd.Key) || seen[cmd.Key] || strings.TrimSpace(cmd.Label) == "" ||
 			utf8.RuneCountInString(d.Label+cmd.Label) > 190 || (cmd.Run != nil && cmd.Background != nil) ||
 			(cmd.Background == nil && (cmd.Mode != "" || cmd.QueueKey != nil)) || (view && (cmd.Preview == nil || cmd.Sensitive)) || (cmd.Restricted && cmd.Key == "run") {
 			panic("invalid processing command: " + d.Key + "." + cmd.Key)
@@ -183,6 +189,9 @@ func (d Definition[P]) compile(check validator) *entry {
 				return prepared{}, err
 			}
 			req := prepared{input: input, queue: d.Key}
+			if cmd.Recheck != nil {
+				req.recheck = func(ctx context.Context, result Result) error { return cmd.Recheck(ctx, params, result) }
+			}
 			if file != nil {
 				req.file = reflect.ValueOf(params).FieldByIndex(file).Interface().(id.ID)
 			}
@@ -213,6 +222,9 @@ func (d Definition[P]) compile(check validator) *entry {
 				if err != nil {
 					return Result{}, err
 				}
+				// Allow authorized document reads under the refreshed worker principal.
+				// Only a synchronous command may acquire the write capability.
+				ctx = context.WithValue(ctx, currentAction{}, actionScope{action: a})
 				return cmd.Background(ctx, operation.Run[P]{ID: r.ID, Key: r.Key, Options: params, Checkpoint: r.Checkpoint, File: r.File, Advance: r.Advance, Report: r.Report, CommitBatch: r.CommitBatch})
 			}
 		}

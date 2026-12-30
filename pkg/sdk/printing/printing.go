@@ -30,6 +30,12 @@ type (
 	PrintTableRow = core.PrintTableRow
 	// PrintTotalLine is a label-value pair in the totals section.
 	PrintTotalLine = core.PrintTotalLine
+	// PrintSignatureBlock describes the signature area with layout mode and entries.
+	PrintSignatureBlock = core.PrintSignatureBlock
+	// PrintSignatureEntry is a single signature slot with role label and hint text.
+	PrintSignatureEntry = core.PrintSignatureEntry
+	// SignatureLayout determines how signature entries are arranged.
+	SignatureLayout = core.SignatureLayout
 	// PrintPicture is a picture of a form: PrintTable.Figures above the
 	// signatures or PrintTable.Photos after them. render.Photo makes one of an
 	// attached photograph.
@@ -49,6 +55,10 @@ const (
 	// TableTemplate is the platform template that renders the form label and
 	// PrintData.Table on an A4 page.
 	TableTemplate = core.TableTemplate
+	// SignatureLayoutHorizontal renders signature entries side-by-side.
+	SignatureLayoutHorizontal = core.SignatureLayoutHorizontal
+	// SignatureLayoutVertical renders signature entries stacked vertically.
+	SignatureLayoutVertical = core.SignatureLayoutVertical
 )
 
 var (

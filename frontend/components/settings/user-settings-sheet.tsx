@@ -57,6 +57,7 @@ import {
   parseSecurityProfileSelectValue,
   securityProfileSelectValue,
   syncSecurityProfileAssignment,
+  userProfileInfoChanged,
 } from "@/lib/security-profile-assignment"
 
 // ── Props ────────────────────────────────────────────────────────────────
@@ -155,8 +156,11 @@ export function UserSettingsSheet({ user, onClose }: UserSettingsSheetProps) {
     if (!user) return
     setSaving(true)
     try {
-      // 1. Update user info
-      await api.users.update(user.id, { firstName, lastName, isAdmin })
+      // 1. Update user info only when profile fields actually changed
+      //    (avoids a redundant auth.users.update step-up when only roles or profile changed).
+      if (userProfileInfoChanged(user, { firstName, lastName, isAdmin })) {
+        await api.users.update(user.id, { firstName, lastName, isAdmin })
+      }
 
       // 2. Sync roles (add new, remove old)
       const currentCodes = new Set(user.roles?.map((r) => r.code) ?? [])

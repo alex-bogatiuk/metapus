@@ -143,12 +143,13 @@ func EffectiveLimit(requested int) int {
 // Compiler is the core Query Engine.
 // Thread-safe after construction — all mutable state is per-request.
 type Compiler struct {
-	fieldOptions *options.Fields
-	reads        *readaccess.Service
-	registry     *metadata.Registry
-	datasets     map[string]*schema.Dataset
-	executors    map[string]readpolicy.DatasetExecutor
-	builder      squirrel.StatementBuilderType
+	fieldOptions      *options.Fields
+	reads             *readaccess.Service
+	registry          *metadata.Registry
+	datasets          map[string]*schema.Dataset
+	drillDownDatasets map[string]*schema.Dataset
+	executors         map[string]readpolicy.DatasetExecutor
+	builder           squirrel.StatementBuilderType
 	// location is the tenant's time zone: a date parameter of a register
 	// view is a day in it.
 	location func(context.Context) *time.Location
@@ -185,12 +186,25 @@ func NewCompiler(reg *metadata.Registry, datasets []*schema.Dataset, reads *read
 			executors[key] = executor
 		}
 	}
+	drillDownDatasets := make(map[string]*schema.Dataset)
+	for key, ds := range dsMap {
+		if ds.ExecutorKey == "" {
+			continue
+		}
+		if de, ok := executors[ds.ExecutorKey].(DrillDownExecutor); ok {
+			spec := de.DrillDownSpec()
+			if spec.Movements != nil {
+				drillDownDatasets[key] = bindDrillDownDataset(reg, ds, spec.Movements)
+			}
+		}
+	}
 	return &Compiler{
-		registry:  reg,
-		reads:     reads,
-		datasets:  dsMap,
-		executors: executors,
-		builder:   squirrel.StatementBuilder.PlaceholderFormat(squirrel.Question),
+		registry:          reg,
+		reads:             reads,
+		datasets:          dsMap,
+		drillDownDatasets: drillDownDatasets,
+		executors:         executors,
+		builder:           squirrel.StatementBuilder.PlaceholderFormat(squirrel.Question),
 	}
 }
 
@@ -222,7 +236,9 @@ func (c *Compiler) BuildQuery(ctx context.Context, req QueryRequest) (squirrel.S
 }
 
 // withoutDisabled is the dataset without its optional sources whose option is
-// disabled for the tenant of ctx.
+// disabled for the tenant of ctx, and without option-disabled register
+// dimensions in implicit access or measure dependencies (dimensions themselves
+// keep their policy so they remain hidden and rejected when requested).
 func withoutDisabled(ctx context.Context, ds *schema.Dataset) *schema.Dataset {
 	disabled := map[string]bool{}
 	for _, source := range ds.Sources {
@@ -230,14 +246,60 @@ func withoutDisabled(ctx context.Context, ds *schema.Dataset) *schema.Dataset {
 			disabled[source.Entity] = true
 		}
 	}
-	if len(disabled) == 0 {
+	hasHiddenCols := options.HasHiddenColumns(ctx)
+	if len(disabled) == 0 && !hasHiddenCols {
 		return ds
 	}
-	uses := func(access schema.FieldAccess) bool { return disabled[access.Entity] }
 	left := *ds
-	left.Sources = slices.DeleteFunc(slices.Clone(ds.Sources), func(s schema.Source) bool { return disabled[s.Entity] })
-	left.ImplicitAccess = slices.DeleteFunc(slices.Clone(ds.ImplicitAccess), uses)
-	left.Fields = slices.DeleteFunc(slices.Clone(ds.Fields), func(f schema.Field) bool { return slices.ContainsFunc(f.Access, uses) })
+	if len(disabled) > 0 {
+		uses := func(access schema.FieldAccess) bool { return disabled[access.Entity] }
+		left.Sources = slices.DeleteFunc(slices.Clone(ds.Sources), func(s schema.Source) bool { return disabled[s.Entity] })
+		left.ImplicitAccess = slices.DeleteFunc(slices.Clone(ds.ImplicitAccess), uses)
+		left.Fields = slices.DeleteFunc(slices.Clone(ds.Fields), func(f schema.Field) bool { return slices.ContainsFunc(f.Access, uses) })
+	}
+	if hasHiddenCols {
+		strip := func(access []schema.FieldAccess) []schema.FieldAccess {
+			if len(access) == 0 {
+				return access
+			}
+			changed := false
+			for _, a := range access {
+				for _, col := range a.Fields {
+					if options.ColumnHidden(ctx, a.Entity, col) {
+						changed = true
+						break
+					}
+				}
+				if changed {
+					break
+				}
+			}
+			if !changed {
+				return access
+			}
+			out := make([]schema.FieldAccess, 0, len(access))
+			for _, a := range access {
+				kept := make([]string, 0, len(a.Fields))
+				for _, col := range a.Fields {
+					if !options.ColumnHidden(ctx, a.Entity, col) {
+						kept = append(kept, col)
+					}
+				}
+				if len(kept) > 0 {
+					out = append(out, schema.FieldAccess{Entity: a.Entity, Fields: kept})
+				}
+			}
+			return out
+		}
+		left.ImplicitAccess = strip(left.ImplicitAccess)
+		fields := slices.Clone(left.Fields)
+		for i := range fields {
+			if fields[i].Kind == schema.FieldMeasure {
+				fields[i].Access = strip(fields[i].Access)
+			}
+		}
+		left.Fields = fields
+	}
 	return &left
 }
 
@@ -468,12 +530,17 @@ func (c *Compiler) Execute(ctx context.Context, req QueryRequest) (*QueryResult,
 	if err != nil {
 		return nil, err
 	}
-	qb, err := c.BuildQuery(ctx, req)
+	ds, ok := c.datasets[req.Dataset]
+	if !ok {
+		return nil, apperror.NewNotFound("dataset", req.Dataset)
+	}
+	ds = withoutDisabled(ctx, ds)
+	qb, err := c.buildQuery(ctx, ds, req)
 	if err != nil {
 		return nil, err
 	}
 
-	return c.run(ctx, c.datasets[req.Dataset], req, qb)
+	return c.run(ctx, ds, req, qb)
 }
 
 // run reads the rows of qb, the query of req over ds.

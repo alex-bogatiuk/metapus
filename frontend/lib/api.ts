@@ -20,6 +20,7 @@ export {
     assertUuidPathParam,
     ApiError,
     type ApiErrorBody,
+    parseRetryAfterMs,
     bootstrapAccessToken,
     refreshAccessToken,
     idempotencyHeaders,
@@ -50,6 +51,7 @@ export {
 import { authApi, usersApi, rolesApi, permissionsApi } from "./api/auth"
 import { catalogsApi } from "./api/catalogs"
 import { automationApi } from "./api/automation"
+import { equipmentApi } from "./api/equipment"
 import { metaApi, preferencesApi, listViewsApi, reportsApi, settingsApi } from "./api/meta"
 import { securityApi } from "./api/security"
 import { searchApi, systemApi, adminApi } from "./api/system"
@@ -65,6 +67,9 @@ export const api = {
 
     // Automation
     automation: automationApi,
+
+    // Equipment (Metapus Agent)
+    equipment: equipmentApi,
 
     // Meta, Preferences, List Views, Reports, Settings
     meta: metaApi,

@@ -2,9 +2,46 @@
 
 Каждое изменение `pkg/sdk` записывается здесь вместе с новой `sdk.APIVersion` ([правила](README.md#версионирование)).
 
+## 21.7.0 — 2026-12-30
+
+- Добавлен пакет `pkg/sdk/messaging` (`EmailAccount`, `SendOutcome`, `SendResult`, `ListEmailAccounts`, `GetEmailAccount`, `SendEmail`) для безопасной отправки почтовых сообщений конфигурациями через существующие Email-аккаунты автоматизации (`sys_automation_accounts`) строго вне транзакции БД, с поддержкой `SSL_CERT_FILE` для доверенных корневых сертификатов и разделением подтверждённого сбоя до отправки (`failed_before_send`) и неизвестного исхода при потере ответа на завершении DATA (`unknown`).
+- Пакет `pkg/sdk/postgres` экспортирует `DocumentStatusChange`, `DocumentStatusHistory`, `DocumentStatusHistoryBatch` и `DocumentStatusHistorySelect` для чтения платформенной истории статусов документов (`sys_document_status_history`).
+- `reports/compiler.DrillDownPlan` поддерживает поле `TotalIsInteger` для целочисленных мер (количеств, минут, дней) в расшифровке отчётов с исполнителем.
+
+## 21.6.0 — 2026-12-30
+
+- Пакет `pkg/sdk/reports/compiler` экспортирует `DrillDownExecutor`, `DrillDownSpec`, `DrillDownQuery` и `DrillDownPlan`, а `pkg/sdk/reports/schema` — `ColumnPeriod`, `ColumnRecorder` и `TypeDatetime`: отчёты с пользовательским исполнителем (`readpolicy.DatasetExecutor`) могут объявлять расшифровку числовых и денежных показателей до исходных движений и документов-регистраторов (как для отдельных строк, так и для промежуточных и общих итогов).
+
+## 21.5.0 — 2026-12-29
+
+- `registry.Processing[P]` (`processing.Definition[P]`) и `processing.Summary` поддерживают поле `Option` — ключ функциональной опции, при выключении которой обработка скрывается из меню, страницы «Все обработки» и палитры команд.
+
+## 21.4.0 — 2026-12-29
+
+- Добавлены пакеты `pkg/sdk/catalogs/organization` и `pkg/sdk/catalogs/counterparty` с алиасами платформенных моделей организаций и контрагентов (`Organization`, `Counterparty`, `CounterpartyType`, `LegalForm`) для объявления расширений (`registry.Extend`) в конфигурациях.
+- Расширена подсистема печати (`pkg/sdk/printing` и `pkg/sdk/printing/render`): поддержка альбомной ориентации `A4 landscape` (`PrintFormDef.Landscape`, `PrintTable.Landscape`), компактного многоколоночного режима (`PrintTable.Compact`), строки номеров граф (`PrintTable.ColumnNumbers`), бейджа статуса (`PrintTable.Badge`), выделенных итоговых строк (`PrintTableRow.Emphasis`), дополнительных блоков подписей (`PrintTable.ExtraSignatures`, `PrintSignatureBlock`, `PrintSignatureEntry`, `SignatureLayout`), сносок (`PrintTable.Footnotes`) и склейки комплекта документов (`render.Pack`).
+
+## 21.3.0 — 2026-12-29
+
+- В авторизованной фоновой команде `processing.Command.Background` доступны операции чтения документов для своей обработки, включая `registry.AutoDocument.ReadForProcessing`. Действуют актуальные права инициатора и ограничения опций. Полномочия записи документов по-прежнему выдаются только синхронной команде.
+
+## 21.2.0 — 2026-12-29
+
+- `reports/schema.FilterString` доступен конфигурациям для объявления строковых параметров отчётов с исполнителем (например, настраиваемых интервалов возраста долгов).
+
+## 21.1.0 — 2026-12-29
+
+- `registry.AutoDocument.CreateDraftForProcessing(ctx, key, doc)` и `PostForProcessing(ctx, key, id)` позволяют синхронной команде раздельно создать черновик собственного документа и провести его. Проверяются область команды, доступность опции, возможность записи и соответственно права `:create` или `:post`. Пример применения — [расчёт в РМК](../trade/architecture.md#фискализация-и-эквайринг).
+
 ## 21.0.0 — 2026-12-28
 
 - Удалены `registry.AutoDocument.ListViews`, `registry.ListView` и `registry.ListViewFilter`. [Виды списка](../systems/extension-api.md#2-регистрация-новых-сущностей) сохраняют только пользователи, статус выбирают в панели «Фильтры».
+
+## 20.19.0 — 2026-12-28
+
+- `registry.ProcessingPolicy[T](reg, key, label, owner)` объявляет поля внутренней записи обработки для редактора профилей доступа. Проверки в командах выполняет владелец записи.
+- `readaccess.SearchTarget` открывает конфигурациям тип цели поиска для `SearchEntities`.
+- `processing.Command[P].Recheck` принимает контекст, параметры и сохранённый `processing.Result`. При повторе синхронного запроса обработчик может запретить возврат результата с учётом текущих прав.
 
 ## 20.18.0 — 2026-12-28
 

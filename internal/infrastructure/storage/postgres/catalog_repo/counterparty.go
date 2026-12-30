@@ -24,7 +24,10 @@ func NewCounterpartyRepo() *CounterpartyRepo {
 			func() *counterparty.Counterparty { return &counterparty.Counterparty{} }),
 	}
 	repo.SetEntityName(counterparty.Definition.Key)
-	repo.SetListSearch(domain.ListSearchField{Path: "phone", DigitsOnly: true})
+	repo.SetListSearch(
+		domain.ListSearchField{Path: "phone", DigitsOnly: true},
+		domain.ListSearchField{Path: "inn", DigitsOnly: true},
+	)
 	return repo
 }
 

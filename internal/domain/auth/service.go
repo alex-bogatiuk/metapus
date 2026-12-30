@@ -363,11 +363,6 @@ func (s *Service) Login(ctx context.Context, creds Credentials, info SessionInfo
 		return nil, apperror.NewUnauthorized("invalid credentials")
 	}
 
-	permissions, err := s.userRepo.LoadPermissions(ctx, user.ID)
-	if err != nil {
-		return nil, fmt.Errorf("load permissions: %w", err)
-	}
-	user.Permissions = permissions
 	if err := s.enrichMFAStatus(ctx, user); err != nil {
 		return nil, err
 	}
@@ -501,8 +496,6 @@ func (s *Service) RefreshToken(ctx context.Context, refreshToken string, info Se
 
 		roles, _ := s.userRepo.LoadRoles(ctx, user.ID)
 		user.Roles = roles
-		permissions, _ := s.userRepo.LoadPermissions(ctx, user.ID)
-		user.Permissions = permissions
 
 		if err := s.tokenRepo.RevokeRefreshToken(ctx, token.ID, "refreshed"); err != nil {
 			return err
@@ -1021,11 +1014,6 @@ func (s *Service) Impersonate(ctx context.Context, targetUserID id.ID, info Sess
 	if user.IsAdminPrincipal() {
 		return nil, nil, apperror.NewForbidden("cannot impersonate admin principals")
 	}
-	permissions, err := s.userRepo.LoadPermissions(ctx, user.ID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load permissions for impersonation: %w", err)
-	}
-	user.Permissions = permissions
 
 	// Generate tokens for target user inside a transaction when available
 	var tokens *TokenPair
@@ -1153,7 +1141,7 @@ func (s *Service) generateTokenPair(ctx context.Context, user *User, info Sessio
 	accessToken, expiresAt, err := s.jwtService.GenerateAccessToken(
 		user.ID.String(), tenantID, sessionID.String(), user.Email,
 		userAuthVersion, policyVersion,
-		roleCodes, user.Permissions, user.IsAdmin,
+		roleCodes, user.IsAdmin,
 		accessScopes,
 	)
 	if err != nil {

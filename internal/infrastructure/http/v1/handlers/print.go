@@ -155,7 +155,8 @@ func (h *DocumentPrintHandler[T]) Print(c *gin.Context) {
 			h.Error(c, pdfrender.Unavailable(nil))
 			return
 		}
-		pdf, err := h.cfg.PDFRenderer.Render(ctx, htmlBuf.Bytes(), printing.PDFOptions{PaperSize: formDef.PaperSize})
+		landscape := formDef.Landscape || (printData.Table != nil && printData.Table.Landscape)
+		pdf, err := h.cfg.PDFRenderer.Render(ctx, htmlBuf.Bytes(), printing.PDFOptions{PaperSize: formDef.PaperSize, Landscape: landscape})
 		if err != nil {
 			h.Error(c, pdfrender.Unavailable(err))
 			return

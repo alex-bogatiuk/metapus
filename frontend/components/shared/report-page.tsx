@@ -59,7 +59,7 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { DatePicker } from "@/components/ui/date-picker"
 import type { UseReportPageReturn } from "@/hooks/useReportPage"
 import { useSameTargetDoubleClick } from "@/hooks/useSameTargetDoubleClick"
-import type { DisplayRow, ReportColumnDef, ReportFilterDef, FieldTreeNode } from "@/types/report-meta"
+import type { DisplayRow, ReportColumnDef, ReportFilterDef, FieldTreeNode, ReportTotalDef, ReportTotalValue } from "@/types/report-meta"
 import { FilterSidebar } from "@/components/shared/filter-sidebar"
 import { ReportDrillDownSheet, type DrillDownTarget } from "@/components/shared/report-drilldown-sheet"
 import { ReportPivotView } from "@/components/shared/report-pivot-view"
@@ -227,6 +227,9 @@ function ReportContent({ report }: { report: UseReportPageReturn }) {
     const onDrillDown = useCallback((column: ReportColumnDef, row: JsonObject) => {
         if (shownQuery) setDrillDownTarget({ query: shownQuery, column, row })
     }, [shownQuery])
+    const onAggregateDrillDown = useCallback((column: ReportColumnDef, row: JsonObject, expectedTotal: string, scopeLabel: string) => {
+        if (shownQuery) setDrillDownTarget({ query: shownQuery, column, row, aggregate: true, expectedTotal, scopeLabel })
+    }, [shownQuery])
 
     switch (status) {
         case "idle":
@@ -312,7 +315,11 @@ function ReportContent({ report }: { report: UseReportPageReturn }) {
                             onSelectionMove={report.onSelectionMove}
                             onSelectionEnd={report.onSelectionEnd}
                             drillDownColumns={meta?.drillDown?.columns}
+                            drillDownDimensions={meta?.drillDown?.dimensions}
+                            activeGroupBy={report.activeGroupBy}
+                            totals={meta?.totals}
                             onDrillDown={onDrillDown}
+                            onAggregateDrillDown={onAggregateDrillDown}
                         />
                     )}
                     {meta?.drillDown && (
@@ -346,7 +353,12 @@ interface ReportTableProps {
     onSelectionEnd: () => void
     /** The columns whose sums open their movements. */
     drillDownColumns?: string[]
+    /** The dimension keys supported by drill-down (for subtotal/footer drill-down). */
+    drillDownDimensions?: string[]
+    activeGroupBy?: string[]
+    totals?: ReportTotalDef[]
     onDrillDown: (column: ReportColumnDef, row: JsonObject) => void
+    onAggregateDrillDown: (column: ReportColumnDef, row: JsonObject, expectedTotal: string, scopeLabel: string) => void
 }
 
 function ReportTable({
@@ -363,7 +375,11 @@ function ReportTable({
     onSelectionMove,
     onSelectionEnd,
     drillDownColumns,
+    drillDownDimensions,
+    activeGroupBy,
+    totals,
     onDrillDown,
+    onAggregateDrillDown,
 }: ReportTableProps) {
     const visibleColumns = useMemo(() => {
         const colMap = new Map(columns.map((c) => [c.key, c]))
@@ -557,7 +573,11 @@ function ReportTable({
                             isDoubleClick={isDoubleClick}
                             onSelectionMove={onSelectionMove}
                             drillDownColumns={drillDownColumns}
+                            drillDownDimensions={drillDownDimensions}
+                            activeGroupBy={activeGroupBy}
+                            totals={totals}
                             onDrillDown={onDrillDown}
+                            onAggregateDrillDown={onAggregateDrillDown}
                             router={router}
                         />
                     ))}
@@ -650,7 +670,11 @@ function ReportRow({
     isDoubleClick,
     router,
     drillDownColumns,
+    drillDownDimensions,
+    activeGroupBy,
+    totals,
     onDrillDown,
+    onAggregateDrillDown,
 }: {
     row: DisplayRow
     rowIndex: number
@@ -667,8 +691,68 @@ function ReportRow({
     router: ReturnType<typeof useRouter>
     /** The columns whose sums open their movements. */
     drillDownColumns?: string[]
+    drillDownDimensions?: string[]
+    activeGroupBy?: string[]
+    totals?: ReportTotalDef[]
     onDrillDown: (column: ReportColumnDef, row: JsonObject) => void
+    onAggregateDrillDown: (column: ReportColumnDef, row: JsonObject, expectedTotal: string, scopeLabel: string) => void
 }) {
+    const isSumDrillable = (col: ReportColumnDef) => {
+        if (!drillDownColumns?.includes(col.key)) return false
+        const def = totals?.find((t) => t.column === col.key)
+        return !def || def.func === "sum"
+    }
+
+    const renderTotalCell = (
+        col: ReportColumnDef,
+        value: ReportTotalValue,
+        baseRow: JsonObject,
+        scopeLabel: string,
+        allowDrill: boolean,
+    ) => {
+        if (!allowDrill || !isSumDrillable(col)) return formatReportTotal(value)
+        if (Array.isArray(value)) {
+            if (value.length === 0) return "—"
+            const sources = col.money
+            if (!sources) return formatReportTotal(value)
+            return value.map((money, idx) => {
+                const text = formatReportTotal([money])
+                const rowWithCurrency: JsonObject = {
+                    ...baseRow,
+                    [sources.currencyId]: money.currencyId,
+                    [sources.currencyCode]: money.currencyCode,
+                    [sources.decimalPlaces]: money.decimalPlaces,
+                }
+                return (
+                    <span key={money.currencyId}>
+                        {idx > 0 && "; "}
+                        <button
+                            type="button"
+                            aria-label={`Расшифровать ${scopeLabel} — ${col.label}: ${text}`}
+                            title="Расшифровка до документов"
+                            className="cursor-pointer rounded underline decoration-primary/40 decoration-dotted underline-offset-2 hover:decoration-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            onClick={() => onAggregateDrillDown(col, rowWithCurrency, money.amount, scopeLabel)}
+                        >
+                            {text}
+                        </button>
+                    </span>
+                )
+            })
+        }
+        const text = formatReportTotal(value)
+        return (
+            <button
+                type="button"
+                aria-label={`Расшифровать ${scopeLabel} — ${col.label}: ${text}`}
+                title="Расшифровка до документов"
+                className="cursor-pointer rounded underline decoration-primary/40 decoration-dotted underline-offset-2 hover:decoration-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                onClick={() => onAggregateDrillDown(col, baseRow, String(value), scopeLabel)}
+            >
+                {text}
+            </button>
+        )
+    }
+
     switch (row.kind) {
         case "group":
             return (
@@ -722,7 +806,7 @@ function ReportRow({
                                     : canDrillDown ? (
                                         // A click selects the cell as any other does, a double
                                         // click or Enter opens its movements.
-                                        <button type="button" className="cursor-pointer" title="Движения: двойной клик или Enter"
+                                        <button type="button" className="cursor-pointer rounded underline decoration-primary/40 decoration-dotted underline-offset-2 hover:decoration-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" title="Движения: двойной клик или Enter"
                                             onClick={e => { if (e.detail === 0) onDrillDown(col, row.item) }}>
                                             {text}
                                         </button>
@@ -735,6 +819,17 @@ function ReportRow({
         case "subtotal": {
             // Find the first column that does NOT have a computed total — use it for the label
             const subtotalLabelIdx = columns.findIndex((col) => row.totals[col.key] === undefined)
+            const groupKeys = (activeGroupBy ?? []).slice(0, row.depth + 1)
+            const subtotalRow: JsonObject = row.groupValues ? { ...row.groupValues } : {}
+            const canDrillSubtotal = Boolean(
+                drillDownDimensions &&
+                groupKeys.length > 0 &&
+                groupKeys.every((gk) => {
+                    const colDef = columns.find((c) => c.key === gk)
+                    const dimKey = colDef?.refIdKey ?? gk
+                    return drillDownDimensions.includes(dimKey) && subtotalRow[dimKey] !== undefined
+                }),
+            )
             return (
                 <tr className="bg-muted/30 font-medium text-sm border-b">
                     {columns.map((col, i) => (
@@ -743,7 +838,7 @@ function ReportRow({
                             className={`px-3 py-1 ${col.align === "right" ? "text-right tabular-nums" : ""}`}
                         >
                             {row.totals[col.key] !== undefined
-                                ? formatReportTotal(row.totals[col.key])
+                                ? renderTotalCell(col, row.totals[col.key], subtotalRow, "Итого по группе", canDrillSubtotal)
                                 : (i === subtotalLabelIdx ? "Итого по группе" : "")}
                         </td>
                     ))}
@@ -760,7 +855,7 @@ function ReportRow({
                             className={`px-3 py-2 ${col.align === "right" ? "text-right tabular-nums" : ""}`}
                         >
                             {row.totals[col.key] !== undefined
-                                ? formatReportTotal(row.totals[col.key])
+                                ? renderTotalCell(col, row.totals[col.key], {}, "ИТОГО", Boolean(drillDownColumns?.length))
                                 : (i === footerLabelIdx ? "ИТОГО" : "")}
                         </td>
                     ))}
@@ -1251,14 +1346,17 @@ function ReportFilterControls({ report }: { report: UseReportPageReturn }) {
                         )
                     case "string":
                         return (
-                            <input
-                                key={filter.key}
-                                type="text"
-                                placeholder={filter.label}
-                                className="h-8 px-2 text-sm border rounded-md bg-background w-40"
-                                value={String(filterValues[filter.key] ?? "")}
-                                onChange={(e) => setFilterValue(filter.key, e.target.value || undefined)}
-                            />
+                            <label key={filter.key} className="inline-flex items-center gap-2 text-sm">
+                                <span className="text-muted-foreground">{filter.label}</span>
+                                <Input
+                                    type="text"
+                                    aria-label={filter.label}
+                                    placeholder={filter.default ? String(filter.default) : filter.label}
+                                    className="h-8 w-44 text-sm"
+                                    value={String(filterValues[filter.key] ?? "")}
+                                    onChange={(e) => setFilterValue(filter.key, e.target.value || undefined)}
+                                />
+                            </label>
                         )
                     default:
                         // reference, enum, period — will be enhanced later

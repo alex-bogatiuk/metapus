@@ -93,7 +93,7 @@ func CheckPermission(c *gin.Context, permission string) bool {
 	if !HasPermission(c, permission) {
 		emitPermissionDenied(c, user, permission)
 		_ = c.Error(
-			apperror.NewForbidden("insufficient permissions").
+			apperror.NewForbidden("Недостаточно прав для этого действия").
 				WithDetail("required_permission", permission),
 		)
 		c.Abort()
@@ -140,7 +140,7 @@ func RequireAnyPermission(permissions ...string) gin.HandlerFunc {
 		}
 
 		_ = c.Error(
-			apperror.NewForbidden("insufficient permissions").
+			apperror.NewForbidden("Недостаточно прав для этого действия").
 				WithDetail("required_permissions", permissions),
 		)
 		c.Abort()
@@ -174,7 +174,7 @@ func RequireAllPermissions(permissions ...string) gin.HandlerFunc {
 
 		if len(missing) > 0 {
 			_ = c.Error(
-				apperror.NewForbidden("insufficient permissions").
+				apperror.NewForbidden("Недостаточно прав для этого действия").
 					WithDetail("missing_permissions", missing),
 			)
 			c.Abort()

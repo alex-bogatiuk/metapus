@@ -1,4 +1,4 @@
-// Package options defines the functional options declared by a configuration.
+// Package options defines the functional options declared by the platform and configurations.
 package options
 
 import (
@@ -21,6 +21,7 @@ type optionSettings struct {
 	key              string
 	enabledByDefault bool
 	dependsOn        []*Option
+	canEnable        func(context.Context) error
 	canDisable       func(context.Context) error
 }
 
@@ -63,6 +64,16 @@ func DependsOn(opts ...*Option) Setting {
 	}
 }
 
+// CanEnable checks a prerequisite inside the same lock as the change.
+func CanEnable(check func(context.Context) error) Setting {
+	return func(s *optionSettings) {
+		if check == nil || s.canEnable != nil {
+			panic(fmt.Sprintf("option %q: one check before it is enabled is expected", s.key))
+		}
+		s.canEnable = check
+	}
+}
+
 // CanDisable lets check refuse to switch the option off, for example while the
 // objects it adds still hold something. It runs in the transaction of the
 // change with the other changes of options and every holder (Service.Hold)
@@ -84,8 +95,9 @@ func (o *Option) DependsOn() []*Option   { return slices.Clone(o.settings.depend
 type Layer string
 
 const (
-	LayerBase  Layer = "base"
-	LayerAddOn Layer = "addon"
+	LayerPlatform Layer = "platform"
+	LayerBase     Layer = "base"
+	LayerAddOn    Layer = "addon"
 )
 
 type Declared struct {

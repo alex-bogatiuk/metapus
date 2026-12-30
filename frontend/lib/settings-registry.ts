@@ -12,6 +12,7 @@
 import type { ComponentType } from "react"
 import type { LucideIcon } from "lucide-react"
 import type { SettingsSection } from "@/lib/schemas/settings"
+import type { AdvancedFilterItem } from "@/types/common"
 import {
   Clock,
   Gauge,
@@ -41,6 +42,8 @@ export interface SettingFieldDef {
   /** Options for "select" type. */
   options?: SelectOption[]
   apiEndpoint?: string
+  /** Optional list filters for "reference" type. */
+  filter?: AdvancedFilterItem[]
   /** Constraints for "number" type. */
   min?: number
   max?: number
@@ -163,6 +166,7 @@ export const settingsSections: SettingSectionDef[] = [
             description: "Получение каждые 5 минут, актуальность 15 минут. Выберите пул аккаунтов CoinGecko Demo в карточке источника.",
             type: "reference",
             apiEndpoint: "/catalog/rate-sources",
+            filter: [{ field: "source_type", fieldType: "string", operator: "eq", value: "coingecko" }],
           },
         ],
       },

@@ -47,6 +47,7 @@ var configurationCommands = []string{
 // They must reach a configuration only through a platform extension point.
 var platformCommands = []string{
 	"healthcheck",
+	"metapus-agent",
 	"npm-connect-proxy",
 	"pdf-renderer",
 	"pdf-renderer-smoke",

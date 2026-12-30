@@ -306,6 +306,28 @@ func TestRelatedDocRepoBasisSubordinationTree(t *testing.T) {
 			}
 		}
 
+		// From a document linked by an outgoing document FK (without basis), RelatedDocuments must show the target document.
+		fromNote, err := repo.FindRelatedDocuments(fullCtx, domain.RelatedDocumentsRequest{
+			EntityName: "RelNote",
+			EntityID:   noteID,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, fromNote.Tree)
+		require.Equal(t, noteID, fromNote.Tree.ID)
+		require.Len(t, fromNote.FlatGroups, 1)
+		require.Equal(t, "RelOrder", fromNote.FlatGroups[0].EntityName)
+		require.Len(t, fromNote.FlatGroups[0].Items, 1)
+		require.Equal(t, orderID, fromNote.FlatGroups[0].Items[0].ID)
+
+		// Without read permission on RelOrder, outgoing FK must stay hidden.
+		noteOnlyCtx := withPerms("document:rel_note:read")
+		fromNoteRestricted, err := repo.FindRelatedDocuments(noteOnlyCtx, domain.RelatedDocumentsRequest{
+			EntityName: "RelNote",
+			EntityID:   noteID,
+		})
+		require.NoError(t, err)
+		require.Empty(t, fromNoteRestricted.FlatGroups)
+
 		// User without read access to the root RelOrder sees a pruned tree rooted at RelShipment.
 		prunedCtx := withPerms("document:rel_shipment:read", "document:rel_invoice:read")
 		pruned, err := repo.FindRelatedDocuments(prunedCtx, domain.RelatedDocumentsRequest{

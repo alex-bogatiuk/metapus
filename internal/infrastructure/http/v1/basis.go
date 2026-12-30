@@ -16,6 +16,7 @@ import (
 	"github.com/alex-bogatiuk/metapus/internal/core/id"
 	"github.com/alex-bogatiuk/metapus/internal/core/security"
 	"github.com/alex-bogatiuk/metapus/internal/infrastructure/http/v1/handlers"
+	"github.com/alex-bogatiuk/metapus/internal/infrastructure/storage/postgres"
 	"github.com/alex-bogatiuk/metapus/internal/metadata"
 )
 
@@ -43,8 +44,9 @@ type basisRule[S, T entity.DefinitionProvider, PS documentModel[S], PT documentM
 }
 
 // Basis declares that a document T is filled from a document S. fill copies
-// what the new document takes from the source; it may read registers (what
-// an order still awaits, say) but writes nothing. The platform has already
+// what the new document takes from the source; it runs in a read-only
+// transaction so it may hold an option (HoldOption) and read registers (what
+// an order still awaits, say), and writes nothing. The platform has already
 // set the target's link to the source and its date, and the source is
 // read as its GET reads it: with the user's record and field policies.
 //
@@ -348,7 +350,9 @@ func (r *AutoDocument[T, PT]) basisRoutes(h *handlers.BaseDocumentHandler[PT, Au
 					h.Error(c, err)
 					return
 				}
-				if err := rule.fill(ctx, doc, draft); err != nil {
+				if err := postgres.ReadSnapshot(ctx, func(txCtx context.Context) error {
+					return rule.fill(txCtx, doc, draft)
+				}); err != nil {
 					h.Error(c, err)
 					return
 				}
